@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from app.modules.runtime.tools.permissions import DataClass, Permission
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
@@ -37,7 +38,10 @@ class ToolDefinition:
     # "<name>/v<major>"; bump it whenever the input or output contract changes.
     contract_version: str
     input_model: type[BaseModel]
-    allowed_roles: frozenset[str]
+    # T7: required for runtime tools; capability and control tools run nothing
+    # themselves, and the runtime tool a capability is backed_by is checked.
+    permission: Permission | None = None
+    data_class: DataClass | None = None
     side_effect: SideEffect = "read"
     transport: str = "in_process"
     kind: ToolKind = "runtime"

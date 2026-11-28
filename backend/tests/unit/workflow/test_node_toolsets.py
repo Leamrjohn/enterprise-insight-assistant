@@ -83,7 +83,8 @@ FAKE = ToolDefinition(
     name="fake_lookup",
     contract_version="fake_lookup/v1",
     input_model=_LookupInput,
-    allowed_roles=catalog.ANALYSIS_ROLES,
+    permission="data:catalog",
+    data_class="business_internal",
     output_model=_LookupOutput,  # the 'result conversion' edit
     to_evidence=lambda output: [],
 )

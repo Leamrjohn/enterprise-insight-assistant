@@ -296,12 +296,11 @@ class ToolRuntime:
         task = self._task()
         if self._context.company_id is None:
             return self._deny(tool, "tool_current_authorization_denied", {})
-        definition = default_registry().get(tool.name)
         if not current_member_allowed(
             self._db,
             company_id=self._context.company_id,
             user_id=task.user_id,
-            allowed_roles=definition.allowed_roles if definition else frozenset(),
+            definition=default_registry().get(tool.name),
         ):
             return self._deny(tool, "tool_current_authorization_denied", {})
         return None

@@ -17,6 +17,7 @@ from app.modules.organizations.models import (
     CompanyMember,
     SchemaSnapshot,
 )
+from app.modules.runtime.tools import permissions
 from app.modules.runtime.tools.context import (
     RuntimeContext,
     document_scope_sha256,
@@ -86,7 +87,7 @@ def server(db_session, executed):
         signing_key=KEY,
         session_factory=lambda: nullcontext(db_session),
         clock=lambda: NOW,
-        tools={"echo": echo},
+        tools={"doc_list": echo},
     )
 
 
@@ -109,7 +110,7 @@ def _context(seeded, **overrides) -> RuntimeContext:
 
 def _call(server, context, *, key=KEY):
     return call_tool(
-        server, "echo", {"text": "你好"}, context, key=key, timeout_seconds=5
+        server, "doc_list", {"text": "你好"}, context, key=key, timeout_seconds=5
     )
 
 
@@ -160,6 +161,46 @@ def test_taken_over_execution_never_runs(db_session, server, seeded, executed):
     db_session.flush()
 
     result = _call(server, _context(seeded))
+
+    assert result.error_code == "tool_current_authorization_denied"
+    assert executed == []
+
+
+def test_role_without_the_tools_permission_never_runs(
+    db_session, server, seeded, executed
+):
+    # T7: the service checks the tool's own permission, not a fixed role list.
+    seeded["member"].role = "viewer"
+    db_session.flush()
+
+    result = _call(server, _context(seeded))
+
+    assert result.error_code == "tool_current_authorization_denied"
+    assert executed == []
+
+
+def test_role_not_cleared_for_the_tools_data_class_never_runs(
+    monkeypatch, server, seeded, executed
+):
+    monkeypatch.setitem(permissions.ROLE_CLEARANCE, "analyst", "public")
+
+    result = _call(server, _context(seeded))
+
+    assert result.error_code == "tool_current_authorization_denied"
+    assert executed == []
+
+
+def test_tool_missing_from_the_registry_never_runs(db_session, seeded, executed):
+    server = create_tool_server(
+        signing_key=KEY,
+        session_factory=lambda: nullcontext(db_session),
+        clock=lambda: NOW,
+        tools={"undeclared": lambda arguments: executed.append(arguments)},
+    )
+
+    result = call_tool(
+        server, "undeclared", {}, _context(seeded), key=KEY, timeout_seconds=5
+    )
 
     assert result.error_code == "tool_current_authorization_denied"
     assert executed == []

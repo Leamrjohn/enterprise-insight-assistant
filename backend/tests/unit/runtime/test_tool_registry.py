@@ -25,7 +25,8 @@ FAKE = ToolDefinition(
     name="fake_lookup",
     contract_version="fake_lookup/v3",
     input_model=_LookupInput,
-    allowed_roles=frozenset({"analyst"}),
+    permission="data:catalog",
+    data_class="business_internal",
     output_model=_LookupInput,
     to_evidence=lambda output: [],
 )
@@ -67,7 +68,7 @@ def test_new_tool_is_picked_up_everywhere_from_catalog_alone(fake_in_catalog):
     tool = _Named("fake_lookup")
     runtime = object.__new__(ToolRuntime)  # _validate_input needs no database
 
-    assert default_registry().get("fake_lookup").allowed_roles == {"analyst"}
+    assert default_registry().get("fake_lookup").permission == "data:catalog"
     assert ToolRuntime._tool_contract_version(tool) == "fake_lookup/v3"
     validated = runtime._validate_input(tool, ToolInput(parameters={"code": "A1"}))
     assert isinstance(validated, ToolInput)
@@ -93,7 +94,9 @@ def test_unregistered_tool_keeps_todays_fallbacks():
         ((replace(FAKE, contract_version="fake_lookup/v0"),), "version zero"),
         ((replace(FAKE, contract_version="other_tool/v1"),), "version of another"),
         ((replace(FAKE, transport="mcp_magic"),), "unknown transport"),
-        ((replace(FAKE, allowed_roles=frozenset()),), "no roles"),
+        ((replace(FAKE, permission=None),), "no permission"),
+        ((replace(FAKE, data_class=None),), "no data class"),
+        ((replace(FAKE, data_class="secret"),), "secret data"),
         ((replace(FAKE, timeout_ms=0),), "zero timeout"),
         ((replace(FAKE, max_result_tokens=0),), "zero result limit"),
     ],
@@ -105,7 +108,7 @@ def test_each_broken_rule_stops_startup(broken, why):
 
 
 def test_every_problem_is_reported_not_only_the_first():
-    broken = replace(FAKE, side_effect="write", allowed_roles=frozenset())
+    broken = replace(FAKE, side_effect="write", permission=None)
 
     assert len(validate_definitions((broken,))) == 2
 

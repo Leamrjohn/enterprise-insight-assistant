@@ -25,7 +25,7 @@ from app.modules.runtime.model_governance import (
     ModelCallCancelled,
 )
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
-from app.modules.runtime.tools import catalog
+from app.modules.runtime.tools import catalog, permissions
 from app.modules.runtime.tools.registry import ToolRegistry
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.tool_call import ToolCallRecord
@@ -643,6 +643,21 @@ def test_tool_runtime_denies_viewer_before_sql_execution(db_session) -> None:
     )
     membership.role = "viewer"
     db_session.commit()
+    tool = _FakeSqlTool()
+
+    result = runtime.execute(tool, ToolInput(parameters={"sql": "SELECT 1"}))
+
+    assert result.error_code == "tool_current_authorization_denied"
+    assert tool.inputs == []
+
+
+def test_tool_runtime_denies_a_role_not_cleared_for_the_data_class(
+    db_session, monkeypatch
+) -> None:
+    # T7: sql_query returns business_sensitive rows; an analyst cleared only for
+    # business_internal holds data:query but still never reaches the database.
+    monkeypatch.setitem(permissions.ROLE_CLEARANCE, "analyst", "business_internal")
+    runtime, _, _ = _runtime(db_session)
     tool = _FakeSqlTool()
 
     result = runtime.execute(tool, ToolInput(parameters={"sql": "SELECT 1"}))
