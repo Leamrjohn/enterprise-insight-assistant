@@ -64,6 +64,7 @@ def documents_still_visible(
             Documents.id.in_(list(document_ids)),
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
+            Documents.retired_at.is_(None),
         )
         .all()
     }

@@ -53,6 +53,7 @@ def validate_citations(
                     Documents.min_view_role.in_(
                         allowed_min_view_roles(membership.role)
                     ),
+                    Documents.retired_at.is_(None),
                 )
                 .first()
             )

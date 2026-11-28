@@ -253,5 +253,11 @@ def test_the_planner_lists_the_history_tools_for_its_model(monkeypatch):
         "report_export",
         "report_save",
         "feedback_submit",
+        "doc_ingest",
+        "doc_update",
+        "doc_retire",
+        "doc_reindex",
+        "memory_write",
+        "memory_forget",
     )
     assert [spec.name for spec in direct_tools(tools)[0]] == list(tools.names())

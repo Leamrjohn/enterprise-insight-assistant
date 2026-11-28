@@ -82,6 +82,10 @@ class Documents(Base):
     )
     document_kind: Mapped[str | None] = mapped_column(Text, nullable=True)
     applies_to: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # T11d: set by doc_retire; a retired document leaves retrieval and scopes.
+    retired_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

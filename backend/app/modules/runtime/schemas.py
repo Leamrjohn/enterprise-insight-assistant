@@ -1,5 +1,6 @@
 """Frozen, machine-enforced contracts for workflow tool access."""
 
+from datetime import date
 from typing import Literal
 
 from app.modules.analysis.data.data_request import DataRequest
@@ -9,6 +10,7 @@ from pydantic import (
     Field,
     field_validator,
     model_serializer,
+    model_validator,
 )
 
 
@@ -152,3 +154,69 @@ class FeedbackSubmitInputSchema(BaseModel):
         description="反馈类型：有用、数字错误、引用错误、其他"
     )
     comment: str = Field(default="", max_length=500, description="用户的原话或说明")
+
+
+# T11d: document and memory writes.  Company scope comes from the context, and
+# a file can only be named, never given as a path.
+_IMPORT_FILE = Field(
+    min_length=1,
+    max_length=255,
+    pattern=r"^[^/\\]+$",
+    description="本公司导入目录里的文件名，不能带路径",
+)
+_VIEW_ROLE = Literal["any", "admin", "owner"]
+
+
+class DocIngestInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    file_name: str = _IMPORT_FILE
+    min_view_role: _VIEW_ROLE = Field(default="any", description="最低可见角色")
+
+
+class DocUpdateInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: int = Field(ge=1, description="要更新的文档编号")
+    file_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        pattern=r"^[^/\\]+$",
+        description="给出时：用导入目录里的这个文件登记为该文档的新版本",
+    )
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    min_view_role: _VIEW_ROLE | None = None
+    effective_from: date | None = Field(default=None, description="生效日期")
+    effective_to: date | None = Field(default=None, description="失效日期")
+    document_kind: str | None = Field(default=None, max_length=50)
+    applies_to: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _changes_something(self) -> "DocUpdateInputSchema":
+        if not self.model_dump(exclude={"document_id"}, exclude_none=True):
+            raise ValueError("doc_update needs at least one field to change")
+        return self
+
+
+class DocRetireInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: int = Field(ge=1, description="要下线的文档编号")
+    reason: str = Field(min_length=1, max_length=500, description="下线原因")
+
+
+class DocReindexInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_id: int = Field(ge=1, description="要重新切块、建索引的文档编号")
+
+
+class MemoryWriteInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_task_id: int = Field(
+        ge=1, description="你自己的一份已完成报告的任务编号；事实由代码从中抽取"
+    )
+    reason: str = Field(min_length=1, max_length=500, description="为什么要记住")
+
+
+class MemoryForgetInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    memory_id: int = Field(ge=1, description="memory_search 返回的记忆编号")
+    reason: str = Field(min_length=1, max_length=500, description="为什么要遗忘")

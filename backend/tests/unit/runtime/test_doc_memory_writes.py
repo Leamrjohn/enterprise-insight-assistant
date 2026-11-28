@@ -1,0 +1,315 @@
+"""T11d: document and memory writes through the T13 framework."""
+
+import pytest
+from app.core.settings import get_settings
+from app.db.session import set_tenant_scope
+from app.modules.documents.models import Documents
+from app.modules.identity.models import User
+from app.modules.memory.models import AnalysisMemory
+from app.modules.organizations.models import Company, CompanyMember
+from app.modules.runtime.tools.authorization import documents_still_visible
+from app.modules.runtime.tools.registry import default_registry
+from app.modules.runtime.writes import service
+from app.modules.workflow.models import AnalysisTask
+from app.tool_service import writes
+from tests.unit.memory.test_memory_lifecycle import _report
+
+
+@pytest.fixture
+def world(db_session, tmp_path, monkeypatch):
+    writes.register_platform_writes()
+    settings = get_settings().model_copy(update={"storage_dir": tmp_path})
+    monkeypatch.setattr(writes, "get_settings", lambda: settings)
+    indexed: list[int] = []
+    monkeypatch.setattr(
+        writes, "_enqueue_indexing", lambda doc, _company: indexed.append(doc)
+    )
+    analyst = User(name="t11d-analyst", api_key="t11d-analyst-key")
+    admin = User(name="t11d-admin", api_key="t11d-admin-key")
+    company = Company(name="t11d-company")
+    db_session.add_all([analyst, admin, company])
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    db_session.add_all(
+        [
+            CompanyMember(company_id=company.id, user_id=analyst.id, role="analyst"),
+            CompanyMember(company_id=company.id, user_id=admin.id, role="admin"),
+        ]
+    )
+    current = AnalysisTask(
+        user_id=analyst.id,
+        company_id=company.id,
+        question="帮我处理文档和记忆",
+        status="running",
+        stage="planning",
+    )
+    own = Documents(
+        uploaded_by_user_id=analyst.id,
+        company_id=company.id,
+        name="旧制度.txt",
+        source="test",
+        content="旧内容",
+        status="completed",
+        min_view_role="any",
+    )
+    others = Documents(
+        uploaded_by_user_id=admin.id,
+        company_id=company.id,
+        name="管理员的文档.txt",
+        source="test",
+        content="管理员内容",
+        status="completed",
+        min_view_role="any",
+    )
+    db_session.add_all([current, own, others])
+    db_session.flush()
+    folder = tmp_path / "import" / str(company.id)
+    folder.mkdir(parents=True)
+    (folder / "新制度.txt").write_text("新制度正文", encoding="utf-8")
+    return {
+        "db": db_session,
+        "analyst": analyst,
+        "admin": admin,
+        "company": company,
+        "current": current,
+        "own": own,
+        "others": others,
+        "indexed": indexed,
+    }
+
+
+def _write(world, tool, **arguments):
+    return service.propose(
+        world["db"],
+        company_id=world["company"].id,
+        task_id=world["current"].id,
+        actor_id=world["analyst"].id,
+        definition=default_registry().get(tool),
+        arguments=arguments,
+    )
+
+
+def _approve(world, operation):
+    """Medium risk: the analyst confirms; high risk: the admin approves."""
+    who = "admin" if operation.risk == "high" else "analyst"
+    return service.decide(
+        world["db"],
+        operation_id=operation.id,
+        company_id=world["company"].id,
+        actor_id=world[who].id,
+        actor_role=who,
+        approve=True,
+    )
+
+
+def _undo(world, operation):
+    return service.undo(
+        world["db"],
+        operation_id=operation.id,
+        company_id=world["company"].id,
+        actor_id=world["analyst"].id,
+        actor_role="analyst",
+    )
+
+
+def test_risk_levels_follow_the_design():
+    risks = {
+        name: default_registry().get(name).risk
+        for name in (
+            "doc_ingest",
+            "doc_update",
+            "doc_retire",
+            "doc_reindex",
+            "memory_write",
+            "memory_forget",
+        )
+    }
+    assert risks == {
+        "doc_ingest": "medium",
+        "doc_update": "medium",
+        "doc_retire": "high",
+        "doc_reindex": "high",
+        "memory_write": "medium",
+        "memory_forget": "high",
+    }
+
+
+def test_ingest_waits_for_confirmation_then_indexes_after_commit(world):
+    operation = _write(world, "doc_ingest", file_name="新制度.txt", min_view_role="any")
+    assert operation.status == "pending_approval"
+    assert world["indexed"] == []
+
+    _approve(world, operation)
+    document = world["db"].get(Documents, operation.result["document_id"])
+    world["db"].commit()
+
+    assert (document.status, document.source) == ("pending", "import")
+    assert world["indexed"] == [document.id]
+
+
+@pytest.mark.parametrize(
+    ("file_name", "visibility", "code"),
+    [
+        ("..", "any", "import_file_missing"),
+        ("不存在.txt", "any", "import_file_missing"),
+        ("新制度.txt", "admin", "document_visibility_not_allowed"),  # analyst
+    ],
+)
+def test_ingest_refusals_write_nothing(world, file_name, visibility, code):
+    before = world["db"].query(Documents).count()
+    operation = _approve(
+        world,
+        _write(world, "doc_ingest", file_name=file_name, min_view_role=visibility),
+    )
+
+    assert (operation.status, operation.error_code) == ("failed", code)
+    assert world["db"].query(Documents).count() == before
+
+
+def test_the_same_file_twice_is_a_duplicate(world):
+    _approve(world, _write(world, "doc_ingest", file_name="新制度.txt"))
+    again = _write(world, "doc_ingest", file_name="新制度.txt", min_view_role="admin")
+    world["db"].query(CompanyMember).filter_by(user_id=world["analyst"].id).update(
+        {"role": "admin"}
+    )
+
+    assert _approve(world, again).error_code == "document_duplicate"
+
+
+def test_metadata_update_and_its_undo(world):
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=world["own"].id, name="新名字")
+    )
+    assert world["own"].name == "新名字"
+
+    _undo(world, operation)
+    assert world["own"].name == "旧制度.txt"
+
+
+def test_an_analyst_cannot_update_someone_elses_document(world):
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=world["others"].id, name="x")
+    )
+    assert operation.error_code == "document_not_writable"
+
+
+def test_new_content_becomes_the_next_version_and_undo_restores_the_old(world):
+    own = world["own"]
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name="新制度.txt")
+    )
+    new = world["db"].get(Documents, operation.result["document_id"])
+
+    assert (own.version_number, new.version_number) == (1, 2)
+    assert own.superseded_by_document_id == new.id
+    assert own.effective_to is not None
+
+    _undo(world, operation)
+    assert new.retired_at is not None
+    assert (own.version_group, own.superseded_by_document_id, own.effective_to) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_retire_needs_an_admin_hides_the_document_and_undo_brings_it_back(world):
+    db, own = world["db"], world["own"]
+    operation = _write(world, "doc_retire", document_id=own.id, reason="已废止")
+    with pytest.raises(service.WriteForbidden):
+        service.decide(
+            db,
+            operation_id=operation.id,
+            company_id=world["company"].id,
+            actor_id=world["analyst"].id,
+            actor_role="analyst",
+            approve=True,
+        )
+    assert own.retired_at is None
+
+    _approve(world, operation)
+    visible = documents_still_visible(
+        db,
+        company_id=world["company"].id,
+        user_id=world["analyst"].id,
+        document_ids=[own.id],
+    )
+    assert own.retired_at is not None and visible is False
+
+    _undo(world, operation)
+    assert own.retired_at is None
+
+
+def test_reindex_marks_pending_and_refuses_a_busy_document(world):
+    operation = _approve(
+        world, _write(world, "doc_reindex", document_id=world["own"].id)
+    )
+    world["db"].commit()
+
+    assert world["own"].status == "pending"
+    assert world["indexed"] == [world["own"].id]
+    assert operation.undo_until is None  # nothing a person reads changed
+
+    busy = Documents(
+        uploaded_by_user_id=world["analyst"].id,
+        company_id=world["company"].id,
+        name="处理中.txt",
+        source="test",
+        content="x",
+        status="processing",
+    )
+    world["db"].add(busy)
+    world["db"].flush()
+    refused = _approve(world, _write(world, "doc_reindex", document_id=busy.id))
+    assert refused.error_code == "document_busy"
+
+
+def _finished(world, user) -> AnalysisTask:
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=world["company"].id,
+        question="华东回款",
+        status="completed",
+        stage="completed",
+        result_data={"report": _report("华东回款正常").model_dump(mode="json")},
+    )
+    world["db"].add(task)
+    world["db"].flush()
+    return task
+
+
+def test_memory_write_goes_through_the_gate_and_undo_revokes(world):
+    task = _finished(world, world["analyst"])
+    operation = _approve(
+        world, _write(world, "memory_write", source_task_id=task.id, reason="记住")
+    )
+    memory = world["db"].get(AnalysisMemory, operation.result["memory_id"])
+
+    assert (memory.source_task_id, memory.status) == (task.id, "active")
+
+    _undo(world, operation)
+    assert memory.status == "revoked"
+
+
+def test_memory_write_refuses_someone_elses_report(world):
+    task = _finished(world, world["admin"])
+    operation = _approve(
+        world, _write(world, "memory_write", source_task_id=task.id, reason="记住")
+    )
+    assert operation.error_code == "report_not_own"
+
+
+def test_memory_forget_needs_an_admin_and_undo_restores(world):
+    task = _finished(world, world["analyst"])
+    written = _approve(
+        world, _write(world, "memory_write", source_task_id=task.id, reason="r")
+    )
+    memory = world["db"].get(AnalysisMemory, written.result["memory_id"])
+
+    forgotten = _approve(
+        world, _write(world, "memory_forget", memory_id=memory.id, reason="不对")
+    )
+    assert memory.status == "revoked"
+
+    _undo(world, forgotten)
+    assert memory.status == "active"

@@ -60,7 +60,8 @@ def test_plain_citation_still_requires_membership_and_visible_chunk(
     if has_membership:
         tenant_scope.assert_called_once_with(db, 112)
         filters = db.query.return_value.join.return_value.filter.call_args.args
-        assert len(filters) == 3
+        # chunk, company, visible role, and (T11d) the document is not retired.
+        assert len(filters) == 4
     else:
         tenant_scope.assert_not_called()
     db.close.assert_called_once()
