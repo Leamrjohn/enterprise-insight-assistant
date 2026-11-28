@@ -19,7 +19,8 @@ def validate_definitions(definitions: Iterable[ToolDefinition]) -> list[str]:
 
     Rules (all must hold):
     1. names are unique;
-    2. side_effect is "read" (no write tools are open yet);
+    2. a read tool declares no risk; a write tool (T13) is an in-process
+       runtime tool with a risk, applied only through runtime/writes;
     3. contract_version matches _CONTRACT_VERSION and its name part equals name;
     4. transport is in ALLOWED_TRANSPORTS;
     5. a runtime tool declares a permission and a data class other than secret
@@ -41,8 +42,16 @@ def validate_definitions(definitions: Iterable[ToolDefinition]) -> list[str]:
         if name in seen:
             problems.append(f"{name}: declared more than once")
         seen.add(name)
-        if definition.side_effect != "read":
-            problems.append(f"{name}: side_effect must be read")
+        if definition.side_effect == "read" and definition.risk is not None:
+            problems.append(f"{name}: a read tool has no risk")
+        if definition.side_effect == "write" and (
+            definition.risk is None
+            or definition.kind != "runtime"
+            or definition.transport != "in_process"
+        ):
+            problems.append(
+                f"{name}: a write tool is an in-process runtime tool with a risk"
+            )
         match = _CONTRACT_VERSION.match(definition.contract_version)
         if match is None:
             problems.append(

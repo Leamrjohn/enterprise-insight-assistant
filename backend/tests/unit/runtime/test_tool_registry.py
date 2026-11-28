@@ -97,6 +97,11 @@ def test_unregistered_tool_keeps_todays_fallbacks():
         ((replace(FAKE, permission=None),), "no permission"),
         ((replace(FAKE, data_class=None),), "no data class"),
         ((replace(FAKE, data_class="secret"),), "secret data"),
+        ((replace(FAKE, risk="low"),), "read tool with a risk"),
+        (
+            (replace(FAKE, side_effect="write", risk="low", transport="mcp"),),
+            "write on mcp",
+        ),
         ((replace(FAKE, timeout_ms=0),), "zero timeout"),
         ((replace(FAKE, max_result_tokens=0),), "zero result limit"),
     ],
@@ -105,6 +110,12 @@ def test_each_broken_rule_stops_startup(broken, why):
     assert validate_definitions(broken), why
     with pytest.raises(ToolRegistryError):
         ToolRegistry(broken)
+
+
+def test_an_in_process_write_tool_with_a_risk_is_valid():
+    assert (
+        validate_definitions((replace(FAKE, side_effect="write", risk="high"),)) == []
+    )
 
 
 def test_every_problem_is_reported_not_only_the_first():

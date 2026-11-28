@@ -27,6 +27,7 @@ from app.modules.runtime.model_governance import (
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.tools import catalog, permissions
 from app.modules.runtime.tools.registry import ToolRegistry
+from app.modules.runtime.writes.models import WriteOperation
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -38,6 +39,7 @@ from app.tool_service.server import (
     create_tool_server,
     prepare_sql_query,
 )
+from tests.unit.runtime.test_write_operations import effects  # noqa: F401
 
 
 class _FakeRagTool(Tool):
@@ -628,6 +630,30 @@ def test_tool_runtime_denies_revoked_user_before_the_service_is_called(
     assert result.error_code == "tool_current_authorization_denied"
     assert reader.inputs == []
     assert ran == []
+
+
+def test_a_write_call_is_only_proposed_and_audited(
+    db_session,
+    effects,  # noqa: F811 - the fixture imported above
+) -> None:
+    # T13: the registry says write, so the runtime stores a proposal instead.
+    class _WriteTool(_FakeSqlTool):
+        @property
+        def name(self) -> str:
+            return "fake_medium_write"
+
+    runtime, attempt, _ = _runtime(db_session)
+    tool = _WriteTool()
+
+    result = runtime.execute(tool, ToolInput(parameters={"note": "周报"}))
+
+    assert result.success
+    assert result.data["status"] == "pending_approval"
+    assert tool.inputs == [] and effects == []
+    operation = db_session.get(WriteOperation, result.data["write_operation_id"])
+    assert operation.arguments == {"note": "周报"}
+    record = db_session.query(ToolCallRecord).filter_by(task_id=attempt.task_id).one()
+    assert (record.tool_name, record.status) == ("fake_medium_write", "succeeded")
 
 
 def test_tool_runtime_denies_viewer_before_sql_execution(db_session) -> None:
