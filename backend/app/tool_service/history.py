@@ -61,7 +61,16 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
     4. if the task used any attachment (AnalysisTaskInputArtifactVersion rows
        of task.id), the caller is the task's own user (task.user_id).
     """
-    if task.company_id != context.company_id:
+    return report_readable_by(
+        db, company_id=context.company_id, actor_id=context.actor_id, task=task
+    )
+
+
+def report_readable_by(
+    db: Session, *, company_id: int, actor_id: int, task: AnalysisTask
+) -> bool:
+    """report_readable for a caller known by ids, as a write handler is (T11c)."""
+    if task.company_id != company_id:
         return False
     result_data = task.result_data or {}  # an unfinished task may have none
     if not (task.status in FINISHED and result_data.get("report")):
@@ -69,8 +78,8 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
     membership = (
         db.query(CompanyMember)
         .filter(
-            CompanyMember.company_id == context.company_id,
-            CompanyMember.user_id == context.actor_id,
+            CompanyMember.company_id == company_id,
+            CompanyMember.user_id == actor_id,
         )
         .one_or_none()
     )
@@ -85,7 +94,7 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
         for (document_id,) in db.query(Documents.id)
         .filter(
             Documents.id.in_(document_ids),
-            Documents.company_id == context.company_id,
+            Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
         )
         .all()
@@ -97,7 +106,7 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
         .filter(AnalysisTaskInputArtifactVersion.task_id == task.id)
         .first()
     )
-    return used_attachment is None or task.user_id == context.actor_id
+    return used_attachment is None or task.user_id == actor_id
 
 
 def _first_sentence(text: str) -> str:

@@ -14,7 +14,12 @@ if TYPE_CHECKING:
     from app.modules.runtime.tools.definition import ToolDefinition
 
 Permission = Literal[
-    "data:query", "data:catalog", "doc:read", "memory:read", "report:read"
+    "data:query",
+    "data:catalog",
+    "doc:read",
+    "memory:read",
+    "report:read",
+    "report:write",
 ]
 # Least to most sensitive (06_security_identity.md section 9).
 DataClass = Literal[
@@ -29,7 +34,14 @@ DATA_CLASS_ORDER: tuple[DataClass, ...] = (
 )
 
 _ANALYSIS: frozenset[Permission] = frozenset(
-    {"data:query", "data:catalog", "doc:read", "memory:read", "report:read"}
+    {
+        "data:query",
+        "data:catalog",
+        "doc:read",
+        "memory:read",
+        "report:read",
+        "report:write",
+    }
 )
 ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
     "owner": _ANALYSIS,
