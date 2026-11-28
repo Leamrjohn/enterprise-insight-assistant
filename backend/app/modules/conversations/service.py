@@ -189,6 +189,7 @@ def create_conversation_task_service(
             Documents.company_id == context.company.id,
             Documents.status == "completed",
             Documents.min_view_role.in_(allowed_min_view_roles(context.role)),
+            Documents.retired_at.is_(None),
         )
         .all()
     )

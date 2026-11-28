@@ -1,27 +1,69 @@
-"""T11c: the platform's low-risk write tools, report_save and feedback_submit.
+"""T11c and T11d: the handlers of the platform's write tools.
 
 They live here, outside the module layers, because they read AnalysisTask
 (workflow) while the write framework sits in runtime.  The processes that
 apply writes (the API and the worker) call register_platform_writes() once.
-Both tools only touch the caller's own company and only reports the
-initiator may read now (report_readable_by, the T11b rule).
+Every handler runs under the initiator's permission as it stands now: only
+the caller's company, only reports the initiator may read (report_readable_by,
+the T11b rule), only documents the initiator may change (the same rule as the
+documents API: an analyst only their own uploads).  A WriteRejected rolls the
+savepoint back and names the reason on the row.
 """
 
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import (
+    DocumentTooLargeError,
+    EmptyDocumentError,
+    InsufficientStorageError,
+    InvalidDocumentNameError,
+    UnsupportedDocumentTypeError,
+)
+from app.core.settings import get_settings
+from app.modules.documents.models import Documents
+from app.modules.documents.repository import (
+    add_uploaded_document,
+    allowed_min_view_roles,
+    get_document_by_sha256,
+    get_document_for_mutation,
+)
+from app.modules.documents.storage import save_document_file
+from app.modules.documents.versioning import register_document_version
+from app.modules.memory.models import AnalysisMemory
+from app.modules.memory.service import (
+    MemoryTransitionError,
+    forget_memory,
+    persist_report_memory,
+    restore_forgotten_memory,
+    undo_memory_write,
+)
+from app.modules.organizations.models import CompanyMember
+from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.runtime.writes import service
 from app.modules.runtime.writes.models import WriteOperation
 from app.modules.runtime.writes.platform_models import ReportFeedback, SavedReport
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
 
+_DATE_FIELDS = {"effective_from", "effective_to"}
+_VERSION_FIELDS = (
+    "version_group",
+    "version_number",
+    "effective_from",
+    "effective_to",
+    "superseded_by_document_id",
+)
 
-def _readable_task(db: Session, operation: WriteOperation) -> AnalysisTask:
+
+def _readable_task(
+    db: Session, operation: WriteOperation, key: str = "task_id"
+) -> AnalysisTask:
     """The task the arguments name, if the initiator may read its report now."""
-    task = db.get(AnalysisTask, operation.arguments["task_id"])
+    task = db.get(AnalysisTask, operation.arguments[key])
     if task is None or not report_readable_by(
         db, company_id=operation.company_id, actor_id=operation.actor_id, task=task
     ):
@@ -29,17 +71,11 @@ def _readable_task(db: Session, operation: WriteOperation) -> AnalysisTask:
     return task
 
 
-def save_report(db: Session, operation: WriteOperation) -> dict[str, Any]:
-    """Save the named report for the initiator under the given title.
+# --- T11c: reports -----------------------------------------------------------
 
-    1. task = _readable_task(db, operation)  (raises when it may not be read);
-    2. if the initiator already has a live save of this task (SavedReport with
-       the same user_id and task_id, deleted_at None), change nothing and
-       return {"saved_report_id": its id, "already_saved": True};
-    3. otherwise add a SavedReport(company_id, user_id=operation.actor_id,
-       task_id, title, write_operation_id=operation.id), flush, and return
-       {"saved_report_id": the new id, "already_saved": False}.
-    """
+
+def save_report(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """Save the named report for the initiator under the given title."""
     task = _readable_task(db, operation)
     existing = (
         db.query(SavedReport)
@@ -85,11 +121,365 @@ def _soft_delete(model: type[SavedReport] | type[ReportFeedback]):
     return undo
 
 
+# --- T11d: documents ---------------------------------------------------------
+
+
+def _initiator_role(db: Session, operation: WriteOperation) -> str:
+    membership = (
+        db.query(CompanyMember)
+        .filter_by(
+            company_id=operation.company_id,
+            user_id=operation.actor_id,
+            status="approved",
+        )
+        .one_or_none()
+    )
+    if membership is None:
+        raise service.WriteRejected("initiator_not_member")
+    return membership.role
+
+
+def _writable_document(db: Session, operation: WriteOperation) -> Documents:
+    """A live document of the company the initiator may change now."""
+    document = get_document_for_mutation(
+        db,
+        document_id=operation.arguments["document_id"],
+        company_id=operation.company_id,
+        role=_initiator_role(db, operation),
+        actor_user_id=operation.actor_id,
+    )
+    if document is None or document.retired_at is not None:
+        raise service.WriteRejected("document_not_writable")
+    return document
+
+
+def _check_visibility(db: Session, operation: WriteOperation, role: str | None) -> None:
+    # The same rule as an upload: nobody grants a visibility above their own.
+    if role is not None and role not in allowed_min_view_roles(
+        _initiator_role(db, operation)
+    ):
+        raise service.WriteRejected("document_visibility_not_allowed")
+
+
+def _enqueue_indexing(document_id: int, company_id: int) -> None:
+    from app.modules.documents.tasks import process_document_task
+
+    cast(Any, process_document_task).delay(document_id, company_id)
+
+
+def _index_after_commit(db: Session, document: Documents) -> None:
+    """Chunk and embed in the worker once the row is committed, never inline."""
+    document_id, company_id = document.id, document.company_id
+    assert company_id is not None
+    # A rolled-back write still enqueues; the task finds no pending row and stops.
+    event.listen(
+        db,
+        "after_commit",
+        lambda _session: _enqueue_indexing(document_id, company_id),
+        once=True,
+    )
+
+
+def _imported_document(
+    db: Session,
+    operation: WriteOperation,
+    *,
+    file_name: str,
+    min_view_role: str,
+    name: str | None = None,
+) -> Documents:
+    """Copy one file from the company's import folder into a pending document."""
+    settings = get_settings()
+    folder = (settings.storage_dir / "import" / str(operation.company_id)).resolve()
+    path = (folder / file_name).resolve()
+    if path.parent != folder or not path.is_file():
+        raise service.WriteRejected("import_file_missing")
+    try:
+        with path.open("rb") as stream:
+            stored = save_document_file(
+                file_stream=stream, original_name=path.name, settings=settings
+            )
+    except (
+        DocumentTooLargeError,
+        EmptyDocumentError,
+        InsufficientStorageError,
+        InvalidDocumentNameError,
+        UnsupportedDocumentTypeError,
+    ) as error:
+        raise service.WriteRejected("import_file_invalid") from error
+    if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
+        stored.absolute_path.unlink(missing_ok=True)
+        raise service.WriteRejected("document_duplicate")
+    document = add_uploaded_document(
+        db,
+        uploaded_by_user_id=operation.actor_id,
+        company_id=operation.company_id,
+        name=name or stored.original_name,
+        file_path=stored.relative_path,
+        file_type=stored.extension,
+        file_size=stored.size_bytes,
+        sha256=stored.sha256,
+    )
+    document.source = "import"
+    document.min_view_role = min_view_role
+    db.flush()
+    _index_after_commit(db, document)
+    return document
+
+
+def _plain(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, date) else value
+
+
+def _restore(document: Documents, saved: dict[str, Any]) -> None:
+    for field, value in saved.items():
+        if field in _DATE_FIELDS and isinstance(value, str):
+            value = date.fromisoformat(value)
+        setattr(document, field, value)
+
+
+def ingest_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    min_view_role = operation.arguments.get("min_view_role") or "any"
+    _check_visibility(db, operation, min_view_role)
+    document = _imported_document(
+        db,
+        operation,
+        file_name=operation.arguments["file_name"],
+        min_view_role=min_view_role,
+    )
+    return {"document_id": document.id}
+
+
+def update_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    arguments = operation.arguments
+    document = _writable_document(db, operation)
+    _check_visibility(db, operation, arguments.get("min_view_role"))
+    if arguments.get("file_name"):
+        return _new_version(db, operation, document)
+    changes = {
+        field: arguments[field]
+        for field in (
+            "name",
+            "min_view_role",
+            "effective_from",
+            "effective_to",
+            "document_kind",
+            "applies_to",
+        )
+        if arguments.get(field) is not None
+    }
+    if document.version_group is not None and _DATE_FIELDS & set(changes):
+        # Versions keep their dates in order; a new version moves them.
+        raise service.WriteRejected("document_version_dates_locked")
+    previous = {field: _plain(getattr(document, field)) for field in changes}
+    _restore(document, changes)
+    db.flush()
+    return {"document_id": document.id, "previous": previous}
+
+
+def _new_version(
+    db: Session, operation: WriteOperation, document: Documents
+) -> dict[str, Any]:
+    arguments = operation.arguments
+    if document.version_group is None:
+        group_members = [document]
+    else:
+        group_members = (
+            db.query(Documents)
+            .filter_by(
+                company_id=operation.company_id, version_group=document.version_group
+            )
+            .all()
+        )
+    latest = max(group_members, key=lambda member: member.version_number or 0)
+    replaced = {"document_id": latest.id}
+    replaced.update(
+        {field: _plain(getattr(latest, field)) for field in _VERSION_FIELDS}
+    )
+    try:
+        if document.version_group is None:
+            register_document_version(
+                db,
+                document=document,
+                version_group=f"doc-{document.id}",
+                version_number=1,
+                effective_from=document.effective_from or document.created_at.date(),
+                effective_to=document.effective_to,
+                document_kind=document.document_kind,
+                applies_to=document.applies_to,
+            )
+        assert latest.version_number is not None and latest.effective_from is not None
+        new = _imported_document(
+            db,
+            operation,
+            file_name=arguments["file_name"],
+            min_view_role=arguments.get("min_view_role") or document.min_view_role,
+            name=arguments.get("name") or document.name,
+        )
+        starts = (
+            date.fromisoformat(arguments["effective_from"])
+            if arguments.get("effective_from")
+            else max(
+                datetime.now(UTC).date(), latest.effective_from + timedelta(days=1)
+            )
+        )
+        register_document_version(
+            db,
+            document=new,
+            version_group=latest.version_group or f"doc-{document.id}",
+            version_number=latest.version_number + 1,
+            effective_from=starts,
+            effective_to=(
+                date.fromisoformat(arguments["effective_to"])
+                if arguments.get("effective_to")
+                else None
+            ),
+            document_kind=arguments.get("document_kind") or document.document_kind,
+            applies_to=arguments.get("applies_to") or document.applies_to,
+        )
+    except ValueError as error:
+        raise service.WriteRejected("document_version_invalid") from error
+    return {"document_id": new.id, "replaces": replaced}
+
+
+def undo_document_update(db: Session, operation: WriteOperation) -> None:
+    result = operation.result or {}
+    document = db.get(Documents, result["document_id"])
+    if document is None:
+        return
+    if "replaces" in result:
+        # The new version leaves; the one it replaced gets its dates back.
+        document.retired_at = datetime.now(UTC)
+        saved = dict(result["replaces"])
+        replaced = db.get(Documents, saved.pop("document_id"))
+        if replaced is not None:
+            _restore(replaced, saved)
+    else:
+        _restore(document, result["previous"])
+
+
+def retire_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """Retire the named document; undo brings it back.
+
+    1. document = _writable_document(db, operation)  (raises when it is not
+       the company's, not changeable by the initiator, or already retired);
+    2. set document.retired_at to now (datetime.now(UTC)) and flush;
+    3. return {"document_id": document.id}.
+    """
+    document = _writable_document(db, operation)
+    document.retired_at = datetime.now(UTC)
+    db.flush()
+    return {"document_id": document.id}
+
+
+def undo_retire(db: Session, operation: WriteOperation) -> None:
+    """Clear retired_at on the document named in operation.result."""
+    document = db.get(Documents, (operation.result or {})["document_id"])
+    if document is not None:
+        document.retired_at = None
+
+
+def undo_ingest(db: Session, operation: WriteOperation) -> None:
+    document = db.get(Documents, (operation.result or {})["document_id"])
+    if document is not None:
+        document.retired_at = datetime.now(UTC)
+
+
+def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    document = _writable_document(db, operation)
+    if document.status in {"pending", "processing"}:
+        raise service.WriteRejected("document_busy")
+    document.status = "pending"
+    db.flush()
+    _index_after_commit(db, document)
+    return {"document_id": document.id}
+
+
+# --- T11d: memory ------------------------------------------------------------
+
+
+def write_memory(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """Remember the facts of the initiator's own report, through the memory gate."""
+    task = _readable_task(db, operation, key="source_task_id")
+    if task.user_id != operation.actor_id:
+        raise service.WriteRejected("report_not_own")
+    try:
+        report = FinalAnalysisReport.model_validate((task.result_data or {})["report"])
+    except (KeyError, ValueError) as error:
+        raise service.WriteRejected("report_invalid") from error
+    existed = (
+        db.query(AnalysisMemory.id).filter_by(source_task_id=task.id).first()
+        is not None
+    )
+    memory = persist_report_memory(db, task=task, report=report)
+    if memory is None:
+        raise service.WriteRejected("memory_gate_refused")
+    db.flush()
+    created = not existed and memory.source_task_id == task.id
+    superseded = [
+        row.id
+        for row in db.query(AnalysisMemory.id).filter_by(superseded_by_id=memory.id)
+    ]
+    return {"memory_id": memory.id, "created": created, "superseded_ids": superseded}
+
+
+def undo_write_memory(db: Session, operation: WriteOperation) -> None:
+    result = operation.result or {}
+    memory = db.get(AnalysisMemory, result["memory_id"])
+    if memory is not None and result.get("created"):
+        undo_memory_write(
+            db,
+            memory,
+            superseded_ids=result.get("superseded_ids", []),
+            actor_user_id=operation.actor_id,
+        )
+
+
+def forget(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    memory = db.get(AnalysisMemory, operation.arguments["memory_id"])
+    if (
+        memory is None
+        or memory.company_id != operation.company_id
+        or memory.user_id != operation.actor_id
+    ):
+        raise service.WriteRejected("memory_not_found")
+    try:
+        previous = forget_memory(
+            db,
+            memory,
+            actor_user_id=operation.decided_by_id or operation.actor_id,
+            reason=operation.arguments["reason"],
+        )
+    except MemoryTransitionError as error:
+        raise service.WriteRejected("memory_not_active") from error
+    db.flush()
+    return {"memory_id": memory.id, "previous_status": previous}
+
+
+def undo_forget(db: Session, operation: WriteOperation) -> None:
+    result = operation.result or {}
+    memory = db.get(AnalysisMemory, result["memory_id"])
+    if memory is not None:
+        restore_forgotten_memory(
+            db,
+            memory,
+            previous_status=result["previous_status"],
+            actor_user_id=operation.actor_id,
+        )
+
+
 PLATFORM_HANDLERS = {
     "report_save": service.WriteHandler(save_report, _soft_delete(SavedReport)),
     "feedback_submit": service.WriteHandler(
         submit_feedback, _soft_delete(ReportFeedback)
     ),
+    "doc_ingest": service.WriteHandler(ingest_document, undo_ingest),
+    "doc_update": service.WriteHandler(update_document, undo_document_update),
+    "doc_retire": service.WriteHandler(retire_document, undo_retire),
+    # Re-indexing changes nothing a person reads, so there is nothing to undo.
+    "doc_reindex": service.WriteHandler(reindex_document),
+    "memory_write": service.WriteHandler(write_memory, undo_write_memory),
+    "memory_forget": service.WriteHandler(forget, undo_forget),
 }
 
 

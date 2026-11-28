@@ -337,7 +337,10 @@ class ToolRuntime:
             task_id=task.id,
             actor_id=task.user_id,
             definition=definition,
-            arguments=input.parameters,
+            # T11d: JSON form, so dates are stored (and hashed) as ISO strings.
+            arguments=definition.input_model.model_validate(
+                input.parameters
+            ).model_dump(mode="json"),
         )
         return ToolOutput(
             success=True,

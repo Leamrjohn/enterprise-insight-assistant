@@ -54,6 +54,7 @@ def readable_document_ids(db: Session, context: RuntimeContext) -> set[int]:
             Documents.id.in_(document_ids),
             Documents.company_id == context.company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
+            Documents.retired_at.is_(None),
         )
         .all()
     }

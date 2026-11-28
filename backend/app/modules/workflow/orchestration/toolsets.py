@@ -44,6 +44,12 @@ NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
         "report_export",
         "report_save",
         "feedback_submit",
+        "doc_ingest",
+        "doc_update",
+        "doc_retire",
+        "doc_reindex",
+        "memory_write",
+        "memory_forget",
     ),
 }
 
@@ -158,6 +164,12 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "report_export": _service_only("report_export"),
     "report_save": _write_only("report_save"),
     "feedback_submit": _write_only("feedback_submit"),
+    "doc_ingest": _write_only("doc_ingest"),
+    "doc_update": _write_only("doc_update"),
+    "doc_retire": _write_only("doc_retire"),
+    "doc_reindex": _write_only("doc_reindex"),
+    "memory_write": _write_only("memory_write"),
+    "memory_forget": _write_only("memory_forget"),
 }
 
 

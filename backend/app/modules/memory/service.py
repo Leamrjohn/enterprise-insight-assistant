@@ -396,6 +396,80 @@ class MemoryReview:
     replacement_memory_id: int | None = None
 
 
+def forget_memory(
+    db: Session, memory: AnalysisMemory, *, actor_user_id: int, reason: str
+) -> str:
+    """T11d: an approved memory_forget; returns the status undo goes back to."""
+    if memory.status not in {"active", "flagged"}:
+        raise MemoryTransitionError(f"cannot forget a memory in status {memory.status}")
+    previous = memory.status
+    memory.status = "revoked"
+    memory.revoked = True
+    _audit(
+        db,
+        memory,
+        action="forgotten",
+        actor_kind="user",
+        actor_user_id=actor_user_id,
+        reason=reason,
+        details={"previous_status": previous},
+    )
+    return previous
+
+
+def restore_forgotten_memory(
+    db: Session, memory: AnalysisMemory, *, previous_status: str, actor_user_id: int
+) -> None:
+    """T11d: undo of forget_memory, inside the undo window."""
+    if memory.status != "revoked":
+        raise MemoryTransitionError("only a forgotten memory can be restored")
+    memory.status = previous_status
+    memory.revoked = False
+    _audit(
+        db,
+        memory,
+        action="restored",
+        actor_kind="user",
+        actor_user_id=actor_user_id,
+    )
+
+
+def undo_memory_write(
+    db: Session,
+    memory: AnalysisMemory,
+    *,
+    superseded_ids: list[int],
+    actor_user_id: int,
+) -> None:
+    """T11d: undo of an approved memory_write that created this memory."""
+    memory.status = "revoked"
+    memory.revoked = True
+    _audit(
+        db,
+        memory,
+        action="write_undone",
+        actor_kind="user",
+        actor_user_id=actor_user_id,
+    )
+    for previous in (
+        db.query(AnalysisMemory)
+        .filter(
+            AnalysisMemory.id.in_(superseded_ids),
+            AnalysisMemory.superseded_by_id == memory.id,
+        )
+        .all()
+    ):
+        previous.status = "active"
+        previous.superseded_by_id = None
+        _audit(
+            db,
+            previous,
+            action="restored",
+            actor_kind="user",
+            actor_user_id=actor_user_id,
+        )
+
+
 def review_memory(db: Session, memory: AnalysisMemory, review: MemoryReview) -> None:
     """A person's decision on a flagged memory.
 

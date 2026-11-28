@@ -63,6 +63,12 @@ def test_real_catalog_is_valid_and_keeps_todays_order():
         "report_export",
         "report_save",
         "feedback_submit",
+        "doc_ingest",
+        "doc_update",
+        "doc_retire",
+        "doc_reindex",
+        "memory_write",
+        "memory_forget",
     )
 
 
