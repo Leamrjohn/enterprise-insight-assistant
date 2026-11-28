@@ -24,13 +24,13 @@ from app.modules.runtime.tools.authorization import (
     current_member_allowed,
     documents_still_visible,
 )
-from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.context import (
     ContextRejected,
     RuntimeContext,
     document_scope_sha256,
     verify,
 )
+from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.wire import encode
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import documents, history, lookups
