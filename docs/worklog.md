@@ -1253,3 +1253,9 @@
 - 补充（用户要求本单补）：Data 节点写 SQL 前用 circuit_open 预检（is_open 只看不占试探名额）；重跑演练（$0.0101）：熔断打开后 3 个任务 Data 节点 0.04 s 结束、不调模型，整任务 5.78 / 4.47 / 3.83 s（剩余时间全在规划的 3 次模型调用，随模型延迟波动），恢复后 1 题成功；被预检拦下的任务没有工具调用，所以不写 tool_call_records。
 - 待办：固定路线对 INFRA 失败仍会改写 SQL 重试（任务 1318 三次逻辑调用），属白耗模型调用。
 - 遗留：未做 TOOL_BREAKER_ENABLED 紧急开关；FallbackTool 无人使用；rag_search 依赖键按公司分，平台库故障时各公司分别打开。
+
+## 2026-11-28 T7 细粒度权限和数据分级（用户选方案 A 权限名 + 角色表，分级现在就按角色限制；批准超过 10 个文件）
+- 做了什么：新增 runtime/tools/permissions.py（ROLE_PERMISSIONS、ROLE_CLEARANCE、DATA_CLASS_ORDER、role_may_use，用户让我补全）；12 个执行类工具声明 permission 和 data_class（sql_query、template_query、report_export 为 business_sensitive，其余 business_internal），能力和控制类工具去掉 allowed_roles；登记表规则 5 改为执行类工具必须声明且不得为 secret；工作进程和工具服务都按工具调 role_may_use，服务端按工具名查登记表，查不到即拒绝（以前服务端固定用 ANALYSIS_ROLES，不看是哪个工具）。表的取值不改变现在谁能用什么。
+- 验证：权限矩阵 4 角色 × 12 工具，以及只缺权限、只缺级别、级别相等、缺声明或未知角色拒绝；服务端拒绝 viewer、按级别拒绝、拒绝未登记工具；全量 2280 通过 40 跳过、pyright 0。
+- 冒烟 t7-2026-11-28（$0.029）：8 题成功、混合题待复核；knowledge-quality-batch-evidence 部分完成（模型调用 9 次、预算用完），2 次 rag_search 均成功、无权限拒绝，该题历史上多次波动，记为模型波动（用户决定）；整轮 124 s 触发轮次门槛。
+- 遗留：viewer 仍没有任何工具权限，是否给 report:read 待业务决定；拒绝原因（缺权限或级别不够）共用 tool_current_authorization_denied，没有分开。
