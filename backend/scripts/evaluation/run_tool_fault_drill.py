@@ -25,7 +25,7 @@ from app.modules.knowledge.tool_agent import ToolCallingKnowledgeAgent
 from app.modules.runtime.tool_guard import (
     CIRCUIT_OPEN_CODE,
     CircuitBreaker,
-    GuardedTool,
+    record_outcome,
     redis_breaker_store,
 )
 from app.modules.runtime.tool_loop import LoopLimits
@@ -202,6 +202,7 @@ def drill_rag_service_down(store):
             context = issue(
                 task_id=1,
                 execution_id="drill",
+                logical_call_id="drill",
                 actor_id=1,
                 authorized_role="analyst",
                 company_id=1,
@@ -220,9 +221,7 @@ def drill_rag_service_down(store):
                 timeout_seconds=5.0,
             )
 
-    tool = GuardedTool(
-        OnTheService(), _breaker(store), retries=0, sleep=lambda _s: None
-    )
+    tool = OnTheService()
     gateway = Scripted()
     question = AgentInput(
         question="退货流程",
@@ -340,7 +339,19 @@ def drill_circuit_open(store):
 
     assert SQLTool  # The code above must stay the one SQLTool returns for an outage.
     inner = RealOutage()
-    guarded = GuardedTool(inner, _breaker(store), retries=0, sleep=lambda _s: None)
+    breaker = _breaker(store)
+
+    class Guarded:
+        """What ToolRuntime does around one attempt (T6)."""
+
+        def execute(self, input):
+            if breaker.before_call() == "open":
+                return ToolOutput(success=False, error_code=CIRCUIT_OPEN_CODE)
+            output = inner.execute(input)
+            record_outcome(None, breaker, output)
+            return output
+
+    guarded = Guarded()
     probe = ToolInput(parameters={"sql": SQL})
     for _ in range(3):
         guarded.execute(probe)

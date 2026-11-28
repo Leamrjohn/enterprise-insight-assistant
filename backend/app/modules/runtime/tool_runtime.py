@@ -16,7 +16,13 @@ from app.modules.runtime.model_governance import (
     ModelCallCancelled,
 )
 from app.modules.runtime.schemas import ToolBudget, ToolPolicy
-from app.modules.runtime.tool_guard import CIRCUIT_OPEN_CODE, is_infrastructure_failure
+from app.modules.runtime.tool_guard import (
+    CIRCUIT_OPEN_CODE,
+    BreakerStore,
+    CircuitBreaker,
+    is_infrastructure_failure,
+    record_outcome,
+)
 from app.modules.runtime.tools import pipeline
 from app.modules.runtime.tools.authorization import (
     current_member_allowed,
@@ -170,6 +176,7 @@ class ToolRuntime:
         context: ToolRuntimeContext,
         tool_server: str | MCPServer | None = None,
         sleep: Callable[[float], None] = clock.sleep,
+        breaker_store: BreakerStore | None = None,
     ) -> None:
         if context.task_id != attempt.task_id:
             raise ValueError("tool runtime task scope does not match execution attempt")
@@ -179,6 +186,8 @@ class ToolRuntime:
         # None calls the configured service URL; tests pass an in-process server.
         self._tool_server = tool_server
         self._sleep = sleep
+        # T6: None (tests, scripts) runs without breakers; the worker passes Redis.
+        self._breaker_store = breaker_store
         self.gateway = ToolGateway(self)
 
     def wrap(self, tool: Tool) -> RuntimeTool:
@@ -297,16 +306,55 @@ class ToolRuntime:
             return self._deny(tool, "tool_current_authorization_denied", {})
         return None
 
+    @staticmethod
+    def _on_service(tool: Tool) -> bool:
+        definition = default_registry().get(tool.name)
+        return (
+            definition is not None
+            and definition.transport != "in_process"
+            and runtime_settings().tool_service_enabled
+        )
+
     def _run(self, tool: Tool, input: ToolInput, logical_call_id: str) -> ToolOutput:
         """M2b: run the tool where the registry says; a service call never falls back."""
-        definition = default_registry().get(tool.name)
-        if (
-            definition is None
-            or definition.transport == "in_process"
-            or not runtime_settings().tool_service_enabled
-        ):
+        if not self._on_service(tool):
             return tool.execute(input)
         return self._call_service(tool, input, logical_call_id)
+
+    def _breakers(
+        self, tool: Tool
+    ) -> tuple[CircuitBreaker | None, CircuitBreaker] | None:
+        """T6: the service's breaker (shared by all) and the tool's, per company.
+
+        One company's business database being down opens only that company's
+        sql_query; the service being down opens the shared one.
+        """
+        if self._breaker_store is None:
+            return None
+        service = (
+            CircuitBreaker("tool-service", self._breaker_store)
+            if self._on_service(tool)
+            else None
+        )
+        dependency = CircuitBreaker(
+            f"{tool.name}:{self._context.company_id}", self._breaker_store
+        )
+        return service, dependency
+
+    @staticmethod
+    def _open_circuit(
+        breakers: tuple[CircuitBreaker | None, CircuitBreaker] | None,
+    ) -> ToolOutput | None:
+        if breakers is None:
+            return None
+        service, dependency = breakers
+        if service is not None and service.before_call() == "open":
+            message = "工具服务连续失败，已暂停调用，稍后会自动试探恢复。"
+        elif dependency.before_call() == "open":
+            message = "该工具依赖的数据连续不可用，已暂停调用，稍后会自动试探恢复。"
+        else:
+            return None
+        return ToolOutput(success=False, error=message, error_code=CIRCUIT_OPEN_CODE)
 
     def _call_service(
         self, tool: Tool, input: ToolInput, logical_call_id: str
@@ -595,6 +643,8 @@ class ToolRuntime:
         self, call: ToolCall, logical_call_id: UUID, *, attempt_no: int
     ) -> ToolOutput:
         tool, input = call.tool, call.input
+        breakers = self._breakers(tool)
+        blocked = self._open_circuit(breakers)
         append_workflow_event(
             self._db,
             attempt=self._attempt,
@@ -608,7 +658,8 @@ class ToolRuntime:
         started = perf_counter()
         task_stop: ModelBudgetExceeded | ModelCallCancelled | None = None
         try:
-            result = self._run(tool, input, str(logical_call_id))
+            # An open circuit answers for the tool: it is not called at all.
+            result = blocked or self._run(tool, input, str(logical_call_id))
             if not isinstance(result, ToolOutput):
                 raise TypeError("tool returned an invalid result contract")
         except (ModelBudgetExceeded, ModelCallCancelled) as stop:
@@ -623,6 +674,8 @@ class ToolRuntime:
                 error="工具执行暂时不可用。",
                 error_code="tool_runtime_unexpected_error",
             )
+        if breakers is not None and blocked is None:
+            record_outcome(*breakers, result)
         size: dict[str, object] = {}
         if result.success:
             result, size = self._limit_size(tool, result)

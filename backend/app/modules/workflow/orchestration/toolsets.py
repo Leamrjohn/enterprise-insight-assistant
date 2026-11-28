@@ -22,11 +22,6 @@ from app.modules.analysis.planner.tool_agent import PLANNER_TOOLS
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
 from app.modules.knowledge.tool import RAGTool
 from app.modules.knowledge.tool_agent import KNOWLEDGE_TOOLS
-from app.modules.runtime.tool_guard import (
-    CircuitBreaker,
-    GuardedTool,
-    redis_breaker_store,
-)
 from app.modules.runtime.tools import catalog
 from app.modules.runtime.tools.registry import ToolRegistry
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -66,18 +61,10 @@ def _sql_query(state: WorkflowState) -> Tool:
     snapshot_data = state.get("schema_catalog")
     if data_source is None or snapshot_data is None:
         return SQLTool()
-    sql_tool = SQLTool(
+    # T6: the runtime's breakers guard every route, so the tool is returned bare.
+    return SQLTool(
         data_source=data_source,
         snapshot_catalog=SnapshotCatalog.from_snapshot(snapshot_data),
-    )
-    if state.get("tool_runtime") is None or not model_tools_enabled(
-        state.get("company_id")
-    ):
-        return sql_tool
-    # Only the model-chosen route is guarded; one company's outage opens only its circuit.
-    return GuardedTool(
-        sql_tool,
-        CircuitBreaker(f"sql_query:{state.get('company_id')}", redis_breaker_store()),
     )
 
 
@@ -88,10 +75,7 @@ def _rag_search(state: WorkflowState) -> Tool:
         state.get("company_id")
     ):
         return RAGTool()
-    return GuardedTool(
-        RAGTool(degrade_on_rerank_failure=True),
-        CircuitBreaker("rag_search:local", redis_breaker_store()),
-    )
+    return RAGTool(degrade_on_rerank_failure=True)
 
 
 class _ServiceOnly(Tool):

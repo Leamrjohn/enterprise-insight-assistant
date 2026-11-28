@@ -1,13 +1,13 @@
-"""Fault drills for retries, the circuit breaker and the same-kind switch."""
+"""Fault drills for the circuit breaker, its bookkeeping and the same-kind switch."""
 
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.runtime.tool_guard import (
     CIRCUIT_OPEN_CODE,
     CircuitBreaker,
     FallbackTool,
-    GuardedTool,
     is_infrastructure_failure,
     outcome_of_failure,
+    record_outcome,
 )
 
 DOWN = ToolOutput(
@@ -85,19 +85,66 @@ def _breaker(store, **kwargs):
     )
 
 
+class _Guarded:
+    """What ToolRuntime does around one attempt of an in-process tool (T6)."""
+
+    def __init__(self, tool, breaker):
+        self.tool = tool
+        self.breaker = breaker
+
+    def execute(self, input):
+        if self.breaker.before_call() == "open":
+            return ToolOutput(success=False, error_code=CIRCUIT_OPEN_CODE)
+        output = self.tool.execute(input)
+        record_outcome(None, self.breaker, output)
+        return output
+
+
 def _guard(tool, store, **kwargs):
-    return GuardedTool(tool, _breaker(store, **kwargs))
+    return _Guarded(tool, _breaker(store, **kwargs))
 
 
 def _call(tool):
     return tool.execute(ToolInput(parameters={}))
 
 
-def test_the_guard_itself_does_not_retry():
-    # T4: ToolRuntime retries, so each attempt is audited; see test_tool_runtime.
-    tool = _Tool(DOWN, UP)
-    assert not _call(_guard(tool, _Store())).success
-    assert tool.calls == 1
+class _Spy:
+    def __init__(self):
+        self.seen = []
+
+    def record_failure(self):
+        self.seen.append("failure")
+
+    def record_success(self):
+        self.seen.append("success")
+
+
+SERVICE_DOWN = ToolOutput(
+    success=False, error="down", error_code="mcp_transport_unavailable"
+)
+
+
+def _outcome(output, *, on_service=True):
+    service, dependency = (_Spy() if on_service else None), _Spy()
+    record_outcome(service, dependency, output)  # type: ignore[arg-type]
+    return (service.seen if service else None), dependency.seen
+
+
+def test_an_unreachable_service_counts_against_the_service_only():
+    assert _outcome(SERVICE_DOWN) == (["failure"], [])
+
+
+def test_a_database_outage_counts_against_the_tool_not_the_service():
+    assert _outcome(DOWN) == (["success"], ["failure"])
+
+
+def test_an_answer_or_a_bad_request_is_a_success_for_both():
+    assert _outcome(UP) == (["success"], ["success"])
+    assert _outcome(BAD_SQL) == (["success"], ["success"])
+
+
+def test_an_in_process_tool_has_no_service_breaker():
+    assert _outcome(DOWN, on_service=False) == (None, ["failure"])
 
 
 def test_a_bad_statement_is_not_retried_and_does_not_count_against_the_database():
