@@ -22,7 +22,8 @@ def validate_definitions(definitions: Iterable[ToolDefinition]) -> list[str]:
     2. side_effect is "read" (no write tools are open yet);
     3. contract_version matches _CONTRACT_VERSION and its name part equals name;
     4. transport is in ALLOWED_TRANSPORTS;
-    5. allowed_roles is not empty;
+    5. a runtime tool declares a permission and a data class other than secret
+       (T7); capability and control tools declare neither;
     6. a runtime tool declares output_model and to_evidence, and no backed_by;
     7. a capability's backed_by, when set, is a declared runtime tool;
     8. a control tool has no backed_by;
@@ -55,8 +56,15 @@ def validate_definitions(definitions: Iterable[ToolDefinition]) -> list[str]:
             )
         if definition.transport not in ALLOWED_TRANSPORTS:
             problems.append(f"{name}: unknown transport {definition.transport!r}")
-        if not definition.allowed_roles:
-            problems.append(f"{name}: allowed_roles is empty")
+        if definition.kind == "runtime":
+            if definition.permission is None or definition.data_class is None:
+                problems.append(
+                    f"{name}: a runtime tool needs permission and data_class"
+                )
+            elif definition.data_class == "secret":
+                problems.append(f"{name}: no tool may return secret data")
+        elif definition.permission is not None or definition.data_class is not None:
+            problems.append(f"{name}: only a runtime tool declares permission")
         if definition.kind == "runtime":
             if definition.output_model is None or definition.to_evidence is None:
                 problems.append(

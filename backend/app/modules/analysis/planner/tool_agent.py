@@ -20,7 +20,6 @@ from app.modules.analysis.planner.planning import (
 from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.model_governance import model_context_scope
 from app.modules.runtime.tool_loop import LoopLimits, ToolReply, ToolSpec, run_tool_loop
-from app.modules.runtime.tools.catalog import ANALYSIS_ROLES
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
 from pydantic import ValidationError
@@ -31,7 +30,6 @@ PLANNER_TOOLS: tuple[ToolDefinition, ...] = (
         name="submit_plan",
         contract_version="submit_plan/v1",
         input_model=PlannerDecision,
-        allowed_roles=ANALYSIS_ROLES,
         kind="control",
         model_text=ModelText(
             purpose="提交工作流决策，结束规划；参数就是要求输出的那份 JSON 决策。",

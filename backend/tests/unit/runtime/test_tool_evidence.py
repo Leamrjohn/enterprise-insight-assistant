@@ -161,6 +161,9 @@ def test_a_capability_backed_by_a_runtime_tool_is_valid():
         backed_by="sql_query",
         output_model=None,
         to_evidence=None,
+        # T7: sql_query, which it is backed_by, carries the permission check.
+        permission=None,
+        data_class=None,
         # T3b-2: a model-facing tool must also say what the model reads.
         model_text=ModelText(
             purpose="p", when_to_use="w", when_not_to_use="n", example={}

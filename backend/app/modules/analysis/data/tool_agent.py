@@ -58,7 +58,6 @@ from app.modules.runtime.tool_loop import (
     ToolSpec,
     run_tool_loop,
 )
-from app.modules.runtime.tools.catalog import ANALYSIS_ROLES
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
 from pydantic import BaseModel, ConfigDict, Field
@@ -102,7 +101,6 @@ DATA_TOOLS: tuple[ToolDefinition, ...] = (
         name="describe_table",
         contract_version="describe_table/v1",
         input_model=DescribeTableArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="capability",  # reads the task's schema snapshot; no tool runs
         model_text=ModelText(
             purpose="查看业务表的字段、允许的关联和允许的筛选值。不查询任何数据。",
@@ -116,7 +114,6 @@ DATA_TOOLS: tuple[ToolDefinition, ...] = (
         name="run_sql",
         contract_version="run_sql/v1",
         input_model=RunSqlArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="capability",
         backed_by="sql_query",
         model_text=ModelText(
@@ -140,7 +137,6 @@ DATA_TOOLS: tuple[ToolDefinition, ...] = (
         name="submit_result",
         contract_version="submit_result/v1",
         input_model=SubmitResultArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="control",
         model_text=ModelText(
             purpose="确认用哪一条查询结果回答问题，结束查询。",
@@ -154,7 +150,6 @@ DATA_TOOLS: tuple[ToolDefinition, ...] = (
         name="report_insufficient",
         contract_version="report_insufficient/v1",
         input_model=ReportInsufficientArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="control",
         model_text=ModelText(
             purpose="说明可用的表无法回答这个问题，结束查询。",

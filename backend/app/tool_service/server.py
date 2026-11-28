@@ -24,13 +24,13 @@ from app.modules.runtime.tools.authorization import (
     current_member_allowed,
     documents_still_visible,
 )
-from app.modules.runtime.tools.catalog import ANALYSIS_ROLES
 from app.modules.runtime.tools.context import (
     ContextRejected,
     RuntimeContext,
     document_scope_sha256,
     verify,
 )
+from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.wire import encode
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import documents, history, lookups
@@ -229,9 +229,15 @@ def _parse_context(raw: Any) -> RuntimeContext:
 
 
 def authorize(
-    db: Session, raw_context: Any, signature: str, *, key: bytes, now: int
+    db: Session,
+    raw_context: Any,
+    signature: str,
+    *,
+    key: bytes,
+    now: int,
+    tool_name: str,
 ) -> RuntimeContext:
-    """Return the context only if it is signed, current, and the user still may act."""
+    """Return the context only if it is signed, current, and the user may run tool_name."""
     context = _parse_context(raw_context)
     verify(context, signature, key, now=now)
     # Only now is company_id trusted enough to scope the database session.
@@ -247,7 +253,9 @@ def authorize(
             db,
             company_id=context.company_id,
             user_id=context.actor_id,
-            allowed_roles=ANALYSIS_ROLES,
+            # T7: the tool's own permission and data class, read from the
+            # registry here, never from the worker; an unknown tool is denied.
+            definition=default_registry().get(tool_name),
         )
     ):
         raise ContextRejected("tool_current_authorization_denied")
@@ -271,7 +279,12 @@ def create_tool_server(
             with session_factory() as db:
                 try:
                     trusted = authorize(
-                        db, context, signature, key=signing_key, now=int(clock())
+                        db,
+                        context,
+                        signature,
+                        key=signing_key,
+                        now=int(clock()),
+                        tool_name=name,
                     )
                     logger.info(
                         "tool_call tool=%s task_id=%s logical_call_id=%s",

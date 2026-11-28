@@ -29,7 +29,6 @@ from app.modules.runtime.tool_loop import (
     ToolSpec,
     run_tool_loop,
 )
-from app.modules.runtime.tools.catalog import ANALYSIS_ROLES
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,7 +61,6 @@ KNOWLEDGE_TOOLS: tuple[ToolDefinition, ...] = (
         name="search_documents",
         contract_version="search_documents/v1",
         input_model=SearchDocumentsArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="capability",
         backed_by="rag_search",
         model_text=ModelText(
@@ -77,7 +75,6 @@ KNOWLEDGE_TOOLS: tuple[ToolDefinition, ...] = (
         name="submit_answer",
         contract_version="submit_answer/v1",
         input_model=SubmitAnswerArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="control",
         model_text=ModelText(
             purpose="提交基于资料的回答和它引用的 chunk_id，结束检索。",
@@ -91,7 +88,6 @@ KNOWLEDGE_TOOLS: tuple[ToolDefinition, ...] = (
         name="report_no_evidence",
         contract_version="report_no_evidence/v1",
         input_model=ReportNoEvidenceArgs,
-        allowed_roles=ANALYSIS_ROLES,
         kind="control",
         model_text=ModelText(
             purpose="说明文档里找不到答案，结束检索。",
