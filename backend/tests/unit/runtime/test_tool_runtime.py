@@ -1259,7 +1259,7 @@ def test_a_dependency_outage_opens_only_that_companys_circuit(db_session) -> Non
         context=replace(runtime._context, company_id=company.id + 1),
         breaker_store=runtime._breaker_store,
     )
-    assert other._open_circuit(other._breakers(tool)) is None
+    assert other._open_circuit(other._breakers(tool.name)) is None
 
 
 def test_an_unreachable_service_opens_the_shared_service_circuit(
@@ -1281,5 +1281,20 @@ def test_an_unreachable_service_opens_the_shared_service_circuit(
     # Once open, the service is not dialled at all (a refused dial takes ~2 s on Windows).
     assert monotonic() - started < 1
     # The tool's own circuit stayed closed: the database was never asked.
-    _service, dependency = runtime._breakers(_FakeRagTool())  # type: ignore[misc]
+    _service, dependency = runtime._breakers("rag_search")  # type: ignore[misc]
     assert dependency.before_call() == "closed"
+
+
+def test_a_node_can_look_at_a_circuit_without_taking_the_probe(db_session) -> None:
+    runtime, _attempt, company = _guarded_runtime(db_session)
+    tool = _FlakyRagTool(*["rag_search_unavailable"] * 5)
+    for _ in range(3):
+        runtime.execute(tool, _search(company))
+
+    assert runtime.circuit_open("rag_search").error_code == "tool_circuit_open"
+    assert runtime.circuit_open("sql_query") is None  # another tool's circuit
+    runtime._breaker_store.now = 31  # cooldown over: the next call is the probe
+    assert runtime.circuit_open("rag_search") is None
+    assert runtime.circuit_open("rag_search") is None  # looking twice takes nothing
+    # The real call still gets the probe, succeeds, and closes the circuit.
+    assert runtime.execute(tool, _search(company)).success

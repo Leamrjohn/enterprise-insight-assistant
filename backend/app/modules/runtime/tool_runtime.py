@@ -307,8 +307,8 @@ class ToolRuntime:
         return None
 
     @staticmethod
-    def _on_service(tool: Tool) -> bool:
-        definition = default_registry().get(tool.name)
+    def _on_service(name: str) -> bool:
+        definition = default_registry().get(name)
         return (
             definition is not None
             and definition.transport != "in_process"
@@ -317,12 +317,12 @@ class ToolRuntime:
 
     def _run(self, tool: Tool, input: ToolInput, logical_call_id: str) -> ToolOutput:
         """M2b: run the tool where the registry says; a service call never falls back."""
-        if not self._on_service(tool):
+        if not self._on_service(tool.name):
             return tool.execute(input)
         return self._call_service(tool, input, logical_call_id)
 
     def _breakers(
-        self, tool: Tool
+        self, name: str
     ) -> tuple[CircuitBreaker | None, CircuitBreaker] | None:
         """T6: the service's breaker (shared by all) and the tool's, per company.
 
@@ -333,24 +333,38 @@ class ToolRuntime:
             return None
         service = (
             CircuitBreaker("tool-service", self._breaker_store)
-            if self._on_service(tool)
+            if self._on_service(name)
             else None
         )
         dependency = CircuitBreaker(
-            f"{tool.name}:{self._context.company_id}", self._breaker_store
+            f"{name}:{self._context.company_id}", self._breaker_store
         )
         return service, dependency
+
+    def circuit_open(self, name: str) -> ToolOutput | None:
+        """T6: let a node fail fast before it spends model calls on a blocked tool.
+
+        It only looks: taking the probe here would block the real call after it,
+        and a recovered tool would never be let through.
+        """
+        return self._open_circuit(self._breakers(name), peek=True)
 
     @staticmethod
     def _open_circuit(
         breakers: tuple[CircuitBreaker | None, CircuitBreaker] | None,
+        *,
+        peek: bool = False,
     ) -> ToolOutput | None:
         if breakers is None:
             return None
+
+        def is_open(breaker: CircuitBreaker) -> bool:
+            return breaker.is_open() if peek else breaker.before_call() == "open"
+
         service, dependency = breakers
-        if service is not None and service.before_call() == "open":
+        if service is not None and is_open(service):
             message = "工具服务连续失败，已暂停调用，稍后会自动试探恢复。"
-        elif dependency.before_call() == "open":
+        elif is_open(dependency):
             message = "该工具依赖的数据连续不可用，已暂停调用，稍后会自动试探恢复。"
         else:
             return None
@@ -643,7 +657,7 @@ class ToolRuntime:
         self, call: ToolCall, logical_call_id: UUID, *, attempt_no: int
     ) -> ToolOutput:
         tool, input = call.tool, call.input
-        breakers = self._breakers(tool)
+        breakers = self._breakers(tool.name)
         blocked = self._open_circuit(breakers)
         append_workflow_event(
             self._db,

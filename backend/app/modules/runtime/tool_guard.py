@@ -103,6 +103,12 @@ class CircuitBreaker:
 
         return self._safely(decide, "closed")  # type: ignore[return-value]
 
+    def is_open(self) -> bool:
+        """Cooling down now; unlike before_call it never takes the probe."""
+        return bool(
+            self._safely(lambda: self._store.exists(f"{self._key}:open"), False)
+        )
+
     def record_success(self) -> None:
         self._safely(
             lambda: self._store.delete(
