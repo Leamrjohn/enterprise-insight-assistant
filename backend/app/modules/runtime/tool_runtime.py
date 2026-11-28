@@ -33,10 +33,12 @@ from app.modules.runtime.tools.context import (
     document_scope_sha256,
     issue,
 )
+from app.modules.runtime.tools.definition import ToolDefinition
 from app.modules.runtime.tools.errors import classify
 from app.modules.runtime.tools.mcp_client import call_tool
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.result_size import fit_rows, result_tokens
+from app.modules.runtime.writes.service import propose as propose_write
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -316,9 +318,31 @@ class ToolRuntime:
 
     def _run(self, tool: Tool, input: ToolInput, logical_call_id: str) -> ToolOutput:
         """M2b: run the tool where the registry says; a service call never falls back."""
+        definition = default_registry().get(tool.name)
+        if definition is not None and definition.side_effect == "write":
+            return self._propose_write(definition, input)
         if not self._on_service(tool.name):
             return tool.execute(input)
         return self._call_service(tool, input, logical_call_id)
+
+    def _propose_write(
+        self, definition: ToolDefinition, input: ToolInput
+    ) -> ToolOutput:
+        """T13: a write is only proposed here; tool.execute never runs."""
+        task = self._task()
+        assert self._context.company_id is not None, "authorization checked it"
+        operation = propose_write(
+            self._db,
+            company_id=self._context.company_id,
+            task_id=task.id,
+            actor_id=task.user_id,
+            definition=definition,
+            arguments=input.parameters,
+        )
+        return ToolOutput(
+            success=True,
+            data={"write_operation_id": operation.id, "status": operation.status},
+        )
 
     def _breakers(
         self, name: str

@@ -11,6 +11,8 @@ if TYPE_CHECKING:
     from app.modules.runtime.tools.evidence import Evidence
 
 SideEffect = Literal["read", "write"]
+# T13: low runs at once; medium waits for the initiator; high for an admin.
+Risk = Literal["low", "medium", "high"]
 # T3c: runtime tools really execute; a capability is what a model calls, run by
 # the runtime tool it is backed_by (or, without one, by code reading only what the
 # task already holds); a control tool only ends a tool loop.
@@ -43,6 +45,8 @@ class ToolDefinition:
     permission: Permission | None = None
     data_class: DataClass | None = None
     side_effect: SideEffect = "read"
+    # T13: required for a write tool, absent for a read tool.
+    risk: Risk | None = None
     transport: str = "in_process"
     kind: ToolKind = "runtime"
     backed_by: str | None = None

@@ -15,6 +15,7 @@ from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent 
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt  # noqa: F401
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint  # noqa: F401
 from app.modules.reviews.models import ReviewRequest  # noqa: F401
+from app.modules.runtime.writes.models import WriteOperation  # noqa: F401
 from app.modules.memory.models import AnalysisMemory  # noqa: F401
 from app.modules.workflow.audit.events_models import WorkflowEvent  # noqa: F401
 from app.modules.input_artifacts.models import (  # noqa: F401
