@@ -4,6 +4,7 @@ import pytest
 from app.core.exceptions import RetryableModelError
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.planner.planner_decision import PlannerDecision
+from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.workflow.orchestration import graph as workflow_graph
 from app.modules.workflow.orchestration import nodes as workflow_nodes
@@ -1304,3 +1305,32 @@ def test_planning_failure_hides_internal_error_after_non_retryable_failure() -> 
 
     assert result["final_answer"] == "本次分析暂未完成，请稍后重试。"
     assert "原始错误细节" not in result["final_answer"]
+
+
+def test_data_node_stops_at_an_open_circuit_before_any_model_call(monkeypatch) -> None:
+    class NeverRun:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def run(self, input):
+            raise AssertionError("an open circuit must not cost a model call")
+
+    class OpenRuntime:
+        def wrap(self, tool):
+            return tool
+
+        def circuit_open(self, name):
+            assert name == "sql_query"
+            return ToolOutput(
+                success=False, error="暂停", error_code="tool_circuit_open"
+            )
+
+    monkeypatch.setattr(workflow_nodes.data, "DataAgent", NeverRun)
+
+    result = workflow_nodes.data_node(
+        {"question": "销售额是多少？", "user_id": 1, "tool_runtime": OpenRuntime()}  # type: ignore[typeddict-item]
+    )
+
+    assert result["data_result"]["error_code"] == "tool_circuit_open"
+    # Stop, do not retry: retrying cannot help until the circuit lets a probe through.
+    assert result["data_outcome"]["retry_hint"] == "stop"

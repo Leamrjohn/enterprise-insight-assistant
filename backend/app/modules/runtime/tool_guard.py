@@ -1,6 +1,7 @@
 """What protects a tool from its own outages: a circuit breaker and a switch.
 
-Retries live in ToolRuntime (T4), so every attempt leaves an audit record.
+ToolRuntime retries (T4) and consults the breakers (T6), so every attempt and
+every refusal leaves an audit record.
 
 A breaker counts only infrastructure failures.  A model's bad SQL says nothing
 about the database, so it must never open the circuit.  None of this decides
@@ -102,6 +103,12 @@ class CircuitBreaker:
 
         return self._safely(decide, "closed")  # type: ignore[return-value]
 
+    def is_open(self) -> bool:
+        """Cooling down now; unlike before_call it never takes the probe."""
+        return bool(
+            self._safely(lambda: self._store.exists(f"{self._key}:open"), False)
+        )
+
     def record_success(self) -> None:
         self._safely(
             lambda: self._store.delete(
@@ -128,34 +135,29 @@ class CircuitBreaker:
         self._safely(record, None)
 
 
-class GuardedTool(Tool):
-    """Stop calling a tool that keeps failing; ToolRuntime retries each attempt."""
+def record_outcome(
+    service: CircuitBreaker | None, dependency: CircuitBreaker, output: ToolOutput
+) -> None:
+    """T6: tell each breaker what one executed attempt says about it.
 
-    def __init__(self, tool: Tool, breaker: CircuitBreaker) -> None:
-        self._tool = tool
-        self._breaker = breaker
-
-    @property
-    def name(self) -> str:
-        return self._tool.name
-
-    @property
-    def description(self) -> str:
-        return self._tool.description
-
-    def execute(self, input: ToolInput) -> ToolOutput:
-        if self._breaker.before_call() == "open":
-            return ToolOutput(
-                success=False,
-                error="该工具连续失败，已暂停调用，稍后会自动试探恢复。",
-                error_code=CIRCUIT_OPEN_CODE,
-            )
-        output = self._tool.execute(input)
-        if is_infrastructure_failure(output):
-            self._breaker.record_failure()
-        else:
-            self._breaker.record_success()
-        return output
+    service is the agent-tools service's breaker (None for an in-process tool);
+    dependency is the tool's own breaker, e.g. one company's business database.
+    - mcp_transport_unavailable: the service was not reached -> service failure;
+      it says nothing about the database, so dependency is left alone;
+    - any other infrastructure failure: the service answered (service success),
+      what it depends on did not -> dependency failure;
+    - anything else (success, a bad request, a denial): both answered -> success.
+    """
+    if output.error_code == "mcp_transport_unavailable":
+        if service is not None:
+            service.record_failure()
+        return
+    if service is not None:
+        service.record_success()
+    if is_infrastructure_failure(output):
+        dependency.record_failure()
+    else:
+        dependency.record_success()
 
 
 class FallbackTool(Tool):

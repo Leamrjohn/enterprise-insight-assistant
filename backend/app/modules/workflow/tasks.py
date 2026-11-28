@@ -55,6 +55,7 @@ from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
 from app.modules.runtime.model_governance import ModelBudgetExceeded, model_call_scope
 from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.lifecycle.execution import (
@@ -783,6 +784,7 @@ def process_analysis_task(self, task_id: int):
                 company_id=record.company_id,
                 allowed_document_ids=frozenset(document_ids),
             ),
+            breaker_store=redis_breaker_store(),
         )
         if record.data_source_id is not None and record.schema_snapshot_id is not None:
             source = (

@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.tool_agent import ToolCallingDataAgent
@@ -60,14 +60,22 @@ def _data_node(state: WorkflowState) -> NodeStep:
             }
         )
     is_repair = bool((state.get("routing_feedback") or {}).get("mode"))
-    with model_node_scope("data", is_repair=is_repair):
-        result = agent.run(
-            AgentInput(
-                question=_effective_question(state),
-                user_id=state["user_id"],
-                context=data_context,
-            )
+    runtime = state.get("tool_runtime")
+    # T6: an open circuit fails the node now, before the model writes any SQL.
+    blocked = runtime.circuit_open("sql_query") if runtime is not None else None
+    if blocked is not None:
+        result = AgentOutput(
+            success=False, error=blocked.error, error_code=blocked.error_code
         )
+    else:
+        with model_node_scope("data", is_repair=is_repair):
+            result = agent.run(
+                AgentInput(
+                    question=_effective_question(state),
+                    user_id=state["user_id"],
+                    context=data_context,
+                )
+            )
     if result.success:
         update: dict[str, Any] = {
             "data_result": {

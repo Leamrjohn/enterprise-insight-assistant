@@ -5,7 +5,6 @@ import pytest
 from app.modules.analysis.data.sql_tool import SQLTool
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.knowledge.tool import RAGTool
-from app.modules.runtime.tool_guard import GuardedTool
 from app.modules.runtime.tools import catalog
 from app.modules.runtime.tools.definition import ToolDefinition
 from app.modules.runtime.tools.registry import default_registry
@@ -99,14 +98,7 @@ class _RecordingRuntime:
         return tool
 
 
-@pytest.fixture
-def no_breaker(monkeypatch):
-    monkeypatch.setattr(toolsets, "redis_breaker_store", lambda: object())
-
-
-def test_adding_a_tool_to_data_takes_four_edits_and_none_in_nodes(
-    monkeypatch, no_breaker
-):
+def test_adding_a_tool_to_data_takes_four_edits_and_none_in_nodes(monkeypatch):
     monkeypatch.setattr(catalog, "TOOLS", (*catalog.TOOLS, FAKE))  # 1. declare
     default_registry.cache_clear()
     monkeypatch.setitem(
@@ -151,11 +143,12 @@ def _built(node: str, state, monkeypatch, *, model_tools: bool) -> Tool:
         ("data", True, False, SQLTool),
         ("knowledge", False, False, RAGTool),
         ("knowledge", True, False, RAGTool),
-        ("knowledge", True, True, GuardedTool),
+        # T6: the runtime holds the breakers, so the model route gets the bare tool.
+        ("knowledge", True, True, RAGTool),
     ],
 )
 def test_each_route_gets_the_tool_it_had_before(
-    node, runtime, model_tools, expected, monkeypatch, no_breaker
+    node, runtime, model_tools, expected, monkeypatch
 ):
     state = {"tool_runtime": _RecordingRuntime()} if runtime else {}
 

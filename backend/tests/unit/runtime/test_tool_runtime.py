@@ -1231,3 +1231,70 @@ def test_the_worker_waits_for_each_tool_as_long_as_it_declares(
     ).success
     # Longer than the frozen 10 s statement timeout, so that code comes back itself.
     assert waits == [12.0]
+
+
+def _guarded_runtime(db_session, **kwargs):
+    from tests.unit.runtime.test_tool_guard import _Store
+
+    runtime, attempt, company = _runtime(db_session, **kwargs)
+    runtime._sleep = lambda _seconds: None
+    runtime._breaker_store = _Store()
+    return runtime, attempt, company
+
+
+def test_a_dependency_outage_opens_only_that_companys_circuit(db_session) -> None:
+    runtime, attempt, company = _guarded_runtime(db_session)
+    tool = _FlakyRagTool(*["rag_search_unavailable"] * 10)
+
+    codes = [runtime.execute(tool, _search(company)).error_code for _ in range(4)]
+
+    # 5 failed attempts (2 + 2 + 1) open it; the rest never reach the tool.
+    assert codes == ["rag_search_unavailable"] * 2 + ["tool_circuit_open"] * 2
+    assert len(tool.inputs) == 5
+    last = _records(db_session, attempt)[-1]
+    assert (last.error_code, last.attempt_no) == ("tool_circuit_open", 1)
+    other = ToolRuntime(
+        db=db_session,
+        attempt=attempt,
+        context=replace(runtime._context, company_id=company.id + 1),
+        breaker_store=runtime._breaker_store,
+    )
+    assert other._open_circuit(other._breakers(tool.name)) is None
+
+
+def test_an_unreachable_service_opens_the_shared_service_circuit(
+    db_session, monkeypatch
+) -> None:
+    runtime, _attempt, company = _guarded_runtime(
+        db_session, tool_server="http://127.0.0.1:9/mcp"
+    )
+    _turn_service_on(monkeypatch)
+
+    results = [runtime.execute(_FakeRagTool(), _search(company)) for _ in range(3)]
+    started = monotonic()
+    results.append(runtime.execute(_FakeRagTool(), _search(company)))
+
+    assert [r.error_code for r in results] == ["mcp_transport_unavailable"] * 2 + [
+        "tool_circuit_open"
+    ] * 2
+    assert "工具服务" in (results[-1].error or "")
+    # Once open, the service is not dialled at all (a refused dial takes ~2 s on Windows).
+    assert monotonic() - started < 1
+    # The tool's own circuit stayed closed: the database was never asked.
+    _service, dependency = runtime._breakers("rag_search")  # type: ignore[misc]
+    assert dependency.before_call() == "closed"
+
+
+def test_a_node_can_look_at_a_circuit_without_taking_the_probe(db_session) -> None:
+    runtime, _attempt, company = _guarded_runtime(db_session)
+    tool = _FlakyRagTool(*["rag_search_unavailable"] * 5)
+    for _ in range(3):
+        runtime.execute(tool, _search(company))
+
+    assert runtime.circuit_open("rag_search").error_code == "tool_circuit_open"
+    assert runtime.circuit_open("sql_query") is None  # another tool's circuit
+    runtime._breaker_store.now = 31  # cooldown over: the next call is the probe
+    assert runtime.circuit_open("rag_search") is None
+    assert runtime.circuit_open("rag_search") is None  # looking twice takes nothing
+    # The real call still gets the probe, succeeds, and closes the circuit.
+    assert runtime.execute(tool, _search(company)).success
