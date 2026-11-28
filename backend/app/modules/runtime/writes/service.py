@@ -48,6 +48,8 @@ class WriteReceipt(BaseModel):
 
     write_operation_id: int
     status: str
+    # T11c: why a write failed, e.g. report_not_readable, so the model can say so.
+    error_code: str | None = None
 
 
 def write_receipt_evidence(output: Any) -> list:
@@ -61,6 +63,14 @@ class WriteForbidden(Exception):
 
 class WriteConflict(Exception):
     """The operation is not in a state that allows this step."""
+
+
+class WriteRejected(Exception):
+    """A handler refuses the write for a known reason; code goes on the row."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def idempotency_key(
@@ -215,6 +225,11 @@ def _apply(db: Session, operation: WriteOperation, *, now: datetime) -> None:
     try:
         result = handler.apply(db, operation)
         savepoint.commit()
+    except WriteRejected as rejected:
+        savepoint.rollback()
+        operation.status = "failed"
+        operation.error_code = rejected.code
+        return
     except Exception:  # noqa: BLE001 - The row keeps the failure; no exception text.
         savepoint.rollback()
         logger.warning(

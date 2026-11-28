@@ -77,7 +77,11 @@ from app.modules.workflow.models import (
 )
 from app.modules.workflow.orchestration.graph import run_analysis
 from app.modules.workflow.summary_tasks import summarize_conversation
+from app.tool_service.writes import register_platform_writes
 from fastapi.encoders import jsonable_encoder
+
+# T11c: the worker applies low-risk writes, so it needs their handlers.
+register_platform_writes()
 
 logger = logging.getLogger(__name__)
 TERMINAL_TASK_STATUSES = {"completed", "partial", "failed", "cancelled"}

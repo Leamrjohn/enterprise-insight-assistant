@@ -246,5 +246,12 @@ def test_the_planner_lists_the_history_tools_for_its_model(monkeypatch):
 
     tools = toolsets.build_toolset("planner", {"tool_runtime": _Runtime()})  # type: ignore[typeddict-item]
 
-    assert tools.names() == ("memory_search", "report_search", "report_export")
+    # T11c: the two write tools join the history lookups.
+    assert tools.names() == (
+        "memory_search",
+        "report_search",
+        "report_export",
+        "report_save",
+        "feedback_submit",
+    )
     assert [spec.name for spec in direct_tools(tools)[0]] == list(tools.names())

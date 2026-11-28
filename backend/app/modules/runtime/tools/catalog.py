@@ -6,10 +6,12 @@ from app.modules.runtime.schemas import (
     DocListInputSchema,
     DocReadInputSchema,
     DocVersionDiffInputSchema,
+    FeedbackSubmitInputSchema,
     MemorySearchInputSchema,
     MetricLookupInputSchema,
     RAGSearchInputSchema,
     ReportExportInputSchema,
+    ReportSaveInputSchema,
     ReportSearchInputSchema,
     SQLQueryInputSchema,
     TemplateQueryInputSchema,
@@ -33,6 +35,7 @@ from app.modules.runtime.tools.evidence import (
     sql_query_evidence,
     template_query_evidence,
 )
+from app.modules.runtime.writes.service import WriteReceipt, write_receipt_evidence
 
 # T5: the 12-15 s waits outlast the frozen 10 s database timeouts (schemas.py), so a
 # slow query comes back with its own code instead of looking like a service outage.
@@ -232,6 +235,47 @@ TOOLS: tuple[ToolDefinition, ...] = (
             when_not_to_use="不要用旧报告的数字代替这次查询。",
             example={"task_id": 1248},
             common_errors=("编造任务编号",),
+        ),
+    ),
+    # T11c: the first write tools; low risk, so applied at once and undoable.
+    ToolDefinition(
+        name="report_save",
+        contract_version="report_save/v1",
+        input_model=ReportSaveInputSchema,
+        permission="report:write",
+        data_class="business_internal",
+        side_effect="write",
+        risk="low",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="把一份本公司已完成、你有权限读的报告按标题收藏起来；同一份报告只收藏一次。",
+            when_to_use="用户明确要求收藏、保存某份报告时。",
+            when_not_to_use="用户只是想看报告时，用 report_export；不要自作主张收藏。",
+            example={"task_id": 1248, "title": "华东八月销售"},
+            common_errors=("编造任务编号", "用户没有要求就收藏"),
+        ),
+    ),
+    ToolDefinition(
+        name="feedback_submit",
+        contract_version="feedback_submit/v1",
+        input_model=FeedbackSubmitInputSchema,
+        permission="report:write",
+        data_class="business_internal",
+        side_effect="write",
+        risk="low",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="记录用户对某份报告的反馈：有用、数字错误、引用错误或其他，附用户的说明。",
+            when_to_use="用户评价或指出某份报告的问题时。",
+            when_not_to_use="用户在提新问题时；不要替用户编写反馈内容。",
+            example={
+                "task_id": 1248,
+                "kind": "wrong_number",
+                "comment": "华东销售额不对",
+            },
+            common_errors=("把新问题当成反馈", "改写用户的原话"),
         ),
     ),
 )

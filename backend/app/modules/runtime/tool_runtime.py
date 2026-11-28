@@ -341,7 +341,11 @@ class ToolRuntime:
         )
         return ToolOutput(
             success=True,
-            data={"write_operation_id": operation.id, "status": operation.status},
+            data={
+                "write_operation_id": operation.id,
+                "status": operation.status,
+                "error_code": operation.error_code,
+            },
         )
 
     def _breakers(

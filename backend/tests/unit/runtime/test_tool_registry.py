@@ -61,6 +61,8 @@ def test_real_catalog_is_valid_and_keeps_todays_order():
         "memory_search",
         "report_search",
         "report_export",
+        "report_save",
+        "feedback_submit",
     )
 
 

@@ -38,7 +38,13 @@ NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
         "report_export",
     ),
     # T11b: listed now; the planner's model can call them once it has a tool loop.
-    "planner": ("memory_search", "report_search", "report_export"),
+    "planner": (
+        "memory_search",
+        "report_search",
+        "report_export",
+        "report_save",
+        "feedback_submit",
+    ),
 }
 
 # None: the tool cannot run for this task, so the node's model is not offered it.
@@ -112,6 +118,32 @@ def _service_only(name: str) -> ToolFactory:
     return build
 
 
+class _WriteOnly(Tool):
+    """T11c: a write tool; ToolRuntime stores a proposal and never calls execute."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return f"write tool {self._name}"
+
+    def execute(self, input: ToolInput) -> ToolOutput:
+        raise RuntimeError("write tools run only through ToolRuntime")
+
+
+def _write_only(name: str) -> ToolFactory:
+    def build(state: WorkflowState) -> Tool | None:
+        # Without the runtime nothing would record the proposal.
+        return _WriteOnly(name) if state.get("tool_runtime") is not None else None
+
+    return build
+
+
 TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "sql_query": _sql_query,
     "rag_search": _rag_search,
@@ -124,6 +156,8 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "memory_search": _service_only("memory_search"),
     "report_search": _service_only("report_search"),
     "report_export": _service_only("report_export"),
+    "report_save": _write_only("report_save"),
+    "feedback_submit": _write_only("feedback_submit"),
 }
 
 

@@ -1,5 +1,7 @@
 """Frozen, machine-enforced contracts for workflow tool access."""
 
+from typing import Literal
+
 from app.modules.analysis.data.data_request import DataRequest
 from pydantic import (
     BaseModel,
@@ -135,3 +137,18 @@ class ReportExportInputSchema(BaseModel):
     task_id: int = Field(
         ge=1, description="报告所属任务编号，如 memory_search 的 source_task_id"
     )
+
+
+class ReportSaveInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: int = Field(ge=1, description="要收藏的报告所属任务编号")
+    title: str = Field(min_length=1, max_length=100, description="收藏时用的标题")
+
+
+class FeedbackSubmitInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: int = Field(ge=1, description="反馈针对的报告所属任务编号")
+    kind: Literal["useful", "wrong_number", "wrong_citation", "other"] = Field(
+        description="反馈类型：有用、数字错误、引用错误、其他"
+    )
+    comment: str = Field(default="", max_length=500, description="用户的原话或说明")
