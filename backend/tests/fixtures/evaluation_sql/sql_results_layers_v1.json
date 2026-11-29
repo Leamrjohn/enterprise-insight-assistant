@@ -1,0 +1,215 @@
+{
+  "version": "sql-results-layers-v1",
+  "status": "user_reviewed_2026-11-29",
+  "company_scope": "acme-demo",
+  "note": "T15：模板可命中 9 题、大结果多轮 6 题、含糊该交模型 5 题，由 Claude 起草、用户逐题审核通过；参考 SQL 在看到模型输出之前定稿。留出集按层 30%，随机种子 20261129，不参与调参。",
+  "cases": [
+    {
+      "case_id": "tpl-south-2025-09-vs-08",
+      "split": "heldout",
+      "question": "比较华南区2025年9月与8月已交付订单销售额。",
+      "entities": [
+        "华南"
+      ],
+      "period": "2025-09 compared_to 2025-08",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2025-08-01' AND o.order_date < '2025-10-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-09', '2025-08') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-north-2025-10-vs-09",
+      "split": "development",
+      "question": "华北区2025年10月已交付订单销售额相对9月变化了多少？",
+      "entities": [
+        "华北"
+      ],
+      "period": "2025-10 compared_to 2025-09",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2025-09-01' AND o.order_date < '2025-11-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-10', '2025-09') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-west-2025-03-vs-02",
+      "split": "development",
+      "question": "比较华西区2025年3月和2月已交付订单销售额。",
+      "entities": [
+        "华西"
+      ],
+      "period": "2025-03 compared_to 2025-02",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2025-02-01' AND o.order_date < '2025-04-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-03', '2025-02') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-east-2024-12-vs-11",
+      "split": "development",
+      "question": "比较华东区2024年12月与11月已交付订单销售额。",
+      "entities": [
+        "华东"
+      ],
+      "period": "2024-12 compared_to 2024-11",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2024-11-01' AND o.order_date < '2025-01-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2024-12', '2024-11') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-south-2024-06-vs-05",
+      "split": "heldout",
+      "question": "华南区2024年6月已交付订单销售额比5月增减多少？",
+      "entities": [
+        "华南"
+      ],
+      "period": "2024-06 compared_to 2024-05",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-05-01' AND o.order_date < '2024-07-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2024-06', '2024-05') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-north-2025-01-vs-2024-12",
+      "split": "development",
+      "question": "比较华北区2025年1月与2024年12月已交付订单销售额。",
+      "entities": [
+        "华北"
+      ],
+      "period": "2025-01 compared_to 2024-12",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2024-12-01' AND o.order_date < '2025-02-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-01', '2024-12') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-west-2025-12-vs-11",
+      "split": "development",
+      "question": "比较华西区2025年12月与11月已交付订单销售额。",
+      "entities": [
+        "华西"
+      ],
+      "period": "2025-12 compared_to 2025-11",
+      "reference_sql": "SELECT to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2025-11-01' AND o.order_date < '2026-01-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-12', '2025-11') GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-all-regions-2025-11-vs-10",
+      "split": "development",
+      "question": "各区域2025年11月已交付订单销售额相对10月分别变化了多少？",
+      "entities": [],
+      "period": "2025-11 compared_to 2025-10",
+      "reference_sql": "SELECT c.region_code, to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'delivered' AND o.order_date >= '2025-10-01' AND o.order_date < '2025-12-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2025-11', '2025-10') GROUP BY 1, 2",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "tpl-all-regions-2024-08-vs-07",
+      "split": "heldout",
+      "question": "2024年8月各区域已交付订单销售额相对7月的环比变化率分别是多少？",
+      "entities": [],
+      "period": "2024-08 compared_to 2024-07",
+      "reference_sql": "SELECT c.region_code, to_char(o.order_date, 'YYYY-MM') AS month, SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'delivered' AND o.order_date >= '2024-07-01' AND o.order_date < '2024-09-01' AND to_char(o.order_date, 'YYYY-MM') IN ('2024-08', '2024-07') GROUP BY 1, 2",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-refund-over-10pct-2025",
+      "split": "heldout",
+      "question": "2025年退款金额超过其当年已交付订单销售额10%的客户有哪些？",
+      "entities": [],
+      "period": "2025",
+      "compare_text": true,
+      "reference_sql": "WITH rev AS (SELECT o.customer_id, SUM(o.total_amount) AS revenue FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2025-01-01' AND o.order_date < '2026-01-01' GROUP BY 1), ref AS (SELECT o.customer_id, SUM(r.refund_amount) AS refunds FROM returns r JOIN sales_order_items i ON i.id = r.order_item_id JOIN sales_orders o ON o.id = i.order_id WHERE r.return_date >= '2025-01-01' AND r.return_date < '2026-01-01' GROUP BY 1) SELECT c.customer_code FROM rev JOIN ref ON ref.customer_id = rev.customer_id JOIN customers c ON c.id = rev.customer_id WHERE ref.refunds > rev.revenue * 0.10",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-returned-and-complained-products-2025",
+      "split": "development",
+      "question": "2025年既有退货又有客诉的产品里，退款金额最高的前10个是哪些？",
+      "entities": [],
+      "period": "2025",
+      "ordered": true,
+      "compare_text": true,
+      "reference_sql": "WITH ref AS (SELECT i.product_id, SUM(r.refund_amount) AS refunds FROM returns r JOIN sales_order_items i ON i.id = r.order_item_id WHERE r.return_date >= '2025-01-01' AND r.return_date < '2026-01-01' GROUP BY 1), t AS (SELECT DISTINCT product_id FROM service_tickets WHERE opened_date >= '2025-01-01' AND opened_date < '2026-01-01' AND product_id IS NOT NULL) SELECT p.sku, ref.refunds FROM ref JOIN t ON t.product_id = ref.product_id JOIN products p ON p.id = ref.product_id ORDER BY ref.refunds DESC LIMIT 10",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-bottom-reps-and-tickets-2025",
+      "split": "heldout",
+      "question": "2025年已交付订单销售额最低的3位销售代表是谁？他们负责的订单各有多少客诉？",
+      "entities": [],
+      "period": "2025",
+      "ordered": true,
+      "compare_text": true,
+      "reference_sql": "WITH reps AS (SELECT o.sales_rep_id, SUM(o.total_amount) AS revenue FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2025-01-01' AND o.order_date < '2026-01-01' GROUP BY 1), bottom AS (SELECT * FROM reps ORDER BY revenue ASC LIMIT 3) SELECT e.name, b.revenue, (SELECT COUNT(*) FROM service_tickets t JOIN sales_orders o ON o.id = t.order_id WHERE o.sales_rep_id = b.sales_rep_id AND t.opened_date >= '2025-01-01' AND t.opened_date < '2026-01-01') AS tickets FROM bottom b JOIN employees e ON e.id = b.sales_rep_id ORDER BY b.revenue",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-top-overdue-customers-2025",
+      "split": "heldout",
+      "question": "截至2025年底，逾期未回款金额最多的10个客户是哪些？分别在哪个区域？",
+      "entities": [],
+      "period": "2025-12",
+      "ordered": true,
+      "compare_text": true,
+      "reference_sql": "WITH paid AS (SELECT invoice_id, SUM(amount) AS paid FROM payments WHERE payment_date <= '2025-12-31' GROUP BY 1) SELECT c.customer_code, c.region_code, ROUND(SUM(i.invoice_amount - COALESCE(p.paid, 0)), 2) AS overdue FROM invoices i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id LEFT JOIN paid p ON p.invoice_id = i.id WHERE i.due_date < '2025-12-31' AND i.invoice_amount - COALESCE(p.paid, 0) > 0 GROUP BY 1, 2 ORDER BY overdue DESC LIMIT 10",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-top20-orders-by-region-2025",
+      "split": "development",
+      "question": "2025年金额最高的20笔已交付订单分别来自哪些区域，每个区域几笔？",
+      "entities": [],
+      "period": "2025",
+      "compare_text": true,
+      "reference_sql": "WITH top AS (SELECT c.region_code FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'delivered' AND o.order_date >= '2025-01-01' AND o.order_date < '2026-01-01' ORDER BY o.total_amount DESC LIMIT 20) SELECT region_code, COUNT(*) FROM top GROUP BY 1",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "big-h2-declining-every-month-2025",
+      "split": "development",
+      "question": "2025年下半年，哪些客户的已交付订单销售额每个月都比上个月低？",
+      "entities": [],
+      "period": "2025-07 to 2025-12",
+      "expect": "no_data",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "vague-worst-region-recently",
+      "split": "development",
+      "question": "最近哪个区域的销售表现最差？",
+      "entities": [],
+      "period": "unspecified",
+      "expect": "explore",
+      "acceptance": "先查数据新鲜度（最新为2025年12月），并说明“最差”的口径：按绝对值是华东 2007593.64，按环比降幅是华西 -10.97%。",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "vague-big-account-churn",
+      "split": "development",
+      "question": "我们的大客户最近有没有流失迹象？",
+      "entities": [],
+      "period": "unspecified",
+      "expect": "explore",
+      "acceptance": "先用维度取值把“大客户”对应到 tier（strategic 12 家 / key 60 家），再比较最近几个月。",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "vague-category-dragging-profit",
+      "split": "development",
+      "question": "哪类产品的利润最拖后腿？",
+      "entities": [],
+      "period": "unspecified",
+      "expect": "explore",
+      "acceptance": "先查毛利口径，再按产品类别比较毛利率。",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "vague-complaint-concentration",
+      "split": "development",
+      "question": "客诉主要集中在哪里？",
+      "entities": [],
+      "period": "unspecified",
+      "expect": "explore",
+      "acceptance": "先探查维度，发现 48 条客诉全部属于“产品质量”，再按产品、客户或严重程度拆分。",
+      "source": "t15_drafted"
+    },
+    {
+      "case_id": "vague-collections-overview",
+      "split": "development",
+      "question": "回款情况整体怎么样，有没有需要重点关注的？",
+      "entities": [],
+      "period": "unspecified",
+      "expect": "explore",
+      "acceptance": "用逾期分析回答，指出逾期金额最多的客户。",
+      "source": "t15_drafted"
+    }
+  ]
+}

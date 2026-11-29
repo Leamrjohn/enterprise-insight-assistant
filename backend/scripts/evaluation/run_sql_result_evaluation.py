@@ -238,6 +238,8 @@ def main() -> None:
     parser.add_argument("--max-calls", type=int, default=80)
     parser.add_argument("--max-cost", type=Decimal, default=Decimal("0.10"))
     parser.add_argument("--report", type=Path)
+    # T15: the layered set (sql_results_layers_v1.json) runs through the same code.
+    parser.add_argument("--cases", type=Path, default=FIXTURE)
     parser.add_argument(
         "--strategy",
         choices=("fixed", "tools_seeded", "tools_on_demand"),
@@ -245,7 +247,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cases = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
+    cases = json.loads(args.cases.read_text(encoding="utf-8"))["cases"]
     source = demo_source()
     catalog = load_catalog(source)
     if args.mode == "check":
@@ -257,8 +259,9 @@ def main() -> None:
                 for case in cases
                 if "reference_sql" in case
             },
-            **cross_check_references(cases, source=source, catalog=catalog),
         }
+        if args.cases == FIXTURE:
+            report.update(cross_check_references(cases, source=source, catalog=catalog))
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
 
