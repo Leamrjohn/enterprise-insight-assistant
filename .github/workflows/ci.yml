@@ -339,6 +339,11 @@ jobs:
       - name: SQL replay against the baseline
         working-directory: backend
         run: bash scripts/evaluation/behavior_gate.sh sql
+      # T15: the layered set on the model-chosen route, replayed from cassettes.
+      - name: Model-chosen route replay against the baseline
+        if: ${{ !cancelled() }}
+        working-directory: backend
+        run: bash scripts/evaluation/behavior_gate.sh model_route
       - name: Knowledge retrieval against the baseline
         if: ${{ !cancelled() }}
         working-directory: backend

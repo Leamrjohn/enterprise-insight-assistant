@@ -37,6 +37,11 @@
       "min": {"passed": 21},
       "max": {"released_wrong": 0}
     },
+    "model_route": {
+      "equal": {"cases": 20},
+      "min": {"passed": 11},
+      "max": {"released_wrong": 3}
+    },
     "retrieval": {
       "policy_id": "paragraph_jieba_rrf_rerank_v1",
       "equal": {"cases": 64},

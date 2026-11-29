@@ -1,0 +1,1 @@
+{"key": "b4c515520eb26590d58a656c7e250fc0f2f4f44d458c5aab0fd22960ff0386c7", "json_mode": true, "response": "{\"decision\":\"repair\",\"reason\":\"候选 SQL 已覆盖客户、区域、逾期未回款金额及截至2025年底的时间范围，但逾期口径仅用 due_date < 2026-01-01 且余额>0，未排除已结清发票；快照中 invoices.status 有 open=未结清发票，应加入 i.status = 'open' 以确保只统计未结清发票的逾期余额。\",\"missing_requirements\":[\"invoices.status = 'open'（未结清发票）条件缺失\"]}"}

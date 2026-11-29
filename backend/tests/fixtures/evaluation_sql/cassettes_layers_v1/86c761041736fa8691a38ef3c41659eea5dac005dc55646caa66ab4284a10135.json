@@ -1,0 +1,1 @@
+{"key": "86c761041736fa8691a38ef3c41659eea5dac005dc55646caa66ab4284a10135", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，时间列 order_date），时间范围覆盖 2025-07 至 2025-12，按客户和月份聚合，并通过 LAG 比较相邻月份、要求 6 个月且 5 次环比下降，完整表达了客户、销售额、逐月下降三个必需概念，可回答数据子问题。\",\"missing_requirements\":[]}"}

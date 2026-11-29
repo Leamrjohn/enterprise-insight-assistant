@@ -1,0 +1,1 @@
+{"key": "229dff18a05b2339682830448adacc9f97ec5577f668ef49a8232ab9975684b5", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，时间列 order_date），按区域和月份分组，覆盖 2025-10 与 2025-11 比较期，并通过 customers.region_code→regions.code 关联区域，完整回答各区域两月已交付销售额对比的数据子问题。\",\"missing_requirements\":[]}"}

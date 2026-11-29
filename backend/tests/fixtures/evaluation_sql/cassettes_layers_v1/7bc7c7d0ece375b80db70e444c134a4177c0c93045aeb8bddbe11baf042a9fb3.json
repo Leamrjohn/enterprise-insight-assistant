@@ -1,0 +1,1 @@
+{"key": "7bc7c7d0ece375b80db70e444c134a4177c0c93045aeb8bddbe11baf042a9fb3", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，固定筛选 status='delivered'），按 order_date 限定 2025-09-01 至 2025-11-01，覆盖 9 月与 10 月，并通过 customers.region_code='NORTH' 正确表达华北区，按月份分组输出销售额，完整回答数据子问题。\",\"missing_requirements\":[]}"}

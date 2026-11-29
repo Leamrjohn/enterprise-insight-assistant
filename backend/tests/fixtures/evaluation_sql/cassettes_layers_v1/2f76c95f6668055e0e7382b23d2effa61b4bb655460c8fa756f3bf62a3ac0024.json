@@ -1,0 +1,1 @@
+{"key": "2f76c95f6668055e0e7382b23d2effa61b4bb655460c8fa756f3bf62a3ac0024", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，时间列 order_date，固定筛选 status='delivered'），按区域分组，分别计算 2025-11 与 2025-10 销售额及差值，完整覆盖区域、销售额、月份对比三个必需概念，时间范围与比较期正确，关联路径与快照一致。\",\"missing_requirements\":[]}"}

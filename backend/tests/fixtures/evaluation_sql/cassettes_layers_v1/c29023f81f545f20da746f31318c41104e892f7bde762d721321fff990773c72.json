@@ -1,0 +1,1 @@
+{"key": "c29023f81f545f20da746f31318c41104e892f7bde762d721321fff990773c72", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按区域汇总已交付订单的销售额，使用 registered_metrics 中 revenue/v1 的口径（SUM(total_amount)，status='delivered'），并包含已交付订单数，符合计划中按区域比较销售表现的数据子问题；周期未指定，SQL 未加时间过滤是合理的。\",\"missing_requirements\":[]}"}

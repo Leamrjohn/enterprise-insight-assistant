@@ -1,0 +1,1 @@
+{"key": "03c75ee2a05e44b33c9f3fa15c4db55ff23047373672ddf9968b5ac4486bc004", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按区域汇总已交付订单的销售额，使用 registered_metrics 中 revenue/v1 的口径（SUM(total_amount)、status='delivered'），并包含已交付订单数；表关联与快照中的 joins 一致。问题未指定时间范围，因此未加时间筛选不构成遗漏。该查询完整覆盖了数据子问题：按区域比较销售额以找出表现最差的区域。\",\"missing_requirements\":[]}"}
