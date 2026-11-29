@@ -16,7 +16,12 @@ from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttemp
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint  # noqa: F401
 from app.modules.reviews.models import ReviewRequest  # noqa: F401
 from app.modules.runtime.writes.models import WriteOperation  # noqa: F401
-from app.modules.runtime.writes.platform_models import ReportFeedback, SavedReport  # noqa: F401
+from app.modules.runtime.writes.platform_models import (  # noqa: F401
+    DataFixProposal,
+    DataSuspicion,
+    ReportFeedback,
+    SavedReport,
+)
 from app.modules.memory.models import AnalysisMemory  # noqa: F401
 from app.modules.workflow.audit.events_models import WorkflowEvent  # noqa: F401
 from app.modules.input_artifacts.models import (  # noqa: F401

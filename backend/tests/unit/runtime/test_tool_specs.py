@@ -57,6 +57,8 @@ def test_every_model_facing_tool_is_in_the_one_registry():
         "doc_reindex": "runtime",
         "memory_write": "runtime",
         "memory_forget": "runtime",
+        "data_flag_suspect": "runtime",
+        "propose_data_fix": "runtime",
         "describe_table": "capability",
         "run_sql": "capability",
         "search_documents": "capability",

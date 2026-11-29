@@ -1,6 +1,7 @@
 """T1: the only place a tool is declared."""
 
 from app.modules.runtime.schemas import (
+    DataFlagSuspectInputSchema,
     DataFreshnessInputSchema,
     DimensionListInputSchema,
     DocIngestInputSchema,
@@ -15,6 +16,7 @@ from app.modules.runtime.schemas import (
     MemorySearchInputSchema,
     MemoryWriteInputSchema,
     MetricLookupInputSchema,
+    ProposeDataFixInputSchema,
     RAGSearchInputSchema,
     ReportExportInputSchema,
     ReportSaveInputSchema,
@@ -391,6 +393,57 @@ TOOLS: tuple[ToolDefinition, ...] = (
             when_not_to_use="记忆只是过时时，新报告会自动替代旧记忆。",
             example={"memory_id": 7, "reason": "用户说这条结论已经不对"},
             common_errors=("使用 memory_search 没有返回的编号",),
+        ),
+    ),
+    # T14: the business database stays read-only; these only label or stage.
+    ToolDefinition(
+        name="data_flag_suspect",
+        contract_version="data_flag_suspect/v1",
+        input_model=DataFlagSuspectInputSchema,
+        permission="data:flag",
+        data_class="business_sensitive",
+        side_effect="write",
+        risk="low",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="把本公司业务数据里一个疑似填错的值标记为“疑似错误”，供以后的分析参考；不修改任何数据。",
+            when_to_use="查询结果里某个值明显和文档、常识或其他数据矛盾，但你不确定正确值时。",
+            when_not_to_use="不要把怀疑当成事实写进结论；确定正确值时用 propose_data_fix。",
+            example={
+                "table": "customers",
+                "key_column": "customer_code",
+                "key_value": "CUST-0280",
+                "column": "region_code",
+                "note": "合同写的是华南，库里是华东",
+            },
+            common_errors=("表或列不在可用表里", "把整列都标成疑似"),
+        ),
+    ),
+    ToolDefinition(
+        name="propose_data_fix",
+        contract_version="propose_data_fix/v1",
+        input_model=ProposeDataFixInputSchema,
+        permission="data:flag",
+        data_class="business_sensitive",
+        side_effect="write",
+        risk="high",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="提议修正本公司业务数据里的一个值：立即标记为疑似错误，管理员批准后由运维落地；你不能直接修改经营库。",
+            when_to_use="有文档或其他数据作依据，能确定一个值的正确值时。",
+            when_not_to_use="只是怀疑、没有依据时用 data_flag_suspect；不要一次改多行。",
+            example={
+                "table": "customers",
+                "key_column": "customer_code",
+                "key_value": "CUST-0280",
+                "column": "region_code",
+                "expected_value": "EAST",
+                "new_value": "SOUTH",
+                "reason": "客户合同第 2 页写明华南",
+            },
+            common_errors=("expected_value 不是查询看到的当前值", "没有说明依据"),
         ),
     ),
 )

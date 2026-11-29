@@ -220,3 +220,33 @@ class MemoryForgetInputSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     memory_id: int = Field(ge=1, description="memory_search 返回的记忆编号")
     reason: str = Field(min_length=1, max_length=500, description="为什么要遗忘")
+
+
+# T14: one cell of the task's business data; table and columns must be in the
+# task's schema snapshot, so the model can name a cell but never write SQL.
+class _DataCellInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    table: str = Field(min_length=1, max_length=128, description="业务表名")
+    key_column: str = Field(
+        min_length=1, max_length=128, description="能唯一定位一行的列，如 customer_code"
+    )
+    key_value: str = Field(min_length=1, max_length=200, description="这一行的键值")
+    column: str = Field(min_length=1, max_length=128, description="疑似错误的列")
+
+
+class DataFlagSuspectInputSchema(_DataCellInput):
+    note: str = Field(min_length=1, max_length=500, description="为什么怀疑这个值有错")
+
+
+class ProposeDataFixInputSchema(_DataCellInput):
+    expected_value: str | None = Field(
+        default=None,
+        max_length=500,
+        description="现在库里的值（查询看到的），空值写 null",
+    )
+    new_value: str | None = Field(
+        default=None, max_length=500, description="修正后的值，空值写 null"
+    )
+    reason: str = Field(
+        min_length=1, max_length=500, description="依据：哪份文档或哪次查询"
+    )

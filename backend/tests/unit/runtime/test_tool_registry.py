@@ -69,6 +69,8 @@ def test_real_catalog_is_valid_and_keeps_todays_order():
         "doc_reindex",
         "memory_write",
         "memory_forget",
+        "data_flag_suspect",
+        "propose_data_fix",
     )
 
 

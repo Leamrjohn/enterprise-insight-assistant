@@ -27,7 +27,14 @@ from app.modules.runtime.tools.registry import ToolRegistry
 from app.modules.workflow.orchestration.state import WorkflowState
 
 NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
-    "data": ("sql_query", "metric_lookup", "dimension_list", "data_freshness"),
+    "data": (
+        "sql_query",
+        "metric_lookup",
+        "dimension_list",
+        "data_freshness",
+        "data_flag_suspect",
+        "propose_data_fix",
+    ),
     "knowledge": (
         "rag_search",
         "doc_list",
@@ -170,6 +177,8 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "doc_reindex": _write_only("doc_reindex"),
     "memory_write": _write_only("memory_write"),
     "memory_forget": _write_only("memory_forget"),
+    "data_flag_suspect": _write_only("data_flag_suspect"),
+    "propose_data_fix": _write_only("propose_data_fix"),
 }
 
 
