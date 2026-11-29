@@ -1,0 +1,1 @@
+{"key": "tools-481741b32afd7f99a12a39a65da78c03cf40eedcdfa2576317db18e9a9251f16", "text": "我会先查看相关表的结构。", "tool_calls": [{"id": "call_00_dfUwxEf6K9kVx9xj81By5986", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"regions\", \"customers\"]}"}]}

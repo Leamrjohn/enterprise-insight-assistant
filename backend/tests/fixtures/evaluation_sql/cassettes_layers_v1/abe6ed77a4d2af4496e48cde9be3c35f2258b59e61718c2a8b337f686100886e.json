@@ -1,0 +1,1 @@
+{"key": "abe6ed77a4d2af4496e48cde9be3c35f2258b59e61718c2a8b337f686100886e", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按产品品类分组，使用已审定的 gross_profit/v1 口径计算毛利，并固定筛选 sales_orders.status='delivered'，同时输出销售额和已交付订单数，完整覆盖了“哪类产品利润最拖后腿”所需的品类、毛利指标与比较排序；计划未指定时间范围，因此无需额外时间条件。\",\"missing_requirements\":[]}"}

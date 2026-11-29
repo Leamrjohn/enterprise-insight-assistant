@@ -1,0 +1,1 @@
+{"key": "tools-e3192e1e45ee54aebab39115c7f528bea7972266fb3cf8f5801e9ea36da30411", "text": null, "tool_calls": [{"id": "call_00_zzd6P5TAU20wumwHVY0b3653", "name": "metric_lookup", "arguments": "{\"name\": \"退款金额\"}"}]}

@@ -1,0 +1,1 @@
+{"key": "tools-34a11e67121ddeac09a1452d02438d6b6ff81d414751f362d00713f80dc92e67", "text": null, "tool_calls": [{"id": "call_00_mJHLjhSa5K2yeueOsYZB9972", "name": "metric_lookup", "arguments": "{\"name\": \"逾期未回款金额\"}"}]}

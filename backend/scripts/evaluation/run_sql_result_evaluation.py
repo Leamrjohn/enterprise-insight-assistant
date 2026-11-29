@@ -115,6 +115,42 @@ def cross_check_references(cases: list[dict], *, source, catalog) -> dict:
     }
 
 
+LOOKUPS = ("metric_lookup", "dimension_list", "data_freshness")
+
+
+class _InProcessLookup:
+    """T15: a lookup run in this process with the agent-tools service's handler.
+
+    The model sees the same tool spec as in production; only the transport
+    differs, so the vague cases can be recorded and replayed offline.
+    """
+
+    def __init__(self, name: str, *, source, catalog) -> None:
+        from app.tool_service import lookups
+
+        self.name = name
+        self.description = f"in-process {name}"
+        self._run = getattr(lookups, name)(source, catalog)
+
+    def execute(self, input):
+        from app.modules.analysis.tool_protocol import ToolOutput
+
+        result = self._run(input.parameters)
+        if isinstance(result, ToolOutput):
+            return result
+        return ToolOutput(success=True, data=result)
+
+
+def explored_first(attempts: dict) -> bool:
+    """T15 vague cases: did the model look something up before its first SQL?"""
+    for step in (attempts.get("tool_loop") or {}).get("trace", []):
+        if step["tool"] in LOOKUPS:
+            return True
+        if step["tool"] == "run_sql":
+            return False
+    return False
+
+
 def first_try_passed(attempts: dict) -> bool:
     """Did the first SQL the model wrote get through every gate?"""
     loop = attempts.get("tool_loop")
@@ -133,12 +169,25 @@ def evaluate_case(
     from app.modules.analysis.data.sql_generation import SQLGenerationService
     from app.modules.analysis.data.sql_tool import SQLTool
     from app.modules.analysis.data.tool_agent import ToolCallingDataAgent
+    from app.modules.analysis.tool_protocol import Toolset
     from app.modules.reporting.semantic_review_service import SemanticReviewService
 
+    sql_tool = SQLTool(data_source=source, snapshot_catalog=catalog)
     shared = {
         "sql_generator": SQLGenerationService(gateway=gateway, catalog=catalog),
         # T3b: agents no longer build their own tool; the caller hands it over.
-        "sql_tool": SQLTool(data_source=source, snapshot_catalog=catalog),
+        # T15: the model-chosen route also gets the lookups, as in production.
+        "tools": Toolset(
+            {"sql_query": sql_tool}
+            if strategy == "fixed"
+            else {
+                "sql_query": sql_tool,
+                **{
+                    name: _InProcessLookup(name, source=source, catalog=catalog)
+                    for name in LOOKUPS
+                },
+            }
+        ),
         "data_source": source,
         "snapshot_catalog": catalog,
         "semantic_reviewer": SemanticReviewService(
@@ -169,18 +218,26 @@ def evaluate_case(
     )
     evidence = output.evidence[0] if output.evidence else {}
     expect = case.get("expect", "rows")
-    verdict = score_result(
-        expect=expect,
-        agent_success=output.success,
-        actual_rows=evidence.get("rows"),
-        reference_rows=(
-            reference_rows(case, source=source, catalog=catalog)
-            if expect == "rows"
-            else None
-        ),
-        ordered=case.get("ordered", False),
-        compare_text=case.get("compare_text", False),
-        error_code=output.error_code,
+    verdict = (
+        (
+            "correct"
+            if output.success and explored_first(output.attempts or {})
+            else "not_explored"
+        )
+        if expect == "explore"
+        else score_result(
+            expect=expect,
+            agent_success=output.success,
+            actual_rows=evidence.get("rows"),
+            reference_rows=(
+                reference_rows(case, source=source, catalog=catalog)
+                if expect == "rows"
+                else None
+            ),
+            ordered=case.get("ordered", False),
+            compare_text=case.get("compare_text", False),
+            error_code=output.error_code,
+        )
     )
     return {
         "case_id": case["case_id"],
@@ -238,6 +295,8 @@ def main() -> None:
     parser.add_argument("--max-calls", type=int, default=80)
     parser.add_argument("--max-cost", type=Decimal, default=Decimal("0.10"))
     parser.add_argument("--report", type=Path)
+    # T15: the layered set (sql_results_layers_v1.json) runs through the same code.
+    parser.add_argument("--cases", type=Path, default=FIXTURE)
     parser.add_argument(
         "--strategy",
         choices=("fixed", "tools_seeded", "tools_on_demand"),
@@ -245,7 +304,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cases = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
+    cases = json.loads(args.cases.read_text(encoding="utf-8"))["cases"]
     source = demo_source()
     catalog = load_catalog(source)
     if args.mode == "check":
@@ -257,8 +316,9 @@ def main() -> None:
                 for case in cases
                 if "reference_sql" in case
             },
-            **cross_check_references(cases, source=source, catalog=catalog),
         }
+        if args.cases == FIXTURE:
+            report.update(cross_check_references(cases, source=source, catalog=catalog))
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
 

@@ -1,0 +1,1 @@
+{"key": "tools-5cf060a16178927fcce3d84b2eb7bb738a82dc0f74d633549ef79cf149f9f09a", "text": null, "tool_calls": [{"id": "call_00_ia1ZWxLmcbwdOL0TGZtS3635", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"regions\", \"customers\"]}"}, {"id": "call_01_7Ekbt5D2LPm8nqTEPN576538", "name": "dimension_list", "arguments": "{\"field\": \"regions.region_name\"}"}]}

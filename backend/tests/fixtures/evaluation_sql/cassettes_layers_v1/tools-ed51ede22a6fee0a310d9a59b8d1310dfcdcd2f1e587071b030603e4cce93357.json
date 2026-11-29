@@ -1,0 +1,1 @@
+{"key": "tools-ed51ede22a6fee0a310d9a59b8d1310dfcdcd2f1e587071b030603e4cce93357", "text": null, "tool_calls": [{"id": "call_00_8bLyvPSbJCNn5k9jUtoP8169", "name": "dimension_list", "arguments": "{\"field\": \"invoices.status\"}"}, {"id": "call_01_otq6u75uJ8VUpsQbOjcM6872", "name": "data_freshness", "arguments": "{}"}]}

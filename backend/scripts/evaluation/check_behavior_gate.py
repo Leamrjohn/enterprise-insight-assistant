@@ -116,6 +116,8 @@ EXTRACTORS: dict[str, Callable[[dict], dict[str, float]]] = {
     "planner_route": planner_route_counts,
     "plan_rules": plan_rules_counts,
     "sql_results": sql_results_counts,
+    # T15: the layered set on the model-chosen route; same report as sql_results.
+    "model_route": sql_results_counts,
     "retrieval": retrieval_counts,
     "long_conversation": long_conversation_counts,
 }

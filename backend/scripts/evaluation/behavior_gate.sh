@@ -34,6 +34,15 @@ case "${1:-}" in
       --report "$out/sql_results.json" > /dev/null
     python "$gate" sql_results "$out/sql_results.json"
     ;;
+  model_route)
+    # T15: the layered set (template / large results / vague) on the model-chosen route.
+    python scripts/evaluation/run_sql_result_evaluation.py --mode replay \
+      --strategy tools_on_demand \
+      --cases "$fixtures/evaluation_sql/sql_results_layers_v1.json" \
+      --cassette-dir "$fixtures/evaluation_sql/cassettes_layers_v1" \
+      --report "$out/model_route.json" > /dev/null
+    python "$gate" model_route "$out/model_route.json"
+    ;;
   retrieval)
     # Only the policy the main chain uses (settings.rag_retrieval_policy); the
     # eight-policy comparison stays a manual experiment (about 25 minutes).
