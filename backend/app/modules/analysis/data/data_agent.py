@@ -137,6 +137,12 @@ class DataAgent(Agent):
                     previous_sql=previous_sql,
                     required_concepts=data_required_capabilities or None,
                     evaluation_scope=evaluation_scope,
+                    # T14: only when something is labelled, so calls stay as before.
+                    **(
+                        {"suspected_data": input.context["suspected_data"]}
+                        if input.context.get("suspected_data")
+                        else {}
+                    ),
                 )
             except ContextBudgetExceeded:
                 attempts["model_attempts"] -= 1

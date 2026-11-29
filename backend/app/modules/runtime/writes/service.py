@@ -37,6 +37,9 @@ class WriteHandler:
 
     apply: Callable[[Session, WriteOperation], dict[str, Any]]
     undo: Callable[[Session, WriteOperation], None] | None = None
+    # T14: runs once when the proposal is first recorded, before any approval;
+    # a WriteRejected here fails the request at once instead of waiting.
+    on_propose: Callable[[Session, WriteOperation], None] | None = None
 
 
 # T11c and T11d register their tools here, next to the catalog entry.
@@ -138,6 +141,18 @@ def propose(
         .filter_by(company_id=company_id, idempotency_key=key)
         .one()
     )
+    handler = HANDLERS.get(definition.name)
+    if inserted is not None and handler is not None and handler.on_propose:
+        savepoint = db.begin_nested()
+        try:
+            handler.on_propose(db, operation)
+            savepoint.commit()
+        except WriteRejected as rejected:
+            savepoint.rollback()
+            operation.status = "failed"
+            operation.error_code = rejected.code
+            db.flush()
+            return operation
     if inserted is not None and definition.risk == "low":
         _apply(db, operation, now=now or _now())
     db.flush()

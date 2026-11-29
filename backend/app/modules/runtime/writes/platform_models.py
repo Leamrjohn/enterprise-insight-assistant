@@ -39,3 +39,51 @@ class ReportFeedback(_WrittenRow, Base):
 
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+
+
+class _DataCell:
+    """T14: one cell of a company's business table, named, never touched here."""
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    data_source_id: Mapped[int] = mapped_column(
+        ForeignKey("business_data_sources.id", ondelete="CASCADE"), nullable=False
+    )
+    table_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_column: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_value: Mapped[str] = mapped_column(Text, nullable=False)
+    column_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    write_operation_id: Mapped[int] = mapped_column(
+        ForeignKey("write_operations.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class DataSuspicion(_DataCell, Base):
+    """Open while cleared_at is NULL and the write that made it still stands."""
+
+    __tablename__ = "data_suspicions"
+
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DataFixProposal(_DataCell, Base):
+    """Approved, staged change; only scripts/ops/apply_data_fixes.py applies it."""
+
+    __tablename__ = "data_fix_proposals"
+
+    expected_value: Mapped[str | None] = mapped_column(Text)
+    new_value: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    # approved -> applied | stale | failed (by the script), or cancelled (undo).
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    approved_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result_note: Mapped[str | None] = mapped_column(Text)

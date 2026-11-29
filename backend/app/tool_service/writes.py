@@ -24,6 +24,7 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import get_settings
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
@@ -41,11 +42,16 @@ from app.modules.memory.service import (
     restore_forgotten_memory,
     undo_memory_write,
 )
-from app.modules.organizations.models import CompanyMember
+from app.modules.organizations.models import CompanyMember, SchemaSnapshot
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.runtime.writes import service
 from app.modules.runtime.writes.models import WriteOperation
-from app.modules.runtime.writes.platform_models import ReportFeedback, SavedReport
+from app.modules.runtime.writes.platform_models import (
+    DataFixProposal,
+    DataSuspicion,
+    ReportFeedback,
+    SavedReport,
+)
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
 
@@ -468,6 +474,102 @@ def undo_forget(db: Session, operation: WriteOperation) -> None:
         )
 
 
+# --- T14: business data, labelled or staged, never written -------------------
+
+
+def _checked_cell(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """The cell the arguments name, if it is in the task's own schema snapshot.
+
+    The company, data source and snapshot come from the task, never from the
+    model; the names are only ever compared, the business database is not read.
+    """
+    task = db.get(AnalysisTask, operation.task_id) if operation.task_id else None
+    snapshot = (
+        db.get(SchemaSnapshot, task.schema_snapshot_id)
+        if task is not None and task.schema_snapshot_id is not None
+        else None
+    )
+    if (
+        task is None
+        or task.company_id != operation.company_id
+        or snapshot is None
+        or snapshot.data_source_id != task.data_source_id
+    ):
+        raise service.WriteRejected("data_source_missing")
+    arguments = operation.arguments
+    columns = SnapshotCatalog.from_snapshot(snapshot.catalog).columns_for(
+        arguments["table"]
+    )
+    if not {arguments["key_column"], arguments["column"]} <= columns:
+        raise service.WriteRejected("data_cell_not_allowed")
+    return {
+        "company_id": operation.company_id,
+        "data_source_id": snapshot.data_source_id,
+        "table_name": arguments["table"],
+        "key_column": arguments["key_column"],
+        "key_value": arguments["key_value"],
+        "column_name": arguments["column"],
+        "write_operation_id": operation.id,
+    }
+
+
+def flag_suspect(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    row = DataSuspicion(
+        **_checked_cell(db, operation), note=operation.arguments["note"]
+    )
+    db.add(row)
+    db.flush()
+    return {"suspicion_id": row.id}
+
+
+def clear_suspicion(db: Session, operation: WriteOperation) -> None:
+    db.query(DataSuspicion).filter(
+        DataSuspicion.write_operation_id == operation.id,
+        DataSuspicion.cleared_at.is_(None),
+    ).update({"cleared_at": datetime.now(UTC)})
+
+
+def label_proposed_fix(db: Session, operation: WriteOperation) -> None:
+    """At proposal time: the cell is labelled suspect before anyone approves."""
+    arguments = operation.arguments
+    db.add(
+        DataSuspicion(
+            **_checked_cell(db, operation),
+            note=f"已提议改为 {arguments.get('new_value')}：{arguments['reason']}",
+        )
+    )
+    db.flush()
+
+
+def stage_fix(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """After an admin approves: stage the change for the ops script."""
+    arguments = operation.arguments
+    row = DataFixProposal(
+        **_checked_cell(db, operation),
+        expected_value=arguments.get("expected_value"),
+        new_value=arguments.get("new_value"),
+        reason=arguments["reason"],
+        status="approved",
+        approved_by_id=operation.decided_by_id,
+    )
+    db.add(row)
+    db.flush()
+    return {"data_fix_proposal_id": row.id}
+
+
+def cancel_fix(db: Session, operation: WriteOperation) -> None:
+    proposal = (
+        db.query(DataFixProposal)
+        .filter_by(write_operation_id=operation.id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if proposal is not None and proposal.status != "approved":
+        raise service.WriteConflict(f"data fix is already {proposal.status}")
+    if proposal is not None:
+        proposal.status = "cancelled"
+
+
 PLATFORM_HANDLERS = {
     "report_save": service.WriteHandler(save_report, _soft_delete(SavedReport)),
     "feedback_submit": service.WriteHandler(
@@ -480,6 +582,10 @@ PLATFORM_HANDLERS = {
     "doc_reindex": service.WriteHandler(reindex_document),
     "memory_write": service.WriteHandler(write_memory, undo_write_memory),
     "memory_forget": service.WriteHandler(forget, undo_forget),
+    "data_flag_suspect": service.WriteHandler(flag_suspect, clear_suspicion),
+    "propose_data_fix": service.WriteHandler(
+        stage_fix, cancel_fix, on_propose=label_proposed_fix
+    ),
 }
 
 

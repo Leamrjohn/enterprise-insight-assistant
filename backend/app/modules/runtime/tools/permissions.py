@@ -22,6 +22,7 @@ Permission = Literal[
     "report:write",
     "doc:write",
     "memory:write",
+    "data:flag",
 ]
 # Least to most sensitive (06_security_identity.md section 9).
 DataClass = Literal[
@@ -45,6 +46,7 @@ _ANALYSIS: frozenset[Permission] = frozenset(
         "report:write",
         "doc:write",
         "memory:write",
+        "data:flag",
     }
 )
 ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {

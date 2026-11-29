@@ -52,6 +52,8 @@ def _data_node(state: WorkflowState) -> NodeStep:
         data_context["feedback"] = state["routing_feedback"]
     if state.get("retry_context") is not None:
         data_context["retry_context"] = state["retry_context"]
+    if state.get("suspected_data"):
+        data_context["suspected_data"] = state["suspected_data"]
     if state.get("semantic_review_enabled"):
         data_context.update(
             {

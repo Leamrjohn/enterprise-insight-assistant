@@ -327,6 +327,24 @@ def sql_context_manifest(
     return build.manifest
 
 
+def suspected_data_instruction(marks: list[dict] | None) -> str:
+    """T14: tell the model which cells are labelled suspect and unconfirmed."""
+    if not marks:
+        return ""
+    lines = [
+        f"- {mark['table']} 表 {mark['key_column']}={mark['key_value']} 的 "
+        f"{mark['column']}：{mark['note']}"
+        for mark in marks
+    ]
+    return (
+        "<suspected_data>\n"
+        "以下业务数据已被标记为“疑似错误”，尚未确认。查询用到它们时要慎重："
+        "不要把这些值当作确认的事实，结论里要说明受影响的数字可能不准确。\n"
+        + "\n".join(lines)
+        + "\n</suspected_data>\n"
+    )
+
+
 class SQLGenerationService:
     """调用模型生成候选 SQL，不负责校验或执行 SQL。"""
 
@@ -359,9 +377,13 @@ class SQLGenerationService:
         previous_sql: str | None = None,
         required_concepts: list[str] | None = None,
         evaluation_scope: dict[str, object] | None = None,
+        suspected_data: list[dict] | None = None,
     ) -> SQLCandidate:
         concepts_instruction = _required_concepts_instruction(required_concepts)
-        scope_instruction = _evaluation_scope_instruction(evaluation_scope)
+        # T14: empty when nothing is labelled, so today's prompts are unchanged.
+        scope_instruction = _evaluation_scope_instruction(
+            evaluation_scope
+        ) + suspected_data_instruction(suspected_data)
 
         if repair_reason is not None:
             guidance = _REPAIR_GUIDANCE.get(

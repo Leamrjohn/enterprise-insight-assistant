@@ -112,11 +112,14 @@ def test_adding_a_tool_to_data_takes_four_edits_and_none_in_nodes(monkeypatch):
     try:
         tools = toolsets.build_toolset("data", {"tool_runtime": runtime})  # type: ignore[typeddict-item]
 
-        assert tools.names() == ("sql_query", "fake_lookup")
-        assert runtime.wrapped == [
+        # T14: the data writes sit between; still no edit in nodes/.
+        assert tools.names() == (
             "sql_query",
+            "data_flag_suspect",
+            "propose_data_fix",
             "fake_lookup",
-        ]  # both go through the gateway
+        )
+        assert runtime.wrapped == list(tools.names())  # all go through the gateway
         assert tools.call("fake_lookup", {"code": "A1"}).data == {"name": "产品A1"}
         assert default_registry().get("fake_lookup") is FAKE
     finally:
@@ -132,8 +135,8 @@ def test_a_name_outside_the_node_toolset_is_refused():
 
 def _built(node: str, state, monkeypatch, *, model_tools: bool) -> Tool:
     monkeypatch.setattr(toolsets, "model_tools_enabled", lambda company_id: model_tools)
-    (tool,) = toolsets.build_toolset(node, state).tools()
-    return tool
+    # The node's runtime tool comes first; T14's data writes follow it.
+    return toolsets.build_toolset(node, state).tools()[0]
 
 
 @pytest.mark.parametrize(

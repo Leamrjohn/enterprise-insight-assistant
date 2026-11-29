@@ -44,6 +44,7 @@ from app.modules.analysis.data.sql_generation import (
     _evaluation_scope_instruction,
     _required_concepts_instruction,
     metric_contract_lines,
+    suspected_data_instruction,
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
@@ -526,6 +527,7 @@ class ToolCallingDataAgent(DataAgent):
             f"<question>\n{input.question}\n</question>\n"
             f"{_required_concepts_instruction(session.required or None)}"
             f"{_evaluation_scope_instruction(session.evaluation_scope)}"
+            f"{suspected_data_instruction(input.context.get('suspected_data'))}"
         )
 
     def _seeded_tables(self, input: AgentInput, session: _DataToolSession) -> set[str]:

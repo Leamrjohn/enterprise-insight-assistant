@@ -38,6 +38,8 @@ class WorkflowState(TypedDict):
     document_ids: list[int] | None
     business_data_source: BusinessDataSource | None
     schema_catalog: dict | None
+    # T14: cells of this task's data source labelled suspect; read as unconfirmed.
+    suspected_data: list[dict]
     semantic_review_enabled: bool
     scope_fingerprint: str | None
     external_retry_count: int

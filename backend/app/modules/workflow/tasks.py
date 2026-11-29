@@ -51,12 +51,14 @@ from app.modules.input_artifacts.processing.processing_storage import (
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.service import persist_report_memory, select_planner_memories
 from app.modules.organizations.models import BusinessDataSource, SchemaSnapshot
+from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
 from app.modules.runtime.model_governance import ModelBudgetExceeded, model_call_scope
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
+from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.lifecycle.execution import (
     ClaimedExecution,
@@ -504,6 +506,15 @@ def _save_workflow_result(
     terminal_result = workflow_result.get("terminal_result")
     review_result = workflow_result.get("review_result") or {}
     raw_report = review_result.get("report")
+    if isinstance(raw_report, dict):
+        # T14: code, not the model, says which labelled data the report used.
+        raw_report["limitations"] = [
+            *(raw_report.get("limitations") or []),
+            *suspected_limitations(
+                workflow_result.get("suspected_data") or [],
+                evidence_sql(workflow_result.get("data_result")),
+            ),
+        ]
     allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
     report = (
         validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
@@ -810,6 +821,9 @@ def process_analysis_task(self, task_id: int):
                 raise RuntimeError("Analysis task has an invalid company data context")
             workflow_kwargs["business_data_source"] = source
             workflow_kwargs["schema_catalog"] = snapshot.catalog
+            workflow_kwargs["suspected_data"] = open_suspicions(
+                db, company_id=source.company_id, data_source_id=source.id
+            )
         with (
             model_call_scope(
                 db,

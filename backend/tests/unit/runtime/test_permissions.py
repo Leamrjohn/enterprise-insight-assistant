@@ -35,6 +35,8 @@ def test_clearance_alone_can_deny_a_role_holding_the_permission(monkeypatch):
         "sql_query",
         "template_query",
         "report_export",
+        "data_flag_suspect",  # T14: they name business values
+        "propose_data_fix",
     }
 
 

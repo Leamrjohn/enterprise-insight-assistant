@@ -17,6 +17,7 @@ from app.tool_service.lookups import (
 )
 
 LOOKUPS = ("metric_lookup", "dimension_list", "data_freshness")
+DATA_WRITES = ("data_flag_suspect", "propose_data_fix")
 KNOWLEDGE_LOOKUPS = (
     "doc_list",
     "doc_read",
@@ -206,8 +207,9 @@ def test_the_data_model_is_offered_the_lookups_when_the_service_runs(monkeypatch
     tools = toolsets.build_toolset("data", {"tool_runtime": _Runtime()})  # type: ignore[typeddict-item]
     specs, _handlers = direct_tools(tools)
 
-    assert tools.names() == ("sql_query", *LOOKUPS)
-    assert [spec.name for spec in specs] == list(LOOKUPS)
+    # T14: the two data writes only need the runtime, which records proposals.
+    assert tools.names() == ("sql_query", *LOOKUPS, *DATA_WRITES)
+    assert [spec.name for spec in specs] == [*LOOKUPS, *DATA_WRITES]
 
 
 @pytest.mark.parametrize("runtime", [True, False])
@@ -216,9 +218,10 @@ def test_without_the_service_the_lookups_are_not_offered(monkeypatch, runtime):
     state = {"tool_runtime": _Runtime()} if runtime else {}
 
     tools = toolsets.build_toolset("data", state)  # type: ignore[arg-type]
+    writes = DATA_WRITES if runtime else ()  # T14: writes need only the runtime
 
-    assert tools.names() == ("sql_query",)
-    assert direct_tools(tools) == ([], {})
+    assert tools.names() == ("sql_query", *writes)
+    assert [spec.name for spec in direct_tools(tools)[0]] == list(writes)
 
 
 def test_the_worker_never_runs_a_lookup_itself():
