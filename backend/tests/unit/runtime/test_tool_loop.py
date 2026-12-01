@@ -1,15 +1,29 @@
 """The tool loop's limits hold whatever the model writes."""
 
 import json
+from dataclasses import replace
 
+import pytest
 from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
+from app.modules.runtime.context.engine import count_tokens
+from app.modules.runtime.context.policies.tool_loop import TOOL_LOOP
+from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
+    ModelCallCancelled,
+    _context_manifest,
+)
 from app.modules.runtime.tool_loop import (
     LoopLimits,
+    LoopPolicy,
     ToolReply,
     ToolSpec,
+    compact_oldest_results,
     run_tool_loop,
 )
+from app.modules.runtime.tools import catalog
+from app.modules.runtime.tools.registry import validate_definitions
+from app.modules.runtime.tools.results import READ_RESULT
 from pydantic import BaseModel, ConfigDict
 
 
@@ -214,3 +228,196 @@ def test_every_call_in_a_round_gets_its_own_reply():
     ids = [m["tool_call_id"] for m in gateway.requests[-1] if m["role"] == "tool"]
     assert ids == ["a", "b"]
     assert [args.value for args in seen] == [1, 2]
+
+
+def test_read_result_definition_passes_registry_rules():
+    assert validate_definitions((*catalog.TOOLS, READ_RESULT)) == []
+
+
+def test_compact_oldest_results_swaps_in_order_and_keeps_call_ids():
+    messages = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "tool_calls": [{"id": "c1"}, {"id": "c2"}, {"id": "c3"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": '{"tiny": 1}'},
+        {
+            "role": "tool",
+            "tool_call_id": "c2",
+            "content": json.dumps({"rows": ["x" * 80]}),
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "c3",
+            "content": json.dumps({"rows": ["y" * 80]}),
+        },
+    ]
+    compacted: set[str] = set()
+    assert (
+        compact_oldest_results(
+            messages,
+            fits=lambda _m: True,
+            to_handle=lambda _m: {"r": 1},
+            compacted=compacted,
+        )
+        == []
+    )
+    changed = compact_oldest_results(
+        messages,
+        fits=lambda m: "xxx" not in json.dumps(m),
+        to_handle=lambda m: None if "tiny" in m["content"] else {"result_id": "R1"},
+        compacted=compacted,
+    )
+    assert changed == ["c2"]
+    assert compacted == {"c1", "c2"}
+    assert json.loads(messages[4]["content"]) == {"result_id": "R1"}
+    assert "y" in messages[5]["content"]  # stopped as soon as fits() turned True
+
+
+def test_six_rounds_of_large_results_stay_under_budget_via_handles():
+    big_rows = [[i, f"客户{i:04d}", "12345.67"] for i in range(400)]
+    calls = [_call(f'{{"value": {i}}}', call_id=f"c{i}") for i in range(1, 6)]
+    calls.append(
+        _call('{"result_id": "R1", "offset": 3, "limit": 2}', "read_result", "c6")
+    )
+    gateway = _Scripted([*calls, ToolChatResponse("完成")])
+    offered_Round1 = []
+
+    orig = gateway.chat_with_tools
+
+    def spy(messages, tools, *, tool_choice="auto"):
+        offered_Round1.append([t["function"]["name"] for t in tools])
+        return orig(messages, tools, tool_choice=tool_choice)
+
+    gateway.chat_with_tools = spy  # type: ignore[method-assign]
+    result = run_tool_loop(
+        gateway,
+        system_prompt="s",
+        user_prompt="u",
+        specs=[SPEC],
+        handlers={"probe": lambda _a: ToolReply({"rows": big_rows, "total_rows": 400})},
+        limits=LoopLimits(max_rounds=7, result_max_tokens=300, backoff_seconds=0),
+        sleep=lambda _s: None,
+    )
+    assert result.stop_reason == "answered_in_text"
+    assert result.rounds == 7
+    assert result.handles == 5
+    assert offered_Round1[0] == ["probe"]  # untouched until a handle exists
+    assert "read_result" in offered_Round1[1]
+    assert all(
+        count_tokens(req) <= TOOL_LOOP.available_tokens for req in gateway.requests
+    )
+    page = json.loads(gateway.requests[-1][-1]["content"])
+    assert page["items"] == big_rows[3:5] and page["has_more"] is True
+
+
+def test_near_budget_loop_compacts_older_results_and_records_manifest():
+    tight = replace(TOOL_LOOP, budget_tokens=1500, output_reserve_tokens=200)
+    medium = {"rows": [[i, "华东渠道订单明细记录文本"] for i in range(35)]}
+    manifests = []
+
+    class _ManifestSpy(_Scripted):
+        def chat_with_tools(self, messages, tools, *, tool_choice="auto"):
+            manifests.append(_context_manifest.get())
+            return super().chat_with_tools(messages, tools, tool_choice=tool_choice)
+
+    gw = _ManifestSpy(
+        [*(_call(call_id=f"c{i}") for i in range(5)), ToolChatResponse("ok")]
+    )
+    result = run_tool_loop(
+        gw,
+        system_prompt="规则",
+        user_prompt="问题",
+        specs=[SPEC],
+        handlers={"probe": lambda _a: ToolReply(medium)},
+        limits=LoopLimits(context=tight, result_max_tokens=5000, backoff_seconds=0),
+        sleep=lambda _s: None,
+    )
+    assert result.stop_reason == "answered_in_text"
+    assert result.handles >= 1
+    assert all(m is not None and m.policy == "tool_loop/1" for m in manifests)
+    assert any(
+        e.action == "compressed" and e.reason == "near_budget"
+        for m in manifests
+        if m
+        for e in m.sections
+        if e.name == "history"
+    )
+
+
+def test_over_budget_context_stops_with_zero_silent_sends():
+    tiny = replace(TOOL_LOOP, budget_tokens=200, output_reserve_tokens=150)
+    gateway = _Scripted([ToolChatResponse("never")])
+    result = run_tool_loop(
+        gateway,
+        system_prompt="规" * 200,
+        user_prompt="问" * 200,
+        specs=[SPEC],
+        handlers={"probe": lambda _a: ToolReply({"ok": True})},
+        limits=LoopLimits(context=tiny, backoff_seconds=0),
+    )
+    assert result.stop_reason == "context_budget"
+    assert gateway.requests == []
+
+
+def test_handles_cannot_be_read_across_loop_runs():
+    big = {"rows": [[i, "机密数据" * 30] for i in range(30)]}
+    _run(
+        [_call(), ToolChatResponse("done")],
+        reply=ToolReply(big),
+        limits=LoopLimits(result_max_tokens=100, backoff_seconds=0),
+    )
+    # Task B tries to read R1 after forcing read_result open with its own handle,
+    # and before any handle exists (unknown tool).
+    r_before, gw_before, _ = _run(
+        [_call('{"result_id": "R1"}', "read_result"), ToolChatResponse("done")]
+    )
+    assert r_before.trace[0]["error_code"] == "tool_unknown"
+    r_other, gw_other, _ = _run(
+        [
+            _call(call_id="b1"),
+            _call('{"result_id": "R2"}', "read_result", "b2"),
+            ToolChatResponse("done"),
+        ],
+        reply=ToolReply({"rows": [["任务B"] * 40]}),
+        limits=LoopLimits(result_max_tokens=50, backoff_seconds=0),
+    )
+    assert r_other.trace[1]["error_code"] == "result_unknown"
+    assert "机密数据" not in json.dumps(gw_other.requests, ensure_ascii=False)
+
+
+def test_parallel_write_calls_are_refused_without_running():
+    write_spec = replace(SPEC, name="save", side_effect="write")
+    ran = []
+    batch = ToolChatResponse(
+        None,
+        (ToolCall("a", "probe", '{"value": 1}'), ToolCall("b", "save", '{"value": 2}')),
+    )
+    gw = _Scripted([batch, ToolChatResponse("ok")])
+    res = run_tool_loop(
+        gw,
+        system_prompt="s",
+        user_prompt="u",
+        policy=LoopPolicy(
+            specs=(SPEC, write_spec), limits=LoopLimits(backoff_seconds=0)
+        ),
+        handlers={
+            "probe": lambda a: ran.append(("r", a.value)) or ToolReply({"ok": 1}),
+            "save": lambda a: ran.append(("w", a.value)) or ToolReply({"ok": 2}),
+        },
+        sleep=lambda _s: None,
+    )
+    assert ran == [("r", 1)]
+    assert res.trace[1]["error_code"] == "tool_parallel_write_not_allowed"
+
+
+@pytest.mark.parametrize(
+    "stop_exc", [ModelBudgetExceeded("b"), ModelCallCancelled("c")]
+)
+def test_handler_crash_becomes_unavailable_while_task_stop_propagates(stop_exc):
+    res, _, _ = _run(
+        [_call()], reply=lambda _a: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    assert res.stop_reason == "unavailable"
+    assert res.trace[0]["error_code"] == "tool_handler_failed"
+    with pytest.raises(type(stop_exc)):
+        _run([_call()], reply=lambda _a: (_ for _ in ()).throw(stop_exc))

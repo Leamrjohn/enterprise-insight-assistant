@@ -25,10 +25,13 @@ class ToolConfig(ConfigDomain):
     tool_loop_backoff_seconds: float = 1.0
     knowledge_tool_loop_max_rounds: int = 4
     knowledge_tool_loop_max_tool_calls: int = 5
+    # T8: a tool result over this many tokens reaches the model as a handle.
+    tool_loop_result_max_tokens: int = 2000
 
     @field_validator(
         "tool_loop_max_rounds",
         "tool_loop_max_tool_calls",
+        "tool_loop_result_max_tokens",
         "knowledge_tool_loop_max_rounds",
         "knowledge_tool_loop_max_tool_calls",
     )

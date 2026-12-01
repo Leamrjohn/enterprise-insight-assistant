@@ -31,6 +31,9 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "tool_arguments_invalid": ErrorClass.CALLER,
     "tool_result_too_large": ErrorClass.CALLER,
     "tool_unknown": ErrorClass.CALLER,
+    "tool_parallel_write_not_allowed": ErrorClass.CALLER,
+    "result_unknown": ErrorClass.CALLER,
+    "result_offset_out_of_range": ErrorClass.CALLER,
     "sql_input_missing": ErrorClass.CALLER,
     "sql_validation_error": ErrorClass.CALLER,
     "sql_semantic_error": ErrorClass.CALLER,
@@ -53,6 +56,7 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "mcp_response_malformed": ErrorClass.INFRA,
     "tool_circuit_open": ErrorClass.INFRA,
     "tool_runtime_unexpected_error": ErrorClass.INFRA,
+    "tool_handler_failed": ErrorClass.INFRA,
     "tool_output_contract_invalid": ErrorClass.INFRA,
     # Budgets.
     "tool_budget_exhausted": ErrorClass.EXHAUSTED,
