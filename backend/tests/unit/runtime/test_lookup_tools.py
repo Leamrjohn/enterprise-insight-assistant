@@ -207,8 +207,8 @@ def test_the_data_model_is_offered_the_lookups_when_the_service_runs(monkeypatch
     tools = toolsets.build_toolset("data", {"tool_runtime": _Runtime()})  # type: ignore[typeddict-item]
     specs, _handlers = direct_tools(tools)
 
-    # T14: the two data writes only need the runtime, which records proposals.
-    assert tools.names() == ("sql_query", *LOOKUPS, *DATA_WRITES)
+    # T10 + T14: template_query runs on the service; data writes only need the runtime.
+    assert tools.names() == ("sql_query", "template_query", *LOOKUPS, *DATA_WRITES)
     assert [spec.name for spec in specs] == [*LOOKUPS, *DATA_WRITES]
 
 

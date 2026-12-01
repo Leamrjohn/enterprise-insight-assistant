@@ -29,6 +29,7 @@ from app.modules.workflow.orchestration.state import WorkflowState
 NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
     "data": (
         "sql_query",
+        "template_query",
         "metric_lookup",
         "dimension_list",
         "data_freshness",
@@ -159,6 +160,7 @@ def _write_only(name: str) -> ToolFactory:
 
 TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "sql_query": _sql_query,
+    "template_query": _service_only("template_query"),
     "rag_search": _rag_search,
     "metric_lookup": _service_only("metric_lookup"),
     "dimension_list": _service_only("dimension_list"),
