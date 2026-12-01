@@ -368,7 +368,7 @@ def test_handles_cannot_be_read_across_loop_runs():
     )
     # Task B tries to read R1 after forcing read_result open with its own handle,
     # and before any handle exists (unknown tool).
-    r_before, gw_before, _ = _run(
+    r_before, _, _ = _run(
         [_call('{"result_id": "R1"}', "read_result"), ToolChatResponse("done")]
     )
     assert r_before.trace[0]["error_code"] == "tool_unknown"
