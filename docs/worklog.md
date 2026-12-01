@@ -1295,3 +1295,9 @@
 - 验证：6 轮大结果不超预算并分页读取、接近预算压缩写清单、超预算 0 发送、跨循环句柄隔离、并发写拒绝、异常透传共 8 项新单测（test_tool_loop 27 通过）；pyright 0、ruff 0、import-linter 通过；门禁 model_route 回放 11/20 一致。
 - 冒烟 t8-2026-12-01（$0.0272，151.95s）：9 题成功、混合题 awaiting_review，与基线一致。
 - 遗留与待办：冒烟默认 model_tool_mode=off，真实模型分页调 read_result 留 T9 影子对比；T15 大结果题回放诊断显示失败源于多表关联 SUM 膨胀和 metric_lookup 参数错误（与预算无关，归 R7 和工具说明优化）；Knowledge/Planner 循环尚未包 LoopPolicy（仍走兼容参数）。
+
+## 2026-12-01 T10 模板查询（第 1 层）（用户选按月长表 SQL、独立匹配函数挂入 DataAgent 入口、批准改主链与 1 处工具集列表断言；match_template_request 用户让我补全）
+- 做了什么：query_registry.py 将 regional_revenue_comparison 改为单区域 2 列 ["月份","销售额"]、全区域 3 列 ["区域","月份","销售额"] 参数化长表 SQL 并加 render_compiled_sql 供血缘校验；新建 analysis/data/template_matching.py（match_template_request + execute_template_route，0 模型调用并过同一套指标与形状契约，权限/熔断拒绝直接停止不升级）；toolsets.py 在 Data 工具集挂 _service_only("template_query")；DataAgent 入口优先走模板；SQL 评测加 --strategy template。
+- 验证：74 题分层集精确命中全部 11 道模板题（0 误命中）、迷惑题与缺表拒绝、0 模型调用且命中冒烟比较指纹、权限/熔断拒绝不回退、未实现回退固定路线；T15 模板 9 题免费实测 9/9（100%，0 模型调用，高于模型路线 8/9）；test_lookup_tools 1 处工具名列表加入 template_query；全量 2392 通过 40 跳过、pyright 0、ruff 0、分层通过、sql 与 model_route 门禁通过。
+- 冒烟 t10-2026-12-01（$0.026231，139.97s）：9 题成功、混合题 awaiting_review；第 2 题对比题（任务 1404）真实命中模板，tokens 从 7755 降至 4986（-35.7%）、费用从 $0.002978 降至 $0.001881（-36.8%）。
+- 遗留：当前仅 regional_revenue_comparison 1 个已登记模板；model_tool_mode 打开时 ToolCallingDataAgent 尚未先走模板，留给下一单 T9 确定性分流统一调度三层路线。
