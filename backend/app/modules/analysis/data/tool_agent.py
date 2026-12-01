@@ -54,6 +54,7 @@ from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
     LoopLimits,
+    LoopPolicy,
     LoopResult,
     ToolReply,
     ToolSpec,
@@ -553,9 +554,10 @@ class ToolCallingDataAgent(DataAgent):
                 self._snapshot_catalog, seeded=self._seeded_tables(input, session)
             ),
             user_prompt=self._user_prompt(input, session),
-            specs=[*DATA_TOOL_SPECS, *direct_specs],
+            policy=LoopPolicy(
+                specs=(*DATA_TOOL_SPECS, *direct_specs), limits=self._limits
+            ),
             handlers={**session.handlers, **direct_handlers},
-            limits=self._limits,
         )
         session.attempts["model_attempts"] = loop.rounds
         session.attempts["tool_loop"] = {
@@ -563,6 +565,8 @@ class ToolCallingDataAgent(DataAgent):
             "stop_reason": loop.stop_reason,
             "rounds": loop.rounds,
             "trace": loop.trace,
+            "max_context_tokens": loop.max_context_tokens,
+            "handles": loop.handles,
         }
         return self._finish(input, session, loop)
 

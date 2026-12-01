@@ -1289,3 +1289,9 @@
 - 验证：check 模式 14 条参考 SQL 全过校验、行数与人工查询一致；录制 115 次调用 $0.107（护栏 $0.15）；回放 20 题判定与录制逐题一致；门禁 model_route passed；全量 2380 通过 40 跳过、pyright 0。未改主链代码，未跑冒烟。
 - 基线（给 T8/T9 比）：模型自选路线 11/20（开发 9/14、留出 2/6）；模板 8/9、大结果 1/6、含糊 2/5（3 题没先查就写 SQL）；切回固定路线 4 题。
 - 遗留：只有 1 个已登记模板，模板层题都是它的变体；模型自选层的固定路线对照（同题走 fixed）未录；集成测试里的含糊题依赖进程内查询，和线上经工具服务的传输不同。
+
+## 2026-12-01 T8 循环 v2 和结果句柄（用户选循环内存句柄不建表、保留原生多轮消息渐进转句柄、本单只跑常规冒烟；compact_oldest_results 用户让我补全）
+- 做了什么：新增 runtime/tools/results.py（单次循环内存 ToolResultStore + read_result 分页工具，未产生句柄前不加入 tools 以保持旧请求哈希）和 context/policies/tool_loop.py（tool_loop/1：预算 6000、预留 512）；tool_loop.py 接入 LoopPolicy、单条超阈值（TOOL_LOOP_RESULT_MAX_TOKENS=2000）及接近预算转句柄、超预算记 context_budget 零发送、每轮写 ContextManifest、同轮多调用拦截写工具、TASK_STOP 上抛而意外异常转 unavailable；Data 节点接 LoopPolicy。
+- 验证：6 轮大结果不超预算并分页读取、接近预算压缩写清单、超预算 0 发送、跨循环句柄隔离、并发写拒绝、异常透传共 8 项新单测（test_tool_loop 27 通过）；pyright 0、ruff 0、import-linter 通过；门禁 model_route 回放 11/20 一致。
+- 冒烟 t8-2026-12-01（$0.0272，151.95s）：9 题成功、混合题 awaiting_review，与基线一致。
+- 遗留与待办：冒烟默认 model_tool_mode=off，真实模型分页调 read_result 留 T9 影子对比；T15 大结果题回放诊断显示失败源于多表关联 SUM 膨胀和 metric_lookup 参数错误（与预算无关，归 R7 和工具说明优化）；Knowledge/Planner 循环尚未包 LoopPolicy（仍走兼容参数）。

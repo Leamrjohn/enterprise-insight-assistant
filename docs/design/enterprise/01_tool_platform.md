@@ -245,6 +245,8 @@ ALTER TABLE task_tool_results FORCE ROW LEVEL SECURITY;
 
 **为什么存数据库，不放 Redis：** 崩溃恢复后还要读到，而且需要 RLS。默认 7 天过期，由定时任务清理。
 
+> **2026-11-29 T8 实施决定（偏离说明）：** 经用户选型，大结果句柄改为保存在单次 `run_tool_loop` 的进程内 `ToolResultStore`（`runtime/tools/results.py`），不建 `task_tool_results` 表、不做迁移。理由：工具循环中途不做检查点，Worker 崩溃恢复后整个节点从头重跑，旧句柄无需跨崩溃存活；句柄随单次循环创建和销毁，跨任务、跨公司读取在结构上不存在共享存储，且报告证据仍取各节点自持的完整行，不读句柄库。
+
 ---
 
 ## 5. 失败路径
