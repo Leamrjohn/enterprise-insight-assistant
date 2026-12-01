@@ -153,6 +153,8 @@ def explored_first(attempts: dict) -> bool:
 
 def first_try_passed(attempts: dict) -> bool:
     """Did the first SQL the model wrote get through every gate?"""
+    if attempts.get("template_attempts") == 1 and attempts.get("model_attempts") == 0:
+        return True
     loop = attempts.get("tool_loop")
     if loop is None:
         return attempts.get("model_attempts") == 1 and attempts.get("sql_attempts") == 1
@@ -168,26 +170,27 @@ def evaluate_case(
     from app.modules.analysis.data.data_agent import DataAgent
     from app.modules.analysis.data.sql_generation import SQLGenerationService
     from app.modules.analysis.data.sql_tool import SQLTool
+    from app.modules.analysis.data.template_query import TemplateQueryTool
     from app.modules.analysis.data.tool_agent import ToolCallingDataAgent
     from app.modules.analysis.tool_protocol import Toolset
     from app.modules.reporting.semantic_review_service import SemanticReviewService
 
     sql_tool = SQLTool(data_source=source, snapshot_catalog=catalog)
+    tool_map: dict = {"sql_query": sql_tool}
+    if strategy == "template":
+        tool_map["template_query"] = TemplateQueryTool(data_source=source)
+    elif strategy != "fixed":
+        tool_map.update(
+            {
+                name: _InProcessLookup(name, source=source, catalog=catalog)
+                for name in LOOKUPS
+            }
+        )
     shared = {
         "sql_generator": SQLGenerationService(gateway=gateway, catalog=catalog),
         # T3b: agents no longer build their own tool; the caller hands it over.
         # T15: the model-chosen route also gets the lookups, as in production.
-        "tools": Toolset(
-            {"sql_query": sql_tool}
-            if strategy == "fixed"
-            else {
-                "sql_query": sql_tool,
-                **{
-                    name: _InProcessLookup(name, source=source, catalog=catalog)
-                    for name in LOOKUPS
-                },
-            }
-        ),
+        "tools": Toolset(tool_map),
         "data_source": source,
         "snapshot_catalog": catalog,
         "semantic_reviewer": SemanticReviewService(
@@ -196,7 +199,7 @@ def evaluate_case(
     }
     agent = (
         DataAgent(**shared)
-        if strategy == "fixed"
+        if strategy in ("fixed", "template")
         else ToolCallingDataAgent(
             gateway=gateway, seed_schema=strategy == "tools_seeded", **shared
         )
@@ -299,7 +302,7 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=FIXTURE)
     parser.add_argument(
         "--strategy",
-        choices=("fixed", "tools_seeded", "tools_on_demand"),
+        choices=("fixed", "template", "tools_seeded", "tools_on_demand"),
         default="fixed",
     )
     args = parser.parse_args()

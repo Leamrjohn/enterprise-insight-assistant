@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from app.modules.analysis.data.data_request import DataRequest
@@ -11,63 +12,71 @@ class CompiledQuery:
     allowed_tables: frozenset[str]
 
 
-REGIONAL_REVENUE_COMPARISON_SQL = """
-WITH monthly_revenue AS (
-    SELECT
-        c.region_code,
-        COALESCE(
-            SUM(o.total_amount) FILTER (
-                WHERE o.order_date >= %(current_month)s
-                  AND o.order_date < %(current_month)s + INTERVAL '1 month'
-            ),
-            0
-        ) AS current_revenue,
-        COALESCE(
-            SUM(o.total_amount) FILTER (
-                WHERE o.order_date >= %(comparison_month)s
-                  AND o.order_date < %(comparison_month)s + INTERVAL '1 month'
-            ),
-            0
-        ) AS comparison_revenue
-    FROM sales_orders AS o
-    JOIN customers AS c ON c.id = o.customer_id
-    WHERE o.status = 'delivered'
-      AND o.order_date >= LEAST(
-          %(current_month)s,
-          %(comparison_month)s
-      )
-      AND o.order_date < GREATEST(
-          %(current_month)s,
-          %(comparison_month)s
-      ) + INTERVAL '1 month'
-      AND (%(region)s::text IS NULL OR c.region_code = %(region)s::text)
-    GROUP BY c.region_code
-)
+SINGLE_REGION_REVENUE_COMPARISON_SQL = """
 SELECT
-    region_code,
-    current_revenue,
-    comparison_revenue,
-    current_revenue - comparison_revenue AS revenue_change,
-    CASE
-        WHEN comparison_revenue = 0 THEN NULL
-        ELSE ROUND(
-            (current_revenue - comparison_revenue)
-            / comparison_revenue * 100,
-            2
-        )
-    END AS revenue_change_rate
-FROM monthly_revenue
-ORDER BY revenue_change ASC NULLS LAST
+    to_char(o.order_date, 'YYYY-MM') AS "月份",
+    SUM(o.total_amount) AS "销售额"
+FROM sales_orders AS o
+JOIN customers AS c ON c.id = o.customer_id
+WHERE o.status = 'delivered'
+  AND (
+      (
+          o.order_date >= %(current_month)s
+          AND o.order_date < %(current_month)s + INTERVAL '1 month'
+      )
+      OR (
+          o.order_date >= %(comparison_month)s
+          AND o.order_date < %(comparison_month)s + INTERVAL '1 month'
+      )
+  )
+  AND (%(region)s::text IS NULL OR c.region_code = %(region)s::text)
+GROUP BY to_char(o.order_date, 'YYYY-MM')
+ORDER BY "月份" DESC
 LIMIT %(limit)s
 """
+
+ALL_REGIONS_REVENUE_COMPARISON_SQL = """
+SELECT
+    c.region_code AS "区域",
+    to_char(o.order_date, 'YYYY-MM') AS "月份",
+    SUM(o.total_amount) AS "销售额"
+FROM sales_orders AS o
+JOIN customers AS c ON c.id = o.customer_id
+WHERE o.status = 'delivered'
+  AND (
+      (
+          o.order_date >= %(current_month)s
+          AND o.order_date < %(current_month)s + INTERVAL '1 month'
+      )
+      OR (
+          o.order_date >= %(comparison_month)s
+          AND o.order_date < %(comparison_month)s + INTERVAL '1 month'
+      )
+  )
+  AND (%(region)s::text IS NULL OR c.region_code = %(region)s::text)
+GROUP BY c.region_code, to_char(o.order_date, 'YYYY-MM')
+ORDER BY c.region_code ASC, "月份" DESC
+LIMIT %(limit)s
+"""
+
+
+def _next_month_start(month_start: date) -> date:
+    if month_start.month == 12:
+        return date(month_start.year + 1, 1, 1)
+    return date(month_start.year, month_start.month + 1, 1)
 
 
 def compile_business_query(request: DataRequest) -> CompiledQuery:
     if request.query_id != "regional_revenue_comparison":
         raise ValueError(f"Query is not implemented: {request.query_id}")
 
+    sql = (
+        ALL_REGIONS_REVENUE_COMPARISON_SQL
+        if request.region is None
+        else SINGLE_REGION_REVENUE_COMPARISON_SQL
+    )
     return CompiledQuery(
-        sql=REGIONAL_REVENUE_COMPARISON_SQL,
+        sql=sql,
         parameters={
             "current_month": request.current_month,
             "comparison_month": request.comparison_month,
@@ -75,4 +84,42 @@ def compile_business_query(request: DataRequest) -> CompiledQuery:
             "limit": request.limit,
         },
         allowed_tables=frozenset({"customers", "sales_orders"}),
+    )
+
+
+def render_compiled_sql(request: DataRequest) -> str:
+    """Render validated enum/date fields into SQL text for lineage and evidence audit.
+
+    Database execution always uses compile_business_query() with bound parameters;
+    this text is never sent to a database cursor.
+    """
+    if request.query_id != "regional_revenue_comparison":
+        raise ValueError(f"Query is not implemented: {request.query_id}")
+    cur_start = request.current_month.isoformat()
+    cur_end = _next_month_start(request.current_month).isoformat()
+    cmp_start = request.comparison_month.isoformat()
+    cmp_end = _next_month_start(request.comparison_month).isoformat()
+    select_cols = (
+        'c.region_code AS "区域", to_char(o.order_date, \'YYYY-MM\') AS "月份"'
+        if request.region is None
+        else "to_char(o.order_date, 'YYYY-MM') AS \"月份\""
+    )
+    group_cols = (
+        "c.region_code, to_char(o.order_date, 'YYYY-MM')"
+        if request.region is None
+        else "to_char(o.order_date, 'YYYY-MM')"
+    )
+    region_clause = (
+        "" if request.region is None else f" AND c.region_code = '{request.region}'"
+    )
+    return (
+        f'SELECT {select_cols}, SUM(o.total_amount) AS "销售额" '
+        "FROM sales_orders AS o "
+        "JOIN customers AS c ON c.id = o.customer_id "
+        "WHERE o.status = 'delivered' "
+        f"AND ((o.order_date >= '{cur_start}' AND o.order_date < '{cur_end}') "
+        f"OR (o.order_date >= '{cmp_start}' AND o.order_date < '{cmp_end}'))"
+        f"{region_clause} "
+        f"GROUP BY {group_cols} "
+        f"LIMIT {request.limit}"
     )
