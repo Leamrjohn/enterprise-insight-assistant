@@ -22,6 +22,9 @@ from pathlib import Path
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.replay import RecordReplayGateway
 from app.modules.evaluation.tool_selection import (
+    NEWLY_WRONG_TRIGGER,
+    majority_rows,
+    newly_wrong,
     score_tool_case,
     summarize_tool_cases,
     tools_for_decision,
@@ -278,36 +281,58 @@ def main() -> None:
         choices=("fixed_planner_route", "model_choice", "node_lookup"),
         default="fixed_planner_route",
     )
+    # T12: each repeat records into its own folder, since identical requests share a key.
+    parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--baseline", type=Path, help="an earlier --report to compare")
     args = parser.parse_args()
 
     guard: BudgetGuardGateway | None = None
-    if args.mode == "replay":
-        gateway: ModelGateway = RecordReplayGateway(args.cassette_dir, mode="replay")
-    else:
+    if args.mode == "record":
         from app.core.gateway.factory import get_model_gateway
 
         guard = BudgetGuardGateway(
             get_model_gateway(), max_calls=args.max_calls, max_cost=args.max_cost
         )
-        gateway = RecordReplayGateway(args.cassette_dir, mode="record", inner=guard)
 
-    stopped, rows = None, []
+    stopped, runs = None, []
     try:
-        if args.strategy == "node_lookup":
-            rows = evaluate_node_lookups(gateway, load_lookup_cases())
-        else:
-            run = evaluate_model_choice if args.strategy == "model_choice" else evaluate
-            rows = run(gateway, load_cases())
+        for index in range(args.repeats):
+            directory = (
+                args.cassette_dir
+                if args.repeats == 1
+                else args.cassette_dir / f"run-{index + 1}"
+            )
+            gateway: ModelGateway = RecordReplayGateway(
+                directory, mode=args.mode, inner=guard
+            )
+            if args.strategy == "node_lookup":
+                runs.append(evaluate_node_lookups(gateway, load_lookup_cases()))
+            else:
+                run = (
+                    evaluate_model_choice
+                    if args.strategy == "model_choice"
+                    else evaluate
+                )
+                runs.append(run(gateway, load_cases()))
     except BudgetGuardExceeded as exc:
         stopped = str(exc)
+    rows = majority_rows(runs) if len(runs) > 1 else (runs[0] if runs else [])
     report = {
         "strategy": args.strategy,
         "mode": args.mode,
+        "repeats_completed": len(runs),
         "stopped_by_budget_guard": stopped,
         "model_calls": guard.calls if guard else 0,
         "estimated_cost_usd": str(guard.estimated_cost) if guard else "0",
         **summarize_tool_cases(rows),
     }
+    if args.baseline:
+        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))["results"]
+        worse = newly_wrong(baseline, rows)
+        report["newly_wrong"] = worse
+        report["retrieval_triggered"] = any(
+            len(cases) >= NEWLY_WRONG_TRIGGER for cases in worse.values()
+        )
     if args.report:
         args.report.write_text(
             json.dumps({**report, "results": rows}, ensure_ascii=False, indent=2),
