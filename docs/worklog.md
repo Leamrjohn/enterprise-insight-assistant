@@ -1331,3 +1331,9 @@
 - 验证：两条新测试改前失败、改后通过；全量 2436 passed / 40 skipped；ruff、pyright 0 错误；冒烟 publication-gate-2026-12-02（$0.026461）9 成功 + 混合题 awaiting_review，与 T9c 基线逐题一致。
 - 遗留：冒烟 10 题无一触发校验失败，新路径只有单元测试覆盖。
 - 待办：只查数据分支校验失败时回答文字仍是“文档回答未通过证据校验”（`_safe_validation_failure_answer`），用词与路线不符；本次未改。
+
+## 2026-12-02 T12 前置：冻结工具选择题集、定测量方法（设计审计 19、20；用户逐题审核，第 1～4 题按方案 A 保持）
+- 做了什么：`tool_selection_lookups_v1` 补 7 题（两个写工具、只读题禁止写工具、doc_read、report_export、doc_version_diff），共 28 题，用户审核后冻结；计划 T12 行写入测量方法（每题 3 次按多数、与 T11b 基线逐题比、某节点新错 ≥2 题才算下降、调用 forbidden 即错）。
+- 测试期望改动：`test_lookup_cases_name_only_tools_their_node_offers` 题数 21→28，并检查 forbidden 工具属于该节点且不与可接受重叠。
+- 验证：tests/unit/evaluation 217 passed / 2 skipped；未调用模型。
+- 遗留：评分只看第一轮调了哪个工具，相对时间题若模型在 SQL 里用 MAX 自求最新日期会被误判，复核时人工改判；规划节点工具选择未纳入（脚本只支持数据和知识节点）；run_tool_selection_evaluation 还不支持每题跑 3 次，T12 开工时加。
