@@ -1,6 +1,7 @@
 """The report composer must preserve evidence links and uncertainty boundaries."""
 
 from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.reporting import reviewer_agent
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 
@@ -204,3 +205,42 @@ def test_reviewer_returns_explicit_partial_result_for_refuted_claim() -> None:
     assert "不支持该数值断言" in (result.answer or "")
     assert result.evidence[0]["report"]["status"] == "partial"
     assert result.evidence[0]["report"]["confirmed_facts"] == []
+
+
+def test_data_only_answer_that_fails_validation_is_reported_as_partial(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        reviewer_agent,
+        "_validate_final_answer",
+        lambda **kwargs: (
+            False,
+            {"schema_valid": True, "numbers_valid": False, "citations_valid": True},
+        ),
+    )
+    result = ReviewerAgent().run(
+        AgentInput(
+            question="销售额是多少？",
+            user_id=1,
+            context={
+                "plan": {"route": "data_only"},
+                "data_result": {
+                    "status": "ready",
+                    "evidence": [
+                        {
+                            "purpose": "查询销售额",
+                            "columns": ["销售额"],
+                            "rows": [[100]],
+                            "metric_assessment": {
+                                "status": "supported",
+                                "reason": "指标已验证。",
+                            },
+                        }
+                    ],
+                },
+            },
+        )
+    )
+
+    assert result.evidence[0]["answer_validation"]["numbers_valid"] is False
+    assert result.evidence[0]["report"]["status"] == "partial"

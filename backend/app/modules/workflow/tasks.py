@@ -570,6 +570,7 @@ def _save_workflow_result(
         review_status=review_result.get("review_status"),
         report=report,
         company_id=getattr(record, "company_id", None),
+        deterministic_validation=deterministic_validation,
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status

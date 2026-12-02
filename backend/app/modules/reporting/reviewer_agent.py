@@ -517,6 +517,21 @@ class ReviewerAgent(Agent):
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
             )
+            if not valid:
+                # A failed deterministic check must never publish as completed.
+                report = report.model_copy(
+                    update={
+                        "status": "partial",
+                        "limitations": [
+                            *report.limitations,
+                            Limitation(
+                                code="final_answer_validation_failed",
+                                message="数据回答未通过数值、引用或格式校验。",
+                                next_step="检查查询结果后重试。",
+                            ),
+                        ],
+                    }
+                )
             return AgentOutput(
                 success=True,
                 answer=(

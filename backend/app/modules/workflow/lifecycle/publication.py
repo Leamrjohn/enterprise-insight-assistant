@@ -39,6 +39,7 @@ def decide_completion(
     review_status: object,
     report: FinalAnalysisReport | None,
     company_id: int | None,
+    deterministic_validation: dict | None = None,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
     if terminal_outcome == "needs_clarification":
@@ -56,6 +57,15 @@ def decide_completion(
     ):
         return CompletionDecision(
             "failed", "failed", "not_published", "none", "workflow_failed"
+        )
+    # The deterministic gate, not the reviewer, decides whether a report publishes.
+    if (deterministic_validation or {}).get("status") == "failed":
+        return CompletionDecision(
+            "partial",
+            "partial",
+            "published_partial" if report is not None else "not_published",
+            "report" if report is not None else "none",
+            "deterministic_validation_failed",
         )
     if review_status == "partial" or (
         report is not None and report.status == "partial"
