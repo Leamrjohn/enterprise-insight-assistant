@@ -23,7 +23,7 @@ docs/
   evaluation/        评测用的题目选择（development_case_selection.json，冒烟和评测脚本会读它）
   operations/        运行手册、告警手册
   audits/            计划审核记录
-  smoke_results/     每次部署后的冒烟记录（run_smoke_tests.py 写到这里）
+  smoke_results/     每次部署后的冒烟记录（run_smoke_tests.py 写到这里；只在本地，已被 .gitignore 忽略）
   learning/          学习材料：R3 前代码讲解、函数索引、R3 工具调用链、运行路线图
   history/           冻结的历史：evidence.md（旧证据）、archive_summary（已删除旧文档的摘要和找回方法）
 ```

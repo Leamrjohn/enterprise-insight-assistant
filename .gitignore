@@ -59,6 +59,8 @@ output/
 gate-reports/
 # 本机会话交接和临时产物（不进版本库）
 .handoff/
+# 冒烟结果只在本地保留（run_smoke_tests.py 写入）
+docs/smoke_results/
 .tmp_comments/
 pytest-of-*/
 data-gym-cache/

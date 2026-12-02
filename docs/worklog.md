@@ -1314,6 +1314,17 @@
 - 冒烟 t9-r2-2026-12-02（$0.025955，141.78s）：9 题成功、混合题 awaiting_review，回到基线；上轮 knowledge-quality-batch-evidence 结果错误确认是模型波动。
 - 遗留：分流规则仍是关键词而非 Planner 事实（代码已标 shortcut），留到 R7；固定路线失败再升级会花两份钱，靠任务级模型预算兜底。
 
+## 2026-12-02 第二轮设计审计待办（只读审计，未修）
+
+- P0 确定性校验没有参与发布决策：`tasks._save_workflow_result` 只记录 `deterministic_validation`，`decide_completion` 不看它；Reviewer 的 data_only 分支校验失败时没有把 `report.status` 降为 partial，存在“校验失败仍发布 completed”的路径。
+- P0 分流事实用 UTC 日期：`dispatch.py::DispatchContext.build` 用 `datetime.now(UTC).date()`，与 `business_today()` 不一致；凌晨会选错层或期间。
+- P0 错误分类有三张表：`runtime/tools/errors.py`、`orchestration/router.py`、`nodes/data.py`；新码只改一张会静默改变重试。
+- P0 文档可见性四处重复：`tools/authorization.py`、`tool_service/documents.py`、`reporting/citation_validation.py`、`tool_service/history.py`；新规则只改一处会泄漏或误拒。
+- P1 温度未冻结：`model_policy_snapshot` 没有 temperature，网关每次读 `settings.llm_temperature=0.2`；R5 G2/G3 按节点配置并冻结。
+- P1 其他：重试六层无归属表；发布状态三处决定；`model_tool_mode` 两处解释；T9 计划/代码/worklog 对“升级”说法不一致；修复轮退回固定层；模板匹配词表；T15/T12 固定阈值；评测题多为 draft；引用校验 N+1；记忆召回全表扫描。
+- 详情：`docs/audits/design_audit_2026-12-02.md`。
+- 处理情况（同日更新）：已修 1、3、4、8、9、14、16、19、20、22、23（PR #117～#120，逐条判断见本审计后的各工单记录）；推迟：2、7 顺手改，5、6 归 R5，10～12 归 R7，13 归 M4，15 归 C6，18 的 API 部分归 R4，21 随 T15；17 判定不成立，不改。
+
 ## 2026-12-02 T9b 分流修订（用户选：分流为唯一决策点、删升级；多步判断先不做；含糊题另开 T9c）
 - 做了什么：T9b-1（6821851）模板匹配只在分流时做一次并交给 DataAgent，删除固定路线失败升级（只记 suspected_misroute），开关去掉 shadow；T9b-2（35769bd）分流表只留模板和时间缺失两条规则，修 Planner 把“各区域”写成实体时模板不命中，新增 run_dispatch_evaluation.py（真实 Planner 输出 → 分流，开发/留出分开计分）。
 - 试过放弃：Planner 加 query_steps 让它更常把 action 写成 route（旧提示词 8/8，新两版 16 次错 6）；Data 节点单独判断把题全判单步；且模型自选在大结果题仅 1/6，多步分流待 R7。
