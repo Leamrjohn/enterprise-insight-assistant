@@ -1325,3 +1325,9 @@
 - 验证：分流评测 2 道只缺时间的含糊题改为按 2025-10 至 2025-12 分析，另 3 道还缺指标/对象/维度继续反问（$0.0012，录音在 artifacts/evaluation-20261202-t9c-assume）；单测 22 个、全量 2434 通过、pyright 0、import-linter 通过。
 - 冒烟 t9c-2026-12-02（$0.026309，160.93s）：9 题成功、混合题 awaiting_review，澄清题仍反问，与基线一致。
 - 待办：T14 的 suspected_data 局限加到 completed 报告上会被校验拒绝（schemas 规定 completed 不能有限制），需确认并修；dispatch.py 仍用 UTC 日期（设计审计 P0）。
+
+## 2026-12-02 发布门禁插队修复（设计审计问题 1；用户批准插队，选全部由我改）
+- 做了什么：Reviewer 只查数据分支校验失败时报告降为 partial；`decide_completion` 新增 `deterministic_validation`，status=failed 一律 partial（有报告 published_partial），排在需要澄清和工作流失败之后；tasks 传入校验结果（114c3f9，PR #117，栈在 #116 上）。
+- 验证：两条新测试改前失败、改后通过；全量 2436 passed / 40 skipped；ruff、pyright 0 错误；冒烟 publication-gate-2026-12-02（$0.026461）9 成功 + 混合题 awaiting_review，与 T9c 基线逐题一致。
+- 遗留：冒烟 10 题无一触发校验失败，新路径只有单元测试覆盖。
+- 待办：只查数据分支校验失败时回答文字仍是“文档回答未通过证据校验”（`_safe_validation_failure_answer`），用词与路线不符；本次未改。
