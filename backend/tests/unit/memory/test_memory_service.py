@@ -278,3 +278,51 @@ def test_planner_memory_selection_has_a_token_budget_and_metadata_only_manifest(
         for fragment in manifest["fragments"]
     )
     assert all("content" not in fragment for fragment in manifest["fragments"])
+
+
+# --- R4 M2: memories are used only while the user may still run an analysis
+
+
+def _analyst_with_memory(db_session, user, name):
+    company = Company(name=name)
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    membership = CompanyMember(company_id=company.id, user_id=user.id, role="analyst")
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=company.id,
+        question="销售分析",
+        status="partial",
+        stage="completed",
+    )
+    db_session.add_all([membership, task])
+    db_session.flush()
+    persist_report_memory(db_session, task=task, report=_partial_report())
+    db_session.flush()
+    assert planner_memories(db_session, company_id=company.id, user_id=user.id)
+    return company, membership
+
+
+def test_a_deactivated_account_gets_no_memories(db_session, test_user) -> None:
+    company, _ = _analyst_with_memory(db_session, test_user, "memory-deactivated")
+
+    test_user.is_active = False
+    db_session.flush()
+
+    assert (
+        planner_memories(db_session, company_id=company.id, user_id=test_user.id) == []
+    )
+
+
+def test_a_role_without_analysis_permission_gets_no_memories(
+    db_session, test_user
+) -> None:
+    company, membership = _analyst_with_memory(db_session, test_user, "memory-viewer")
+
+    membership.role = "viewer"
+    db_session.flush()
+
+    assert (
+        planner_memories(db_session, company_id=company.id, user_id=test_user.id) == []
+    )

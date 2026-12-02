@@ -10,9 +10,11 @@ from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.modules.documents.search_tokens import jieba_tokens
+from app.modules.identity.models import User
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
+from app.modules.organizations.roles import may_analyze
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.models import AnalysisTask
 from sqlalchemy import or_
@@ -75,6 +77,27 @@ def _recency(created_at: datetime, now: datetime) -> float:
     return max(0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS), MIN_RECENCY)
 
 
+def _may_use_memories(db: Session, *, company_id: int, user_id: int) -> bool:
+    """May this user's memories be used in an analysis right now? (R4 M2)
+
+    Checked at read time, not at submit time: an account deactivated or a role
+    downgraded while the task waited must not have its memories used.  The role
+    is the company role (CompanyMember.role), never the global User.role.
+    """
+    role = (
+        db.query(CompanyMember.role)
+        .join(User, User.id == CompanyMember.user_id)
+        .filter(
+            CompanyMember.company_id == company_id,
+            CompanyMember.user_id == user_id,
+            CompanyMember.status == "approved",
+            User.is_active.is_(True),
+        )
+        .scalar()
+    )
+    return role is not None and may_analyze(role)
+
+
 def select_planner_memories(
     db: Session,
     *,
@@ -107,16 +130,7 @@ def select_planner_memories(
     }
     if company_id is None:
         return [], manifest
-    active_member = (
-        db.query(CompanyMember.id)
-        .filter(
-            CompanyMember.company_id == company_id,
-            CompanyMember.user_id == user_id,
-            CompanyMember.status == "approved",
-        )
-        .first()
-    )
-    if active_member is None:
+    if not _may_use_memories(db, company_id=company_id, user_id=user_id):
         return [], manifest
     now = datetime.now(timezone.utc)
     query = (

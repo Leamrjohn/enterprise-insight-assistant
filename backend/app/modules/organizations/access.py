@@ -8,6 +8,7 @@ from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.organizations.repository import get_company, get_membership_for_user
+from app.modules.organizations.roles import may_analyze
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -67,6 +68,6 @@ def require_analysis_permission(
     context: CurrentCompanyContext = Depends(get_current_company_context),
 ) -> CurrentCompanyContext:
     """Allow only roles that may query a company data source."""
-    if context.role not in {"owner", "admin", "analyst"}:
+    if not may_analyze(context.role):
         raise HTTPException(status_code=403, detail="analysis permission required")
     return context

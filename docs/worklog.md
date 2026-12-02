@@ -1372,3 +1372,10 @@
 - 验证：新测试 + 记忆相关 143 passed；全量 2446 passed / 40 skipped；ruff、pyright 通过；开发库迁移成功，三表 relrowsecurity/relforcerowsecurity 均为 t，表所有者无范围查 analysis_memories 得 0 行。
 - 注意：本机跑测试要设 MIGRATION_DATABASE_USER=agent_migrator（与 CI 相同），否则改表迁移报“must be owner”。
 - 冒烟 r4-m1-memory-rls（任务 1478–1487，$0.026228，70,456 token，git 161fcd3）：8 成功、1 结果错误、1 失败。hybrid 待复核（已知）；knowledge-quality-batch-evidence 结果错误（document_qualifications_supported），c2-baseline、c5、c7、m7b、t7、t9 等至少 6 次冒烟出现过同一违规；本轮冒烟公司在 RLS 下写入 2 条记忆，30 分钟内各服务日志 RLS 报错 0 条。
+
+## 2026-12-02 R4 M2 记忆读取权限（用户选方案 A 并修订：选记忆按“能否做分析”判断，记忆列表 API 不动，内容敏感级别归 M6；批准改权限）
+- 做了什么：select_planner_memories 抽出 _may_use_memories（一次 join 查询：成员 approved + 账号 is_active + 公司角色 may_analyze）；角色表原样从 runtime/tools/permissions.py 挪到 organizations/roles.py（organizations 在最底层，access.py 不能引用 runtime），permissions.py 改为导入并保留旧名字；access.py 分析权限改用 may_analyze，审计 18 的 API 部分完成。
+- 测试改动：test_memory_service 新增 2 条（停用后 0 条、降为 viewer 后 0 条），未改已有期望。
+- 验证：相关 677 passed；全量 2448 passed / 40 skipped；记忆评测 8/8、必取召回 1.0、违规 0；ruff、pyright、import-linter（2 kept）通过。
+- 遗留：documents/repository.py:114、documents/api.py:51 仍各有一份写死的角色集合（文档可见级别阶梯，不是分析权限），未并入角色表。
+- 冒烟 r4-m2-memory-read-permission（任务 1488–1497，$0.026108，70,220 token，git 0be1f14）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司写入 2 条记忆、累计被选用 2 次（use_count），说明正常分析师仍能用到记忆；10 分钟内 worker/tools/api 日志 RLS 报错与 Traceback 0 条。
