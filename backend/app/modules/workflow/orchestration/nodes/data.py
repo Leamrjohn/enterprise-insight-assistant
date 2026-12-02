@@ -11,12 +11,15 @@ from app.modules.analysis.metrics.facts import (
     build_data_evidence,
 )
 from app.modules.runtime.model_governance import model_node_scope
+from app.modules.workflow.orchestration.dispatch import (
+    DispatchContext,
+    dispatch_mode,
+    select_dispatch,
+    should_escalate_to_model_tools,
+)
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
-from app.modules.workflow.orchestration.nodes._common import (
-    _effective_question,
-    model_tools_enabled,
-)
+from app.modules.workflow.orchestration.nodes._common import _effective_question
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
 
@@ -33,20 +36,11 @@ def _data_node(state: WorkflowState) -> NodeStep:
     data_source = state.get("business_data_source")
     snapshot_data = state.get("schema_catalog")
     tools = build_toolset("data", state)
-    if data_source is not None and snapshot_data is not None:
-        catalog = SnapshotCatalog.from_snapshot(snapshot_data)
-        if state.get("tool_runtime") is not None and model_tools_enabled(
-            state.get("company_id")
-        ):
-            agent = ToolCallingDataAgent(
-                tools=tools, data_source=data_source, snapshot_catalog=catalog
-            )
-        else:
-            agent = DataAgent(
-                tools=tools, data_source=data_source, snapshot_catalog=catalog
-            )
-    else:
-        agent = DataAgent(tools=tools)
+    catalog = (
+        SnapshotCatalog.from_snapshot(snapshot_data)
+        if data_source is not None and snapshot_data is not None
+        else None
+    )
     data_context = {}
     if state.get("routing_feedback") is not None:
         data_context["feedback"] = state["routing_feedback"]
@@ -61,8 +55,26 @@ def _data_node(state: WorkflowState) -> NodeStep:
                 "semantic_review_enabled": True,
             }
         )
+    question = _effective_question(state)
     is_repair = bool((state.get("routing_feedback") or {}).get("mode"))
     runtime = state.get("tool_runtime")
+    mode = (
+        dispatch_mode(state.get("company_id"))
+        if runtime is not None and catalog is not None and not is_repair
+        else "off"
+    )
+    decision = (
+        select_dispatch(
+            DispatchContext.build(
+                "data",
+                question=question,
+                plan=state.get("plan"),
+                catalog=catalog,
+            )
+        )
+        if mode != "off"
+        else None
+    )
     # T6: an open circuit fails the node now, before the model writes any SQL.
     blocked = runtime.circuit_open("sql_query") if runtime is not None else None
     if blocked is not None:
@@ -70,14 +82,53 @@ def _data_node(state: WorkflowState) -> NodeStep:
             success=False, error=blocked.error, error_code=blocked.error_code
         )
     else:
+        agent_input = AgentInput(
+            question=question,
+            user_id=state["user_id"],
+            context=data_context,
+        )
         with model_node_scope("data", is_repair=is_repair):
-            result = agent.run(
-                AgentInput(
-                    question=_effective_question(state),
-                    user_id=state["user_id"],
-                    context=data_context,
+            if (
+                mode == "enforce"
+                and decision is not None
+                and decision.layer == "model_chosen"
+                and data_source is not None
+                and catalog is not None
+            ):
+                result = ToolCallingDataAgent(
+                    tools=tools, data_source=data_source, snapshot_catalog=catalog
+                ).run(agent_input)
+            else:
+                fixed_agent = (
+                    DataAgent(
+                        tools=tools, data_source=data_source, snapshot_catalog=catalog
+                    )
+                    if data_source is not None and catalog is not None
+                    else DataAgent(tools=tools)
                 )
-            )
+                result = fixed_agent.run(agent_input)
+                if (
+                    mode == "enforce"
+                    and decision is not None
+                    and decision.layer == "fixed"
+                    and not result.success
+                    and should_escalate_to_model_tools(result.error_code)
+                    and data_source is not None
+                    and catalog is not None
+                ):
+                    prev_code = result.error_code
+                    result = ToolCallingDataAgent(
+                        tools=tools, data_source=data_source, snapshot_catalog=catalog
+                    ).run(agent_input)
+                    result.attempts = {
+                        **(result.attempts or {}),
+                        "escalated_from_fixed": prev_code,
+                    }
+        if decision is not None and mode in ("shadow", "enforce"):
+            result.attempts = {
+                **(result.attempts or {}),
+                "dispatch": decision.to_record(mode),
+            }
     if result.success:
         update: dict[str, Any] = {
             "data_result": {

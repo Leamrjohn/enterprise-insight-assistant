@@ -176,10 +176,34 @@ def evaluate_case(
     from app.modules.reporting.semantic_review_service import SemanticReviewService
 
     sql_tool = SQLTool(data_source=source, snapshot_catalog=catalog)
+    plan = {
+        "evaluation_scope": {
+            "entities": case["entities"],
+            "period": case["period"],
+        }
+    }
+    routed_decision = None
+    if strategy == "routed":
+        from app.modules.workflow.orchestration.dispatch import (
+            DispatchContext,
+            select_dispatch,
+            should_escalate_to_model_tools,
+        )
+
+        routed_decision = select_dispatch(
+            DispatchContext.build(
+                "data", question=case["question"], plan=plan, catalog=catalog
+            )
+        )
+    effective = (
+        ("template" if routed_decision.layer == "template" else routed_decision.layer)
+        if routed_decision is not None
+        else strategy
+    )
     tool_map: dict = {"sql_query": sql_tool}
-    if strategy == "template":
+    if effective == "template":
         tool_map["template_query"] = TemplateQueryTool(data_source=source)
-    elif strategy != "fixed":
+    elif effective in ("tools_seeded", "tools_on_demand", "model_chosen"):
         tool_map.update(
             {
                 name: _InProcessLookup(name, source=source, catalog=catalog)
@@ -199,26 +223,37 @@ def evaluate_case(
     }
     agent = (
         DataAgent(**shared)
-        if strategy in ("fixed", "template")
+        if effective in ("fixed", "template")
         else ToolCallingDataAgent(
-            gateway=gateway, seed_schema=strategy == "tools_seeded", **shared
+            gateway=gateway, seed_schema=effective == "tools_seeded", **shared
         )
     )
-    output = agent.run(
-        _agent_input(
-            question=case["question"],
-            user_id=0,
-            context={
-                "semantic_review_enabled": True,
-                "plan": {
-                    "evaluation_scope": {
-                        "entities": case["entities"],
-                        "period": case["period"],
-                    }
+    agent_input = _agent_input(
+        question=case["question"],
+        user_id=0,
+        context={"semantic_review_enabled": True, "plan": plan},
+    )
+    output = agent.run(agent_input)
+    if (
+        routed_decision is not None
+        and routed_decision.layer == "fixed"
+        and not output.success
+        and should_escalate_to_model_tools(output.error_code)
+    ):
+        loop_tools = Toolset(
+            {
+                "sql_query": sql_tool,
+                **{
+                    name: _InProcessLookup(name, source=source, catalog=catalog)
+                    for name in LOOKUPS
                 },
-            },
+            }
         )
-    )
+        output = ToolCallingDataAgent(
+            gateway=gateway,
+            seed_schema=False,
+            **{**shared, "tools": loop_tools},
+        ).run(agent_input)
     evidence = output.evidence[0] if output.evidence else {}
     expect = case.get("expect", "rows")
     verdict = (
@@ -302,7 +337,7 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=FIXTURE)
     parser.add_argument(
         "--strategy",
-        choices=("fixed", "template", "tools_seeded", "tools_on_demand"),
+        choices=("fixed", "template", "routed", "tools_seeded", "tools_on_demand"),
         default="fixed",
     )
     args = parser.parse_args()
