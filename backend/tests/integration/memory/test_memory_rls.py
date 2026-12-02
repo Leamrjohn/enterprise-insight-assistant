@@ -1,0 +1,106 @@
+"""R4 M1: the database keeps each company to its own memory rows."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from app.db.session import set_tenant_scope
+from app.modules.identity.models import User
+from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
+from app.modules.memory.sources import MemorySource
+from app.modules.organizations.models import Company
+from app.modules.workflow.models import AnalysisTask
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+_MODELS = (AnalysisMemory, MemorySource, MemoryAuditEvent)
+
+
+def _company_with_memory(db, name: str) -> Company:
+    company = Company(name=name)
+    user = User(name=f"{name}-user", api_key=f"{name}-key")
+    db.add_all([company, user])
+    db.flush()
+    set_tenant_scope(db, company.id)
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=company.id,
+        question="8 月华东销售额",
+        status="completed",
+        stage="completed",
+    )
+    db.add(task)
+    db.flush()
+    source = MemorySource(
+        company_id=company.id,
+        source_task_id=task.id,
+        source_type="validated_report",
+        idempotency_key=f"rls:{task.id}",
+    )
+    db.add(source)
+    db.flush()
+    memory = AnalysisMemory(
+        company_id=company.id,
+        user_id=user.id,
+        source_task_id=task.id,
+        memory_source_id=source.id,
+        memory_type="validated_report_facts",
+        content={"confirmed_facts": [{"statement": f"{name} 的结论"}]},
+        expires_at=datetime.now(timezone.utc) + timedelta(days=30),
+    )
+    db.add(memory)
+    db.flush()
+    db.add(
+        MemoryAuditEvent(
+            company_id=company.id,
+            memory_id=memory.id,
+            original_memory_id=memory.id,
+            action="created",
+            actor_kind="system",
+        )
+    )
+    db.flush()
+    return company
+
+
+def _clear_scope(db) -> None:
+    db.info.pop("tenant_company_id", None)
+    db.execute(text("RESET app.company_id"))
+
+
+def test_a_query_without_company_condition_sees_only_the_scoped_company(
+    db_session,
+) -> None:
+    first = _company_with_memory(db_session, "rls-mem-first")
+    second = _company_with_memory(db_session, "rls-mem-second")
+
+    set_tenant_scope(db_session, second.id)
+    for model in _MODELS:
+        # No company predicate on purpose: RLS is the backstop.
+        companies = {row.company_id for row in db_session.query(model).all()}
+        assert companies == {second.id}, model.__tablename__
+    assert first.id != second.id
+
+
+def test_no_scope_sees_zero_memory_rows(db_session) -> None:
+    _company_with_memory(db_session, "rls-mem-unscoped")
+
+    _clear_scope(db_session)
+    for model in _MODELS:
+        assert db_session.query(model).count() == 0, model.__tablename__
+
+
+def test_writing_a_row_for_another_company_is_refused(db_session) -> None:
+    first = _company_with_memory(db_session, "rls-mem-writer")
+    second = _company_with_memory(db_session, "rls-mem-target")
+
+    set_tenant_scope(db_session, first.id)
+    db_session.add(
+        MemoryAuditEvent(
+            company_id=second.id,
+            original_memory_id=0,
+            action="created",
+            actor_kind="system",
+        )
+    )
+    with pytest.raises(DBAPIError, match="row-level security"):
+        db_session.flush()

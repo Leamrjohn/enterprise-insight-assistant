@@ -806,6 +806,7 @@ def test_doc_version_diff_never_compares_an_unreadable_document(diff, versions):
 
 
 def _memory(db_session, *, company, user, statement):
+    set_tenant_scope(db_session, company.id)
     task = AnalysisTask(
         user_id=user.id,
         company_id=company.id,
