@@ -1369,5 +1369,6 @@
 ## 2026-12-02 R4 M1 记忆表行级安全（用户选方案 A：PostgreSQL RLS + 会话变量，批准改表）
 - 做了什么：新迁移 a7b8c9d0e1f2 给 analysis_memories、memory_sources、memory_audit_events 开启并强制 RLS，策略 company_id = app.company_id（未设为 0 行）；业务代码 0 改动，读写记忆的 5 条路径（API、worker、reviewer、工具服务、定时清理）原本都先 set_tenant_scope。
 - 测试改动：新增 tests/integration/memory/test_memory_rls.py 3 条（只见本公司、无范围 0 行、写别家被拒）；test_memory_service 3 条和 test_tool_server 的 _memory 辅助只在准备数据前补 set_tenant_scope，期望值未改。
-- 验证：新测试 + 记忆相关 143 passed；全量 2446 passed / 40 skipped；ruff、pyright 通过；开发库迁移成功，三表 relrowsecurity/relforcerowsecurity 均为 t，表所有者无范围查 analysis_memories 得 0 行。冒烟见下条。
+- 验证：新测试 + 记忆相关 143 passed；全量 2446 passed / 40 skipped；ruff、pyright 通过；开发库迁移成功，三表 relrowsecurity/relforcerowsecurity 均为 t，表所有者无范围查 analysis_memories 得 0 行。
 - 注意：本机跑测试要设 MIGRATION_DATABASE_USER=agent_migrator（与 CI 相同），否则改表迁移报“must be owner”。
+- 冒烟 r4-m1-memory-rls（任务 1478–1487，$0.026228，70,456 token，git 161fcd3）：8 成功、1 结果错误、1 失败。hybrid 待复核（已知）；knowledge-quality-batch-evidence 结果错误（document_qualifications_supported），c2-baseline、c5、c7、m7b、t7、t9 等至少 6 次冒烟出现过同一违规；本轮冒烟公司在 RLS 下写入 2 条记忆，30 分钟内各服务日志 RLS 报错 0 条。
