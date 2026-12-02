@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
+from app.db.session import set_tenant_scope
 from app.modules.memory.models import AnalysisMemory
 from app.modules.memory.service import (
     DEFAULT_MEMORY_TTL,
@@ -53,6 +54,7 @@ def test_planner_memory_is_scoped_to_active_company_membership(
     company = Company(name="memory-company")
     db_session.add(company)
     db_session.flush()
+    set_tenant_scope(db_session, company.id)
     membership = CompanyMember(
         company_id=company.id, user_id=test_user.id, role="analyst"
     )
@@ -138,6 +140,7 @@ def test_expired_or_deleted_source_memory_is_never_selected(
     company = Company(name="memory-expiry-company")
     db_session.add(company)
     db_session.flush()
+    set_tenant_scope(db_session, company.id)
     db_session.add(
         CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst")
     )
@@ -192,6 +195,7 @@ def test_planner_memory_selection_has_a_token_budget_and_metadata_only_manifest(
     company = Company(name="memory-budget-company")
     db_session.add(company)
     db_session.flush()
+    set_tenant_scope(db_session, company.id)
     db_session.add(
         CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst")
     )
