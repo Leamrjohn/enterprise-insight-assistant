@@ -10,6 +10,11 @@ from app.core.exceptions import (
 )
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.planner.assumptions import (
+    may_assume_time,
+    planner_feedback,
+    time_assumption,
+)
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
@@ -17,6 +22,7 @@ from app.modules.analysis.planner.planner_decision import (
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import model_node_scope
@@ -95,6 +101,16 @@ def _planner_history_summary(state: WorkflowState) -> list[str] | None:
     return (frozen or {}).get("items") or None
 
 
+def _time_assumption(state: WorkflowState, plan: dict | None) -> dict | None:
+    """T9c: the period to assume instead of asking back, or None to keep asking."""
+    if state.get("routing_feedback") is not None or state.get("tool_runtime") is None:
+        return None
+    if not may_assume_time(state["question"], plan, business_today()):
+        return None
+    reply = build_toolset("data", state).call("data_freshness", {})
+    return time_assumption(reply.data) if reply.success else None
+
+
 def _planner_node(state: WorkflowState) -> NodeStep:
     """
     Planner 节点：分析问题，输出计划。
@@ -110,40 +126,55 @@ def _planner_node(state: WorkflowState) -> NodeStep:
         else PlannerAgent()
     )
     history_summary = _planner_history_summary(state)
+    context = {
+        "conversation_context": _planner_conversation_context(state),
+        **({"history_summary": history_summary} if history_summary else {}),
+        **(
+            {"planner_memory": state["planner_memory"]}
+            if state.get("planner_memory")
+            else {}
+        ),
+        **(
+            {"attachment_context": state["attachment_context"]}
+            if state.get("attachment_context")
+            else {}
+        ),
+        **(
+            {"feedback": state["routing_feedback"]}
+            if state.get("routing_feedback") is not None
+            else {}
+        ),
+        **(
+            {"retry_context": state["retry_context"]}
+            if state.get("retry_context") is not None
+            else {}
+        ),
+    }
     with model_node_scope("planner"):
         result = agent.run(
             AgentInput(
-                question=state["question"],
-                user_id=state["user_id"],
-                context={
-                    "conversation_context": _planner_conversation_context(state),
-                    **({"history_summary": history_summary} if history_summary else {}),
-                    **(
-                        {"planner_memory": state["planner_memory"]}
-                        if state.get("planner_memory")
-                        else {}
-                    ),
-                    **(
-                        {"attachment_context": state["attachment_context"]}
-                        if state.get("attachment_context")
-                        else {}
-                    ),
-                    **(
-                        {"feedback": state["routing_feedback"]}
-                        if state.get("routing_feedback") is not None
-                        else {}
-                    ),
-                    **(
-                        {"retry_context": state["retry_context"]}
-                        if state.get("retry_context") is not None
-                        else {}
-                    ),
-                },
+                question=state["question"], user_id=state["user_id"], context=context
             )
         )
+        assumption = _time_assumption(state, result.plan) if result.success else None
+        if assumption is not None:
+            retried = agent.run(
+                AgentInput(
+                    question=state["question"],
+                    user_id=state["user_id"],
+                    context={**context, "feedback": planner_feedback(assumption)},
+                )
+            )
+            # Keep the assumption only when the second pass plans an analysis.
+            if retried.success and (retried.plan or {}).get("action") == "analyze":
+                result = retried
+            else:
+                assumption = None
     if result.success and result.plan:
         update = {
             "plan": result.plan,
+            # Kept apart from the plan: semantic review may rebuild the plan.
+            "assumptions": [assumption] if assumption is not None else [],
             "scope_fingerprint": build_scope_fingerprint(state, result.plan),
             "planner_result": {
                 "status": "ready",

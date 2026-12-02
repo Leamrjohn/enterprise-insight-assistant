@@ -1319,3 +1319,9 @@
 - 试过放弃：Planner 加 query_steps 让它更常把 action 写成 route（旧提示词 8/8，新两版 16 次错 6）；Data 节点单独判断把题全判单步；且模型自选在大结果题仅 1/6，多步分流待 R7。
 - 验证：分流评测 47/60（模板 11/11、固定 36/37、模型自选 0/12：6 道含糊题被 Planner 反问留 T9c，6 道大结果题不分流），录音在 artifacts/evaluation-20261202-t9b-dispatch；全量 2412 通过、pyright 0、ruff 0、import-linter 通过；付费合计约 $0.125。
 - 冒烟 t9b-2026-12-02（$0.026275，176.38s）：9 题成功、混合题 awaiting_review，对比题走模板 4971 tokens，与基线一致。
+
+## 2026-12-02 T9c 按影响反问或假设（用户选：代码改判、Planner 提示词不动；验收修订为只缺时间的含糊题改为假设）
+- 做了什么：planner/assumptions.py（Planner 只缺 time_range 且 R4 不成立时，代码用 data_freshness 取所有表都覆盖的最近完整季度）；Planner 节点带 execution_feedback 再规划一次，第二次仍反问则照旧反问，修复轮不假设，日期用 business_today()；state 加 assumptions；tasks.py 定稿时由代码写入 code=assumption 的分析前提；报告校验把 assumption 排除在缺口之外。
+- 验证：分流评测 2 道只缺时间的含糊题改为按 2025-10 至 2025-12 分析，另 3 道还缺指标/对象/维度继续反问（$0.0012，录音在 artifacts/evaluation-20261202-t9c-assume）；单测 22 个、全量 2434 通过、pyright 0、import-linter 通过。
+- 冒烟 t9c-2026-12-02（$0.026309，160.93s）：9 题成功、混合题 awaiting_review，澄清题仍反问，与基线一致。
+- 待办：T14 的 suspected_data 局限加到 completed 报告上会被校验拒绝（schemas 规定 completed 不能有限制），需确认并修；dispatch.py 仍用 UTC 日期（设计审计 P0）。
