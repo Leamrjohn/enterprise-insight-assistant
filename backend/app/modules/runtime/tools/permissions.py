@@ -8,60 +8,28 @@ role_may_use, so the two sides of the defence in depth cannot drift apart.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
+
+# The table moved to organizations.roles (audit 18); re-exported so callers keep working.
+from app.modules.organizations.roles import (
+    DATA_CLASS_ORDER,
+    ROLE_CLEARANCE,
+    ROLE_PERMISSIONS,
+    DataClass,
+    Permission,
+)
 
 if TYPE_CHECKING:
     from app.modules.runtime.tools.definition import ToolDefinition
 
-Permission = Literal[
-    "data:query",
-    "data:catalog",
-    "doc:read",
-    "memory:read",
-    "report:read",
-    "report:write",
-    "doc:write",
-    "memory:write",
-    "data:flag",
+__all__ = [
+    "DATA_CLASS_ORDER",
+    "ROLE_CLEARANCE",
+    "ROLE_PERMISSIONS",
+    "DataClass",
+    "Permission",
+    "role_may_use",
 ]
-# Least to most sensitive (06_security_identity.md section 9).
-DataClass = Literal[
-    "public", "business_internal", "business_sensitive", "personal", "secret"
-]
-DATA_CLASS_ORDER: tuple[DataClass, ...] = (
-    "public",
-    "business_internal",
-    "business_sensitive",
-    "personal",
-    "secret",
-)
-
-_ANALYSIS: frozenset[Permission] = frozenset(
-    {
-        "data:query",
-        "data:catalog",
-        "doc:read",
-        "memory:read",
-        "report:read",
-        "report:write",
-        "doc:write",
-        "memory:write",
-        "data:flag",
-    }
-)
-ROLE_PERMISSIONS: dict[str, frozenset[Permission]] = {
-    "owner": _ANALYSIS,
-    "admin": _ANALYSIS,
-    "analyst": _ANALYSIS,
-    "viewer": frozenset(),
-}
-# The most sensitive class each role may read.
-ROLE_CLEARANCE: dict[str, DataClass] = {
-    "owner": "business_sensitive",
-    "admin": "business_sensitive",
-    "analyst": "business_sensitive",
-    "viewer": "business_internal",
-}
 
 
 def role_may_use(role: str, definition: ToolDefinition | None) -> bool:
