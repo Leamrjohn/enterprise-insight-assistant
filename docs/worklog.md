@@ -1376,5 +1376,6 @@
 ## 2026-12-02 R4 M2 记忆读取权限（用户选方案 A 并修订：选记忆按“能否做分析”判断，记忆列表 API 不动，内容敏感级别归 M6；批准改权限）
 - 做了什么：select_planner_memories 抽出 _may_use_memories（一次 join 查询：成员 approved + 账号 is_active + 公司角色 may_analyze）；角色表原样从 runtime/tools/permissions.py 挪到 organizations/roles.py（organizations 在最底层，access.py 不能引用 runtime），permissions.py 改为导入并保留旧名字；access.py 分析权限改用 may_analyze，审计 18 的 API 部分完成。
 - 测试改动：test_memory_service 新增 2 条（停用后 0 条、降为 viewer 后 0 条），未改已有期望。
-- 验证：相关 677 passed；全量 2448 passed / 40 skipped；记忆评测 8/8、必取召回 1.0、违规 0；ruff、pyright、import-linter（2 kept）通过。冒烟见下条。
+- 验证：相关 677 passed；全量 2448 passed / 40 skipped；记忆评测 8/8、必取召回 1.0、违规 0；ruff、pyright、import-linter（2 kept）通过。
 - 遗留：documents/repository.py:114、documents/api.py:51 仍各有一份写死的角色集合（文档可见级别阶梯，不是分析权限），未并入角色表。
+- 冒烟 r4-m2-memory-read-permission（任务 1488–1497，$0.026108，70,220 token，git 0be1f14）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司写入 2 条记忆、累计被选用 2 次（use_count），说明正常分析师仍能用到记忆；10 分钟内 worker/tools/api 日志 RLS 报错与 Traceback 0 条。
