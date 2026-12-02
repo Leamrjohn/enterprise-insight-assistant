@@ -1384,4 +1384,5 @@
 - 做了什么：memory_importance（0.5 起，completed +0.2 / partial −0.2，数据和文档证据都有 +0.1，有限定条件 +0.1）；business_valid_until（问题时间段含今天或为相对时间如“本月”“上个月”→ 当天，其余为空）；写入新记忆时两字段按规则落库，同结论再确认时刷新有效期；选取和清理的“今天”改用 business_today()（与写入同一日历）。
 - 验收修订（用户同意）：重要性按规则算出；进行中或相对时间的记忆当天结束后不被选中；其余有效期为空，由 M5/M6 事件和 TTL 失效。原设计“无法判断 7 天”“按文档 effective_to”删除，文档失效并入 M6。
 - 测试改动：新增 test_memory_write_rules.py 14 条、test_memory_service 1 条（真实库确认落库）；未改已有期望。
-- 验证：记忆相关 74 passed；全量 2463 passed / 40 skipped；记忆评测 8/8、违规 0；ruff、pyright、import-linter 通过。冒烟见下条。
+- 验证：记忆相关 74 passed；全量 2463 passed / 40 skipped；记忆评测 8/8、违规 0；ruff、pyright、import-linter 通过。
+- 冒烟 r4-m3-importance-validity（任务 1498–1507，git 8fd1b8e）：8 成功、1 结果错误、hybrid 待复核（已知）。结果错误为第 1 题 data-east-delivered-revenue-2025-08（sql_result_equivalent），数值 1847604.72 与以往相同，同第 1235、1272 行的评测指纹对措辞敏感；该题是本轮第一个任务，运行时冒烟公司 0 条记忆，M3 影响不到它。冒烟公司新记忆 importance 0.7、有效期为空（2025 年 8 月已结束），各被选用 1 次；服务日志 RLS 报错和 Traceback 0 条。
