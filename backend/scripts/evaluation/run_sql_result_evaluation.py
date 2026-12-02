@@ -187,7 +187,6 @@ def evaluate_case(
         from app.modules.workflow.orchestration.dispatch import (
             DispatchContext,
             select_dispatch,
-            should_escalate_to_model_tools,
         )
 
         routed_decision = select_dispatch(
@@ -228,32 +227,29 @@ def evaluate_case(
             gateway=gateway, seed_schema=effective == "tools_seeded", **shared
         )
     )
-    agent_input = _agent_input(
-        question=case["question"],
-        user_id=0,
-        context={"semantic_review_enabled": True, "plan": plan},
-    )
+    context: dict = {"semantic_review_enabled": True, "plan": plan}
+    if effective == "template":
+        # T9b: whoever dispatches hands the template match to DataAgent.
+        if routed_decision is not None:
+            template_request = routed_decision.template_request
+        else:
+            from app.modules.analysis.data.data_agent import (
+                _validated_evaluation_scope,
+            )
+            from app.modules.analysis.data.template_matching import (
+                match_template_request,
+            )
+
+            template_request = match_template_request(
+                case["question"],
+                plan=plan,
+                evaluation_scope=_validated_evaluation_scope(plan),
+                catalog=catalog,
+            )
+        if template_request is not None:
+            context["template_request"] = template_request
+    agent_input = _agent_input(question=case["question"], user_id=0, context=context)
     output = agent.run(agent_input)
-    if (
-        routed_decision is not None
-        and routed_decision.layer == "fixed"
-        and not output.success
-        and should_escalate_to_model_tools(output.error_code)
-    ):
-        loop_tools = Toolset(
-            {
-                "sql_query": sql_tool,
-                **{
-                    name: _InProcessLookup(name, source=source, catalog=catalog)
-                    for name in LOOKUPS
-                },
-            }
-        )
-        output = ToolCallingDataAgent(
-            gateway=gateway,
-            seed_schema=False,
-            **{**shared, "tools": loop_tools},
-        ).run(agent_input)
     evidence = output.evidence[0] if output.evidence else {}
     expect = case.get("expect", "rows")
     verdict = (

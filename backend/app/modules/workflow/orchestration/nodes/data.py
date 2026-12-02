@@ -10,18 +10,53 @@ from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
 )
+from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.dispatch import (
     DispatchContext,
+    DispatchDecision,
+    DispatchLayer,
+    DispatchMode,
     dispatch_mode,
     select_dispatch,
-    should_escalate_to_model_tools,
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import _effective_question
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
+
+
+def _run_layer(
+    decision: DispatchDecision | None,
+    mode: DispatchMode,
+    *,
+    tools: Toolset,
+    data_source: Any,
+    catalog: SnapshotCatalog | None,
+    agent_input: AgentInput,
+) -> tuple[AgentOutput, DispatchLayer]:
+    """Run the one layer dispatch chose; never move to another layer on failure."""
+    if (
+        decision is not None
+        and decision.layer == "model_chosen"
+        and mode == "enforce"
+        and data_source is not None
+        and catalog is not None
+    ):
+        agent: DataAgent | ToolCallingDataAgent = ToolCallingDataAgent(
+            tools=tools, data_source=data_source, snapshot_catalog=catalog
+        )
+        return agent.run(agent_input), "model_chosen"
+    agent = (
+        DataAgent(tools=tools, data_source=data_source, snapshot_catalog=catalog)
+        if data_source is not None and catalog is not None
+        else DataAgent(tools=tools)
+    )
+    if decision is not None and decision.template_request is not None:
+        agent_input.context["template_request"] = decision.template_request
+        return agent.run(agent_input), "template"
+    return agent.run(agent_input), "fixed"
 
 
 def _data_node(state: WorkflowState) -> NodeStep:
@@ -58,11 +93,10 @@ def _data_node(state: WorkflowState) -> NodeStep:
     question = _effective_question(state)
     is_repair = bool((state.get("routing_feedback") or {}).get("mode"))
     runtime = state.get("tool_runtime")
-    mode = (
-        dispatch_mode(state.get("company_id"))
-        if runtime is not None and catalog is not None and not is_repair
-        else "off"
+    mode: DispatchMode = (
+        dispatch_mode(state.get("company_id")) if runtime is not None else "off"
     )
+    # Repair rounds stay on the fixed path; the first pass is always dispatched.
     decision = (
         select_dispatch(
             DispatchContext.build(
@@ -72,7 +106,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
                 catalog=catalog,
             )
         )
-        if mode != "off"
+        if state.get("routing_feedback") is None
         else None
     )
     # T6: an open circuit fails the node now, before the model writes any SQL.
@@ -88,47 +122,22 @@ def _data_node(state: WorkflowState) -> NodeStep:
             context=data_context,
         )
         with model_node_scope("data", is_repair=is_repair):
-            if (
-                mode == "enforce"
-                and decision is not None
-                and decision.layer == "model_chosen"
-                and data_source is not None
-                and catalog is not None
-            ):
-                result = ToolCallingDataAgent(
-                    tools=tools, data_source=data_source, snapshot_catalog=catalog
-                ).run(agent_input)
-            else:
-                fixed_agent = (
-                    DataAgent(
-                        tools=tools, data_source=data_source, snapshot_catalog=catalog
-                    )
-                    if data_source is not None and catalog is not None
-                    else DataAgent(tools=tools)
-                )
-                result = fixed_agent.run(agent_input)
-                if (
-                    mode == "enforce"
-                    and decision is not None
-                    and decision.layer == "fixed"
-                    and not result.success
-                    and should_escalate_to_model_tools(result.error_code)
-                    and data_source is not None
-                    and catalog is not None
-                ):
-                    prev_code = result.error_code
-                    result = ToolCallingDataAgent(
-                        tools=tools, data_source=data_source, snapshot_catalog=catalog
-                    ).run(agent_input)
-                    result.attempts = {
-                        **(result.attempts or {}),
-                        "escalated_from_fixed": prev_code,
-                    }
-        if decision is not None and mode in ("shadow", "enforce"):
-            result.attempts = {
-                **(result.attempts or {}),
-                "dispatch": decision.to_record(mode),
-            }
+            result, executed = _run_layer(
+                decision,
+                mode,
+                tools=tools,
+                data_source=data_source,
+                catalog=catalog,
+                agent_input=agent_input,
+            )
+        if decision is not None:
+            record = decision.to_record(mode, executed)
+            if executed == "fixed" and result.error_code == "sql_semantic_unsupported":
+                # A single pass could not express it: evidence the rules misrouted.
+                record["suspected_misroute"] = True
+            # The default fixed path is implied; record only a rule hit or a misroute.
+            if decision.rule != "default_fixed" or "suspected_misroute" in record:
+                result.attempts = {**(result.attempts or {}), "dispatch": record}
     if result.success:
         update: dict[str, Any] = {
             "data_result": {

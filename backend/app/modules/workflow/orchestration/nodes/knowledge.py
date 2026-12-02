@@ -30,19 +30,26 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
     mode = (
         dispatch_mode(state.get("company_id"))
         if state.get("tool_runtime") is not None
-        and state.get("routing_feedback") is None
         else "off"
     )
+    # Repair rounds stay on the fixed path; the first pass is always dispatched.
     decision = (
         select_dispatch(
             DispatchContext.build(
                 "knowledge", question=question, plan=state.get("plan")
             )
         )
-        if mode != "off"
+        if state.get("routing_feedback") is None
         else None
     )
-    if mode == "enforce" and decision is not None and decision.layer == "model_chosen":
+    executed = (
+        "model_chosen"
+        if mode == "enforce"
+        and decision is not None
+        and decision.layer == "model_chosen"
+        else "fixed"
+    )
+    if executed == "model_chosen":
         agent = ToolCallingKnowledgeAgent(tools=tools, support_check=support_check)
     else:
         agent = KnowledgeAgent(tools=tools, support_check=support_check)
@@ -72,10 +79,10 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
                 },
             )
         )
-    if decision is not None and mode in ("shadow", "enforce"):
+    if decision is not None and decision.rule != "default_fixed":
         result.attempts = {
             **(result.attempts or {}),
-            "dispatch": decision.to_record(mode),
+            "dispatch": decision.to_record(mode, executed),
         }
     if result.success:
         knowledge_result = {

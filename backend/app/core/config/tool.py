@@ -10,9 +10,9 @@ from app.core.config.base import ConfigDomain, require_non_negative, require_pos
 
 
 class ToolConfig(ConfigDomain):
-    # Model-chosen tools inside Data and Knowledge. "shadow" records dispatch only;
-    # "allowlist" and "all" dispatch across template / fixed / model_chosen (T9).
-    model_tool_mode: Literal["off", "shadow", "allowlist", "all"] = "off"
+    # T9: dispatch always picks a layer; this only lets the model_chosen layer run.
+    # "off" records it and runs fixed; "allowlist" / "all" run it.
+    model_tool_mode: Literal["off", "allowlist", "all"] = "off"
     model_tool_company_ids: list[int] = Field(default_factory=list)
     # M2b: run tools registered with transport "mcp" on the agent-tools service.
     # Off runs them in the worker; on, an outage fails the call, never falls back.

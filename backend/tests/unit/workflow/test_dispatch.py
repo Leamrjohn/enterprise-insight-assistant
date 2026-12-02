@@ -16,7 +16,6 @@ from app.modules.workflow.orchestration.dispatch import (
     DispatchContext,
     DispatchRule,
     select_dispatch,
-    should_escalate_to_model_tools,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -96,58 +95,14 @@ def test_adding_a_fixed_tool_takes_a_single_rule_row():
     )
 
 
-@pytest.mark.parametrize(
-    ("code", "expected"),
-    [
-        ("sql_semantic_unsupported", True),
-        ("query_contract_incomplete", True),
-        ("no_matching_records", False),
-        ("insufficient_schema", False),
-        ("tool_company_scope_denied", False),
-        ("data_source_not_allowed", False),
-        ("tool_current_authorization_denied", False),
-        ("tool_circuit_open", False),
-        ("business_db_execution_failed", False),
-        ("mcp_transport_unavailable", False),
-        ("tool_budget_exhausted", False),
-        ("model_budget_exhausted", False),
-        ("task_cancelled", False),
-        (None, False),
-    ],
-)
-def test_escalation_whitelist_never_escalates_denials_infra_or_empty(code, expected):
-    assert should_escalate_to_model_tools(code) is expected
-
-
 def _set_mode(monkeypatch, mode: str) -> None:
     settings = get_settings().model_copy(update={"model_tool_mode": mode})
     monkeypatch.setattr(dispatch, "runtime_settings", lambda: settings)
 
 
-def test_shadow_records_dispatch_without_invoking_tool_loop(monkeypatch):
-    _set_mode(monkeypatch, "shadow")
-    called = []
-
-    class _Fixed:
-        def __init__(self, **_kw):
-            pass
-
-        def run(self, _inp):
-            called.append("fixed")
-            return AgentOutput(
-                success=True,
-                attempts={"model_attempts": 1, "sql_attempts": 1},
-                evidence=[{"columns": ["销售额"], "rows": [["10"]]}],
-            )
-
-    class _Loop:
-        def __init__(self, **_kw):
-            raise AssertionError("shadow mode must not construct ToolCallingDataAgent")
-
-    monkeypatch.setattr(nodes.data, "DataAgent", _Fixed)
-    monkeypatch.setattr(nodes.data, "ToolCallingDataAgent", _Loop)
-    state = {
-        "question": "最近哪个区域的销售表现最差？",
+def _state(question: str, scope: dict) -> dict:
+    return {
+        "question": question,
         "user_id": 1,
         "company_id": 1,
         "tool_runtime": type(
@@ -160,86 +115,122 @@ def test_shadow_records_dispatch_without_invoking_tool_loop(monkeypatch):
             },
             "joins": [],
         },
-        "plan": {
-            "route": "data_only",
-            "evaluation_scope": {"entities": [], "period": "unspecified"},
-        },
+        "plan": {"route": "data_only", "evaluation_scope": scope},
     }
-    res = nodes.data_node(state)
-    assert called == ["fixed"]
+
+
+def _fake_agents(monkeypatch, fixed_output: AgentOutput) -> list[tuple[str, dict]]:
+    """Replace both data agents; return (agent, context) for every run."""
+    calls: list[tuple[str, dict]] = []
+
+    class _Fixed:
+        def __init__(self, **_kw):
+            pass
+
+        def run(self, inp):
+            calls.append(("fixed", dict(inp.context)))
+            return fixed_output
+
+    class _Loop:
+        def __init__(self, **_kw):
+            pass
+
+        def run(self, inp):
+            calls.append(("model_chosen", dict(inp.context)))
+            return AgentOutput(
+                success=True,
+                attempts={"model_attempts": 2, "sql_attempts": 1},
+                evidence=[{"columns": ["销售额"], "rows": [["99"]]}],
+            )
+
+    monkeypatch.setattr(nodes.data, "DataAgent", _Fixed)
+    monkeypatch.setattr(nodes.data, "ToolCallingDataAgent", _Loop)
+    return calls
+
+
+def _ok() -> AgentOutput:
+    # A fresh output per test: the node writes dispatch records into attempts.
+    return AgentOutput(
+        success=True,
+        attempts={"model_attempts": 1, "sql_attempts": 1},
+        evidence=[{"columns": ["销售额"], "rows": [["10"]]}],
+    )
+
+
+VAGUE = ("最近哪个区域的销售表现最差？", {"entities": [], "period": "unspecified"})
+PLAIN = ("2025年8月华东区销售额是多少？", {"entities": ["华东"], "period": "2025-08"})
+
+
+def test_off_records_model_chosen_but_runs_fixed(monkeypatch):
+    _set_mode(monkeypatch, "off")
+    calls = _fake_agents(monkeypatch, _ok())
+    res = nodes.data_node(_state(*VAGUE))
+    assert [agent for agent, _ in calls] == ["fixed"]
     assert res["data_result"]["attempts"]["dispatch"] == {
-        "mode": "shadow",
+        "mode": "off",
         "layer": "model_chosen",
+        "executed": "fixed",
         "rule": "vague_needs_exploration",
         "tool": None,
     }
 
 
-def test_enforce_escalates_whitelisted_gap_but_never_denial(monkeypatch):
+def test_enforce_runs_model_chosen_directly_without_a_fixed_pass(monkeypatch):
     _set_mode(monkeypatch, "all")
-    calls = []
+    calls = _fake_agents(monkeypatch, _ok())
+    res = nodes.data_node(_state(*VAGUE))
+    assert [agent for agent, _ in calls] == ["model_chosen"]
+    assert res["data_result"]["attempts"]["dispatch"]["executed"] == "model_chosen"
 
-    def _run_with_fixed_code(error_code: str):
-        calls.clear()
 
-        class _Fixed:
-            def __init__(self, **_kw):
-                pass
-
-            def run(self, _inp):
-                calls.append("fixed")
-                return AgentOutput(
-                    success=False,
-                    attempts={"model_attempts": 2, "sql_attempts": 0},
-                    error="失败",
-                    error_code=error_code,
-                )
-
-        class _Loop:
-            def __init__(self, **_kw):
-                pass
-
-            def run(self, _inp):
-                calls.append("model_chosen")
-                return AgentOutput(
-                    success=True,
-                    attempts={"model_attempts": 2, "sql_attempts": 1},
-                    evidence=[{"columns": ["销售额"], "rows": [["99"]]}],
-                )
-
-        monkeypatch.setattr(nodes.data, "DataAgent", _Fixed)
-        monkeypatch.setattr(nodes.data, "ToolCallingDataAgent", _Loop)
-        state = {
-            "question": "2025年8月华东区销售额是多少？",
-            "user_id": 1,
-            "company_id": 1,
-            "tool_runtime": type(
-                "_R",
-                (),
-                {"circuit_open": lambda self, _n: None, "wrap": lambda self, t: t},
-            )(),
-            "business_data_source": object(),
-            "schema_catalog": {
-                "tables": {
-                    k: [{"name": c} for c in v.columns]
-                    for k, v in BUSINESS_TABLES.items()
-                },
-                "joins": [],
-            },
-            "plan": {
-                "route": "data_only",
-                "evaluation_scope": {"entities": ["华东"], "period": "2025-08"},
-            },
-        }
-        return nodes.data_node(state)
-
-    ok = _run_with_fixed_code("sql_semantic_unsupported")
-    assert calls == ["fixed", "model_chosen"]
-    assert ok["data_result"]["status"] == "ready"
-    assert ok["data_result"]["attempts"]["escalated_from_fixed"] == (
-        "sql_semantic_unsupported"
+@pytest.mark.parametrize(
+    ("error_code", "misroute"),
+    [("sql_semantic_unsupported", True), ("tool_company_scope_denied", False)],
+)
+def test_fixed_failure_never_moves_to_the_tool_loop(monkeypatch, error_code, misroute):
+    _set_mode(monkeypatch, "all")
+    failed = AgentOutput(
+        success=False,
+        attempts={"model_attempts": 2, "sql_attempts": 0},
+        error="失败",
+        error_code=error_code,
     )
+    calls = _fake_agents(monkeypatch, failed)
+    res = nodes.data_node(_state(*PLAIN))
+    assert [agent for agent, _ in calls] == ["fixed"]
+    assert res["data_result"]["status"] != "ready"
+    record = res["data_result"]["attempts"].get("dispatch", {})
+    assert record.get("suspected_misroute", False) is misroute
 
-    denied = _run_with_fixed_code("tool_company_scope_denied")
-    assert calls == ["fixed"]
-    assert denied["data_result"]["status"] != "ready"
+
+def test_template_match_is_decided_once_and_handed_to_data_agent(monkeypatch):
+    _set_mode(monkeypatch, "off")
+    calls = _fake_agents(monkeypatch, _ok())
+    res = nodes.data_node(
+        _state(
+            "比较华南区2025年9月与8月已交付订单销售额。",
+            {"entities": ["华南"], "period": "2025-09 compared_to 2025-08"},
+        )
+    )
+    [(agent, context)] = calls
+    assert agent == "fixed"
+    assert context["template_request"].query_id == "regional_revenue_comparison"
+    assert res["data_result"]["attempts"]["dispatch"]["executed"] == "template"
+
+
+def test_repair_round_is_not_dispatched(monkeypatch):
+    _set_mode(monkeypatch, "all")
+    calls = _fake_agents(monkeypatch, _ok())
+    state = _state(*VAGUE)
+    state["routing_feedback"] = {"target": "data", "mode": "repair"}
+    res = nodes.data_node(state)
+    assert [agent for agent, _ in calls] == ["fixed"]
+    assert "template_request" not in calls[0][1]
+    assert "dispatch" not in res["data_result"]["attempts"]
+
+
+def test_data_agent_no_longer_matches_templates_itself():
+    source = (
+        Path(__file__).resolve().parents[3] / "app/modules/analysis/data/data_agent.py"
+    ).read_text(encoding="utf-8")
+    assert "match_template_request" not in source

@@ -11,7 +11,7 @@ import pytest
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
-from app.modules.analysis.data.data_agent import DataAgent
+from app.modules.analysis.data.data_agent import DataAgent, _validated_evaluation_scope
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.template_matching import match_template_request
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
@@ -138,6 +138,23 @@ def test_refuses_comparison_traps_and_missing_schema():
     )
 
 
+def _dispatched_input(*, question: str, user_id: int, context: dict) -> AgentInput:
+    """T9b: dispatch decides the template once and hands its match to DataAgent."""
+    plan = context.get("plan")
+    request = match_template_request(
+        question,
+        plan=plan,
+        evaluation_scope=_validated_evaluation_scope(plan),
+        catalog=CATALOG,
+    )
+    assert request is not None
+    return AgentInput(
+        question=question,
+        user_id=user_id,
+        context={**context, "template_request": request},
+    )
+
+
 def test_data_agent_runs_template_with_zero_model_calls_and_matching_fingerprint():
     template_tool = _StubTool(
         "template_query",
@@ -160,7 +177,7 @@ def test_data_agent_runs_template_with_zero_model_calls_and_matching_fingerprint
         snapshot_catalog=CATALOG,
     )
     output = agent.run(
-        AgentInput(
+        _dispatched_input(
             question="比较华东区2025年7月与8月已交付订单销售额。",
             user_id=1,
             context={
@@ -208,7 +225,7 @@ def test_permission_and_circuit_errors_stop_without_falling_back_to_model(error_
         snapshot_catalog=CATALOG,
     )
     output = agent.run(
-        AgentInput(
+        _dispatched_input(
             question="比较华东区2025年7月与8月已交付订单销售额。",
             user_id=1,
             context={
@@ -250,7 +267,7 @@ def test_unimplemented_template_falls_back_to_fixed_sql_route():
         snapshot_catalog=CATALOG,
     )
     output = agent.run(
-        AgentInput(
+        _dispatched_input(
             question="比较华东区2025年7月与8月已交付订单销售额。",
             user_id=1,
             context={

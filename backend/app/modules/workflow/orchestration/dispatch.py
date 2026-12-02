@@ -1,14 +1,13 @@
-"""T9: declarative dispatch table and non-escalating failure boundaries.
+"""T9: the one place that decides which execution layer a node runs.
 
-Planner facts and scope choose one of three execution layers before a node runs:
+Planner facts and scope choose one of three layers before a node runs:
   - ``template``: exact parameterized SQL registered in code (0 model calls);
   - ``fixed``: single-pass controlled generation / retrieval;
   - ``model_chosen``: multi-round tool loop (T8) for exploratory or multi-hop work.
 
 Adding a new fixed or template tool takes one ``DispatchRule`` row in
-``DISPATCH_TABLE`` below.  Escalation from ``fixed`` to ``model_chosen`` is
-restricted to a narrow whitelist of semantic/contract gaps; permission, scope,
-circuit-breaker and infrastructure failures never escalate.
+``DISPATCH_TABLE`` below.  The decision is final: a failed layer never moves
+to a costlier one (T9b); failures go to the Reviewer repair loop as before.
 """
 
 from __future__ import annotations
@@ -21,28 +20,14 @@ from typing import Any, Literal
 from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import _validated_evaluation_scope
+from app.modules.analysis.data.data_request import DataRequest
 from app.modules.analysis.data.template_matching import match_template_request
 from app.modules.analysis.planner.facts import QuestionFacts, extract_question_facts
-from app.modules.runtime.tools.errors import ERROR_CLASSES, ErrorClass
 
 DispatchNode = Literal["data", "knowledge"]
 DispatchLayer = Literal["template", "fixed", "model_chosen"]
-DispatchMode = Literal["off", "shadow", "enforce"]
-
-ESCALATABLE_DATA_ERRORS: frozenset[str] = frozenset(
-    {
-        "sql_semantic_unsupported",
-        "query_contract_incomplete",
-    }
-)
-_NEVER_ESCALATE_CLASSES: frozenset[ErrorClass] = frozenset(
-    {
-        ErrorClass.DENIED,
-        ErrorClass.INFRA,
-        ErrorClass.EXHAUSTED,
-        ErrorClass.TASK_STOP,
-    }
-)
+# "off": model_chosen is decided and recorded but runs as fixed; "enforce" runs it.
+DispatchMode = Literal["off", "enforce"]
 _EXPLORATION_PHRASES = (
     "表现最差",
     "流失迹象",
@@ -94,7 +79,8 @@ class DispatchRule:
     name: str
     node: DispatchNode
     layer: DispatchLayer
-    matches: Callable[[DispatchContext], bool]
+    # Truthy means hit; a template rule returns the DataRequest it matched.
+    matches: Callable[[DispatchContext], object]
     tool: str | None = None
 
 
@@ -103,11 +89,13 @@ class DispatchDecision:
     layer: DispatchLayer
     rule: str
     tool: str | None = None
+    template_request: DataRequest | None = None
 
-    def to_record(self, mode: DispatchMode) -> dict[str, Any]:
+    def to_record(self, mode: DispatchMode, executed: DispatchLayer) -> dict[str, Any]:
         return {
             "mode": mode,
             "layer": self.layer,
+            "executed": executed,
             "rule": self.rule,
             "tool": self.tool,
         }
@@ -117,15 +105,12 @@ def _has_any(text: str, words: Sequence[str]) -> bool:
     return any(word in text for word in words)
 
 
-def _matches_regional_template(ctx: DispatchContext) -> bool:
-    return (
-        match_template_request(
-            ctx.question,
-            plan=ctx.plan,
-            evaluation_scope=ctx.evaluation_scope,
-            catalog=ctx.catalog,
-        )
-        is not None
+def _matches_regional_template(ctx: DispatchContext) -> DataRequest | None:
+    return match_template_request(
+        ctx.question,
+        plan=ctx.plan,
+        evaluation_scope=ctx.evaluation_scope,
+        catalog=ctx.catalog,
     )
 
 
@@ -187,13 +172,9 @@ DISPATCH_TABLE: tuple[DispatchRule, ...] = (
 
 
 def dispatch_mode(company_id: int | None) -> DispatchMode:
-    """Whether dispatch is off, recorded in shadow, or actively enforced."""
+    """Whether the model_chosen layer may actually run for this company."""
     settings = runtime_settings()
     mode = settings.model_tool_mode
-    if mode == "off":
-        return "off"
-    if mode == "shadow":
-        return "shadow"
     if mode == "all":
         return "enforce"
     if mode == "allowlist" and company_id in settings.model_tool_company_ids:
@@ -207,22 +188,15 @@ def select_dispatch(
 ) -> DispatchDecision:
     """T9 补全练习（第 1 部分）：按顺序查分流表，返回第一条同节点且命中的规则决策；都没命中时回退默认 fixed。"""
     for rule in table:
-        if rule.node == ctx.node and rule.matches(ctx):
-            return DispatchDecision(layer=rule.layer, rule=rule.name, tool=rule.tool)
+        if rule.node != ctx.node:
+            continue
+        hit = rule.matches(ctx)
+        if hit:
+            return DispatchDecision(
+                layer=rule.layer,
+                rule=rule.name,
+                tool=rule.tool,
+                template_request=hit if isinstance(hit, DataRequest) else None,
+            )
     default_tool = "sql_query" if ctx.node == "data" else "rag_search"
     return DispatchDecision(layer="fixed", rule="default_fixed", tool=default_tool)
-
-
-def should_escalate_to_model_tools(error_code: str | None) -> bool:
-    """T9 补全练习（第 2 部分）：判断 fixed 路线失败后能否升级到 model_chosen。
-
-    规则：
-      1. error_code 为空，或为合法空结果 "no_matching_records" → False。
-      2. 若 ERROR_CLASSES.get(error_code) 属于 _NEVER_ESCALATE_CLASSES（DENIED/INFRA/EXHAUSTED/TASK_STOP）→ False（永不升级）。
-      3. 仅当 error_code 在 ESCALATABLE_DATA_ERRORS 白名单内时返回 True。
-    """
-    if not error_code or error_code == "no_matching_records":
-        return False
-    if ERROR_CLASSES.get(error_code) in _NEVER_ESCALATE_CLASSES:
-        return False
-    return error_code in ESCALATABLE_DATA_ERRORS
