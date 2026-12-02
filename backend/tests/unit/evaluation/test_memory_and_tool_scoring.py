@@ -139,11 +139,13 @@ def test_lookup_cases_name_only_tools_their_node_offers():
     }
     cases = load_lookup_cases()
 
-    assert len(cases) == 21
-    assert len({case["case_id"] for case in cases}) == 21
+    assert len(cases) == 28
+    assert len({case["case_id"] for case in cases}) == 28
     for case in cases:
         for option in case["acceptable"]:
             assert option <= offered[case["node"]], case["case_id"]
+            assert not option & case["forbidden"], case["case_id"]
+        assert case["forbidden"] <= offered[case["node"]], case["case_id"]
     assert {"metric_lookup", "dimension_list", "data_freshness"} <= offered["data"]
     assert {"doc_version_diff", "memory_search", "report_export"} <= offered[
         "knowledge"
