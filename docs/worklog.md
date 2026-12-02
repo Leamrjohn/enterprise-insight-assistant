@@ -1301,3 +1301,9 @@
 - 验证：74 题分层集精确命中全部 11 道模板题（0 误命中）、迷惑题与缺表拒绝、0 模型调用且命中冒烟比较指纹、权限/熔断拒绝不回退、未实现回退固定路线；T15 模板 9 题免费实测 9/9（100%，0 模型调用，高于模型路线 8/9）；test_lookup_tools 1 处工具名列表加入 template_query；全量 2392 通过 40 跳过、pyright 0、ruff 0、分层通过、sql 与 model_route 门禁通过。
 - 冒烟 t10-2026-12-01（$0.026231，139.97s）：9 题成功、混合题 awaiting_review；第 2 题对比题（任务 1404）真实命中模板，tokens 从 7755 降至 4986（-35.7%）、费用从 $0.002978 降至 $0.001881（-36.8%）。
 - 遗留：当前仅 regional_revenue_comparison 1 个已登记模板；model_tool_mode 打开时 ToolCallingDataAgent 尚未先走模板，留给下一单 T9 确定性分流统一调度三层路线。
+
+## 2026-12-01 T9 按确定性分流（用户选声明式分流表 + MODEL_TOOL_MODE 加 shadow、白名单升级、批准付费录 fixed 对照；select_dispatch 与 should_escalate 用户让我补全）
+- 做了什么：新增 workflow/orchestration/dispatch.py（DISPATCH_TABLE 声明式三层分流：template / fixed / model_chosen，新增固定工具只加 1 行规则；升级仅限 sql_semantic_unsupported 与 query_contract_incomplete，DENIED/INFRA/EXHAUSTED/TASK_STOP 与 no_matching_records 永不升级）；MODEL_TOOL_MODE 增加 shadow（只记 attempts.dispatch 不改执行）；Data 和 Knowledge 节点接入分流；SQL 评测加 --strategy routed。
+- 同题对照（44 题：24 常规 + 20 分层，fixed 录制 64 次 $0.0403）：分层 20 题中纯 fixed 7/20（64 次）、fixed+template 10/20、全 model_chosen 11/20（115 次 $0.107）、routed 12/20（60 次，模板 9/9、大结果 1/6、含糊 2/5；开发 64.3%、留出 50.0%）；44 题合计 routed 33/44（75.0%）胜过纯 fixed 28/44（63.6%）且调用少 6 次；代码默认保持 off，按灰度步骤推进。
+- 验证：59 道业务分层题逐题分流 100% 一致、单行新增规则、14 类错误码升级边界、shadow/enforce 节点测试均过；全量 2410 通过 40 跳过、pyright 0、ruff 0、分层通过。
+- 冒烟 t9-2026-12-01（$0.026111，138.99s）：8 题成功（含第 2 题对比题走模板 4991 tokens）、混合题 awaiting_review、knowledge-quality-batch-evidence 偶发缺限定条件（mode=off 下知识节点提示词逐字未变，属已知模型波动，待确认是否重跑 1 轮）。
