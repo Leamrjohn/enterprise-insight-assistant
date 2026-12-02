@@ -425,3 +425,39 @@ def test_smart_router_preserves_an_existing_terminal_result() -> None:
         "outcome": "needs_clarification",
         "reason": "保留原因",
     }
+
+
+def test_only_a_denial_code_is_recorded_as_denied() -> None:
+    from app.modules.workflow.orchestration.node_outcome import stop_status
+
+    assert stop_status("tool_company_scope_denied") == "denied"
+    # Audit 3: an ordinary failure is not a permission problem.
+    assert stop_status("metric_contract_insufficient") == "failed"
+    assert stop_status(None) == "failed"
+
+
+def test_a_failed_reviewer_stops_as_failed_even_when_evidence_is_ready() -> None:
+    result = smart_router_node(
+        {
+            "external_retry_count": 0,
+            "max_external_retries": 2,
+            "loop_history": [],
+            "reviewer_outcome": {
+                "status": "failed",
+                "output": {},
+                "error_code": "reviewer_failed",
+                "retry_hint": "stop",
+                "checkpoint_patch": {},
+            },
+            # Ready evidence must not turn a failed review into "evidence_complete".
+            "plan": {"route": "hybrid"},
+            "data_result": {"status": "ready"},
+            "knowledge_result": {"status": "ready"},
+            "review_result": {},
+        }
+    )
+
+    assert result["terminal_result"] == {
+        "outcome": "failed",
+        "reason": "reviewer_failed",
+    }

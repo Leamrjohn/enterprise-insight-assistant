@@ -1343,3 +1343,9 @@
 - 结果：84 次调用 $0.0748；28 题 21 对（75%），数据 12/14、知识 9/14；原 21 题 16/21 与 T11b 持平（数据、知识各 8），新错 1 题（data-recent-tickets 多调 describe_table），新对 1 题；禁止工具调用 0；单节点最多 12 个工具。**未触发检索，T12 关闭。** 录音回放复现相同结果；录音在 artifacts/evaluation-20261202-t12-tool-selection。
 - 发现：新题 knowledge-read-full-document（3 次都先 doc_list）和 knowledge-diff-known-ids（1/3）没直接用给定编号，原因是 doc_read 说明写“常见错误：使用 doc_list 没有列出的编号”，模型照说明先列文档；属标签与工具说明冲突，不是选错能力退化。题集已冻结，未改。
 - 待办：决定 doc_read / doc_version_diff 说明是否改为“用户给出编号时可直接读”，或题集 v2 接受先 doc_list；规划节点工具选择仍未测。
+
+## 2026-12-02 R3 段验收前：设计审计第二批（3、4、8、9、14、16、22、23；用户选 4 和 3 后半都按 A，批准超 10 文件）
+- 做了什么：文档可见性收成 `documents.repository.visible_document_ids`（必须 approved 成员），工具授权、工具服务读文档、报告可读、引用校验四处共用；引用校验按任务公司（reviewer 节点 partial 绑定）、批量查 chunk；NodeStatus 加 `failed`，只有 DENIED 类错误码记 denied，router 对 failed 停止并判失败；data 节点用 router 的 RETRYABLE_DATA_CODES；dispatch_mode 由 model_tools_enabled 派生；工具声明等待不长于策略数据库超时时调用前返回 *_timeout_policy_invalid；计划改 T9 升级说法、R3 段验收“4 处”“所有 mcp 工具”。
+- 测试改动：重写 test_chunk_id_citations 的引用可见性测试和 test_citation_failure_cleanup（原 mock 写死旧查询顺序），新增 test_document_visibility（真实库）、router 2 条、tool_runtime 1 条。
+- 验证：全量 2443 passed / 40 skipped；ruff、pyright、import-linter 通过；冒烟见下次记录。
+- 遗留：documents_still_visible 收到空文档列表时不再要求成员身份（上游工具授权已要求 approved 成员，空列表不暴露文档）。

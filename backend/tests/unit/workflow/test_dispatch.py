@@ -9,7 +9,7 @@ from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
-from app.modules.workflow.orchestration import dispatch, nodes
+from app.modules.workflow.orchestration import nodes, toolsets
 from app.modules.workflow.orchestration.dispatch import (
     DISPATCH_TABLE,
     DispatchContext,
@@ -97,7 +97,7 @@ def test_adding_a_fixed_tool_takes_a_single_rule_row():
 
 def _set_mode(monkeypatch, mode: str) -> None:
     settings = get_settings().model_copy(update={"model_tool_mode": mode})
-    monkeypatch.setattr(dispatch, "runtime_settings", lambda: settings)
+    monkeypatch.setattr(toolsets, "runtime_settings", lambda: settings)
 
 
 def _state(question: str, scope: dict) -> dict:

@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import _validated_evaluation_scope
 from app.modules.analysis.data.data_request import DataRequest
 from app.modules.analysis.data.template_matching import match_template_request
 from app.modules.analysis.planner.facts import QuestionFacts, extract_question_facts
+from app.modules.workflow.orchestration.toolsets import model_tools_enabled
 
 DispatchNode = Literal["data", "knowledge"]
 DispatchLayer = Literal["template", "fixed", "model_chosen"]
@@ -123,13 +123,8 @@ DISPATCH_TABLE: tuple[DispatchRule, ...] = (
 
 def dispatch_mode(company_id: int | None) -> DispatchMode:
     """Whether the model_chosen layer may actually run for this company."""
-    settings = runtime_settings()
-    mode = settings.model_tool_mode
-    if mode == "all":
-        return "enforce"
-    if mode == "allowlist" and company_id in settings.model_tool_company_ids:
-        return "enforce"
-    return "off"
+    # One reading of MODEL_TOOL_MODE for planner, data and knowledge (audit 8).
+    return "enforce" if model_tools_enabled(company_id) else "off"
 
 
 def select_dispatch(

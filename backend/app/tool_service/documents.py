@@ -13,8 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
-from app.modules.organizations.models import CompanyMember
+from app.modules.documents.repository import visible_document_ids
 from app.modules.runtime.tools.context import RuntimeContext
 from app.modules.workflow.models import AnalysisTaskDocument
 
@@ -26,39 +25,20 @@ def readable_document_ids(db: Session, context: RuntimeContext) -> set[int]:
     """The documents this task froze at creation that the user may still see now.
 
     Frozen: the AnalysisTaskDocument rows of context.task_id.
-    Visible now: in context.company_id, and min_view_role is one of
-    allowed_min_view_roles(the user's current role in CompanyMember).
-    Use the role in the database, not context.authorized_role: the role may
-    have been lowered since the worker signed the context.
+    Visible now: visible_document_ids for context.company_id and context.actor_id,
+    which reads the user's current role, not context.authorized_role.
     """
-    membership = (
-        db.query(CompanyMember)
-        .filter(
-            CompanyMember.company_id == context.company_id,
-            CompanyMember.user_id == context.actor_id,
-        )
-        .one_or_none()
-    )
-    if membership is None:
-        return set()
     rows = (
         db.query(AnalysisTaskDocument.document_id)
         .filter(AnalysisTaskDocument.task_id == context.task_id)
         .all()
     )
-    document_ids = {document_id for (document_id,) in rows}
-    visible = {
-        document_id
-        for (document_id,) in db.query(Documents.id)
-        .filter(
-            Documents.id.in_(document_ids),
-            Documents.company_id == context.company_id,
-            Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
-            Documents.retired_at.is_(None),
-        )
-        .all()
-    }
-    return visible
+    return visible_document_ids(
+        db,
+        company_id=context.company_id,
+        user_id=context.actor_id,
+        document_ids={document_id for (document_id,) in rows},
+    )
 
 
 def _readable(db: Session, context: RuntimeContext) -> list[Documents]:

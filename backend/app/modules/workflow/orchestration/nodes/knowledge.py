@@ -10,7 +10,7 @@ from app.modules.workflow.orchestration.dispatch import (
     dispatch_mode,
     select_dispatch,
 )
-from app.modules.workflow.orchestration.node_outcome import NodeOutcome
+from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import _effective_question
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -109,7 +109,9 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
         )
     error_code = result.error_code or "knowledge_retrieval_failed"
     outcome_status = (
-        "retryable_error" if error_code == "knowledge_retrieval_failed" else "denied"
+        "retryable_error"
+        if error_code == "knowledge_retrieval_failed"
+        else stop_status(error_code)
     )
     update = {
         "knowledge_result": {

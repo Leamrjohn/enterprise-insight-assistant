@@ -89,6 +89,8 @@ def choose_next_action(state: Mapping[str, Any]) -> tuple[RoutingAction, str]:
             return "stop", "cancelled"
         if outcome.status == "denied":
             return "stop", f"{name}_denied"
+        if outcome.status == "failed":
+            return "stop", f"{name}_failed"
         if outcome.status == "no_matching_records":
             # Empty business data is a valid fact, not a transport or SQL error.
             return "stop", "no_matching_records"

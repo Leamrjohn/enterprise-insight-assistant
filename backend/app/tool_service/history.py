@@ -12,8 +12,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.modules.analysis.tool_protocol import ToolOutput
-from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
+from app.modules.documents.repository import visible_document_ids
 from app.modules.memory.service import (
     MIN_RELEVANCE,
     memory_relevance,
@@ -83,23 +82,16 @@ def report_readable_by(
         )
         .one_or_none()
     )
-    if membership is None:
+    # Reading any report needs approved membership, even one that cites nothing.
+    if membership is None or membership.status != "approved":
         return False
     citations = result_data["report"].get("document_citations") or []
     document_ids = {citation.get("document_id") for citation in citations}
     if None in document_ids:  # a citation we cannot check denies
         return False
-    visible = {
-        document_id
-        for (document_id,) in db.query(Documents.id)
-        .filter(
-            Documents.id.in_(document_ids),
-            Documents.company_id == company_id,
-            Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
-            Documents.retired_at.is_(None),
-        )
-        .all()
-    }
+    visible = visible_document_ids(
+        db, company_id=company_id, user_id=actor_id, document_ids=document_ids
+    )
     if document_ids - visible:  # some cited document is not readable now
         return False
     used_attachment = (

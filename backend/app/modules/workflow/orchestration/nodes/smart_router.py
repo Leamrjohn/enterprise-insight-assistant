@@ -41,7 +41,7 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
             }
             else "failed"
             if reason == "non_retryable_or_unknown_failure"
-            or reason.endswith("_denied")
+            or reason.endswith(("_denied", "_failed"))
             else "completed"
         )
         return NodeStep(
