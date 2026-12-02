@@ -1,9 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from app.db.session import set_tenant_scope
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.models import AnalysisMemory
 from app.modules.memory.service import (
     DEFAULT_MEMORY_TTL,
+    memory_importance,
     persist_report_memory,
     planner_memories,
     select_planner_memories,
@@ -326,3 +329,37 @@ def test_a_role_without_analysis_permission_gets_no_memories(
     assert (
         planner_memories(db_session, company_id=company.id, user_id=test_user.id) == []
     )
+
+
+# --- R4 M3: the write path stores the computed importance and validity
+
+
+def test_a_new_memory_stores_importance_and_validity_from_the_rules(
+    db_session, test_user
+) -> None:
+    company = Company(name="memory-rules-company")
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="本月华东销售额",
+        status="partial",
+        stage="completed",
+    )
+    db_session.add_all(
+        [
+            CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst"),
+            task,
+        ]
+    )
+    db_session.flush()
+    report = _partial_report()
+
+    memory = persist_report_memory(db_session, task=task, report=report)
+
+    assert memory is not None
+    assert memory.importance == pytest.approx(memory_importance(report))
+    assert memory.importance != 0.5
+    assert memory.business_valid_until == business_today()

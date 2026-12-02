@@ -1379,3 +1379,9 @@
 - 验证：相关 677 passed；全量 2448 passed / 40 skipped；记忆评测 8/8、必取召回 1.0、违规 0；ruff、pyright、import-linter（2 kept）通过。
 - 遗留：documents/repository.py:114、documents/api.py:51 仍各有一份写死的角色集合（文档可见级别阶梯，不是分析权限），未并入角色表。
 - 冒烟 r4-m2-memory-read-permission（任务 1488–1497，$0.026108，70,220 token，git 0be1f14）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司写入 2 条记忆、累计被选用 2 次（use_count），说明正常分析师仍能用到记忆；10 分钟内 worker/tools/api 日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-02 R4 M3 记忆重要性和业务有效期（训练工单，用户要求我补全；方案 A 代码规则，用户修订：失效以事件为主——同主题新结论 M5、来源文档更新或停用 M6，时间规则只留“进行中或相对时间”）
+- 做了什么：memory_importance（0.5 起，completed +0.2 / partial −0.2，数据和文档证据都有 +0.1，有限定条件 +0.1）；business_valid_until（问题时间段含今天或为相对时间如“本月”“上个月”→ 当天，其余为空）；写入新记忆时两字段按规则落库，同结论再确认时刷新有效期；选取和清理的“今天”改用 business_today()（与写入同一日历）。
+- 验收修订（用户同意）：重要性按规则算出；进行中或相对时间的记忆当天结束后不被选中；其余有效期为空，由 M5/M6 事件和 TTL 失效。原设计“无法判断 7 天”“按文档 effective_to”删除，文档失效并入 M6。
+- 测试改动：新增 test_memory_write_rules.py 14 条、test_memory_service 1 条（真实库确认落库）；未改已有期望。
+- 验证：记忆相关 74 passed；全量 2463 passed / 40 skipped；记忆评测 8/8、违规 0；ruff、pyright、import-linter 通过。冒烟见下条。
