@@ -2,9 +2,7 @@
 
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
-from app.modules.organizations.models import CompanyMember
+from app.modules.documents.repository import visible_document_ids
 from app.modules.reporting.citation_patterns import CITATION_PATTERN
 
 
@@ -12,10 +10,11 @@ def validate_citations(
     answer: str,
     user_id: int,
     *,
+    company_id: int | None = None,
     allowed_chunk_ids: set[int] | None = None,
 ) -> tuple[bool, list[int]]:
     """
-    校验答案中的引用编号是否真实存在，且当前用户的公司角色可见。
+    校验答案中的引用编号是否真实存在，且在任务所属公司里对当前用户可见。
 
     返回：(is_valid, invalid_ids)
     """
@@ -29,39 +28,26 @@ def validate_citations(
         out_of_scope = [cid for cid in unique_ids if cid not in allowed_chunk_ids]
         if out_of_scope:
             return False, out_of_scope
+    # Audit 4: the task's company, never one guessed from the user's memberships.
+    if company_id is None:
+        return (False, unique_ids)
 
     db = SessionLocal()
-    invalid = []
     try:
-        membership = (
-            db.query(CompanyMember)
-            .filter(
-                CompanyMember.user_id == user_id, CompanyMember.status == "approved"
-            )
-            .first()
+        set_tenant_scope(db, company_id)
+        # One query for every chunk (audit 14), then the shared visibility rule.
+        document_of = dict(
+            db.query(DocumentChunk.id, DocumentChunk.document_id)
+            .filter(DocumentChunk.id.in_(unique_ids))
+            .all()
         )
-        if membership is None:
-            return (False, unique_ids)
-        set_tenant_scope(db, membership.company_id)
-        for cid in unique_ids:
-            chunk = (
-                db.query(DocumentChunk)
-                .join(Documents, DocumentChunk.document_id == Documents.id)
-                .filter(
-                    DocumentChunk.id == cid,
-                    Documents.company_id == membership.company_id,
-                    Documents.min_view_role.in_(
-                        allowed_min_view_roles(membership.role)
-                    ),
-                    Documents.retired_at.is_(None),
-                )
-                .first()
-            )
-            if chunk is None:
-                invalid.append(cid)
-
-        if not invalid:
-            return (True, [])
-        return (False, invalid)
+        visible = visible_document_ids(
+            db,
+            company_id=company_id,
+            user_id=user_id,
+            document_ids=set(document_of.values()),
+        )
+        invalid = [cid for cid in unique_ids if document_of.get(cid) not in visible]
+        return (not invalid, invalid)
     finally:
         db.close()

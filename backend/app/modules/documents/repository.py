@@ -1,4 +1,7 @@
+from collections.abc import Collection
+
 from app.modules.documents.models import Documents
+from app.modules.organizations.models import CompanyMember
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +12,40 @@ def allowed_min_view_roles(role: str) -> tuple[str, ...]:
     if role == "admin":
         return ("any", "admin")
     return ("any",)
+
+
+def visible_document_ids(
+    db: Session, *, company_id: int, user_id: int, document_ids: Collection[int]
+) -> set[int]:
+    """The only document-visibility rule (audit 4): of these ids, the ones the
+    user may see now.
+
+    Visible: the user is an approved member of company_id, and the document
+    belongs to company_id, its min_view_role is allowed for the member's current
+    role, and it is not retired.  The role is read now, not from a signed context:
+    it may have been lowered since.
+    """
+    membership = (
+        db.query(CompanyMember)
+        .filter(
+            CompanyMember.company_id == company_id,
+            CompanyMember.user_id == user_id,
+        )
+        .one_or_none()
+    )
+    if membership is None or membership.status != "approved" or not document_ids:
+        return set()
+    return {
+        document_id
+        for (document_id,) in db.query(Documents.id)
+        .filter(
+            Documents.id.in_(list(document_ids)),
+            Documents.company_id == company_id,
+            Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
+            Documents.retired_at.is_(None),
+        )
+        .all()
+    }
 
 
 def save_document(

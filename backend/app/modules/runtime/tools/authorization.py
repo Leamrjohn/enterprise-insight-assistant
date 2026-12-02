@@ -6,8 +6,7 @@ One function, so the two sides of the defence in depth cannot drift apart.
 from collections.abc import Collection
 from typing import TYPE_CHECKING
 
-from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
+from app.modules.documents.repository import visible_document_ids
 from app.modules.identity.models import User
 from app.modules.organizations.models import CompanyMember
 from app.modules.runtime.tools.permissions import role_may_use
@@ -46,26 +45,7 @@ def current_member_allowed(
 def documents_still_visible(
     db: Session, *, company_id: int, user_id: int, document_ids: Collection[int]
 ) -> bool:
-    """True if every document is in the company and visible to the user's role now."""
-    membership = (
-        db.query(CompanyMember)
-        .filter(
-            CompanyMember.company_id == company_id,
-            CompanyMember.user_id == user_id,
-        )
-        .one_or_none()
+    """True if every document is visible to the user now (visible_document_ids)."""
+    return set(document_ids) <= visible_document_ids(
+        db, company_id=company_id, user_id=user_id, document_ids=document_ids
     )
-    if membership is None:
-        return False
-    visible = {
-        document_id
-        for (document_id,) in db.query(Documents.id)
-        .filter(
-            Documents.id.in_(list(document_ids)),
-            Documents.company_id == company_id,
-            Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
-            Documents.retired_at.is_(None),
-        )
-        .all()
-    }
-    return set(document_ids).issubset(visible)

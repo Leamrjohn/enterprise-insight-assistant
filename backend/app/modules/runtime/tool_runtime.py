@@ -660,6 +660,21 @@ class ToolRuntime:
         assert call.policy is not None, "the allowlist stage loads the policy"
         call.requested_parameter_keys = sorted(call.input.parameters)
         call.input = self._with_server_parameters(call.tool, call.input, call.policy)
+        # Audit 16: the database must give up before the tool wait does, or a slow
+        # query comes back looking like a tool-service outage.
+        parameters = call.input.parameters
+        database_ms = parameters.get(
+            "_runtime_timeout_ms", parameters.get("_runtime_database_timeout_ms")
+        )
+        definition = default_registry().get(call.tool.name)
+        declared_ms = definition.timeout_ms if definition is not None else None
+        if database_ms is not None and declared_ms and database_ms >= declared_ms:
+            code = (
+                "sql_timeout_policy_invalid"
+                if call.tool.name == "sql_query"
+                else "rag_timeout_policy_invalid"
+            )
+            return ToolOutput(success=False, error=_FAILED_MESSAGE, error_code=code)
         return None
 
     def _stage_budget(self, call: ToolCall) -> ToolOutput | None:

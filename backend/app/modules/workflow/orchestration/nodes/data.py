@@ -20,9 +20,10 @@ from app.modules.workflow.orchestration.dispatch import (
     dispatch_mode,
     select_dispatch,
 )
-from app.modules.workflow.orchestration.node_outcome import NodeOutcome
+from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import _effective_question
+from app.modules.workflow.orchestration.router import RETRYABLE_DATA_CODES
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
 
@@ -234,12 +235,8 @@ def _data_node(state: WorkflowState) -> NodeStep:
             update=update,
         )
     error_code = result.error_code or "business_db_execution_failed"
-    retryable = error_code in {
-        "business_db_execution_failed",
-        "sql_generation_retryable_error",
-        "sql_generation_invalid_output",
-        "data_attempt_budget_exhausted",
-    }
+    # The router owns which data failures are retried (audit 3).
+    retryable = error_code in RETRYABLE_DATA_CODES
     data_result = {
         "status": "failed",
         "error": result.error or "经营数据查询失败",
@@ -250,7 +247,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
     update = {
         "data_result": data_result,
         "data_outcome": NodeOutcome(
-            status="retryable_error" if retryable else "denied",
+            status="retryable_error" if retryable else stop_status(error_code),
             output=data_result,
             error_code=error_code,
             retry_hint="retry" if retryable else "stop",

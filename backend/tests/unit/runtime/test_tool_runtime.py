@@ -821,6 +821,28 @@ def test_tool_runtime_injects_frozen_rag_database_timeout(
     }
 
 
+def test_tool_runtime_refuses_a_database_timeout_not_shorter_than_the_tool_wait(
+    db_session,
+) -> None:
+    runtime, attempt, _company = _runtime(db_session)
+    task = db_session.get(AnalysisTask, attempt.task_id)
+    task.tool_policy_snapshot = {
+        "allowed_tools": ["rag_search", "sql_query", "template_query"],
+        "require_company_scope": True,
+        "require_frozen_document_scope": True,
+        # sql_query waits 12 s (catalog); an equal database timeout would lose the race.
+        "sql_statement_timeout_ms": 12_000,
+    }
+    db_session.commit()
+    tool = _FakeSqlTool()
+
+    result = runtime.execute(tool, ToolInput(parameters={"sql": "SELECT 1"}))
+
+    assert result.success is False
+    assert result.error_code == "sql_timeout_policy_invalid"
+    assert tool.inputs == []
+
+
 def test_tool_runtime_validates_registered_query_schema(db_session) -> None:
     runtime, _attempt, _company = _runtime(db_session)
     tool = _FakeTemplateTool()

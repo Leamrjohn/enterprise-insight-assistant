@@ -1,13 +1,14 @@
 """Reviewer 节点：复核报告并标记可疑记忆。"""
 
 import logging
+from functools import partial
 
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting.citation_validation import validate_citations
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.runtime.model_governance import model_node_scope
-from app.modules.workflow.orchestration.node_outcome import NodeOutcome
+from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import (
     _effective_question,
@@ -50,7 +51,9 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
     """
     agent = ReviewerAgent()
     if hasattr(agent, "set_citation_validator"):
-        agent.set_citation_validator(validate_citations)
+        agent.set_citation_validator(
+            partial(validate_citations, company_id=state.get("company_id"))
+        )
     reviewer_context = {
         "plan": state.get("plan") or {},
         "data_result": state.get("data_result", {}),
@@ -121,7 +124,11 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
             "error": result.error,
             "final_answer": None,
             "reviewer_outcome": NodeOutcome(
-                status="retryable_error" if result.retryable else "denied",
+                status=(
+                    "retryable_error"
+                    if result.retryable
+                    else stop_status(result.error_code)
+                ),
                 output={},
                 error_code=result.error_code or "reviewer_failed",
                 retry_hint="retry" if result.retryable else "stop",
