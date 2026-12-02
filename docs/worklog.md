@@ -1349,3 +1349,8 @@
 - 测试改动：重写 test_chunk_id_citations 的引用可见性测试和 test_citation_failure_cleanup（原 mock 写死旧查询顺序），新增 test_document_visibility（真实库）、router 2 条、tool_runtime 1 条。
 - 验证：全量 2443 passed / 40 skipped；ruff、pyright、import-linter 通过；冒烟见下次记录。
 - 遗留：documents_still_visible 收到空文档列表时不再要求成员身份（上游工具授权已要求 approved 成员，空列表不暴露文档）。
+
+## 2026-12-02 R3 段验收（用户确认验证方法，第 8 条上限 $0.03，实花 $0.0123）
+- 结论：8 条全部通过，main 1fb220b。①新增工具 4 处：test_adding_a_tool_to_data_takes_four_edits_and_none_in_nodes 通过；git 历史 19 个新工具中 T11b/c/d 的 12 个 nodes/analysis 零改动，T11a 改 1 个文件是一次性接入查询工具通道，T14 改的 4 个文件是疑似数据提示（不是接工具）。②写操作：重复提交 1 次副作用、拒绝 0 执行、同文件重复导入为重复，3 个真实库测试通过。③唯一入口：worker 每任务必建 ToolRuntime 并包装工具；直接 execute 只在运行时内部、服务端复核后、已包装工具集。④MCP：12 个 mcp 工具；最近冒烟 10 条调用记录与 agent-tools-1 日志逐条一致（rag_search 6、sql_query 3、template_query 1），无本地执行。⑤审计：近 1 天 54 次执行 60 条记录 = 60 started = 60 completed，不一致 0。⑥未分类错误：7 天记录错误码 3 种全在分类表（3 条 11-26 旧记录 error_class 为空，早于 T4）。⑦伪造身份：对运行中服务发错误密钥、签名后改公司、过期 3 种请求，分别 signature_invalid / signature_invalid / expired，服务执行日志前后都是 10 条。⑧停 tools：两次尝试 2.0 s、1.8 s 返回 mcp_transport_unavailable，任务 failed，恢复后完成；停经营库：每次 1.3～1.8 s 返回 business_db_execution_failed，5 次后熔断 tool_circuit_open 0 ms；恢复后 30 秒冷却内仍拒绝（设计如此），冷却后完成。免费故障演练 8/8，相关测试 115 个重跑通过。
+- 遗留：恢复后最多 30 秒内同公司查询仍被熔断拒绝（冷却期，按设计），若需更快放行另议。
+- 待办：tool_guard.FallbackTool 无人使用，可删除。
