@@ -16,7 +16,6 @@ from app.modules.analysis.data.query_validation import assess_query_result
 from app.modules.analysis.data.sql_generation import SQLGenerationService
 from app.modules.analysis.data.template_matching import (
     execute_template_route,
-    match_template_request,
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
@@ -114,27 +113,21 @@ class DataAgent(Agent):
         previous_sql = None
         plan = input.context.get("plan")
         evaluation_scope = _validated_evaluation_scope(plan)
+        # T9b: dispatch alone decides the template layer and hands its match over.
+        matched = input.context.get("template_request")
         if (
-            not feedback
+            matched is not None
+            and not feedback
             and "template_query" in self._tools.names()
-            and evaluation_scope is not None
-            and "compared_to" in str(evaluation_scope.get("period") or "")
         ):
-            matched = match_template_request(
-                input.question,
-                plan=plan,
+            templated = execute_template_route(
+                matched,
+                tools=self._tools,
                 evaluation_scope=evaluation_scope,
-                catalog=self._snapshot_catalog,
+                build_evidence=self._build_evidence,
             )
-            if matched is not None:
-                templated = execute_template_route(
-                    matched,
-                    tools=self._tools,
-                    evaluation_scope=evaluation_scope,
-                    build_evidence=self._build_evidence,
-                )
-                if templated is not None:
-                    return templated
+            if templated is not None:
+                return templated
         intent = plan.get("intent") if isinstance(plan, dict) else None
         required_capabilities = (
             [

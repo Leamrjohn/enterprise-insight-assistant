@@ -1301,3 +1301,21 @@
 - 验证：74 题分层集精确命中全部 11 道模板题（0 误命中）、迷惑题与缺表拒绝、0 模型调用且命中冒烟比较指纹、权限/熔断拒绝不回退、未实现回退固定路线；T15 模板 9 题免费实测 9/9（100%，0 模型调用，高于模型路线 8/9）；test_lookup_tools 1 处工具名列表加入 template_query；全量 2392 通过 40 跳过、pyright 0、ruff 0、分层通过、sql 与 model_route 门禁通过。
 - 冒烟 t10-2026-12-01（$0.026231，139.97s）：9 题成功、混合题 awaiting_review；第 2 题对比题（任务 1404）真实命中模板，tokens 从 7755 降至 4986（-35.7%）、费用从 $0.002978 降至 $0.001881（-36.8%）。
 - 遗留：当前仅 regional_revenue_comparison 1 个已登记模板；model_tool_mode 打开时 ToolCallingDataAgent 尚未先走模板，留给下一单 T9 确定性分流统一调度三层路线。
+
+## 2026-12-01 T9 按确定性分流（用户选声明式分流表 + MODEL_TOOL_MODE 加 shadow、白名单升级、批准付费录 fixed 对照；select_dispatch 与 should_escalate 用户让我补全）
+- 做了什么：新增 workflow/orchestration/dispatch.py（DISPATCH_TABLE 声明式三层分流：template / fixed / model_chosen，新增固定工具只加 1 行规则；升级仅限 sql_semantic_unsupported 与 query_contract_incomplete，DENIED/INFRA/EXHAUSTED/TASK_STOP 与 no_matching_records 永不升级）；MODEL_TOOL_MODE 增加 shadow（只记 attempts.dispatch 不改执行）；Data 和 Knowledge 节点接入分流；SQL 评测加 --strategy routed。
+- 同题对照（44 题：24 常规 + 20 分层，fixed 录制 64 次 $0.0403）：分层 20 题中纯 fixed 7/20（64 次）、fixed+template 10/20、全 model_chosen 11/20（115 次 $0.107）、routed 12/20（60 次，模板 9/9、大结果 1/6、含糊 2/5；开发 64.3%、留出 50.0%）；44 题合计 routed 33/44（75.0%）胜过纯 fixed 28/44（63.6%）且调用少 6 次；代码默认保持 off，按灰度步骤推进。
+- 验证：59 道业务分层题逐题分流 100% 一致、单行新增规则、14 类错误码升级边界、shadow/enforce 节点测试均过；全量 2410 通过 40 跳过、pyright 0、ruff 0、分层通过。
+- 冒烟 t9-2026-12-01（$0.026111，138.99s）：8 题成功（含第 2 题对比题走模板 4991 tokens）、混合题 awaiting_review、knowledge-quality-batch-evidence 偶发缺限定条件（mode=off 下知识节点提示词逐字未变，属已知模型波动，待确认是否重跑 1 轮）。
+
+## 2026-12-02 T9 修正：留出题不参与调参（R3 收尾检查发现，用户选方案 A）
+- 做了什么：dispatch.py 删去只命中留出题的 3 条关键词（销售额10%/占其/超过其、销售代表+客诉、逾期+客户+区域）；分流一致性测试只断言开发集，留出集只测量。
+- 验证：分流开发 38/38、留出 19/22（3 道大结果题分到 fixed）；补录这 3 题固定路线 33 次 $0.026，合并录音回放分层 20 题 routed 仍 12/20（开发 9/14、留出 3/6，留出答对的全是模板题，模型自选层留出 0/3）；单测 2098 通过、pyright 0、ruff 0。
+- 冒烟 t9-r2-2026-12-02（$0.025955，141.78s）：9 题成功、混合题 awaiting_review，回到基线；上轮 knowledge-quality-batch-evidence 结果错误确认是模型波动。
+- 遗留：分流规则仍是关键词而非 Planner 事实（代码已标 shortcut），留到 R7；固定路线失败再升级会花两份钱，靠任务级模型预算兜底。
+
+## 2026-12-02 T9b 分流修订（用户选：分流为唯一决策点、删升级；多步判断先不做；含糊题另开 T9c）
+- 做了什么：T9b-1（6821851）模板匹配只在分流时做一次并交给 DataAgent，删除固定路线失败升级（只记 suspected_misroute），开关去掉 shadow；T9b-2（35769bd）分流表只留模板和时间缺失两条规则，修 Planner 把“各区域”写成实体时模板不命中，新增 run_dispatch_evaluation.py（真实 Planner 输出 → 分流，开发/留出分开计分）。
+- 试过放弃：Planner 加 query_steps 让它更常把 action 写成 route（旧提示词 8/8，新两版 16 次错 6）；Data 节点单独判断把题全判单步；且模型自选在大结果题仅 1/6，多步分流待 R7。
+- 验证：分流评测 47/60（模板 11/11、固定 36/37、模型自选 0/12：6 道含糊题被 Planner 反问留 T9c，6 道大结果题不分流），录音在 artifacts/evaluation-20261202-t9b-dispatch；全量 2412 通过、pyright 0、ruff 0、import-linter 通过；付费合计约 $0.125。
+- 冒烟 t9b-2026-12-02（$0.026275，176.38s）：9 题成功、混合题 awaiting_review，对比题走模板 4971 tokens，与基线一致。

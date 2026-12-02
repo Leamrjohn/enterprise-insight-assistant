@@ -5,12 +5,14 @@ from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.tool_agent import ToolCallingKnowledgeAgent
 from app.modules.runtime.model_governance import model_node_scope
+from app.modules.workflow.orchestration.dispatch import (
+    DispatchContext,
+    dispatch_mode,
+    select_dispatch,
+)
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
-from app.modules.workflow.orchestration.nodes._common import (
-    _effective_question,
-    model_tools_enabled,
-)
+from app.modules.workflow.orchestration.nodes._common import _effective_question
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
 
@@ -24,16 +26,37 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
     """
     support_check = runtime_settings().knowledge_support_check_enabled
     tools = build_toolset("knowledge", state)
-    if state.get("tool_runtime") is not None and model_tools_enabled(
-        state.get("company_id")
-    ):
+    question = _effective_question(state)
+    mode = (
+        dispatch_mode(state.get("company_id"))
+        if state.get("tool_runtime") is not None
+        else "off"
+    )
+    # Repair rounds stay on the fixed path; the first pass is always dispatched.
+    decision = (
+        select_dispatch(
+            DispatchContext.build(
+                "knowledge", question=question, plan=state.get("plan")
+            )
+        )
+        if state.get("routing_feedback") is None
+        else None
+    )
+    executed = (
+        "model_chosen"
+        if mode == "enforce"
+        and decision is not None
+        and decision.layer == "model_chosen"
+        else "fixed"
+    )
+    if executed == "model_chosen":
         agent = ToolCallingKnowledgeAgent(tools=tools, support_check=support_check)
     else:
         agent = KnowledgeAgent(tools=tools, support_check=support_check)
     with model_node_scope("knowledge"):
         result = agent.run(
             AgentInput(
-                question=_effective_question(state),
+                question=question,
                 user_id=state["user_id"],
                 context={
                     "company_id": state.get("company_id"),
@@ -56,6 +79,11 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
                 },
             )
         )
+    if decision is not None and decision.rule != "default_fixed":
+        result.attempts = {
+            **(result.attempts or {}),
+            "dispatch": decision.to_record(mode, executed),
+        }
     if result.success:
         knowledge_result = {
             "status": ("ready" if result.evidence else "insufficient_evidence"),

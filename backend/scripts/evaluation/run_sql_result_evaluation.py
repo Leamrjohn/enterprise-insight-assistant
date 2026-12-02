@@ -176,10 +176,33 @@ def evaluate_case(
     from app.modules.reporting.semantic_review_service import SemanticReviewService
 
     sql_tool = SQLTool(data_source=source, snapshot_catalog=catalog)
+    plan = {
+        "evaluation_scope": {
+            "entities": case["entities"],
+            "period": case["period"],
+        }
+    }
+    routed_decision = None
+    if strategy == "routed":
+        from app.modules.workflow.orchestration.dispatch import (
+            DispatchContext,
+            select_dispatch,
+        )
+
+        routed_decision = select_dispatch(
+            DispatchContext.build(
+                "data", question=case["question"], plan=plan, catalog=catalog
+            )
+        )
+    effective = (
+        ("template" if routed_decision.layer == "template" else routed_decision.layer)
+        if routed_decision is not None
+        else strategy
+    )
     tool_map: dict = {"sql_query": sql_tool}
-    if strategy == "template":
+    if effective == "template":
         tool_map["template_query"] = TemplateQueryTool(data_source=source)
-    elif strategy != "fixed":
+    elif effective in ("tools_seeded", "tools_on_demand", "model_chosen"):
         tool_map.update(
             {
                 name: _InProcessLookup(name, source=source, catalog=catalog)
@@ -199,26 +222,34 @@ def evaluate_case(
     }
     agent = (
         DataAgent(**shared)
-        if strategy in ("fixed", "template")
+        if effective in ("fixed", "template")
         else ToolCallingDataAgent(
-            gateway=gateway, seed_schema=strategy == "tools_seeded", **shared
+            gateway=gateway, seed_schema=effective == "tools_seeded", **shared
         )
     )
-    output = agent.run(
-        _agent_input(
-            question=case["question"],
-            user_id=0,
-            context={
-                "semantic_review_enabled": True,
-                "plan": {
-                    "evaluation_scope": {
-                        "entities": case["entities"],
-                        "period": case["period"],
-                    }
-                },
-            },
-        )
-    )
+    context: dict = {"semantic_review_enabled": True, "plan": plan}
+    if effective == "template":
+        # T9b: whoever dispatches hands the template match to DataAgent.
+        if routed_decision is not None:
+            template_request = routed_decision.template_request
+        else:
+            from app.modules.analysis.data.data_agent import (
+                _validated_evaluation_scope,
+            )
+            from app.modules.analysis.data.template_matching import (
+                match_template_request,
+            )
+
+            template_request = match_template_request(
+                case["question"],
+                plan=plan,
+                evaluation_scope=_validated_evaluation_scope(plan),
+                catalog=catalog,
+            )
+        if template_request is not None:
+            context["template_request"] = template_request
+    agent_input = _agent_input(question=case["question"], user_id=0, context=context)
+    output = agent.run(agent_input)
     evidence = output.evidence[0] if output.evidence else {}
     expect = case.get("expect", "rows")
     verdict = (
@@ -302,7 +333,7 @@ def main() -> None:
     parser.add_argument("--cases", type=Path, default=FIXTURE)
     parser.add_argument(
         "--strategy",
-        choices=("fixed", "template", "tools_seeded", "tools_on_demand"),
+        choices=("fixed", "template", "routed", "tools_seeded", "tools_on_demand"),
         default="fixed",
     )
     args = parser.parse_args()
