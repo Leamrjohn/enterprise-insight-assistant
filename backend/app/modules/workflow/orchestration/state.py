@@ -34,6 +34,8 @@ class WorkflowState(TypedDict):
     conversation_state: NotRequired[dict | None]
     state_extraction: NotRequired[dict | None]
     planner_memory: list[dict]
+    # T9c: what code assumed instead of asking back; the report states each one.
+    assumptions: NotRequired[list[dict]]
     attachment_context: list[dict]
     document_ids: list[int] | None
     business_data_source: BusinessDataSource | None

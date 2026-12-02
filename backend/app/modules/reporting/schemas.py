@@ -196,12 +196,14 @@ class FinalAnalysisReport(BaseModel):
             if not set(recommendation.basis_hypothesis_ids).issubset(hypothesis_ids):
                 raise ValueError("建议关联了不存在的假设")
 
+        # T9c: a stated assumption is a premise, not a gap in the evidence.
+        gaps = [item for item in self.limitations if item.code != "assumption"]
         if self.status == "completed":
             if not self.confirmed_facts and not self.document_findings:
                 raise ValueError("completed 状态必须包含确认事实或文档事实")
-            if self.limitations:
+            if gaps:
                 raise ValueError("completed 状态不能包含限制")
-        if self.status == "partial" and not self.limitations:
+        if self.status == "partial" and not gaps:
             raise ValueError("partial 状态必须说明资料或执行限制")
         if self.status == "failed":
             if (
@@ -211,6 +213,6 @@ class FinalAnalysisReport(BaseModel):
                 or self.recommendations
             ):
                 raise ValueError("failed 状态不能包含分析结论")
-            if not self.limitations:
+            if not gaps:
                 raise ValueError("failed 状态必须说明失败原因")
         return self

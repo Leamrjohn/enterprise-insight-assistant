@@ -1,7 +1,9 @@
 """T9b-2: does dispatch, fed the Planner's real plan, pick the labelled layer?
 
 Every business case in layers_v1 goes through PlanningService.decide; an analyze
-plan is dispatched exactly as the Data / Knowledge node would; any other action
+plan is dispatched exactly as the Data / Knowledge node would.  As in the
+Planner node (T9c), a question asked back only for its time range, and not for
+one number, is planned again with the latest complete quarter; any other action
 (a clarifying question, say) counts as the fixed layer, as the label rules say.
 Held-out cases are reported apart and never used to tune the rules.
 
@@ -60,10 +62,18 @@ def load_cases(layers_path: Path = LAYERS) -> list[dict]:
     return cases
 
 
-def evaluate(gateway: ModelGateway, cases: list[dict]) -> list[dict]:
+def evaluate(
+    gateway: ModelGateway, cases: list[dict], freshness: dict | None = None
+) -> list[dict]:
     from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
     from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+    from app.modules.analysis.planner.assumptions import (
+        may_assume_time,
+        planner_feedback,
+        time_assumption,
+    )
     from app.modules.analysis.planner.planning import PlanningService
+    from app.modules.knowledge.rag.validity import business_today
     from app.modules.workflow.orchestration.dispatch import (
         DispatchContext,
         select_dispatch,
@@ -77,8 +87,22 @@ def evaluate(gateway: ModelGateway, cases: list[dict]) -> list[dict]:
     for case in cases:
         service = PlanningService(gateway=gateway, sleeper=lambda _seconds: None)
         plan = None
+        assumed = None
         try:
             decision = service.decide(case["question"])
+            first = decision.model_dump(mode="json")
+            assumption = (
+                time_assumption(freshness)
+                if freshness is not None
+                and may_assume_time(case["question"], first, business_today())
+                else None
+            )
+            if assumption is not None:
+                again = service.decide(
+                    case["question"], feedback=planner_feedback(assumption)
+                )
+                if again.action == "analyze":
+                    decision, assumed = again, assumption["period"]
             if decision.action == "analyze":
                 plan = decision.model_dump(mode="json")
                 dispatched = select_dispatch(
@@ -103,6 +127,7 @@ def evaluate(gateway: ModelGateway, cases: list[dict]) -> list[dict]:
                 "actual": actual,
                 "rule": rule,
                 "correct": actual == case["expected"],
+                "assumed": assumed,
                 "plan": plan,
             }
         )
@@ -120,6 +145,7 @@ def score(results: list[dict]) -> dict:
         "correct": sum(r["correct"] for r in results),
         "errors": sum(r["actual"] == "error" for r in results),
         "by_split": {s: rate([r for r in results if r["split"] == s]) for s in splits},
+        "assumed": [r["case_id"] for r in results if r.get("assumed")],
         "by_expected_layer": {
             layer: rate([r for r in results if r["expected"] == layer])
             for layer in layers
@@ -150,11 +176,28 @@ def main() -> None:
         guard = BudgetGuardGateway(
             get_model_gateway(), max_calls=args.max_calls, max_cost=args.max_cost
         )
-        gateway = RecordReplayGateway(args.cassette_dir, mode="record", inner=guard)
+        from scripts.evaluation.run_long_conversation_evaluation import (
+            ResumingGateway,
+        )
+
+        # Requests already on disk are read, not paid for again.
+        gateway = ResumingGateway(args.cassette_dir, mode="record", inner=guard)
+
+    from scripts.evaluation.run_sql_result_evaluation import (
+        _InProcessLookup,
+        demo_source,
+        load_catalog,
+    )
+
+    source = demo_source()
+    # The demo data never changes, so one freshness read serves every case.
+    freshness = _InProcessLookup(
+        "data_freshness", source=source, catalog=load_catalog(source)
+    )._run({})
 
     stopped = None
     try:
-        results = evaluate(gateway, load_cases())
+        results = evaluate(gateway, load_cases(), freshness)
     except BudgetGuardExceeded as exc:
         stopped, results = str(exc), []
     report = {
