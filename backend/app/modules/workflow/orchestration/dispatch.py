@@ -28,20 +28,6 @@ DispatchNode = Literal["data", "knowledge"]
 DispatchLayer = Literal["template", "fixed", "model_chosen"]
 # "off": model_chosen is decided and recorded but runs as fixed; "enforce" runs it.
 DispatchMode = Literal["off", "enforce"]
-_EXPLORATION_PHRASES = (
-    "表现最差",
-    "流失迹象",
-    "拖后腿",
-    "主要集中",
-    "整体怎么样",
-    "重点关注",
-)
-_REPORT_DEPENDENCY_PHRASES = (
-    "下游结论",
-    "重新审核",
-    "版本差异",
-    "历史报告",
-)
 
 
 @dataclass(frozen=True)
@@ -101,10 +87,6 @@ class DispatchDecision:
         }
 
 
-def _has_any(text: str, words: Sequence[str]) -> bool:
-    return any(word in text for word in words)
-
-
 def _matches_regional_template(ctx: DispatchContext) -> DataRequest | None:
     return match_template_request(
         ctx.question,
@@ -114,32 +96,10 @@ def _matches_regional_template(ctx: DispatchContext) -> DataRequest | None:
     )
 
 
-def _needs_data_exploration(ctx: DispatchContext) -> bool:
+def _period_unanchored(ctx: DispatchContext) -> bool:
+    """No usable period: the data must be explored before a query can be written."""
     period = (ctx.evaluation_scope or {}).get("period")
-    if period == "unspecified":
-        return True
-    if period is None and ctx.facts.period_is_relative:
-        return True
-    return _has_any(ctx.question, _EXPLORATION_PHRASES)
-
-
-def _is_multi_step_data_query(ctx: DispatchContext) -> bool:
-    # Phrases come from development cases only; held-out cases must not tune rules.
-    # shortcut: keyword phrases, not Planner facts; replace when R7 adds plan-level signals.
-    q = ctx.question
-    if _has_any(q, ("每个月都比上个月", "逐月下降", "逐月上升")):
-        return True
-    if _has_any(q, ("退款", "退货")) and "客诉" in q:
-        return True
-    return (
-        _has_any(q, ("最高", "最多"))
-        and "笔" in q
-        and _has_any(q, ("哪些区域", "每个区域", "各区域"))
-    )
-
-
-def _needs_knowledge_lookup(ctx: DispatchContext) -> bool:
-    return _has_any(ctx.question, _REPORT_DEPENDENCY_PHRASES)
+    return period == "unspecified" or (period is None and ctx.facts.period_is_relative)
 
 
 DISPATCH_TABLE: tuple[DispatchRule, ...] = (
@@ -151,23 +111,13 @@ DISPATCH_TABLE: tuple[DispatchRule, ...] = (
         tool="template_query",
     ),
     DispatchRule(
-        name="vague_needs_exploration",
+        name="period_unanchored",
         node="data",
         layer="model_chosen",
-        matches=_needs_data_exploration,
+        matches=_period_unanchored,
     ),
-    DispatchRule(
-        name="multi_step_large_result",
-        node="data",
-        layer="model_chosen",
-        matches=_is_multi_step_data_query,
-    ),
-    DispatchRule(
-        name="dependency_invalidation",
-        node="knowledge",
-        layer="model_chosen",
-        matches=_needs_knowledge_lookup,
-    ),
+    # Multi-step questions are not routed yet: the loop does not beat the fixed
+    # path on them (T15 large results 1/6).  Add a rule here once R7 changes that.
 )
 
 

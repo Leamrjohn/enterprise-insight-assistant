@@ -130,7 +130,7 @@ def match_template_request(
          月初 date（current_month 和 comparison_month）。
       4. 区域判定（看 evaluation_scope["entities"]）：
          - 若有 1 个实体且去空白后在 _REGION_MAP 中 → region = _REGION_MAP[该实体]；
-         - 若实体列表为空，且 question 含 _ALL_REGIONS_PHRASES 任一词 → region = None；
+         - 若实体列表为空（或只含 _ALL_REGIONS_PHRASES 里的词），且 question 含其中任一词 → region = None；
          - 其余情况（多个实体、未知实体、未提及各区域的空实体）→ 返回 None。
     输出：DataRequest(query_id="regional_revenue_comparison", region=..., current_month=..., comparison_month=...) 或 None。
     """
@@ -155,6 +155,9 @@ def match_template_request(
     entities = evaluation_scope.get("entities")
     if not isinstance(entities, list):
         return None
+    # The Planner sometimes writes "各区域" as the entity instead of leaving it empty.
+    if entities and all(str(e).strip() in _ALL_REGIONS_PHRASES for e in entities):
+        entities = []
     region: RegionCode | None
     if len(entities) == 1:
         mapped = _REGION_MAP.get(str(entities[0]).strip())

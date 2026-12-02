@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -25,55 +24,56 @@ CATALOG = SnapshotCatalog(
 )
 
 
-def _load_business_cases(
-    split: str = "development",
-) -> list[tuple[str, str, str, str, list[str], str | None]]:
-    layers = json.loads(
-        (FIXTURES / "evaluation_layers" / "layers_v1.json").read_text(encoding="utf-8")
-    )
-    by_file: dict[str, dict[str, dict]] = {}
-    out = []
-    for entry in layers["cases"]:
-        # Held-out cases measure the rules; they never tune them (T15).
-        if entry["layer"] == "system" or entry["split"] != split:
-            continue
-        rel = entry["set"]
-        if rel not in by_file:
-            raw = json.loads((FIXTURES / rel).read_text(encoding="utf-8"))
-            by_file[rel] = {c["case_id"]: c for c in raw["cases"]}
-        case = by_file[rel][entry["case_id"]]
-        route = case.get("expected_route") or "data_only"
-        node = "knowledge" if route == "knowledge_only" else "data"
-        if entry["case_id"] == "collaboration-heldout-dependency-invalidation":
-            node = "knowledge"
-        entities = case.get("entities")
-        if entities is None:
-            entities = case.get("expected_entities") or []
-        period = case.get("period") or case.get("expected_period")
-        out.append(
-            (entry["case_id"], entry["layer"], node, case["question"], entities, period)
-        )
-    return out
-
-
-def test_dispatch_table_matches_every_development_case_in_layers_v1():
-    mismatches = []
-    for cid, expected_layer, node, question, entities, period in _load_business_cases():
-        plan = (
-            {"evaluation_scope": {"entities": entities, "period": period}}
-            if entities or period
-            else {}
-        )
-        ctx = DispatchContext.build(
+def _decide(node: str, question: str, plan: dict):
+    return select_dispatch(
+        DispatchContext.build(
             node,  # type: ignore[arg-type]
             question=question,
             plan=plan,
             catalog=CATALOG,
         )
-        decision = select_dispatch(ctx)
-        if decision.layer != expected_layer:
-            mismatches.append((cid, expected_layer, decision.layer, decision.rule))
-    assert mismatches == []
+    )
+
+
+# Per-case agreement with layers_v1 needs the Planner's real output, so it is
+# measured by scripts/evaluation/run_dispatch_evaluation.py, not asserted here.
+@pytest.mark.parametrize(
+    ("node", "question", "plan", "layer", "rule"),
+    [
+        ("data", "最近哪个区域销售额最低？", {}, "model_chosen", "period_unanchored"),
+        (
+            "data",
+            "哪个区域销售额最低？",
+            {"evaluation_scope": {"entities": [], "period": "unspecified"}},
+            "model_chosen",
+            "period_unanchored",
+        ),
+        (
+            "data",
+            "比较华南区2025年9月与8月已交付订单销售额。",
+            {
+                "evaluation_scope": {
+                    "entities": ["华南"],
+                    "period": "2025-09 compared_to 2025-08",
+                }
+            },
+            "template",
+            "regional_revenue_template",
+        ),
+        # A held-out multi-step question: question words alone never change the layer.
+        (
+            "data",
+            "2025年逾期未回款金额最多的10个客户分别在哪个区域？",
+            {"evaluation_scope": {"entities": [], "period": "2025"}},
+            "fixed",
+            "default_fixed",
+        ),
+        ("knowledge", "历史报告里的结论还成立吗？", {}, "fixed", "default_fixed"),
+    ],
+)
+def test_dispatch_rules(node, question, plan, layer, rule):
+    decision = _decide(node, question, plan)
+    assert (decision.layer, decision.rule) == (layer, rule)
 
 
 def test_adding_a_fixed_tool_takes_a_single_rule_row():
@@ -170,7 +170,7 @@ def test_off_records_model_chosen_but_runs_fixed(monkeypatch):
         "mode": "off",
         "layer": "model_chosen",
         "executed": "fixed",
-        "rule": "vague_needs_exploration",
+        "rule": "period_unanchored",
         "tool": None,
     }
 

@@ -138,6 +138,26 @@ def test_refuses_comparison_traps_and_missing_schema():
     )
 
 
+@pytest.mark.parametrize(
+    ("entities", "region_matches"),
+    [(["各区域"], True), (["全部区域", "所有区域"], True), (["各区域", "华东"], False)],
+)
+def test_all_regions_written_as_an_entity_still_means_all_regions(
+    entities, region_matches
+):
+    # The real Planner wrote ["各区域"] instead of [] (T9b-2 dispatch evaluation).
+    req = match_template_request(
+        "各区域2024年8月已交付订单销售额相对7月分别变化了多少？",
+        plan={},
+        evaluation_scope={
+            "entities": entities,
+            "period": "2024-08 compared_to 2024-07",
+        },
+        catalog=CATALOG,
+    )
+    assert (req is not None and req.region is None) is region_matches
+
+
 def _dispatched_input(*, question: str, user_id: int, context: dict) -> AgentInput:
     """T9b: dispatch decides the template once and hands its match to DataAgent."""
     plan = context.get("plan")
