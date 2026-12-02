@@ -139,16 +139,12 @@ def _needs_data_exploration(ctx: DispatchContext) -> bool:
 
 
 def _is_multi_step_data_query(ctx: DispatchContext) -> bool:
+    # Phrases come from development cases only; held-out cases must not tune rules.
+    # shortcut: keyword phrases, not Planner facts; replace when R7 adds plan-level signals.
     q = ctx.question
     if _has_any(q, ("每个月都比上个月", "逐月下降", "逐月上升")):
         return True
-    if _has_any(q, ("退款", "退货")) and _has_any(
-        q, ("客诉", "销售额10%", "占其", "超过其")
-    ):
-        return True
-    if "销售代表" in q and "客诉" in q:
-        return True
-    if "逾期" in q and "客户" in q and "区域" in q:
+    if _has_any(q, ("退款", "退货")) and "客诉" in q:
         return True
     return (
         _has_any(q, ("最高", "最多"))

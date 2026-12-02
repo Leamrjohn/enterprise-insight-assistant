@@ -26,14 +26,17 @@ CATALOG = SnapshotCatalog(
 )
 
 
-def _load_business_cases() -> list[tuple[str, str, str, str, list[str], str | None]]:
+def _load_business_cases(
+    split: str = "development",
+) -> list[tuple[str, str, str, str, list[str], str | None]]:
     layers = json.loads(
         (FIXTURES / "evaluation_layers" / "layers_v1.json").read_text(encoding="utf-8")
     )
     by_file: dict[str, dict[str, dict]] = {}
     out = []
     for entry in layers["cases"]:
-        if entry["layer"] == "system":
+        # Held-out cases measure the rules; they never tune them (T15).
+        if entry["layer"] == "system" or entry["split"] != split:
             continue
         rel = entry["set"]
         if rel not in by_file:
@@ -54,7 +57,7 @@ def _load_business_cases() -> list[tuple[str, str, str, str, list[str], str | No
     return out
 
 
-def test_dispatch_table_matches_every_business_case_in_layers_v1():
+def test_dispatch_table_matches_every_development_case_in_layers_v1():
     mismatches = []
     for cid, expected_layer, node, question, entities, period in _load_business_cases():
         plan = (
