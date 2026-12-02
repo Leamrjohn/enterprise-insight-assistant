@@ -97,3 +97,20 @@ def test_failed_and_partial_paths_do_not_claim_completed_publication() -> None:
     assert failed.publication == "not_published"
     assert partial.task_status == "partial"
     assert partial.publication == "not_published"
+
+
+def test_failed_deterministic_validation_is_never_published_as_completed() -> None:
+    decision = decide_completion(
+        final_answer="销售额为 100。",
+        terminal_outcome="completed",
+        review_status="completed",
+        report=_report(),
+        company_id=1,
+        deterministic_validation={
+            "status": "failed",
+            "checks": {"numbers_valid": False},
+        },
+    )
+
+    assert decision.publication != "published"
+    assert decision.task_status == "partial"
