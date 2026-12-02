@@ -197,3 +197,53 @@ def test_node_lookup_scores_the_first_round_per_node():
     assert [row["verdict"] for row in rows] == ["correct", "wrong_tools"]
     assert summarize_tool_cases(rows)["by_split"] == {"data": 1.0, "knowledge": 0.0}
     assert gateway.systems[0] != gateway.systems[1]  # each node's own prompt
+
+
+# --- T12: repeated runs and the baseline comparison ------------------------------
+
+
+def _row(case_id, verdict, split="data", forbidden=()):
+    return {
+        "case_id": case_id,
+        "split": split,
+        "decision": verdict,
+        "verdict": verdict,
+        "forbidden_called": list(forbidden),
+    }
+
+
+def test_majority_counts_a_case_correct_only_when_most_runs_were():
+    from app.modules.evaluation.tool_selection import majority_rows
+
+    runs = [
+        [_row("a", "correct"), _row("b", "correct"), _row("c", "correct")],
+        [_row("a", "correct"), _row("b", "too_many_tools"), _row("c", "correct")],
+        [_row("a", "wrong_tools"), _row("b", "too_many_tools"), _row("c", "correct")],
+    ]
+    runs[1][2] = _row("c", "wrong_tools", forbidden=["propose_data_fix"])
+
+    rows = {row["case_id"]: row for row in majority_rows(runs)}
+
+    assert rows["a"]["verdict"] == "correct" and rows["a"]["correct_runs"] == 2
+    assert rows["b"]["verdict"] == "too_many_tools"
+    # One forbidden call in any run is wrong, even when the others were right.
+    assert rows["c"]["verdict"] == "forbidden_tool"
+    assert rows["c"]["forbidden_called"] == ["propose_data_fix"]
+
+
+def test_newly_wrong_lists_only_cases_the_baseline_got_right():
+    from app.modules.evaluation.tool_selection import newly_wrong
+
+    baseline = [
+        _row("a", "correct"),
+        _row("b", "wrong_tools"),
+        _row("k", "correct", split="knowledge"),
+    ]
+    now = [
+        _row("a", "too_many_tools"),
+        _row("b", "wrong_tools"),
+        _row("k", "correct", split="knowledge"),
+        _row("new", "wrong_tools"),
+    ]
+
+    assert newly_wrong(baseline, now) == {"data": ["a"]}

@@ -1337,3 +1337,9 @@
 - 测试期望改动：`test_lookup_cases_name_only_tools_their_node_offers` 题数 21→28，并检查 forbidden 工具属于该节点且不与可接受重叠。
 - 验证：tests/unit/evaluation 217 passed / 2 skipped；未调用模型。
 - 遗留：评分只看第一轮调了哪个工具，相对时间题若模型在 SQL 里用 MAX 自求最新日期会被误判，复核时人工改判；规划节点工具选择未纳入（脚本只支持数据和知识节点）；run_tool_selection_evaluation 还不支持每题跑 3 次，T12 开工时加。
+
+## 2026-12-02 T12 工具选择测量（用户批准录制上限 $0.12；方法按 T12 行：每题 3 次多数、逐题比 T11b、新错 ≥2 题才触发）
+- 做了什么：`tool_selection.py` 加 `majority_rows`（多数计对错，任一次调禁止工具即错）和 `newly_wrong`；`run_tool_selection_evaluation.py` 加 `--repeats`（每次一个录音子目录，因相同请求同一键）和 `--baseline`；2 条单元测试。
+- 结果：84 次调用 $0.0748；28 题 21 对（75%），数据 12/14、知识 9/14；原 21 题 16/21 与 T11b 持平（数据、知识各 8），新错 1 题（data-recent-tickets 多调 describe_table），新对 1 题；禁止工具调用 0；单节点最多 12 个工具。**未触发检索，T12 关闭。** 录音回放复现相同结果；录音在 artifacts/evaluation-20261202-t12-tool-selection。
+- 发现：新题 knowledge-read-full-document（3 次都先 doc_list）和 knowledge-diff-known-ids（1/3）没直接用给定编号，原因是 doc_read 说明写“常见错误：使用 doc_list 没有列出的编号”，模型照说明先列文档；属标签与工具说明冲突，不是选错能力退化。题集已冻结，未改。
+- 待办：决定 doc_read / doc_version_diff 说明是否改为“用户给出编号时可直接读”，或题集 v2 接受先 doc_list；规划节点工具选择仍未测。

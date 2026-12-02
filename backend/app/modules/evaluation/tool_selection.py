@@ -57,3 +57,48 @@ def summarize_tool_cases(rows: list[dict]) -> dict:
         "forbidden_calls": sum(len(r["forbidden_called"]) for r in rows),
         "not_correct": [r["case_id"] for r in rows if r["verdict"] != "correct"],
     }
+
+
+# T12: a node "really" got worse only when this many cases it used to get right
+# are now wrong in most runs; one case in 21 is ~4.8 points, i.e. noise.
+NEWLY_WRONG_TRIGGER = 2
+
+
+def majority_rows(runs: list[list[dict]]) -> list[dict]:
+    """One row per case across repeated runs of the same cases in the same order.
+
+    Correct only when most runs were correct and no run called a forbidden tool.
+    """
+    rows = []
+    for attempts in zip(*runs, strict=True):
+        correct = sum(a["verdict"] == "correct" for a in attempts)
+        forbidden = sorted({name for a in attempts for name in a["forbidden_called"]})
+        if forbidden:
+            verdict = "forbidden_tool"
+        elif correct * 2 > len(attempts):
+            verdict = "correct"
+        else:
+            verdict = Counter(
+                a["verdict"] for a in attempts if a["verdict"] != "correct"
+            ).most_common(1)[0][0]
+        rows.append(
+            {
+                "case_id": attempts[0]["case_id"],
+                "split": attempts[0]["split"],
+                "decision": [a["decision"] for a in attempts],
+                "verdict": verdict,
+                "correct_runs": correct,
+                "forbidden_called": forbidden,
+            }
+        )
+    return rows
+
+
+def newly_wrong(baseline: list[dict], rows: list[dict]) -> dict[str, list[str]]:
+    """Per split: cases the baseline got right that are not correct now."""
+    was_correct = {r["case_id"] for r in baseline if r["verdict"] == "correct"}
+    found: dict[str, list[str]] = {}
+    for row in rows:
+        if row["case_id"] in was_correct and row["verdict"] != "correct":
+            found.setdefault(row["split"], []).append(row["case_id"])
+    return found
