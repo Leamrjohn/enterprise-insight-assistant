@@ -22,5 +22,6 @@ ADR（Architecture Decision Record，架构决定记录）：一个重要的技�
 | 编号 | 标题 | 状态 |
 |---|---|---|
 | [0001](0001-gateway-observability-build-or-buy.md) | 模型网关、观测、提示词版本：引入开源组件还是自建 | 已决定 |
+| [0002](0002-memory-validated-facts-layered.md) | 记忆：只存校验过的事实、分层分表、自建，不引入记忆框架 | 已决定 |
 
 **待写（工程化设计第 8 节第一批）：** 模块化单体、记忆分表、RLS 控制角色。需要用户确认决定内容后再写，不替用户补决定。
