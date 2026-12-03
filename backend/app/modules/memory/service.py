@@ -327,6 +327,20 @@ def planner_memories(
     return memories
 
 
+def _set_status(memory: AnalysisMemory, status: str) -> None:
+    """Change status and keep the recorded-time interval (M12).
+
+    Leaving active ends it at the database clock (the same one created_at
+    uses); coming back reopens it; between two inactive states the first end
+    stays, since that is when the memory stopped being believed.
+    """
+    if status == "active":
+        memory.recorded_until = None
+    elif memory.status == "active" or memory.recorded_until is None:
+        memory.recorded_until = func.now()
+    memory.status = status
+
+
 def _audit(
     db: Session,
     memory: AnalysisMemory,
@@ -584,16 +598,22 @@ def persist_report_memory(
         details={"source_task_id": task.id},
     )
     if previous is not None:
-        previous.status = "superseded"
-        previous.superseded_by_id = memory.id
+        # The newer knowledge is the one whose task started later, whatever order
+        # they were written in: a slow or retried task that read older data must
+        # not replace a newer conclusion (M12).  It is recorded, never current.
+        late = _started_later(db, previous, task)
+        older, newer = (memory, previous) if late else (previous, memory)
+        _set_status(older, "superseded")
+        older.superseded_by_id = newer.id
         _audit(
             db,
-            previous,
+            older,
             action="superseded",
             actor_kind="system",
             # Why the two were judged one subject: the audit for a conflict (M5).
             details={
-                "replaced_by": memory.id,
+                "replaced_by": newer.id,
+                "late_arrival": late,
                 "subject_key": subject_key,
                 "subject_metric": memory.subject_metric,
                 "subject_entities": memory.subject_entities,
@@ -604,6 +624,44 @@ def persist_report_memory(
             },
         )
     return memory
+
+
+def _started_later(db: Session, previous: AnalysisMemory, task) -> bool:
+    """True if previous came from a task that started after task did."""
+    started = getattr(task, "created_at", None)
+    other = db.get(AnalysisTask, previous.source_task_id)
+    return started is not None and other is not None and other.created_at > started
+
+
+def memories_as_of(
+    db: Session,
+    *,
+    company_id: int,
+    user_id: int,
+    recorded_at: datetime,
+    true_on: date | None = None,
+) -> list[AnalysisMemory]:
+    """The user's memories the system believed at recorded_at, oldest first (M12).
+
+    Recorded time: created_at <= recorded_at, and recorded_until is None or later
+    than recorded_at.  With true_on, also business time: only memories whose
+    period covers that day.  Deleted rows count too: they were believed before.
+    """
+    query = db.query(AnalysisMemory).filter(
+        AnalysisMemory.company_id == company_id,
+        AnalysisMemory.user_id == user_id,
+        AnalysisMemory.created_at <= recorded_at,
+        or_(
+            AnalysisMemory.recorded_until.is_(None),
+            AnalysisMemory.recorded_until > recorded_at,
+        ),
+    )
+    if true_on is not None:
+        query = query.filter(
+            AnalysisMemory.period_start <= true_on,
+            AnalysisMemory.period_end >= true_on,
+        )
+    return query.order_by(AnalysisMemory.created_at, AnalysisMemory.id).all()
 
 
 def _same_facts(left: dict, right: dict) -> bool:
@@ -626,7 +684,7 @@ def flag_memory(
     """Stop using a memory until a person looks at it; nothing is removed yet."""
     if memory.status != "active":
         raise MemoryTransitionError(f"cannot flag a memory in status {memory.status}")
-    memory.status = "flagged"
+    _set_status(memory, "flagged")
     _audit(
         db,
         memory,
@@ -678,7 +736,7 @@ def forget_memory(
     if memory.status not in {"active", "flagged"}:
         raise MemoryTransitionError(f"cannot forget a memory in status {memory.status}")
     previous = memory.status
-    memory.status = "revoked"
+    _set_status(memory, "revoked")
     memory.revoked = True
     _audit(
         db,
@@ -698,7 +756,7 @@ def restore_forgotten_memory(
     """T11d: undo of forget_memory, inside the undo window."""
     if memory.status != "revoked":
         raise MemoryTransitionError("only a forgotten memory can be restored")
-    memory.status = previous_status
+    _set_status(memory, previous_status)
     memory.revoked = False
     _audit(
         db,
@@ -717,7 +775,7 @@ def undo_memory_write(
     actor_user_id: int,
 ) -> None:
     """T11d: undo of an approved memory_write that created this memory."""
-    memory.status = "revoked"
+    _set_status(memory, "revoked")
     memory.revoked = True
     _audit(
         db,
@@ -734,7 +792,7 @@ def undo_memory_write(
         )
         .all()
     ):
-        previous.status = "active"
+        _set_status(previous, "active")
         previous.superseded_by_id = None
         _audit(
             db,
@@ -755,9 +813,9 @@ def review_memory(db: Session, memory: AnalysisMemory, review: MemoryReview) -> 
         raise MemoryTransitionError("only a flagged memory can be reviewed")
     details: dict = {}
     if review.decision == "restore":
-        memory.status = "active"
+        _set_status(memory, "active")
     elif review.decision == "revoke":
-        memory.status = "revoked"
+        _set_status(memory, "revoked")
         memory.revoked = True
     elif review.decision == "replace":
         replacement = (
@@ -772,7 +830,7 @@ def review_memory(db: Session, memory: AnalysisMemory, review: MemoryReview) -> 
             or replacement.status != "active"
         ):
             raise MemoryTransitionError("replacement must be an active memory")
-        memory.status = "superseded"
+        _set_status(memory, "superseded")
         memory.superseded_by_id = replacement.id
         details["replaced_by"] = replacement.id
     else:
@@ -811,7 +869,7 @@ def cleanup_memories(
     )
     for memory in expired:
         previous_status = memory.status
-        memory.status = "deleted"
+        _set_status(memory, "deleted")
         memory.deleted_at = now
         _audit(
             db,

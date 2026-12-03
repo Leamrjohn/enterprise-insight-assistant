@@ -1,5 +1,5 @@
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from app.db.session import set_tenant_scope
@@ -729,3 +729,238 @@ def test_a_question_without_index_words_selects_nothing(db_session, test_user) -
     )
 
     assert selected == []
+
+
+# --- R4 M12: recorded time and business time are two timelines
+
+
+def _one_memory(db_session, user, name):
+    company, _ = _analyst_with_memory(db_session, user, name)
+    memory = db_session.query(AnalysisMemory).filter_by(company_id=company.id).one()
+    return company, memory
+
+
+def _ended(db_session, memory) -> bool:
+    db_session.flush()
+    db_session.refresh(memory)
+    return memory.recorded_until is not None
+
+
+def test_every_way_out_of_active_ends_the_recorded_time_and_back_reopens_it(
+    db_session, test_user
+) -> None:
+    _, memory = _one_memory(db_session, test_user, "m12-transitions")
+    assert not _ended(db_session, memory)
+
+    memory_service.flag_memory(db_session, memory, actor_kind="model", reason="x")
+    assert _ended(db_session, memory)
+    memory_service.review_memory(
+        db_session,
+        memory,
+        memory_service.MemoryReview("restore", "ok", reviewer_user_id=test_user.id),
+    )
+    assert not _ended(db_session, memory)
+
+    previous = memory_service.forget_memory(
+        db_session, memory, actor_user_id=test_user.id, reason="x"
+    )
+    assert _ended(db_session, memory)
+    memory_service.restore_forgotten_memory(
+        db_session, memory, previous_status=previous, actor_user_id=test_user.id
+    )
+    assert not _ended(db_session, memory)
+
+    memory_service.flag_memory(db_session, memory, actor_kind="model", reason="x")
+    memory_service.review_memory(
+        db_session,
+        memory,
+        memory_service.MemoryReview("revoke", "bad", reviewer_user_id=test_user.id),
+    )
+    assert _ended(db_session, memory)
+
+
+def test_a_superseded_then_deleted_memory_keeps_its_first_end(
+    db_session, test_user
+) -> None:
+    company, memory = _one_memory(db_session, test_user, "m12-first-end")
+    memory_service._set_status(memory, "superseded")
+    db_session.flush()
+    db_session.refresh(memory)
+    first_end = memory.recorded_until - timedelta(hours=1)
+    memory.recorded_until = first_end
+    db_session.flush()
+
+    memory_service.cleanup_memories(
+        db_session,
+        company_id=company.id,
+        now=datetime.now(timezone.utc) + timedelta(days=400),
+    )
+    db_session.flush()
+    db_session.refresh(memory)
+
+    assert memory.status == "deleted"
+    assert memory.recorded_until == first_end
+
+
+def _memory_at(db_session, company, user, created, until=None, period=None):
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=company.id,
+        question="as of",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add(task)
+    db_session.flush()
+    source = MemorySource(
+        company_id=company.id,
+        source_task_id=task.id,
+        source_type="validated_report",
+        idempotency_key=f"m12:{task.id}",
+    )
+    db_session.add(source)
+    db_session.flush()
+    memory = AnalysisMemory(
+        source_document_ids=[],
+        company_id=company.id,
+        user_id=user.id,
+        source_task_id=task.id,
+        memory_source_id=source.id,
+        memory_type="validated_report_facts",
+        content={"confirmed_facts": []},
+        created_at=created,
+        recorded_until=until,
+        status="active" if until is None else "superseded",
+        period_start=period[0] if period else None,
+        period_end=period[1] if period else None,
+    )
+    db_session.add(memory)
+    db_session.flush()
+    return memory.id
+
+
+def test_memories_as_of_answer_what_was_believed_then(db_session, test_user) -> None:
+    company, _ = _one_memory(db_session, test_user, "m12-as-of")
+    now = datetime.now(timezone.utc)
+    day = timedelta(days=1)
+    kept = _memory_at(db_session, company, test_user, now - 3 * day)
+    replaced = _memory_at(db_session, company, test_user, now - 3 * day, now - day)
+    later = _memory_at(db_session, company, test_user, now - day / 2)
+
+    def believed(at, **kwargs):
+        return [
+            m.id
+            for m in memory_service.memories_as_of(
+                db_session,
+                company_id=company.id,
+                user_id=test_user.id,
+                recorded_at=at,
+                **kwargs,
+            )
+            if m.id in {kept, replaced, later}
+        ]
+
+    assert believed(now - 2 * day) == [kept, replaced]
+    assert believed(now - day) == [kept]  # the end itself is no longer believed
+    assert sorted(believed(now)) == sorted([kept, later])
+    assert believed(now - 4 * day) == []
+
+
+def test_memories_as_of_can_also_ask_what_was_true_on_a_day(
+    db_session, test_user
+) -> None:
+    company, _ = _one_memory(db_session, test_user, "m12-true-on")
+    now = datetime.now(timezone.utc)
+    august = _memory_at(
+        db_session,
+        company,
+        test_user,
+        now - timedelta(days=1),
+        period=(date(2025, 8, 1), date(2025, 8, 31)),
+    )
+    july = _memory_at(
+        db_session,
+        company,
+        test_user,
+        now - timedelta(days=1),
+        period=(date(2025, 7, 1), date(2025, 7, 31)),
+    )
+
+    found = [
+        m.id
+        for m in memory_service.memories_as_of(
+            db_session,
+            company_id=company.id,
+            user_id=test_user.id,
+            recorded_at=now,
+            true_on=date(2025, 8, 15),
+        )
+    ]
+
+    assert august in found and july not in found
+
+
+def test_memories_as_of_never_crosses_users_or_companies(db_session, test_user) -> None:
+    from app.modules.identity.models import User
+
+    company, _ = _one_memory(db_session, test_user, "m12-isolated")
+    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    colleague = User(name="m12-colleague", api_key="m12-colleague-key")
+    stranger = User(name="m12-stranger", api_key="m12-stranger-key")
+    other = Company(name="m12-other-company")
+    db_session.add_all([colleague, stranger, other])
+    db_session.flush()
+    db_session.add(
+        CompanyMember(company_id=company.id, user_id=colleague.id, role="analyst")
+    )
+    colleagues = _memory_at(db_session, company, colleague, yesterday)
+    set_tenant_scope(db_session, other.id)
+    db_session.add(CompanyMember(company_id=other.id, user_id=stranger.id))
+    strangers = _memory_at(db_session, other, stranger, yesterday)
+    set_tenant_scope(db_session, company.id)
+
+    found = memory_service.memories_as_of(
+        db_session,
+        company_id=company.id,
+        user_id=test_user.id,
+        recorded_at=datetime.now(timezone.utc),
+    )
+
+    assert {m.id for m in found}.isdisjoint({colleagues, strangers})
+    assert {(m.company_id, m.user_id) for m in found} == {(company.id, test_user.id)}
+
+
+def test_a_late_result_from_an_earlier_task_does_not_replace_the_newer_one(
+    db_session, test_user
+) -> None:
+    company = Company(name="m12-late")
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    db_session.add(
+        CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst")
+    )
+    early = _task(db_session, company, test_user, "2025年8月华东销售额", ["华东"])
+    early.created_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+    newer_task = _task(db_session, company, test_user, "华东8月销售额", ["华东"])
+    db_session.flush()
+
+    newer = persist_report_memory(
+        db_session, task=newer_task, report=_revenue_report("华东 8 月销售额 130 万。")
+    )
+    late = persist_report_memory(
+        db_session, task=early, report=_revenue_report("华东 8 月销售额 100 万。")
+    )
+    db_session.flush()
+    db_session.refresh(late)
+    db_session.refresh(newer)
+
+    assert newer.status == "active"
+    assert (late.status, late.superseded_by_id) == ("superseded", newer.id)
+    assert late.recorded_until is not None
+    audit = (
+        db_session.query(MemoryAuditEvent)
+        .filter_by(original_memory_id=late.id, action="superseded")
+        .one()
+    )
+    assert audit.details["late_arrival"] is True
