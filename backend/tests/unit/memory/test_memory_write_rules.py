@@ -3,10 +3,12 @@
 from datetime import date
 
 import pytest
+from app.modules.analysis.data.data_request import region_code
 from app.modules.memory.service import (
     MemorySubject,
     business_valid_until,
     memory_importance,
+    memory_relevance,
     memory_subject,
     structured_subject_key,
 )
@@ -72,38 +74,54 @@ def test_only_running_or_relative_periods_get_a_validity_date(
     assert business_valid_until(question, TODAY) == expected
 
 
-# --- R4 M5: the subject is metric + entities + period, not the question text
+# --- R4 M5 and M13: the subject is metric + entities + period, not the question
+# text; the entities are what the executed SQL filtered on, not the Planner's words
 
 
-def _metric_report(*refs):
+def _sql(where: str) -> str:
+    return (
+        "SELECT SUM(o.total_amount) FROM sales_orders AS o "
+        f"JOIN customers AS c ON c.id = o.customer_id WHERE {where}"
+    )
+
+
+EAST_SQL = _sql("c.region_code = 'EAST' AND o.status = 'delivered'")
+EAST = ("customers.region_code=EAST", "sales_orders.status=delivered")
+
+
+def _metric_report(*refs, sqls=None):
+    sqls = sqls or [EAST_SQL] * len(refs)
     return FinalAnalysisReport.model_construct(
         status="completed",
         data_evidence=[
             DataEvidence.model_construct(
+                sql=sql,
                 metric_assessment=(
                     MetricAssessment.model_construct(metric_definition_ref=ref)
                     if ref != "no-assessment"
                     else None
-                )
+                ),
             )
-            for ref in refs
+            for ref, sql in zip(refs, sqls)
         ],
         document_citations=[],
         document_findings=[],
     )
 
 
-def test_two_wordings_of_one_question_are_one_subject() -> None:
+def test_any_wording_that_queries_the_same_region_is_one_subject() -> None:
     report = _metric_report("revenue/v1")
-    first = memory_subject("2025年8月华东销售额", {"entities": ["华东"]}, report, TODAY)
+    first = memory_subject(
+        "2025年8月华东大区销售额", {"entities": ["华东大区"]}, report, TODAY
+    )
     second = memory_subject(
-        "华东2025年8月的销售额", {"entities": [" 华东 "]}, report, TODAY
+        "华东区2025年8月的销售额", {"entities": ["华东区"]}, report, TODAY
     )
 
     assert first == second
     assert first == MemorySubject(
         metric="revenue/v1",
-        entities=("EAST",),
+        entities=EAST,
         period_start=date(2025, 8, 1),
         period_end=date(2025, 8, 31),
         period_text=None,
@@ -112,32 +130,84 @@ def test_two_wordings_of_one_question_are_one_subject() -> None:
 
 
 def test_another_region_or_company_is_another_subject() -> None:
-    report = _metric_report("revenue/v1")
-    east = memory_subject("2025年8月华东销售额", {"entities": ["华东"]}, report, TODAY)
-    north = memory_subject("2025年8月华北销售额", {"entities": ["华北"]}, report, TODAY)
+    east = memory_subject(
+        "2025年8月华东销售额", {}, _metric_report("revenue/v1"), TODAY
+    )
+    north = memory_subject(
+        "2025年8月华北销售额",
+        {},
+        _metric_report("revenue/v1", sqls=[_sql("c.region_code = 'NORTH'")]),
+        TODAY,
+    )
 
     assert east is not None and north is not None
     assert structured_subject_key(1, east) != structured_subject_key(1, north)
     assert structured_subject_key(1, east) != structured_subject_key(2, east)
 
 
-def test_entities_and_metrics_are_sorted_and_deduplicated() -> None:
-    report = _metric_report("revenue/v1", "order_count/v1", "revenue/v1", None)
-    subject = memory_subject(
-        "2025年8月销售额", {"entities": ["华北", "华东", "", "华北"]}, report, TODAY
+def test_a_customer_named_like_a_region_is_not_the_region() -> None:
+    region = memory_subject(
+        "2025年8月华东销售额", {}, _metric_report("revenue/v1"), TODAY
     )
+    customer = memory_subject(
+        "2025年8月华东贸易销售额",
+        {},
+        _metric_report("revenue/v1", sqls=[_sql("c.name = '华东贸易'")]),
+        TODAY,
+    )
+
+    assert region is not None and customer is not None
+    assert customer.entities == ("customers.name=华东贸易",)
+    assert structured_subject_key(1, region) != structured_subject_key(1, customer)
+
+
+def test_entities_and_metrics_are_sorted_and_deduplicated() -> None:
+    report = _metric_report(
+        "revenue/v1",
+        "order_count/v1",
+        "revenue/v1",
+        sqls=[
+            _sql("c.region_code = 'NORTH'"),
+            _sql("c.region_code IN ('EAST', 'NORTH')"),
+            _sql("c.region_code = 'NORTH'"),
+        ],
+    )
+    subject = memory_subject("2025年8月销售额", {}, report, TODAY)
 
     assert subject is not None
     assert subject.metric == "order_count/v1,revenue/v1"
-    assert subject.entities == ("EAST", "NORTH")
+    assert subject.entities == (
+        "customers.region_code=EAST",
+        "customers.region_code=NORTH",
+    )
+
+
+def test_what_the_query_excludes_is_not_an_entity() -> None:
+    subject = memory_subject(
+        "2025年8月除西部外销售额",
+        {},
+        _metric_report(
+            "revenue/v1", sqls=[_sql("c.region_code NOT IN ('WEST') AND c.id = o.id")]
+        ),
+        TODAY,
+    )
+
+    assert subject is not None and subject.entities == ()
+
+
+@pytest.mark.parametrize("sql", [None, "SELECT FROM WHERE ((("])
+def test_without_readable_sql_the_subject_falls_back(sql) -> None:
+    assert (
+        memory_subject(
+            "2025年8月华东销售额", {}, _metric_report("revenue/v1", sqls=[sql]), TODAY
+        )
+        is None
+    )
 
 
 def test_a_comparison_spans_both_periods() -> None:
     subject = memory_subject(
-        "2026年12月和2025年12月对比",
-        {"entities": []},
-        _metric_report("revenue/v1"),
-        TODAY,
+        "2026年12月和2025年12月对比", {}, _metric_report("revenue/v1"), TODAY
     )
 
     assert subject is not None
@@ -153,7 +223,7 @@ def test_without_dates_in_the_question_the_planner_period_is_parsed(
 ) -> None:
     subject = memory_subject(
         "本月华东销售额",
-        {"entities": ["华东"], "period": planner_period},
+        {"period": planner_period},
         _metric_report("revenue/v1"),
         TODAY,
     )
@@ -168,10 +238,7 @@ def test_without_dates_in_the_question_the_planner_period_is_parsed(
 
 def test_an_unparsable_planner_period_is_kept_as_written() -> None:
     subject = memory_subject(
-        "本季度华东销售额",
-        {"entities": ["华东"], "period": "2026-Q4"},
-        _metric_report("revenue/v1"),
-        TODAY,
+        "本季度华东销售额", {"period": "2026-Q4"}, _metric_report("revenue/v1"), TODAY
     )
 
     assert subject is not None
@@ -183,27 +250,31 @@ def test_an_unparsable_planner_period_is_kept_as_written() -> None:
     "report", [_metric_report(), _metric_report(None), _metric_report("no-assessment")]
 )
 def test_no_registered_metric_falls_back_to_the_question_hash(report) -> None:
-    assert (
-        memory_subject("华东大客户有哪些风险", {"entities": None}, report, TODAY)
-        is None
-    )
+    assert memory_subject("华东大客户有哪些风险", {}, report, TODAY) is None
 
 
-def test_region_aliases_are_one_entity_and_other_names_are_kept() -> None:
-    report = _metric_report("revenue/v1")
-    keys = {
-        structured_subject_key(
-            1, memory_subject(question, {"entities": entities}, report, TODAY)
-        )
-        for question, entities in [
-            ("2025年8月华东销售额", ["华东"]),
-            ("2025年8月华东区销售额", ["华东区"]),
-            ("华东 2025年8月 销售额怎么样", ["EAST"]),
-        ]
-    }
-    customer = memory_subject(
-        "2025年8月CUST-0280销售额", {"entities": ["CUST-0280"]}, report, TODAY
-    )
+# --- R4 M13: region names, and recall across them
 
-    assert len(keys) == 1
-    assert customer is not None and customer.entities == ("CUST-0280",)
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("华东", "EAST"),
+        ("华东区", "EAST"),
+        ("华东大区", "EAST"),
+        ("西部", "WEST"),  # the official name (regions table)
+        ("西部区域", "WEST"),
+        ("华西区", "WEST"),  # colloquial, kept for the evaluation set
+        ("east", "EAST"),
+        ("华东贸易", None),
+        ("销售额", None),
+    ],
+)
+def test_region_names_resolve_to_one_code(name, code) -> None:
+    assert region_code(name) == code
+
+
+def test_another_name_of_the_region_counts_as_found() -> None:
+    # Before M13 no word matched, so this memory was never a candidate.
+    assert memory_relevance("华西区坏账", "西部应收余额上升。") == pytest.approx(0.5)
+    assert memory_relevance("华西区坏账", "华东应收余额上升。") == 0.0

@@ -1416,3 +1416,11 @@
 - 验证：全量 2492 passed / 40 skipped / 1 failed（模型网关慢服务超时，已知偶发，单独通过）；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept；开发库迁移后 active 264 条终点为空、deleted 55 条终点全有。
 - 待办：一条记忆被标记后恢复，中间那段在 recorded_until 里看不出（单区间），完整历史只在审计；未加按时间点查询的 API；“开始时间”只是知识时间的近似，更准的是记下查库时刻。冒烟待跑。
 - 冒烟 r4-m12-bitemporal（任务 1538–1547，$0.026027，70,170 token，git 6f476c4）：8 成功、1 结果错误、hybrid 待复核（已知）。结果错误为第 1 题 data-east-delivered-revenue-2025-08（sql_result_equivalent），数值 1847604.72 与以往相同，同 M3 冒烟的评测指纹措辞偶发；该题为本轮首个任务，运行时冒烟公司 0 条记忆，M12 影响不到。冒烟公司新记忆 2 条均 active、recorded_until 为空、各被选用 1 次；服务日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-03 R4 M13 实体消解（训练工单，用户要求我补全；用户选方案 A：对象取自执行过的 SQL，不改表）
+- 做了什么：metric_validation.equality_filters 从 SQL 取“列=值”和“列 IN (值)”（别名还原为表名，跳过否定和表连接，解析失败返回 None）；memory_subject 的对象改为各证据 SQL 过滤值的并集（如 customers.region_code=EAST），任一 SQL 缺失或解析失败退回问题哈希，同名不同义（区域华东 vs 客户名华东贸易）落在不同列不合并；data_request 新增 region_code / region_names，以语义目录正式名称（WEST=西部，同经营库 regions 表）加原别名、去“区/大区/区域”后缀；召回：写入词表加过滤值，预筛查询加问题所提区域的全部叫法，打分时同一区域的另一叫法算命中（分母仍是问题原词，旧记忆分数不降）。
+- 与方案不同：模板匹配的 REGION_ALIASES 未改（layers_v1 等评测集含“华西区”“西部区域”，改动会使回放路线变化），“西部”不被模板识别记 shortcut，待重录评测时处理（有费用，先问）。canonical_entity 删除。
+- 测试改动：新增 test_equality_filters.py 5 条；test_memory_write_rules M5 段按新设计重写，⚠️ 对象期望由 ("EAST",) 改为 ("customers.region_code=EAST", ...)，原“Planner 别名归一”测试换为同名不同义、否定不算对象、SQL 读不出退回；新增区域名 9 条、同义召回 1 条；test_memory_service 的 _revenue_report 加 SQL 参数，2 处对象断言改新格式（⚠️），新增端到端“华西区”召回“西部”记忆 1 条（变异检查过）。
+- 验证：全量 2511 passed / 40 skipped / 1 failed（模型网关慢服务超时，已知偶发，单独通过）；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept。旧记忆对象为裸代码（EAST），与新格式不同不会被取代，随 TTL 淘汰。
+- 待办：记忆评测集无同义说法题，召回提升只有单元测试证据（加题属改评测期望，需批准）；评测里 _canonical_entity_scope 仍是另一份区域归一。冒烟待跑。
+- 冒烟 r4-m13-entity-linking（任务 1548–1557，$0.026423，71,001 token，git d3811cc）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条，对象为 {customers.region_code=EAST, sales_orders.status=delivered}，词表含 east、delivered，分别被选用 3 次、2 次（此前各轮均为 1 次）；服务日志 RLS 报错与 Traceback 0 条。

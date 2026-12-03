@@ -1,6 +1,7 @@
 from datetime import date
 from typing import Literal
 
+from app.modules.analysis.catalog.semantic_catalog import FILTER_VALUE_DEFINITIONS
 from pydantic import BaseModel, Field, model_validator
 
 QueryId = Literal[
@@ -13,8 +14,10 @@ QueryId = Literal[
 
 RegionCode = Literal["EAST", "SOUTH", "NORTH", "WEST"]
 
-# Every way a region is written, to its code: the one table template matching and
-# memory subjects share, so "华东" and "华东区" are one region everywhere.
+# How template matching reads a Planner entity as a region.  "华西" is a
+# colloquial name for 西部 that the layers_v1 evaluation set uses.
+# shortcut: 西部 itself is missing here, so a "西部" question skips the template;
+# adding it changes recorded evaluation routes, so it waits for a re-recording.
 REGION_ALIASES: dict[str, RegionCode] = {
     "华东": "EAST",
     "华东区": "EAST",
@@ -31,9 +34,33 @@ REGION_ALIASES: dict[str, RegionCode] = {
 }
 
 
-def canonical_entity(name: str) -> str:
-    """A registered alias becomes its code; any other name is kept as written."""
-    return REGION_ALIASES.get(name, name)
+# Every name a region goes by: the official ones (semantic catalog, the same as
+# the business database's regions table) and the aliases above (R4 M13).
+_REGION_NAMES: dict[str, str] = {
+    **{
+        name: code
+        for code, name in FILTER_VALUE_DEFINITIONS["customers.region_code"].items()
+    },
+    **REGION_ALIASES,
+}
+_REGION_SUFFIXES = ("大区", "区域", "区")
+
+
+def region_code(name: str) -> str | None:
+    """The region code a name refers to ("华东大区" -> EAST), or None."""
+    name = name.strip()
+    for candidate in (name, name.upper()):
+        if candidate in _REGION_NAMES:
+            return _REGION_NAMES[candidate]
+    for suffix in _REGION_SUFFIXES:
+        if name.endswith(suffix) and name[: -len(suffix)] in _REGION_NAMES:
+            return _REGION_NAMES[name[: -len(suffix)]]
+    return None
+
+
+def region_names(code: str) -> set[str]:
+    """Every name that refers to the region code."""
+    return {name for name, value in _REGION_NAMES.items() if value == code}
 
 
 class DataRequest(BaseModel):

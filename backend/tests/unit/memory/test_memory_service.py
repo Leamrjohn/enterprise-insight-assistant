@@ -379,15 +379,20 @@ def test_a_new_memory_stores_importance_and_validity_from_the_rules(
 # --- R4 M5: a newer conclusion on the same structured subject replaces the old one
 
 
-def _revenue_report(statement: str) -> FinalAnalysisReport:
+def _revenue_report(statement: str, region: str = "EAST") -> FinalAnalysisReport:
+    """A revenue report whose SQL filtered on region: the subject's entity (M13)."""
     report = _partial_report()
     evidence = report.data_evidence[0].model_copy(
         update={
+            "sql": (
+                "SELECT SUM(o.total_amount) FROM sales_orders AS o JOIN customers AS c "
+                f"ON c.id = o.customer_id WHERE c.region_code = '{region}'"
+            ),
             "metric_assessment": MetricAssessment(
                 status="supported",
                 reason="登记指标",
                 metric_definition_ref="revenue/v1",
-            )
+            ),
         }
     )
     fact = report.confirmed_facts[0].model_copy(update={"statement": statement})
@@ -428,7 +433,7 @@ def test_another_wording_with_a_new_conclusion_supersedes_with_an_audit(
     north = persist_report_memory(
         db_session,
         task=_task(db_session, company, test_user, "2025年8月华北销售额", ["华北"]),
-        report=_revenue_report("华北 8 月销售额 80 万。"),
+        report=_revenue_report("华北 8 月销售额 80 万。", region="NORTH"),
     )
     new = persist_report_memory(
         db_session,
@@ -441,14 +446,17 @@ def test_another_wording_with_a_new_conclusion_supersedes_with_an_audit(
     assert old.subject_key == new.subject_key != north.subject_key
     assert (old.status, old.superseded_by_id) == ("superseded", new.id)
     assert north.status == "active"
-    assert (new.subject_metric, new.subject_entities) == ("revenue/v1", ["EAST"])
+    assert (new.subject_metric, new.subject_entities) == (
+        "revenue/v1",
+        ["customers.region_code=EAST"],
+    )
     audit = (
         db_session.query(MemoryAuditEvent)
         .filter_by(memory_id=old.id, action="superseded")
         .one()
     )
     assert audit.details["subject_metric"] == "revenue/v1"
-    assert audit.details["subject_entities"] == ["EAST"]
+    assert audit.details["subject_entities"] == ["customers.region_code=EAST"]
     assert audit.details["period"] == ["2025-08-01", "2025-08-31"]
 
 
@@ -690,17 +698,17 @@ def test_candidates_are_bounded_and_ranked_by_weighted_words(
 ) -> None:
     company, _ = _analyst_with_memory(db_session, test_user, "m4-bounded")
     statements = {
-        "CUST-0280": "客户CUST-0280坏账准备充足。",
-        "NORTH": "华北回款风险上升。",
-        "SOUTH": "华南回款风险上升。",
+        "CUST-0280": ("客户CUST-0280坏账准备充足。", "EAST"),
+        "NORTH": ("华北回款风险上升。", "NORTH"),
+        "SOUTH": ("华南回款风险上升。", "SOUTH"),
     }
     ids = {
         entity: persist_report_memory(
             db_session,
             task=_task(db_session, company, test_user, statement, [entity]),
-            report=_revenue_report(statement),
+            report=_revenue_report(statement, region=region),
         ).id
-        for entity, statement in statements.items()
+        for entity, (statement, region) in statements.items()
     }
     # Older than the others: on a tie in words it would lose to them.
     db_session.get(AnalysisMemory, ids["CUST-0280"]).created_at -= timedelta(days=1)
@@ -964,3 +972,24 @@ def test_a_late_result_from_an_earlier_task_does_not_replace_the_newer_one(
         .one()
     )
     assert audit.details["late_arrival"] is True
+
+
+# --- R4 M13: another name of the same region recalls the memory
+
+
+def test_a_question_naming_the_region_differently_still_recalls_it(
+    db_session, test_user
+) -> None:
+    company, _ = _analyst_with_memory(db_session, test_user, "m13-recall")
+    west = persist_report_memory(
+        db_session,
+        task=_task(db_session, company, test_user, "西部坏账", ["西部"]),
+        report=_revenue_report("西部坏账准备上升。", region="WEST"),
+    )
+    db_session.flush()
+
+    selected, _ = select_planner_memories(
+        db_session, company_id=company.id, user_id=test_user.id, question="华西区应收"
+    )
+
+    assert [m["memory_id"] for m in selected] == [west.id]
