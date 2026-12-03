@@ -60,6 +60,7 @@ def _memory(db, company, user, statement, **fields) -> AnalysisMemory:
     db.add(source)
     db.flush()
     memory = AnalysisMemory(
+        source_document_ids=[],  # cites no documents (R4 M6)
         company_id=company.id,
         user_id=user.id,
         source_task_id=task.id,

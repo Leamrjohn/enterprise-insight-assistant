@@ -84,6 +84,8 @@ class AnalysisMemory(Base):
     subject_entities: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     period_start: Mapped[date | None] = mapped_column(Date)
     period_end: Mapped[date | None] = mapped_column(Date)
+    # The documents the report cited (M6).  None: unknown, so never used; []: none.
+    source_document_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
     # When the fact stops being true in the business, unlike expires_at, which is
     # how long we keep it.
     business_valid_until: Mapped[date | None] = mapped_column(Date)

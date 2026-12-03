@@ -11,6 +11,9 @@ from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.modules.analysis.data.data_request import canonical_entity
 from app.modules.analysis.planner.facts import extract_question_facts
+from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.models import Documents
+from app.modules.documents.repository import visible_document_ids
 from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
 from app.modules.knowledge.rag.validity import business_today
@@ -78,6 +81,55 @@ def memory_relevance(question: str, text: str) -> float:
 def _recency(created_at: datetime, now: datetime) -> float:
     age_days = max((now - created_at).total_seconds() / 86400, 0)
     return max(0.5 ** (age_days / RECENCY_HALF_LIFE_DAYS), MIN_RECENCY)
+
+
+def memories_with_visible_sources(
+    db: Session, *, company_id: int, user_id: int, memories: list[AnalysisMemory]
+) -> list[AnalysisMemory]:
+    """The memories, in order, whose every source document user_id may still use.
+
+    A memory may not show more than the report it came from (R4 M6).  Dropped:
+    unknown sources (None); a source the user can no longer see now
+    (visible_document_ids: role lowered, document raised or retired); a source
+    past its effective_to (replaced by a newer version, or expired).  A memory
+    citing no documents ([]) is kept.
+    """
+    ids = {i for m in memories if m.source_document_ids for i in m.source_document_ids}
+    usable = visible_document_ids(
+        db, company_id=company_id, user_id=user_id, document_ids=ids
+    )
+    if usable:
+        usable = {
+            document_id
+            for (document_id,) in db.query(Documents.id).filter(
+                Documents.id.in_(usable),
+                or_(
+                    Documents.effective_to.is_(None),
+                    Documents.effective_to >= business_today(),
+                ),
+            )
+        }
+    return [
+        m
+        for m in memories
+        if m.source_document_ids is not None and set(m.source_document_ids) <= usable
+    ]
+
+
+def _source_document_ids(db: Session, report: FinalAnalysisReport) -> list[int] | None:
+    """The documents the report cited; None if a citation cannot be resolved."""
+    ids = {c.document_id for c in report.document_citations if c.document_id}
+    chunk_ids = [c.chunk_id for c in report.document_citations if not c.document_id]
+    if chunk_ids:
+        found = dict(
+            db.query(DocumentChunk.id, DocumentChunk.document_id)
+            .filter(DocumentChunk.id.in_(chunk_ids))
+            .all()
+        )
+        if any(chunk_id not in found for chunk_id in chunk_ids):
+            return None
+        ids |= set(found.values())
+    return sorted(ids)
 
 
 def _may_use_memories(db: Session, *, company_id: int, user_id: int) -> bool:
@@ -152,11 +204,14 @@ def select_planner_memories(
         )
         .order_by(AnalysisMemory.created_at.desc())
     )
+    candidates = memories_with_visible_sources(
+        db, company_id=company_id, user_id=user_id, memories=query.all()
+    )
     if question is None:
-        rows = query.limit(limit + 1).all()
+        rows = candidates[: limit + 1]
     else:
         scored = []
-        for row in query.all():
+        for row in candidates:
             relevance = memory_relevance(question, _facts_text(row))
             if relevance < MIN_RELEVANCE:
                 continue
@@ -452,6 +507,7 @@ def persist_report_memory(
         subject_entities=list(subject.entities) if subject else None,
         period_start=subject.period_start if subject else None,
         period_end=subject.period_end if subject else None,
+        source_document_ids=_source_document_ids(db, report),
         confidence=0.9 if report.status == "completed" else 0.6,
         importance=memory_importance(report),
         business_valid_until=valid_until,

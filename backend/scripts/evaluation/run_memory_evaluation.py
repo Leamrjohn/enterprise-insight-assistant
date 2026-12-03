@@ -77,6 +77,7 @@ def _add_memory(
     db.flush()
     created = now - timedelta(days=item["age_days"])
     memory = AnalysisMemory(
+        source_document_ids=[],  # cites no documents (R4 M6)
         company_id=company.id,
         user_id=user.id,
         source_task_id=task.id,
