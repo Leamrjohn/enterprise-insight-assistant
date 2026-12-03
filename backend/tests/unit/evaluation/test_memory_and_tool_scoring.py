@@ -82,7 +82,12 @@ def test_memory_summary_reports_precision_stale_use_and_unauthorized_recall():
 
 
 @pytest.mark.parametrize(
-    "name", ["memory_scenarios_v1.json", "memory_scenarios_v2.json"]
+    "name",
+    [
+        "memory_scenarios_v1.json",
+        "memory_scenarios_v2.json",
+        "memory_scenarios_v3.json",
+    ],
 )
 def test_memory_fixture_references_known_keys(name):
     fixture = json.loads(

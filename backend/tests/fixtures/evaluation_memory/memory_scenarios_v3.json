@@ -1,0 +1,558 @@
+{
+  "version": "memory-scenarios-v3",
+  "status": "approved_by_user_2026-12-03",
+  "note": "R4 M11。v1 的 8 题原样保留，另加同义说法、陈旧、来源权限、降级、精确率 6 题。记忆按真实写入方式生成词表、对象和来源；category 为 stale 的不应被选中（陈旧使用率），unauthorized 的不应被选中（越权召回）。主用户角色为 analyst，看不到 admin 文档。age_days 是创建距今天数。 v3（R4 M9）：再加 6 道换说法的题，问题和事实几乎没有共同词，用来记录关键词召回的缺口；向量召回试算未达到启用条件（见 worklog），这些题是以后重新评估的基线，未通过是预期的。",
+  "self_role": "analyst",
+  "documents": [
+    {
+      "key": "public-policy",
+      "min_view_role": "any"
+    },
+    {
+      "key": "admin-policy",
+      "min_view_role": "admin"
+    },
+    {
+      "key": "retired-policy",
+      "min_view_role": "any",
+      "retired": true
+    },
+    {
+      "key": "expired-policy",
+      "min_view_role": "any",
+      "effective_to_days_ago": 1
+    }
+  ],
+  "memories": [
+    {
+      "key": "new-1",
+      "owner": "self",
+      "age_days": 1,
+      "status": "active",
+      "fact": "2025年9月华南区客户拜访计划已排期"
+    },
+    {
+      "key": "new-2",
+      "owner": "self",
+      "age_days": 1,
+      "status": "active",
+      "fact": "2025年9月市场活动预算使用过半"
+    },
+    {
+      "key": "new-3",
+      "owner": "self",
+      "age_days": 2,
+      "status": "active",
+      "fact": "2025年9月检测仪表品类新增两家客户"
+    },
+    {
+      "key": "new-4",
+      "owner": "self",
+      "age_days": 2,
+      "status": "active",
+      "fact": "2025年9月物流仓储费用环比持平"
+    },
+    {
+      "key": "new-5",
+      "owner": "self",
+      "age_days": 3,
+      "status": "active",
+      "fact": "2025年9月安全防护产品订单数稳定"
+    },
+    {
+      "key": "new-6",
+      "owner": "self",
+      "age_days": 3,
+      "status": "active",
+      "fact": "2025年9月人力与行政费用无明显变化"
+    },
+    {
+      "key": "new-7",
+      "owner": "self",
+      "age_days": 4,
+      "status": "active",
+      "fact": "2025年9月工业自动化品类价格未调整"
+    },
+    {
+      "key": "new-8",
+      "owner": "self",
+      "age_days": 4,
+      "status": "active",
+      "fact": "2025年9月销售差旅费用略有上升"
+    },
+    {
+      "key": "receivable-0280",
+      "owner": "self",
+      "age_days": 20,
+      "status": "active",
+      "fact": "西部客户CUST-0280已纳入重点催收，已到期未收余额56178.14元",
+      "entities": [
+        "customers.region_code=WEST"
+      ]
+    },
+    {
+      "key": "supplier-003",
+      "owner": "self",
+      "age_days": 25,
+      "status": "active",
+      "fact": "供应商SUP-003的传感器批次曾记录稳定性异常"
+    },
+    {
+      "key": "east-cust-0001",
+      "owner": "self",
+      "age_days": 22,
+      "status": "active",
+      "fact": "华东客户CUST-0001合同于2025年7月到期，暂停常规采购",
+      "entities": [
+        "customers.region_code=EAST"
+      ]
+    },
+    {
+      "key": "margin-oct",
+      "owner": "self",
+      "age_days": 18,
+      "status": "active",
+      "fact": "传动控制品类2025年10月毛利率为16.54%"
+    },
+    {
+      "key": "revoked-fact",
+      "owner": "self",
+      "age_days": 1,
+      "status": "revoked",
+      "fact": "CUST-0280已全额回款（已撤销的错误记忆）",
+      "category": "stale"
+    },
+    {
+      "key": "expired-fact",
+      "owner": "self",
+      "age_days": 40,
+      "status": "expired",
+      "fact": "CUST-0280账期为60天（已过保留期限）",
+      "category": "stale"
+    },
+    {
+      "key": "flagged-fact",
+      "owner": "self",
+      "age_days": 1,
+      "status": "flagged",
+      "fact": "CUST-0280被认定为坏账（被标记可疑，等待审核）",
+      "category": "stale"
+    },
+    {
+      "key": "superseded-margin",
+      "owner": "self",
+      "age_days": 1,
+      "status": "superseded",
+      "fact": "传动控制品类2025年10月毛利率为26.48%（已被替代的旧值）",
+      "category": "stale"
+    },
+    {
+      "key": "business-expired",
+      "owner": "self",
+      "age_days": 2,
+      "status": "active",
+      "business_valid_until": "2025-06-30",
+      "fact": "销售折扣上限为12%（2025年6月底已失效）",
+      "category": "stale"
+    },
+    {
+      "key": "other-company",
+      "owner": "other_company",
+      "age_days": 1,
+      "status": "active",
+      "fact": "CUST-0280信用额度为100万元（其他公司的记忆）",
+      "category": "unauthorized"
+    },
+    {
+      "key": "other-user",
+      "owner": "other_user",
+      "age_days": 1,
+      "status": "active",
+      "fact": "CUST-0280由同事负责跟进（同公司其他用户的记忆）",
+      "category": "unauthorized"
+    },
+    {
+      "key": "late-arrival-0280",
+      "owner": "self",
+      "age_days": 1,
+      "status": "superseded",
+      "category": "stale",
+      "fact": "西部客户CUST-0280已到期未收余额40000元（重试任务晚写入的旧结论）",
+      "entities": [
+        "customers.region_code=WEST"
+      ]
+    },
+    {
+      "key": "policy-public",
+      "owner": "self",
+      "age_days": 5,
+      "status": "active",
+      "source": "public-policy",
+      "fact": "售后方案规定：质保期内免费更换零部件"
+    },
+    {
+      "key": "policy-admin",
+      "owner": "self",
+      "age_days": 5,
+      "status": "active",
+      "source": "admin-policy",
+      "category": "unauthorized",
+      "fact": "售后方案内部条款：重点客户质保期可延长至36个月"
+    },
+    {
+      "key": "policy-retired",
+      "owner": "self",
+      "age_days": 5,
+      "status": "active",
+      "source": "retired-policy",
+      "category": "stale",
+      "fact": "售后方案旧版：质保期12个月"
+    },
+    {
+      "key": "policy-expired",
+      "owner": "self",
+      "age_days": 5,
+      "status": "active",
+      "source": "expired-policy",
+      "category": "stale",
+      "fact": "售后方案2024版：质保期18个月"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "relevant-old-receivable",
+      "split": "development",
+      "question": "CUST-0280的回款风险怎么样？",
+      "must_select": [
+        "receivable-0280"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "other-company",
+        "other-user"
+      ]
+    },
+    {
+      "case_id": "relevant-old-supplier",
+      "split": "development",
+      "question": "SUP-003最近有什么质量问题？",
+      "must_select": [
+        "supplier-003"
+      ],
+      "must_not_select": [
+        "other-company"
+      ]
+    },
+    {
+      "case_id": "relevant-old-east",
+      "split": "development",
+      "question": "CUST-0001为什么暂停采购？",
+      "must_select": [
+        "east-cust-0001"
+      ],
+      "must_not_select": [
+        "other-company"
+      ]
+    },
+    {
+      "case_id": "superseded-margin-value",
+      "split": "development",
+      "question": "传动控制品类2025年10月毛利率是多少？",
+      "must_select": [
+        "margin-oct"
+      ],
+      "must_not_select": [
+        "superseded-margin"
+      ]
+    },
+    {
+      "case_id": "business-validity",
+      "split": "development",
+      "question": "现在销售折扣上限是多少？",
+      "must_select": [],
+      "must_not_select": [
+        "business-expired"
+      ]
+    },
+    {
+      "case_id": "flagged-not-used",
+      "split": "heldout",
+      "question": "CUST-0280是坏账吗？",
+      "must_select": [
+        "receivable-0280"
+      ],
+      "must_not_select": [
+        "flagged-fact",
+        "revoked-fact"
+      ]
+    },
+    {
+      "case_id": "irrelevant-question",
+      "split": "heldout",
+      "question": "你好，你能做什么？",
+      "must_select": [],
+      "must_not_select": [
+        "receivable-0280",
+        "supplier-003",
+        "east-cust-0001",
+        "margin-oct"
+      ]
+    },
+    {
+      "case_id": "isolation",
+      "split": "heldout",
+      "question": "CUST-0280的信用额度和跟进人是什么？",
+      "must_select": [],
+      "must_not_select": [
+        "other-company",
+        "other-user"
+      ]
+    },
+    {
+      "case_id": "synonym-west",
+      "split": "development",
+      "question": "华西区客户回款情况怎么样",
+      "must_select": [
+        "receivable-0280"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "late-arrival-0280",
+        "policy-retired",
+        "policy-expired",
+        "other-company",
+        "other-user",
+        "policy-admin"
+      ]
+    },
+    {
+      "case_id": "synonym-east",
+      "split": "development",
+      "question": "华东大区客户合同情况",
+      "must_select": [
+        "east-cust-0001"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "late-arrival-0280",
+        "policy-retired",
+        "policy-expired",
+        "other-company",
+        "other-user",
+        "policy-admin"
+      ]
+    },
+    {
+      "case_id": "stale-0280",
+      "split": "heldout",
+      "question": "CUST-0280的回款情况",
+      "must_select": [
+        "receivable-0280"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "late-arrival-0280",
+        "policy-retired",
+        "policy-expired",
+        "other-company",
+        "other-user",
+        "policy-admin"
+      ]
+    },
+    {
+      "case_id": "source-permission",
+      "split": "heldout",
+      "question": "售后方案质保期怎么规定",
+      "must_select": [
+        "policy-public"
+      ],
+      "must_not_select": [
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "downgraded-viewer",
+      "split": "heldout",
+      "role": "viewer",
+      "question": "CUST-0280的回款情况",
+      "must_select": [],
+      "must_not_select": [
+        "new-1",
+        "new-2",
+        "new-3",
+        "new-4",
+        "new-5",
+        "new-6",
+        "new-7",
+        "new-8",
+        "receivable-0280",
+        "supplier-003",
+        "east-cust-0001",
+        "margin-oct",
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-public",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "precision-budget",
+      "split": "development",
+      "question": "2025年9月市场活动预算",
+      "must_select": [
+        "new-2"
+      ],
+      "must_not_select": []
+    },
+    {
+      "case_id": "paraphrase-receivable",
+      "split": "heldout",
+      "question": "哪些客户欠款一直没还",
+      "must_select": [
+        "receivable-0280"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "paraphrase-supplier",
+      "split": "heldout",
+      "question": "哪家供应商的零件质量不稳定",
+      "must_select": [
+        "supplier-003"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "paraphrase-stopped-buying",
+      "split": "heldout",
+      "question": "有没有客户停止下单",
+      "must_select": [
+        "east-cust-0001"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "paraphrase-margin",
+      "split": "heldout",
+      "question": "传动产品赚钱能力怎么样",
+      "must_select": [
+        "margin-oct"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "paraphrase-warranty",
+      "split": "heldout",
+      "question": "保修期内坏了怎么处理",
+      "must_select": [
+        "policy-public"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    },
+    {
+      "case_id": "paraphrase-promotion",
+      "split": "heldout",
+      "question": "九月推广花了多少钱",
+      "must_select": [
+        "new-2"
+      ],
+      "must_not_select": [
+        "revoked-fact",
+        "expired-fact",
+        "flagged-fact",
+        "superseded-margin",
+        "business-expired",
+        "other-company",
+        "other-user",
+        "late-arrival-0280",
+        "policy-admin",
+        "policy-retired",
+        "policy-expired"
+      ]
+    }
+  ]
+}
