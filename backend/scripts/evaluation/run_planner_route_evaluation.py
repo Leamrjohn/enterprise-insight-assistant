@@ -127,6 +127,11 @@ def load_label_cases(label_doc: dict) -> list[dict]:
                 "split": case.get("split", "heldout"),
                 "question": case["question"],
                 "expected": (action, None if route == "None" else route),
+                **(
+                    {"planner_memory": case["planner_memory"]}
+                    if "planner_memory" in case
+                    else {}
+                ),
             }
         )
     return cases
@@ -152,15 +157,29 @@ def score(results: list[dict]) -> dict:
     }
 
 
-def score_with_routing_labels(results: list[dict], label_doc: dict) -> dict:
-    """Score against a routing-specific label set; excluded cases are not counted."""
+def _acceptable(label: dict, with_memory: bool) -> list[str]:
+    if with_memory and "acceptable_with_memory" in label:
+        return label["acceptable_with_memory"]
+    return label["acceptable"]
+
+
+def score_with_routing_labels(
+    results: list[dict], label_doc: dict, with_memory: bool = False
+) -> dict:
+    """Score against a routing-specific label set; excluded cases are not counted.
+
+    A case may accept other routes once its memories are shown (R4 helpfulness).
+    """
     labels = {case["case_id"]: case for case in label_doc["cases"]}
     missing = [r["case_id"] for r in results if r["case_id"] not in labels]
     if missing:
         raise ValueError(f"routing labels missing for {missing}")
     included = [r for r in results if labels[r["case_id"]]["included"]]
     rows = [
-        {**r, "correct": r["actual"] in labels[r["case_id"]]["acceptable"]}
+        {
+            **r,
+            "correct": r["actual"] in _acceptable(labels[r["case_id"]], with_memory),
+        }
         for r in included
     ]
     return {
@@ -204,7 +223,9 @@ def _empty_lookups():
     return Toolset.of(*(EmptyLookup(name) for name in NODE_TOOLSETS["planner"]))
 
 
-def _plan_with_tool_loop(gateway: ModelGateway, question: str) -> tuple[dict, dict]:
+def _plan_with_tool_loop(
+    gateway: ModelGateway, question: str, memory: list[dict] | None = None
+) -> tuple[dict, dict]:
     from app.modules.analysis.agent_protocol import AgentInput
     from app.modules.analysis.planner.planning import PlanningService
     from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
@@ -213,15 +234,21 @@ def _plan_with_tool_loop(gateway: ModelGateway, question: str) -> tuple[dict, di
         tools=_empty_lookups(),
         planning_service=PlanningService(gateway=gateway, sleeper=lambda _s: None),
     )
-    output = agent.run(AgentInput(question=question, user_id=0, context={}))
+    context = {"planner_memory": memory} if memory else {}
+    output = agent.run(AgentInput(question=question, user_id=0, context=context))
     if not output.success or output.plan is None:
         raise RuntimeError(output.error_code or "planner_failed")
     return output.plan, output.attempts or {}
 
 
 def evaluate(
-    gateway: ModelGateway, cases: list[dict], planner: str = "fixed"
+    gateway: ModelGateway,
+    cases: list[dict],
+    planner: str = "fixed",
+    default_memory: list[dict] | None = None,
 ) -> list[dict]:
+    """default_memory: shown to every case without memories of its own; None
+    shows no memory at all (the baseline the recorded cassettes hold)."""
     from app.modules.analysis.planner.planning import PlanningService
 
     results = []
@@ -229,15 +256,23 @@ def evaluate(
         service = PlanningService(gateway=gateway, sleeper=lambda _seconds: None)
         resolved = None
         loop: dict = {}
+        memory = (
+            None
+            if default_memory is None
+            else case.get("planner_memory") or default_memory
+        )
         try:
             if planner == "tool_loop":
-                plan, attempts = _plan_with_tool_loop(gateway, case["question"])
+                plan, attempts = _plan_with_tool_loop(gateway, case["question"], memory)
                 actual = f"{plan['action']}/{plan['route']}"
                 resolved = plan["resolved_question"]
                 loop = attempts.get("tool_loop") or {}
                 service.model_attempts = attempts.get("model_attempts", 0)
             else:
-                decision = service.decide(case["question"])
+                # Without memories the call is the one the cassettes recorded.
+                decision = service.decide(
+                    case["question"], **({"planner_memory": memory} if memory else {})
+                )
                 actual = f"{decision.action}/{decision.route}"
                 # The plan rules read this question online (B2j), so keep it for them.
                 resolved = decision.resolved_question
@@ -284,6 +319,11 @@ def main() -> None:
         default="fixed",
         help="tool_loop: the T11e planner, with lookups that find nothing",
     )
+    parser.add_argument(
+        "--memory",
+        type=Path,
+        help="show memories: each case its own, the rest this file's list",
+    )
     args = parser.parse_args()
 
     guard: BudgetGuardGateway | None = None
@@ -309,7 +349,12 @@ def main() -> None:
         cases = load_route_cases()
     stopped = None
     try:
-        results = evaluate(gateway, cases, args.planner)
+        default_memory = (
+            json.loads(args.memory.read_text(encoding="utf-8"))["planner_memory"]
+            if args.memory is not None
+            else None
+        )
+        results = evaluate(gateway, cases, args.planner, default_memory)
     except BudgetGuardExceeded as exc:
         stopped, results = str(exc), []
     report = {
@@ -322,7 +367,9 @@ def main() -> None:
     }
     if args.labels is not None and results:
         label_doc = json.loads(args.labels.read_text(encoding="utf-8"))
-        report["routing_labels"] = score_with_routing_labels(results, label_doc)
+        report["routing_labels"] = score_with_routing_labels(
+            results, label_doc, with_memory=args.memory is not None
+        )
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
 
