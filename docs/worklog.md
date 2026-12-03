@@ -1408,3 +1408,4 @@
 - 新增 scripts/evaluation/run_memory_selection_benchmark.py：测试库事务内写 1 万条记忆计时后回滚。基线带问题 1468 毫秒、无问题 228 毫秒；改后 25.7 / 15.0 毫秒（中位数，20 次）。
 - 测试改动：test_memory_service 新增 3 条（词表权重、候选限量下编号记忆排第一、无可索引词返回空）；排序测试经变异检查（权重改 D 即失败）；未改已有期望。验证：全量 2487 passed / 40 skipped；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept。
 - 待办：一条记忆的多条事实合成一袋词，问题词可跨事实拼凑命中，事实多的记忆在 ts_rank 上略占优（Python 打分按集合不受影响）；按事实建索引留给 M8/M13。冒烟待跑。
+- 冒烟 r4-m4-candidate-limit（任务 1528–1537，$0.026378，70,735 token，git 44be19f）：9 成功 + hybrid 待复核（已知），与基线一致；迁移 d7e8f9a0b1c2 已在容器库执行（317 条旧记忆 search_vector 为空，按设计仍作候选）；冒烟公司新记忆 2 条均写入词表，各被选用 1 次；15 分钟内服务日志 RLS 报错与 Traceback 0 条。
