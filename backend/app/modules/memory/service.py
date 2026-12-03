@@ -9,7 +9,8 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
-from app.modules.analysis.data.data_request import canonical_entity
+from app.modules.analysis.data.data_request import region_code, region_names
+from app.modules.analysis.metrics.metric_validation import equality_filters
 from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
@@ -92,10 +93,23 @@ def memory_search_vector(identifying, other):
     ).op("||")(func.setweight(func.to_tsvector("simple", other), literal_column("'D'")))
 
 
+def _entity_codes(words: set[str]) -> set[str]:
+    """Region names among the words, as the lowercase codes SQL filters on (M13)."""
+    return {code.lower() for code in map(region_code, words) if code}
+
+
 def _weighted_share(wanted: set[str], words: set[str]) -> float:
+    """A wanted word is found as written or as another name of its region, so
+    "华西区" finds a memory that says "西部" or whose SQL filtered on WEST (M13)."""
     if not wanted:
         return 0.0
-    found = wanted & words
+    codes = words | _entity_codes(words)
+    found = {
+        w
+        for w in wanted
+        if w in words
+        or ((code := region_code(w)) is not None and code.lower() in codes)
+    }
     return sum(map(_token_weight, found)) / sum(map(_token_weight, wanted))
 
 
@@ -240,10 +254,18 @@ def select_planner_memories(
         query = query.order_by(newest)
     else:
         # Words only (see search_tokens), so quoting them is safe.
-        words = sorted(set(jieba_tokens(question)))
+        words = set(jieba_tokens(question))
         if not words:
             return [], manifest
-        wanted = func.to_tsquery("simple", " | ".join(f"'{w}'" for w in words))
+        # Every name of a region the question names, so a memory that wrote 西部
+        # is a candidate for "华西区" (M13).
+        recall = words | {
+            token
+            for code in _entity_codes(words)
+            for name in region_names(code.upper())
+            for token in jieba_tokens(name)
+        }
+        wanted = func.to_tsquery("simple", " | ".join(f"'{w}'" for w in sorted(recall)))
         # shortcut: rows written before M4 have no search_vector and stay
         # candidates until memory_ttl_days retires them; backfill if TTL grows.
         query = query.filter(
@@ -270,7 +292,7 @@ def select_planner_memories(
     else:
         scored = []
         for row in candidates:
-            relevance = _weighted_share(set(words), _memory_words(row))
+            relevance = _weighted_share(words, _memory_words(row))
             if relevance < MIN_RELEVANCE:
                 continue
             score = (
@@ -389,8 +411,10 @@ def memory_subject(
     """The structured subject of a report, or None to fall back to the question hash.
 
     Metric: the registered metric refs of the data evidence (none, e.g. a
-    document-only question, falls back).  Entities: the Planner's scope, trimmed,
-    registered aliases mapped to one code (华东/华东区 -> EAST), deduplicated, sorted.  Period: the dates code finds in the question, else in
+    document-only question, falls back).  Entities: what the executed SQL pinned
+    columns to ("customers.region_code=EAST"), so every wording of 华东 is one
+    entity and a customer named 华东贸易 is another (M13); SQL that is missing or
+    cannot be parsed falls back.  Period: the dates code finds in the question, else in
     the Planner's period wording ("本月" -> "2026-12"); the wording itself is
     kept only when neither parses ("2026-Q4").
     """
@@ -404,15 +428,16 @@ def memory_subject(
     )
     if not metrics:
         return None
-    entities = tuple(
-        sorted(
-            {
-                canonical_entity(entity.strip())
-                for entity in evaluation_facts.get("entities") or []
-                if isinstance(entity, str) and entity.strip()
-            }
-        )
-    )
+    filters = [
+        equality_filters(evidence.sql) if evidence.sql else None
+        for evidence in report.data_evidence
+        if evidence.metric_assessment is not None
+        and evidence.metric_assessment.metric_definition_ref
+    ]
+    readable = [found for found in filters if found is not None]
+    if len(readable) != len(filters):
+        return None
+    entities = tuple(sorted(set().union(*readable)))
     period_text = evaluation_facts.get("period")
     period_text = period_text if isinstance(period_text, str) else None
     # Dates compare, wording does not: "2026-12" and "2026年12月" are one month.
@@ -579,8 +604,15 @@ def persist_report_memory(
         subject_entities=list(subject.entities) if subject else None,
         period_start=subject.period_start if subject else None,
         period_end=subject.period_end if subject else None,
+        # The filter values join the words, so the code (EAST) is findable (M13).
         search_vector=memory_search_vector(
-            *search_words(" ".join(fact.statement for fact in report.confirmed_facts))
+            *search_words(
+                " ".join(fact.statement for fact in report.confirmed_facts)
+                + " "
+                + " ".join(
+                    e.split("=", 1)[1] for e in (subject.entities if subject else ())
+                )
+            )
         ),
         source_document_ids=_source_document_ids(db, report),
         confidence=0.9 if report.status == "completed" else 0.6,

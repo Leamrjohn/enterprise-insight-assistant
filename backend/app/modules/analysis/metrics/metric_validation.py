@@ -11,7 +11,7 @@ from app.modules.analysis.metrics.metric_catalog import (
     get_metric_definition,
 )
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import ParseError, SqlglotError
 
 
 @dataclass(frozen=True)
@@ -174,6 +174,44 @@ def _next_month(month: str) -> str:
         if value.month == 12
         else f"{value.year}-{value.month + 1:02d}"
     )
+
+
+def equality_filters(sql: str) -> set[str] | None:
+    """What a query pins columns to, as "table.column=value" (R4 M13).
+
+    From `column = 'literal'` and `column IN ('a', 'b')`, either side of the
+    equals sign, with table aliases resolved ("c.region_code" ->
+    "customers.region_code").  Negated predicates (NOT IN, NOT (...)) say what
+    the query is not about, so they are skipped; so are joins (column = column).
+    None when the SQL cannot be parsed.
+    """
+    try:
+        statement = sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError:
+        return None
+    aliases = {
+        table.alias_or_name: table.name for table in statement.find_all(exp.Table)
+    }
+    pairs: set[str] = set()
+    for predicate in statement.find_all(exp.EQ, exp.In):
+        if predicate.find_ancestor(exp.Not) is not None:
+            continue
+        if isinstance(predicate, exp.EQ):
+            sides = [
+                (predicate.left, [predicate.right]),
+                (predicate.right, [predicate.left]),
+            ]
+        else:
+            sides = [(predicate.this, predicate.expressions)]
+        for column, values in sides:
+            if (
+                isinstance(column, exp.Column)
+                and values
+                and all(isinstance(value, exp.Literal) for value in values)
+            ):
+                name = _canonical_column(column, aliases)
+                pairs |= {f"{name}={value.this}" for value in values}
+    return pairs
 
 
 def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
