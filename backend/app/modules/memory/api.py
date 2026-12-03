@@ -4,6 +4,13 @@ from datetime import datetime
 from typing import Literal
 
 from app.db.session import get_db
+from app.modules.memory.glossary import (
+    GlossaryError,
+    GlossaryTerm,
+    approve_term,
+    create_draft,
+    retire_term,
+)
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.service import (
     MemoryReview,
@@ -176,3 +183,114 @@ def review(
         raise HTTPException(status_code=409, detail=str(error)) from error
     db.commit()
     return memory
+
+
+# --- R4 M8a: the company glossary.  Administrators write and approve; every
+# member may read what is in force.
+
+
+class GlossaryCreate(BaseModel):
+    term: str = Field(min_length=1, max_length=128)
+    definition: str = Field(min_length=1, max_length=2000)
+    kind: Literal["metric", "entity", "rule"]
+    aliases: list[str] = Field(default_factory=list, max_length=20)
+    metric_definition_ref: str | None = Field(default=None, max_length=128)
+
+
+class GlossaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    term: str
+    aliases: list[str]
+    definition: str
+    kind: str
+    metric_definition_ref: str | None
+    status: str
+    version: int
+    created_by: int | None
+    created_at: datetime
+    approved_by: int | None
+    approved_at: datetime | None
+    retired_by: int | None
+    retired_at: datetime | None
+
+
+def _glossary_term(
+    db: Session, term_id: int, context: CurrentCompanyContext
+) -> GlossaryTerm:
+    row = db.get(GlossaryTerm, term_id)
+    if row is None or row.company_id != context.company.id:
+        raise HTTPException(status_code=404, detail="term not found")
+    return row
+
+
+@router.get("/glossary", response_model=list[GlossaryOut])
+def list_glossary(
+    status: Literal["draft", "approved", "retired"] | None = Query(default=None),
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    """Members see the terms in force; drafts and history are for administrators."""
+    if not _is_admin(context):
+        status = "approved"
+    query = db.query(GlossaryTerm).filter(GlossaryTerm.company_id == context.company.id)
+    if status is not None:
+        query = query.filter(GlossaryTerm.status == status)
+    return query.order_by(GlossaryTerm.term, GlossaryTerm.version).all()
+
+
+@router.post("/glossary", response_model=GlossaryOut, status_code=201)
+def create_glossary_draft(
+    request: GlossaryCreate,
+    context: CurrentCompanyContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        draft = create_draft(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            term=request.term,
+            definition=request.definition,
+            kind=request.kind,
+            aliases=request.aliases,
+            metric_definition_ref=request.metric_definition_ref,
+        )
+    except GlossaryError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
+@router.post("/glossary/{term_id}/approve", response_model=GlossaryOut)
+def approve_glossary_term(
+    term_id: int,
+    context: CurrentCompanyContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _glossary_term(db, term_id, context)
+    try:
+        approve_term(db, row, approver_id=context.user.id)
+    except GlossaryError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.post("/glossary/{term_id}/retire", response_model=GlossaryOut)
+def retire_glossary_term(
+    term_id: int,
+    context: CurrentCompanyContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    row = _glossary_term(db, term_id, context)
+    try:
+        retire_term(db, row, user_id=context.user.id)
+    except GlossaryError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    db.commit()
+    db.refresh(row)
+    return row
