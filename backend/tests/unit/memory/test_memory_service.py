@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -5,6 +6,7 @@ from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.knowledge.rag.validity import business_today
+from app.modules.memory import service as memory_service
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.service import (
     DEFAULT_MEMORY_TTL,
@@ -662,3 +664,68 @@ def test_the_memory_list_hides_what_the_caller_may_no_longer_see(
     assert list_memories(None, 50, context, db_session) == []
     with pytest.raises(HTTPException):
         list_memory_audit(memory.id, context, db_session)
+
+
+# --- R4 M4: the database hands the scorer a bounded set of candidates
+
+
+def test_the_stored_words_weigh_an_identifier_above_common_words(
+    db_session, test_user
+) -> None:
+    company, _ = _analyst_with_memory(db_session, test_user, "m4-words")
+    memory = persist_report_memory(
+        db_session,
+        task=_task(db_session, company, test_user, "CUST-0280 风险", ["CUST-0280"]),
+        report=_revenue_report("客户CUST-0280回款风险高。"),
+    )
+    db_session.flush()
+    db_session.refresh(memory)
+
+    assert re.search(r"'0280':\d+A", memory.search_vector)
+    assert re.search(r"'回款':\d+(?!A)", memory.search_vector)
+
+
+def test_candidates_are_bounded_and_ranked_by_weighted_words(
+    db_session, test_user, monkeypatch
+) -> None:
+    company, _ = _analyst_with_memory(db_session, test_user, "m4-bounded")
+    statements = {
+        "CUST-0280": "客户CUST-0280坏账准备充足。",
+        "NORTH": "华北回款风险上升。",
+        "SOUTH": "华南回款风险上升。",
+    }
+    ids = {
+        entity: persist_report_memory(
+            db_session,
+            task=_task(db_session, company, test_user, statement, [entity]),
+            report=_revenue_report(statement),
+        ).id
+        for entity, statement in statements.items()
+    }
+    # Older than the others: on a tie in words it would lose to them.
+    db_session.get(AnalysisMemory, ids["CUST-0280"]).created_at -= timedelta(days=1)
+    db_session.flush()
+    monkeypatch.setattr(memory_service, "MAX_CANDIDATES", 2)
+
+    selected, _ = select_planner_memories(
+        db_session,
+        company_id=company.id,
+        user_id=test_user.id,
+        question="CUST-0280回款风险",
+    )
+
+    # The oldest memory wins on its customer number; only one of the two
+    # newer "回款风险" memories fits in the two candidates.
+    chosen = [m["memory_id"] for m in selected]
+    assert chosen[0] == ids["CUST-0280"]
+    assert len(chosen) == 2
+
+
+def test_a_question_without_index_words_selects_nothing(db_session, test_user) -> None:
+    company, _ = _analyst_with_memory(db_session, test_user, "m4-no-words")
+
+    selected, _ = select_planner_memories(
+        db_session, company_id=company.id, user_id=test_user.id, question="什么"
+    )
+
+    assert selected == []

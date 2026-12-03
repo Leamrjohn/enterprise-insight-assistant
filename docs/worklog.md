@@ -1401,3 +1401,11 @@
 - 验证：全量 2483 passed / 40 skipped / 1 failed（模型网关慢服务超时测试，已知偶发，单独重跑通过）；记忆评测 8/8、必取召回 1.0；pyright 0 错误；import-linter 2 kept；开发库迁移后 315 条记忆：引用文档 4、未引用 311、来源不明 0。
 - 待办：回填未写审计事件；列表接口被隐藏的行仍占 limit（shortcut 注释，M4 后按 id 分页）。冒烟待跑。
 - 冒烟 r4-m6-source-permission（任务 1518–1527，$0.026082，70,271 token，git eabe634）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条，source_document_ids 均为 {}（数据题未引用文档），各被选用 1 次，说明核对来源后正常记忆仍被选用；20 分钟内服务日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-03 R4 M4 记忆候选限量（共建工单；用户选方案 A 全文索引预筛，批准改表）
+- 做了什么：迁移 d7e8f9a0b1c2 加 analysis_memories.search_vector（tsvector）和 GIN 索引，不回填（为空的旧记忆仍作候选，TTL 内淘汰，shortcut 注释）；写入时按 jieba 词存词表，客户编号等标识词权重 A、其余 D（与 _token_weight 一致，否则 ts_rank 按词数排序会把只命中编号的记忆挤出候选）；选取时带问题按“任一词命中”过滤、ts_rank 排序，无问题按时间，均最多 MAX_CANDIDATES=200 条，再做 M6 来源核对和原打分；打分改用存好的词，问题只分一次词。
+- 顺带改：选取去掉对 memory_sources 的 join（级联删除保证 memory_source_id 非空即来源存在；统计不准时 join 让计划器选嵌套循环，实测 14 秒）；选取前 SET LOCAL plan_cache_mode = force_custom_plan（psycopg 预编译后通用计划看不到参数，27→105 毫秒）。
+- 新增 scripts/evaluation/run_memory_selection_benchmark.py：测试库事务内写 1 万条记忆计时后回滚。基线带问题 1468 毫秒、无问题 228 毫秒；改后 25.7 / 15.0 毫秒（中位数，20 次）。
+- 测试改动：test_memory_service 新增 3 条（词表权重、候选限量下编号记忆排第一、无可索引词返回空）；排序测试经变异检查（权重改 D 即失败）；未改已有期望。验证：全量 2487 passed / 40 skipped；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept。
+- 待办：一条记忆的多条事实合成一袋词，问题词可跨事实拼凑命中，事实多的记忆在 ts_rank 上略占优（Python 打分按集合不受影响）；按事实建索引留给 M8/M13。冒烟待跑。
+- 冒烟 r4-m4-candidate-limit（任务 1528–1537，$0.026378，70,735 token，git 44be19f）：9 成功 + hybrid 待复核（已知），与基线一致；迁移 d7e8f9a0b1c2 已在容器库执行（317 条旧记忆 search_vector 为空，按设计仍作候选）；冒烟公司新记忆 2 条均写入词表，各被选用 1 次；15 分钟内服务日志 RLS 报错与 Traceback 0 条。
