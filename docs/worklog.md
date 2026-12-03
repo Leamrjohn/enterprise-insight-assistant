@@ -1400,3 +1400,4 @@
 - 测试改动：test_memory_service 新增 8 条（记下引用、反查不到为 NULL、纯数据题可用、降级、文档权限收紧、停用/过截止日/截止日当天、列表接口隐藏）；5 处直接构造记忆的夹具（含 run_memory_evaluation.py）补 source_document_ids=[]，未改期望值。
 - 验证：全量 2483 passed / 40 skipped / 1 failed（模型网关慢服务超时测试，已知偶发，单独重跑通过）；记忆评测 8/8、必取召回 1.0；pyright 0 错误；import-linter 2 kept；开发库迁移后 315 条记忆：引用文档 4、未引用 311、来源不明 0。
 - 待办：回填未写审计事件；列表接口被隐藏的行仍占 limit（shortcut 注释，M4 后按 id 分页）。冒烟待跑。
+- 冒烟 r4-m6-source-permission（任务 1518–1527，$0.026082，70,271 token，git eabe634）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条，source_document_ids 均为 {}（数据题未引用文档），各被选用 1 次，说明核对来源后正常记忆仍被选用；20 分钟内服务日志 RLS 报错与 Traceback 0 条。
