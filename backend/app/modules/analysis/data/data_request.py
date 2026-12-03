@@ -13,6 +13,28 @@ QueryId = Literal[
 
 RegionCode = Literal["EAST", "SOUTH", "NORTH", "WEST"]
 
+# Every way a region is written, to its code: the one table template matching and
+# memory subjects share, so "华东" and "华东区" are one region everywhere.
+REGION_ALIASES: dict[str, RegionCode] = {
+    "华东": "EAST",
+    "华东区": "EAST",
+    "EAST": "EAST",
+    "华南": "SOUTH",
+    "华南区": "SOUTH",
+    "SOUTH": "SOUTH",
+    "华北": "NORTH",
+    "华北区": "NORTH",
+    "NORTH": "NORTH",
+    "华西": "WEST",
+    "华西区": "WEST",
+    "WEST": "WEST",
+}
+
+
+def canonical_entity(name: str) -> str:
+    """A registered alias becomes its code; any other name is kept as written."""
+    return REGION_ALIASES.get(name, name)
+
 
 class DataRequest(BaseModel):
     query_id: QueryId

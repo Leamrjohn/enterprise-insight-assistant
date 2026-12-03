@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from app.db.session import set_tenant_scope
 from app.modules.knowledge.rag.validity import business_today
-from app.modules.memory.models import AnalysisMemory
+from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.service import (
     DEFAULT_MEMORY_TTL,
     memory_importance,
@@ -13,7 +13,7 @@ from app.modules.memory.service import (
 )
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import Company, CompanyMember
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, MetricAssessment
 from app.modules.workflow.models import AnalysisTask
 
 
@@ -363,3 +363,79 @@ def test_a_new_memory_stores_importance_and_validity_from_the_rules(
     assert memory.importance == pytest.approx(memory_importance(report))
     assert memory.importance != 0.5
     assert memory.business_valid_until == business_today()
+
+
+# --- R4 M5: a newer conclusion on the same structured subject replaces the old one
+
+
+def _revenue_report(statement: str) -> FinalAnalysisReport:
+    report = _partial_report()
+    evidence = report.data_evidence[0].model_copy(
+        update={
+            "metric_assessment": MetricAssessment(
+                status="supported",
+                reason="登记指标",
+                metric_definition_ref="revenue/v1",
+            )
+        }
+    )
+    fact = report.confirmed_facts[0].model_copy(update={"statement": statement})
+    return report.model_copy(
+        update={"data_evidence": [evidence], "confirmed_facts": [fact]}
+    )
+
+
+def _task(db_session, company, user, question, entities):
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=company.id,
+        question=question,
+        status="partial",
+        stage="completed",
+        result_data={"evaluation_facts": {"entities": entities, "period": "2025-08"}},
+    )
+    db_session.add(task)
+    db_session.flush()
+    return task
+
+
+def test_another_wording_with_a_new_conclusion_supersedes_with_an_audit(
+    db_session, test_user
+) -> None:
+    company = Company(name="memory-subject-company")
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    db_session.add(
+        CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst")
+    )
+    old = persist_report_memory(
+        db_session,
+        task=_task(db_session, company, test_user, "2025年8月华东销售额", ["华东"]),
+        report=_revenue_report("华东 8 月销售额 100 万。"),
+    )
+    north = persist_report_memory(
+        db_session,
+        task=_task(db_session, company, test_user, "2025年8月华北销售额", ["华北"]),
+        report=_revenue_report("华北 8 月销售额 80 万。"),
+    )
+    new = persist_report_memory(
+        db_session,
+        task=_task(db_session, company, test_user, "华东2025年8月的销售额", ["华东区"]),
+        report=_revenue_report("华东 8 月销售额 120 万（数据已更正）。"),
+    )
+    db_session.flush()
+
+    assert old is not None and north is not None and new is not None
+    assert old.subject_key == new.subject_key != north.subject_key
+    assert (old.status, old.superseded_by_id) == ("superseded", new.id)
+    assert north.status == "active"
+    assert (new.subject_metric, new.subject_entities) == ("revenue/v1", ["EAST"])
+    audit = (
+        db_session.query(MemoryAuditEvent)
+        .filter_by(memory_id=old.id, action="superseded")
+        .one()
+    )
+    assert audit.details["subject_metric"] == "revenue/v1"
+    assert audit.details["subject_entities"] == ["EAST"]
+    assert audit.details["period"] == ["2025-08-01", "2025-08-31"]

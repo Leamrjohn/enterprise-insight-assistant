@@ -14,7 +14,11 @@ from datetime import date
 
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
-from app.modules.analysis.data.data_request import DataRequest, RegionCode
+from app.modules.analysis.data.data_request import (
+    REGION_ALIASES,
+    DataRequest,
+    RegionCode,
+)
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.data.query_registry import render_compiled_sql
 from app.modules.analysis.data.query_validation import assess_query_result
@@ -25,20 +29,6 @@ from app.modules.analysis.tool_protocol import Toolset
 _COMPARISON_PERIOD = re.compile(
     r"^(20\d{2})-(0[1-9]|1[0-2])\s+compared_to\s+(20\d{2})-(0[1-9]|1[0-2])$"
 )
-_REGION_MAP: dict[str, RegionCode] = {
-    "华东": "EAST",
-    "华东区": "EAST",
-    "EAST": "EAST",
-    "华南": "SOUTH",
-    "华南区": "SOUTH",
-    "SOUTH": "SOUTH",
-    "华北": "NORTH",
-    "华北区": "NORTH",
-    "NORTH": "NORTH",
-    "华西": "WEST",
-    "华西区": "WEST",
-    "WEST": "WEST",
-}
 _ALL_REGIONS_PHRASES = (
     "各区域",
     "各个区域",
@@ -129,7 +119,7 @@ def match_template_request(
       3. evaluation_scope 非空，其 "period" 匹配 _COMPARISON_PERIOD，提取出两个不同的
          月初 date（current_month 和 comparison_month）。
       4. 区域判定（看 evaluation_scope["entities"]）：
-         - 若有 1 个实体且去空白后在 _REGION_MAP 中 → region = _REGION_MAP[该实体]；
+         - 若有 1 个实体且去空白后在 REGION_ALIASES 中 → region = REGION_ALIASES[该实体]；
          - 若实体列表为空（或只含 _ALL_REGIONS_PHRASES 里的词），且 question 含其中任一词 → region = None；
          - 其余情况（多个实体、未知实体、未提及各区域的空实体）→ 返回 None。
     输出：DataRequest(query_id="regional_revenue_comparison", region=..., current_month=..., comparison_month=...) 或 None。
@@ -160,7 +150,7 @@ def match_template_request(
         entities = []
     region: RegionCode | None
     if len(entities) == 1:
-        mapped = _REGION_MAP.get(str(entities[0]).strip())
+        mapped = REGION_ALIASES.get(str(entities[0]).strip())
         if mapped is None:
             return None
         region = mapped

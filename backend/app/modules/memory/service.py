@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
+from app.modules.analysis.data.data_request import canonical_entity
 from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
@@ -243,6 +244,78 @@ def subject_key_for(question: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+@dataclass(frozen=True)
+class MemorySubject:
+    """What a memory is about: one registered metric, for some entities, over a time."""
+
+    metric: str
+    entities: tuple[str, ...]
+    period_start: date | None
+    period_end: date | None
+    # The Planner's wording, used only when the question has no dates ("本月").
+    period_text: str | None
+
+
+def memory_subject(
+    question: str, evaluation_facts: dict, report: FinalAnalysisReport, today: date
+) -> MemorySubject | None:
+    """The structured subject of a report, or None to fall back to the question hash.
+
+    Metric: the registered metric refs of the data evidence (none, e.g. a
+    document-only question, falls back).  Entities: the Planner's scope, trimmed,
+    registered aliases mapped to one code (华东/华东区 -> EAST), deduplicated, sorted.  Period: the dates code finds in the question, else in
+    the Planner's period wording ("本月" -> "2026-12"); the wording itself is
+    kept only when neither parses ("2026-Q4").
+    """
+    metrics = sorted(
+        {
+            evidence.metric_assessment.metric_definition_ref
+            for evidence in report.data_evidence
+            if evidence.metric_assessment is not None
+            and evidence.metric_assessment.metric_definition_ref
+        }
+    )
+    if not metrics:
+        return None
+    entities = tuple(
+        sorted(
+            {
+                canonical_entity(entity.strip())
+                for entity in evaluation_facts.get("entities") or []
+                if isinstance(entity, str) and entity.strip()
+            }
+        )
+    )
+    period_text = evaluation_facts.get("period")
+    period_text = period_text if isinstance(period_text, str) else None
+    # Dates compare, wording does not: "2026-12" and "2026年12月" are one month.
+    periods = extract_question_facts(question, today).periods or (
+        extract_question_facts(period_text, today).periods if period_text else ()
+    )
+    return MemorySubject(
+        metric=",".join(metrics),
+        entities=entities,
+        period_start=min(start for start, _ in periods) if periods else None,
+        period_end=max(end for _, end in periods) if periods else None,
+        period_text=None if periods else period_text,
+    )
+
+
+def structured_subject_key(company_id: int, subject: MemorySubject) -> str:
+    """Same company, metric, entities and period give the same key, whatever the wording."""
+    parts = [
+        company_id,
+        subject.metric,
+        list(subject.entities),
+        subject.period_start.isoformat() if subject.period_start else None,
+        subject.period_end.isoformat() if subject.period_end else None,
+        subject.period_text,
+    ]
+    return hashlib.sha256(
+        json.dumps(parts, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+
+
 def memory_importance(report: FinalAnalysisReport) -> float:
     """How much a memory should weigh in ranking, 0..1, decided by code (R4 M3).
 
@@ -288,8 +361,9 @@ def persist_report_memory(
     A newer report on the same subject replaces the older memory.  One saying the
     same thing only extends the old memory's retention.
     """
+    company_id = getattr(task, "company_id", None)
     if (
-        getattr(task, "company_id", None) is None
+        company_id is None
         or task.status not in PERSISTABLE_MEMORY_STATUSES
         or task.stage != "completed"
         or report.status != task.status
@@ -315,7 +389,19 @@ def persist_report_memory(
         "confirmed_facts": [fact.model_dump() for fact in report.confirmed_facts],
         "limitations": [limitation.model_dump() for limitation in report.limitations],
     }
-    subject_key = subject_key_for(task.question or "")
+    result_data = task.result_data if isinstance(task.result_data, dict) else {}
+    facts = result_data.get("evaluation_facts")
+    subject = memory_subject(
+        task.question or "",
+        facts if isinstance(facts, dict) else {},
+        report,
+        business_today(),
+    )
+    subject_key = (
+        structured_subject_key(company_id, subject)
+        if subject is not None
+        else subject_key_for(task.question or "")
+    )
     valid_until = business_valid_until(task.question or "", business_today())
     expires_at = datetime.now(timezone.utc) + timedelta(
         days=runtime_settings().memory_ttl_days
@@ -362,6 +448,10 @@ def persist_report_memory(
         layer="fact",
         content=content,
         subject_key=subject_key,
+        subject_metric=subject.metric if subject else None,
+        subject_entities=list(subject.entities) if subject else None,
+        period_start=subject.period_start if subject else None,
+        period_end=subject.period_end if subject else None,
         confidence=0.9 if report.status == "completed" else 0.6,
         importance=memory_importance(report),
         business_valid_until=valid_until,
@@ -384,7 +474,17 @@ def persist_report_memory(
             previous,
             action="superseded",
             actor_kind="system",
-            details={"replaced_by": memory.id},
+            # Why the two were judged one subject: the audit for a conflict (M5).
+            details={
+                "replaced_by": memory.id,
+                "subject_key": subject_key,
+                "subject_metric": memory.subject_metric,
+                "subject_entities": memory.subject_entities,
+                "period": [
+                    str(memory.period_start) if memory.period_start else None,
+                    str(memory.period_end) if memory.period_end else None,
+                ],
+            },
         )
     return memory
 

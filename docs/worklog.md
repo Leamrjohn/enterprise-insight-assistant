@@ -1386,3 +1386,10 @@
 - 测试改动：新增 test_memory_write_rules.py 14 条、test_memory_service 1 条（真实库确认落库）；未改已有期望。
 - 验证：记忆相关 74 passed；全量 2463 passed / 40 skipped；记忆评测 8/8、违规 0；ruff、pyright、import-linter 通过。
 - 冒烟 r4-m3-importance-validity（任务 1498–1507，git 8fd1b8e）：8 成功、1 结果错误、hybrid 待复核（已知）。结果错误为第 1 题 data-east-delivered-revenue-2025-08（sql_result_equivalent），数值 1847604.72 与以往相同，同第 1235、1272 行的评测指纹对措辞敏感；该题是本轮第一个任务，运行时冒烟公司 0 条记忆，M3 影响不到它。冒烟公司新记忆 importance 0.7、有效期为空（2025 年 8 月已结束），各被选用 1 次；服务日志 RLS 报错和 Traceback 0 条。
+
+## 2026-12-03 R4 M5 结构化主题（训练工单，用户要求我补全；方案 A，批准改表；用户修订：华东/华东区必须同一对象、时间按日期比较、不能全靠查表归一）
+- 做了什么：迁移 b5c6d7e8f9a0 给 analysis_memories 加 subject_metric、subject_entities、period_start、period_end（可空，不回填）；memory_subject 由报告指标引用（排序去重）+ Planner 对象（去空格、区域别名归一、排序去重）+ 时间段（先解析问题，没有再解析 Planner 时间文字，都解析不出才保留原文）组成，structured_subject_key 按公司+主题哈希；没有登记指标（纯文档题）退回问题哈希；取代时审计记录主题四要素。区域别名表从 template_matching 原样挪到 data_request.REGION_ALIASES 共用。
+- 测试改动：test_memory_write_rules.py 新增 M5 段（同义说法同主题、别区别公司不同、排序去重、对比跨两期、Planner 时间解析、解析不出保留原文、无指标退回、别名归一）；test_memory_service 新增“换说法+新结论取代并写审计”；本工单内先写的几条期望按用户新设计改为区域代码。
+- 验证：记忆相关 86 passed；全量 2475 passed / 40 skipped；记忆评测 8/8；ruff、pyright（0 错误）、import-linter（2 kept）通过；冒烟待跑。
+- 待办：semantic_catalog.py:167-172 的 WEST 写“西部”，REGION_ALIASES 写“华西”，两表不一致；对象改从 SQL 过滤值取、别名表换成公司同义词表留给 M13；确定性校验是否比对“问题时间 = SQL 时间”未核实（Planner 写错时间时主题按问题原文记，但 SQL 可能按错的时间查）。
+- 冒烟 r4-m5-structured-subject（任务 1508–1517，$0.026161，70,312 token，git ab9fbeb）：9 成功 + hybrid 待复核（已知），与基线一致；迁移 b5c6d7e8f9a0 已在容器库执行；冒烟公司新记忆 2 条，主题列已落库（revenue/v1、{EAST}、2025-08-01~08-31 与对比题 2025-07-01~08-31，两主题并存），各被选用 1 次；日志 RLS 报错 0 条，1 条 WARNING 为熔断器读 Redis 超时（任务 1511 照常完成，待办观察是否复现）。首次运行因业务演示库容器已退出而在开工前检查处停止，启动容器后重跑。

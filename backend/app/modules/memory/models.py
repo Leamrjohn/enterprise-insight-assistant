@@ -18,7 +18,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
@@ -79,6 +79,11 @@ class AnalysisMemory(Base):
     )
     # What the memory is about; a newer memory with the same key replaces it.
     subject_key: Mapped[str | None] = mapped_column(String(64))
+    # What subject_key is computed from (M5); empty for the question-hash fallback.
+    subject_metric: Mapped[str | None] = mapped_column(String(128))
+    subject_entities: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date)
     # When the fact stops being true in the business, unlike expires_at, which is
     # how long we keep it.
     business_valid_until: Mapped[date | None] = mapped_column(Date)
