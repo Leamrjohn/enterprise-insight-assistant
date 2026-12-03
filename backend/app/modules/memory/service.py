@@ -23,7 +23,7 @@ from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.models import AnalysisTask
-from sqlalchemy import or_
+from sqlalchemy import func, literal_column, or_, text
 from sqlalchemy.orm import Session
 
 # Defaults only; the running values come from MEMORY_* settings (K1).
@@ -32,11 +32,15 @@ DEFAULT_MEMORY_TTL = timedelta(
 )
 PERSISTABLE_MEMORY_STATUSES = {"completed", "partial"}
 MIN_RELEVANCE = 0.3
+# Memories the database hands to the scorer at most (R4 M4).
+MAX_CANDIDATES = 200
 RECENCY_HALF_LIFE_DAYS = 90
 MIN_RECENCY = 0.25
 _IDENTIFYING_TOKEN = re.compile(r"\d{3,}")
 _YEAR_TOKEN = re.compile(r"20\d{2}")
 _NOT_A_WORD = re.compile(r"[^\w]+")
+# A tsvector prints as 'word':1A 'other':2; index words never contain quotes.
+_LEXEME = re.compile(r"'([^']+)'")
 
 
 class MemoryTransitionError(ValueError):
@@ -69,13 +73,42 @@ def _token_weight(token: str) -> int:
     return 1
 
 
-def memory_relevance(question: str, text: str) -> float:
-    """Share of the question's weighted words that the memory also contains."""
-    wanted = set(jieba_tokens(question))
+def search_words(text: str) -> tuple[str, str]:
+    """The text's index words split into identifying ones and the rest."""
+    words = jieba_tokens(text)
+    return (
+        " ".join(w for w in words if _token_weight(w) > 1),
+        " ".join(w for w in words if _token_weight(w) == 1),
+    )
+
+
+def memory_search_vector(identifying, other):
+    """Identifying words weigh A and the rest D, so ts_rank orders candidates
+    the way memory_relevance weighs them (a customer number above a common word).
+    """
+    # Untyped literals, so PostgreSQL reads them as setweight's "char" argument.
+    return func.setweight(
+        func.to_tsvector("simple", identifying), literal_column("'A'")
+    ).op("||")(func.setweight(func.to_tsvector("simple", other), literal_column("'D'")))
+
+
+def _weighted_share(wanted: set[str], words: set[str]) -> float:
     if not wanted:
         return 0.0
-    found = wanted & set(jieba_tokens(text))
+    found = wanted & words
     return sum(map(_token_weight, found)) / sum(map(_token_weight, wanted))
+
+
+def memory_relevance(question: str, text: str) -> float:
+    """Share of the question's weighted words that the memory also contains."""
+    return _weighted_share(set(jieba_tokens(question)), set(jieba_tokens(text)))
+
+
+def _memory_words(row: AnalysisMemory) -> set[str]:
+    """The stored index words (M4), so scoring does not run jieba per memory."""
+    if row.search_vector:
+        return set(_LEXEME.findall(row.search_vector))
+    return set(jieba_tokens(_facts_text(row)))
 
 
 def _recency(created_at: datetime, now: datetime) -> float:
@@ -188,31 +221,56 @@ def select_planner_memories(
     if not _may_use_memories(db, company_id=company_id, user_id=user_id):
         return [], manifest
     now = datetime.now(timezone.utc)
-    query = (
-        db.query(AnalysisMemory)
-        .join(MemorySource, AnalysisMemory.memory_source_id == MemorySource.id)
-        .filter(
-            AnalysisMemory.company_id == company_id,
-            AnalysisMemory.user_id == user_id,
-            AnalysisMemory.status == "active",
-            AnalysisMemory.revoked.is_(False),
-            or_(AnalysisMemory.expires_at.is_(None), AnalysisMemory.expires_at > now),
-            or_(
-                AnalysisMemory.business_valid_until.is_(None),
-                AnalysisMemory.business_valid_until >= business_today(),
-            ),
-        )
-        .order_by(AnalysisMemory.created_at.desc())
+    query = db.query(AnalysisMemory).filter(
+        # Deleting a source cascades to its memories, so a set id means the
+        # source exists; no join (it misled the planner on fresh statistics).
+        AnalysisMemory.memory_source_id.is_not(None),
+        AnalysisMemory.company_id == company_id,
+        AnalysisMemory.user_id == user_id,
+        AnalysisMemory.status == "active",
+        AnalysisMemory.revoked.is_(False),
+        or_(AnalysisMemory.expires_at.is_(None), AnalysisMemory.expires_at > now),
+        or_(
+            AnalysisMemory.business_valid_until.is_(None),
+            AnalysisMemory.business_valid_until >= business_today(),
+        ),
     )
+    newest = AnalysisMemory.created_at.desc()
+    if question is None:
+        query = query.order_by(newest)
+    else:
+        # Words only (see search_tokens), so quoting them is safe.
+        words = sorted(set(jieba_tokens(question)))
+        if not words:
+            return [], manifest
+        wanted = func.to_tsquery("simple", " | ".join(f"'{w}'" for w in words))
+        # shortcut: rows written before M4 have no search_vector and stay
+        # candidates until memory_ttl_days retires them; backfill if TTL grows.
+        query = query.filter(
+            or_(
+                AnalysisMemory.search_vector.is_(None),
+                AnalysisMemory.search_vector.op("@@")(wanted),
+            )
+        ).order_by(
+            func.ts_rank(AnalysisMemory.search_vector, wanted).desc().nulls_last(),
+            newest,
+        )
+    # Once psycopg prepares this statement, PostgreSQL may switch to a generic
+    # plan that cannot see the user or the words and ranks every match (27 ms
+    # -> 105 ms at 10,000 memories).  Plan for these values, for this transaction.
+    db.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
     candidates = memories_with_visible_sources(
-        db, company_id=company_id, user_id=user_id, memories=query.all()
+        db,
+        company_id=company_id,
+        user_id=user_id,
+        memories=query.limit(MAX_CANDIDATES).all(),
     )
     if question is None:
         rows = candidates[: limit + 1]
     else:
         scored = []
         for row in candidates:
-            relevance = memory_relevance(question, _facts_text(row))
+            relevance = _weighted_share(set(words), _memory_words(row))
             if relevance < MIN_RELEVANCE:
                 continue
             score = (
@@ -507,6 +565,9 @@ def persist_report_memory(
         subject_entities=list(subject.entities) if subject else None,
         period_start=subject.period_start if subject else None,
         period_end=subject.period_end if subject else None,
+        search_vector=memory_search_vector(
+            *search_words(" ".join(fact.statement for fact in report.confirmed_facts))
+        ),
         source_document_ids=_source_document_ids(db, report),
         confidence=0.9 if report.status == "completed" else 0.6,
         importance=memory_importance(report),

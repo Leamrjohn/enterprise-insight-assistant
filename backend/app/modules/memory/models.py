@@ -18,7 +18,7 @@ from sqlalchemy import (
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 
@@ -36,6 +36,7 @@ class AnalysisMemory(Base):
         ),
         Index("ix_analysis_memories_selection", "company_id", "user_id", "status"),
         Index("ix_analysis_memories_subject", "company_id", "user_id", "subject_key"),
+        Index("ix_analysis_memories_search", "search_vector", postgresql_using="gin"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -86,6 +87,8 @@ class AnalysisMemory(Base):
     period_end: Mapped[date | None] = mapped_column(Date)
     # The documents the report cited (M6).  None: unknown, so never used; []: none.
     source_document_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
+    # The jieba words of the confirmed facts, for candidate recall (M4).
+    search_vector: Mapped[str | None] = mapped_column(TSVECTOR)
     # When the fact stops being true in the business, unlike expires_at, which is
     # how long we keep it.
     business_valid_until: Mapped[date | None] = mapped_column(Date)
