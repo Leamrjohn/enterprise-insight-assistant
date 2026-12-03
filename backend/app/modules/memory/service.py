@@ -4,13 +4,15 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
+from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
@@ -144,7 +146,7 @@ def select_planner_memories(
             or_(AnalysisMemory.expires_at.is_(None), AnalysisMemory.expires_at > now),
             or_(
                 AnalysisMemory.business_valid_until.is_(None),
-                AnalysisMemory.business_valid_until >= now.date(),
+                AnalysisMemory.business_valid_until >= business_today(),
             ),
         )
         .order_by(AnalysisMemory.created_at.desc())
@@ -241,6 +243,43 @@ def subject_key_for(question: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
+def memory_importance(report: FinalAnalysisReport) -> float:
+    """How much a memory should weigh in ranking, 0..1, decided by code (R4 M3).
+
+    From 0.5: completed +0.2, partial -0.2; both data and document evidence
+    +0.1; any document finding with qualifications +0.1.
+    """
+    importance = 0.5
+    if report.status == "completed":
+        importance += 0.2
+    elif report.status == "partial":
+        importance -= 0.2
+    if report.data_evidence and report.document_citations:
+        importance += 0.1
+    if any(finding.qualifications for finding in report.document_findings):
+        importance += 0.1
+    return importance
+
+
+def business_valid_until(question: str, today: date) -> date | None:
+    """The last business day a memory may be used, or None (R4 M3).
+
+    Only facts about a period that is still running go stale by date; everything
+    else is retired by events (a newer report on the subject, M5; a source
+    document replaced or retired, M6) and by the retention TTL.
+
+    Today is returned for a period containing today, and for relative wording
+    ("本月", "上个月"): it carries no dates and means something else tomorrow.
+    Readers keep a memory while business_valid_until >= today.
+    """
+    facts = extract_question_facts(question, today)
+    if facts.period_is_relative or any(
+        start <= today <= end for start, end in facts.periods
+    ):
+        return today
+    return None
+
+
 def persist_report_memory(
     db: Session, *, task: AnalysisTask, report: FinalAnalysisReport
 ) -> AnalysisMemory | None:
@@ -277,6 +316,7 @@ def persist_report_memory(
         "limitations": [limitation.model_dump() for limitation in report.limitations],
     }
     subject_key = subject_key_for(task.question or "")
+    valid_until = business_valid_until(task.question or "", business_today())
     expires_at = datetime.now(timezone.utc) + timedelta(
         days=runtime_settings().memory_ttl_days
     )
@@ -294,6 +334,8 @@ def persist_report_memory(
     )
     if previous is not None and _same_facts(previous.content, content):
         previous.expires_at = expires_at
+        # Re-confirmed today: the old date would retire a fact that still holds.
+        previous.business_valid_until = valid_until
         _audit(
             db,
             previous,
@@ -321,6 +363,8 @@ def persist_report_memory(
         content=content,
         subject_key=subject_key,
         confidence=0.9 if report.status == "completed" else 0.6,
+        importance=memory_importance(report),
+        business_valid_until=valid_until,
         expires_at=expires_at,
     )
     db.add(memory)
@@ -543,7 +587,7 @@ def cleanup_memories(
             AnalysisMemory.status.in_(("active", "superseded", "revoked")),
             or_(
                 AnalysisMemory.expires_at <= now,
-                AnalysisMemory.business_valid_until < now.date(),
+                AnalysisMemory.business_valid_until < business_today(),
             ),
         )
         .all()
