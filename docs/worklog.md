@@ -1439,3 +1439,4 @@
 - 测试改动：新增 test_memory_deletion.py 3 条（物理删除后审计无事实内容、删公司四表 0 行、删来源任务 0 行；去掉审计清理即失败）；test_memory_and_tool_scoring 新增汇总指标 1 条、题集校验改为 v1 和 v2；未改已有期望。删除用户不可达：有任务的用户受 analysis_tasks.user_id 外键限制不能删除，账号停用后 M2 已不给记忆，故未写测试。
 - 验证：全量 2527 passed / 40 skipped / 1 failed（test_worker_heartbeats_during_a_blocking_workflow 全量负载下超时，单独通过，原因未证实）；pyright 0；import-linter 2 kept。
 - 待办：污染、投毒、帮助度需付费模型运行，未做；全量下三个计时测试（模型网关、工具服务、心跳）偶发超时，需统一排查。冒烟待跑。
+- 冒烟 r4-m11-delete-and-eval（任务 1568–1577，$0.026256，70,766 token，git 20bbbef）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条、累计被选用 5 次（同 M13 轮）；服务日志 RLS 报错与 Traceback 0 条。物理删除和审计清理按 90 天保留期运行，冒烟覆盖不到，只有测试证据。
