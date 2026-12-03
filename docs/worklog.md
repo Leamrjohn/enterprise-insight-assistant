@@ -1409,3 +1409,9 @@
 - 测试改动：test_memory_service 新增 3 条（词表权重、候选限量下编号记忆排第一、无可索引词返回空）；排序测试经变异检查（权重改 D 即失败）；未改已有期望。验证：全量 2487 passed / 40 skipped；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept。
 - 待办：一条记忆的多条事实合成一袋词，问题词可跨事实拼凑命中，事实多的记忆在 ts_rank 上略占优（Python 打分按集合不受影响）；按事实建索引留给 M8/M13。冒烟待跑。
 - 冒烟 r4-m4-candidate-limit（任务 1528–1537，$0.026378，70,735 token，git 44be19f）：9 成功 + hybrid 待复核（已知），与基线一致；迁移 d7e8f9a0b1c2 已在容器库执行（317 条旧记忆 search_vector 为空，按设计仍作候选）；冒烟公司新记忆 2 条均写入词表，各被选用 1 次；15 分钟内服务日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-03 R4 M12 记忆双时态（训练工单，用户要求我补全；用户选方案 A，批准改表）
+- 做了什么：迁移 f9a0b1c2d3e4 加 analysis_memories.recorded_until（记录时间终点；初定编号 e8f9a0b1c2d3 与已有迁移重名致版本环，已改），按公司设 app.company_id 从审计事件回填（最后一次离开 active 的时间，无事件用 deleted_at 或 created_at）；10 处状态改动统一走 _set_status（离开 active 记 func.now()、回到 active 清空、非 active 间切换保留第一次终点，与 created_at 同一数据库时钟）；补录规则：同主题按来源任务开始时间判新旧，晚开始的保持 active，早开始的即使后写入也直接 superseded 并审计 late_arrival；新增 memories_as_of（按记录时刻，左闭右开区间，可加业务日期 true_on）。
+- 测试改动：test_memory_service 新增 6 条（各状态转换的终点、先取代后删除保留第一次终点、按时间点查询含边界、按业务日期、跨用户跨公司 0、补录不覆盖现状），补录与保留终点两条做过变异检查；未改已有期望。
+- 验证：全量 2492 passed / 40 skipped / 1 failed（模型网关慢服务超时，已知偶发，单独通过）；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept；开发库迁移后 active 264 条终点为空、deleted 55 条终点全有。
+- 待办：一条记忆被标记后恢复，中间那段在 recorded_until 里看不出（单区间），完整历史只在审计；未加按时间点查询的 API；“开始时间”只是知识时间的近似，更准的是记下查库时刻。冒烟待跑。

@@ -92,6 +92,9 @@ class AnalysisMemory(Base):
     # When the fact stops being true in the business, unlike expires_at, which is
     # how long we keep it.
     business_valid_until: Mapped[date | None] = mapped_column(Date)
+    # Recorded time (M12): believed from created_at until recorded_until, when it
+    # left active (superseded, flagged, revoked, deleted).  None while active.
+    recorded_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     use_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
