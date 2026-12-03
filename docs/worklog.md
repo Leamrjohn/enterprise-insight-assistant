@@ -1424,3 +1424,10 @@
 - 验证：全量 2511 passed / 40 skipped / 1 failed（模型网关慢服务超时，已知偶发，单独通过）；记忆评测 8/8、必取召回 1.0；pyright 0；import-linter 2 kept。旧记忆对象为裸代码（EAST），与新格式不同不会被取代，随 TTL 淘汰。
 - 待办：记忆评测集无同义说法题，召回提升只有单元测试证据（加题属改评测期望，需批准）；评测里 _canonical_entity_scope 仍是另一份区域归一。冒烟待跑。
 - 冒烟 r4-m13-entity-linking（任务 1548–1557，$0.026423，71,001 token，git d3811cc）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条，对象为 {customers.region_code=EAST, sales_orders.status=delivered}，词表含 east、delivered，分别被选用 3 次、2 次（此前各轮均为 1 次）；服务日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-03 R4 M8a 公司术语表存储和审批（M8 拆两步之一；用户选方案 A，批准建表；用户要求我补全核心函数）
+- 做了什么：迁移 a1c2e3f4b5d6 新建 company_glossary_terms（术语、别名、定义、类型 metric/entity/rule、版本、状态 draft/approved/retired、创建/批准/下线人和时间），开启并强制 RLS，部分唯一索引保证每个术语最多一个已批准版本；memory/glossary.py：create_draft（版本自增、别名去重去本名、校验）、approve_term（只批草稿，加锁先下线旧生效版本并 flush 再批准）、retire_term、approved_terms；memory/api.py：GET /glossary（成员只见已批准）、POST 建草稿/批准/下线（仅管理员，别家公司 404）。
+- 决定：每行一个不可改的版本即审计记录，不另建审计表；现在每家公司只有一个 owner，允许自批（created_by == approved_by 可见），多管理员后改为强制两人。模型和文档无写入通道。尚无任何读取方使用（M8b：建任务冻结、注入 Planner/SQL 上下文、开关默认关、付费对照评测）。
+- 测试改动：新增 test_glossary.py 11 条（未生效、版本替换、只批草稿、下线、数据库一版生效、校验、成员只读、跨公司 RLS 和 API 404），两条变异检查过；未改已有期望。改动约 590 行（测试约 210），超 400 行，提交前已向用户说明。
+- 验证：全量 2522 passed / 40 skipped / 1 failed（test_tool_runtime 服务不可用 5 秒内报错，全量负载下超时；单独及 runtime 目录 579 个全过，M8a 未改 runtime，原因推测未证实）；pyright 0；import-linter 2 kept；开发库迁移后表 RLS 开启且强制、索引齐全。
+- 待办：test_service_down_fails_clearly_and_never_falls_back 在全量下偶发超时，观察是否复现。冒烟待跑。
