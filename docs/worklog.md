@@ -1431,3 +1431,4 @@
 - 测试改动：新增 test_glossary.py 11 条（未生效、版本替换、只批草稿、下线、数据库一版生效、校验、成员只读、跨公司 RLS 和 API 404），两条变异检查过；未改已有期望。改动约 590 行（测试约 210），超 400 行，提交前已向用户说明。
 - 验证：全量 2522 passed / 40 skipped / 1 failed（test_tool_runtime 服务不可用 5 秒内报错，全量负载下超时；单独及 runtime 目录 579 个全过，M8a 未改 runtime，原因推测未证实）；pyright 0；import-linter 2 kept；开发库迁移后表 RLS 开启且强制、索引齐全。
 - 待办：test_service_down_fails_clearly_and_never_falls_back 在全量下偶发超时，观察是否复现。冒烟待跑。
+- 冒烟 r4-m8a-glossary-store（任务 1558–1567，$0.026426，70,944 token，git b4fd6e1）：9 成功 + hybrid 待复核（已知），与基线一致（M8a 不改主链，符合预期）；术语表 0 行；服务日志 RLS 报错与 Traceback 0 条。
