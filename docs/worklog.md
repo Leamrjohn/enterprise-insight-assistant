@@ -1432,3 +1432,11 @@
 - 验证：全量 2522 passed / 40 skipped / 1 failed（test_tool_runtime 服务不可用 5 秒内报错，全量负载下超时；单独及 runtime 目录 579 个全过，M8a 未改 runtime，原因推测未证实）；pyright 0；import-linter 2 kept；开发库迁移后表 RLS 开启且强制、索引齐全。
 - 待办：test_service_down_fails_clearly_and_never_falls_back 在全量下偶发超时，观察是否复现。冒烟待跑。
 - 冒烟 r4-m8a-glossary-store（任务 1558–1567，$0.026426，70,944 token，git b4fd6e1）：9 成功 + hybrid 待复核（已知），与基线一致（M8a 不改主链，符合预期）；术语表 0 行；服务日志 RLS 报错与 Traceback 0 条。
+
+## 2026-12-03 R4 M11 删除和记忆评测扩充（共建，用户同意插队先做；选方案 A，v2 题目经用户确认；用户要求我补全核心函数）
+- 做了什么：物理删除记忆前 _scrub_audit 清理其全部审计（按 original_memory_id，不依赖删除顺序）：reason 置空，details 只留整数值（replaced_by 等 ID），审计只剩谁、何时、做了什么；评测脚本可选题集，按真实写入生成词表、SQL 对象、来源文档和记录终点，建公开/admin/停用/过截止日四种文档，题目可临时换角色；汇总新增精确率、陈旧使用、越权召回。
+- 新题集 memory_scenarios_v2.json（v1 原样保留）：24 条记忆、14 题（v1 8 题 + 同义西部/华东、陈旧含补录旧结论、来源权限、降级 viewer、精确率）。基线：v1 8/8 不变；v2 14/14、召回 1.0、精确率 0.59、陈旧使用 0、越权召回 0。变异检查：关掉 M13 同名匹配，v2 的 synonym-west 失败（synonym-east 字面已含“华东”，不依赖同名匹配）。
+- 测试改动：新增 test_memory_deletion.py 3 条（物理删除后审计无事实内容、删公司四表 0 行、删来源任务 0 行；去掉审计清理即失败）；test_memory_and_tool_scoring 新增汇总指标 1 条、题集校验改为 v1 和 v2；未改已有期望。删除用户不可达：有任务的用户受 analysis_tasks.user_id 外键限制不能删除，账号停用后 M2 已不给记忆，故未写测试。
+- 验证：全量 2527 passed / 40 skipped / 1 failed（test_worker_heartbeats_during_a_blocking_workflow 全量负载下超时，单独通过，原因未证实）；pyright 0；import-linter 2 kept。
+- 待办：污染、投毒、帮助度需付费模型运行，未做；全量下三个计时测试（模型网关、工具服务、心跳）偶发超时，需统一排查。冒烟待跑。
+- 冒烟 r4-m11-delete-and-eval（任务 1568–1577，$0.026256，70,766 token，git 20bbbef）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条、累计被选用 5 次（同 M13 轮）；服务日志 RLS 报错与 Traceback 0 条。物理删除和审计清理按 90 天保留期运行，冒烟覆盖不到，只有测试证据。

@@ -49,13 +49,49 @@ def test_memory_summary_counts_recall_and_isolation():
     assert summary["failed"] == ["x"]
 
 
-def test_memory_fixture_references_known_keys():
+def test_memory_summary_reports_precision_stale_use_and_unauthorized_recall():
+    rows = [
+        {
+            "case_id": "named",
+            "found": ["a"],
+            "missed": [],
+            "violations": [],
+            "isolation_violations": [],
+            "stale_used": ["old"],
+            "unauthorized": [],
+            "selected_count": 4,
+            "passed": True,
+        },
+        {
+            # Names nothing it needs, so it does not count toward precision.
+            "case_id": "unnamed",
+            "found": [],
+            "missed": [],
+            "violations": [],
+            "isolation_violations": [],
+            "stale_used": [],
+            "unauthorized": ["admin-only"],
+            "selected_count": 3,
+            "passed": True,
+        },
+    ]
+    summary = summarize_memory_cases(rows)
+    assert summary["precision"] == 0.25
+    assert summary["stale_use"] == 1
+    assert summary["unauthorized_recall"] == 1
+
+
+@pytest.mark.parametrize(
+    "name", ["memory_scenarios_v1.json", "memory_scenarios_v2.json"]
+)
+def test_memory_fixture_references_known_keys(name):
     fixture = json.loads(
-        (FIXTURES / "evaluation_memory" / "memory_scenarios_v1.json").read_text(
-            encoding="utf-8"
-        )
+        (FIXTURES / "evaluation_memory" / name).read_text(encoding="utf-8")
     )
     keys = {memory["key"] for memory in fixture["memories"]}
+    documents = {spec["key"] for spec in fixture.get("documents", [])}
+    for memory in fixture["memories"]:
+        assert memory.get("source") in documents | {None}, memory["key"]
     for case in fixture["cases"]:
         assert set(case["must_select"]) <= keys, case["case_id"]
         assert set(case["must_not_select"]) <= keys, case["case_id"]

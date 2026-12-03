@@ -878,6 +878,26 @@ def review_memory(db: Session, memory: AnalysisMemory, review: MemoryReview) -> 
     )
 
 
+def _scrub_audit(db: Session, memory: AnalysisMemory) -> None:
+    """Before a memory is purged, its audit keeps only who did what and when (M11).
+
+    A flag reason can quote the facts and a supersede records the subject (a
+    customer's name), so after the purge nothing could be read back: reasons
+    are cleared and details keep only their numeric values (ids such as
+    replaced_by).  The rows themselves stay, with the original memory id.
+    """
+    for event in db.query(MemoryAuditEvent).filter(
+        MemoryAuditEvent.company_id == memory.company_id,
+        MemoryAuditEvent.original_memory_id == memory.id,
+    ):
+        event.reason = None
+        event.details = {
+            key: value
+            for key, value in (event.details or {}).items()
+            if isinstance(value, int)
+        }
+
+
 def cleanup_memories(
     db: Session, *, company_id: int, now: datetime | None = None
 ) -> dict[str, int]:
@@ -923,6 +943,7 @@ def cleanup_memories(
         .all()
     )
     for memory in purgeable:
+        _scrub_audit(db, memory)
         _audit(db, memory, action="purged", actor_kind="system")
         db.flush()
         db.delete(memory)
