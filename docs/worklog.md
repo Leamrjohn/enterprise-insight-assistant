@@ -1393,3 +1393,11 @@
 - 验证：记忆相关 86 passed；全量 2475 passed / 40 skipped；记忆评测 8/8；ruff、pyright（0 错误）、import-linter（2 kept）通过；冒烟待跑。
 - 待办：semantic_catalog.py:167-172 的 WEST 写“西部”，REGION_ALIASES 写“华西”，两表不一致；对象改从 SQL 过滤值取、别名表换成公司同义词表留给 M13；确定性校验是否比对“问题时间 = SQL 时间”未核实（Planner 写错时间时主题按问题原文记，但 SQL 可能按错的时间查）。
 - 冒烟 r4-m5-structured-subject（任务 1508–1517，$0.026161，70,312 token，git ab9fbeb）：9 成功 + hybrid 待复核（已知），与基线一致；迁移 b5c6d7e8f9a0 已在容器库执行；冒烟公司新记忆 2 条，主题列已落库（revenue/v1、{EAST}、2025-08-01~08-31 与对比题 2025-07-01~08-31，两主题并存），各被选用 1 次；日志 RLS 报错 0 条，1 条 WARNING 为熔断器读 Redis 超时（任务 1511 照常完成，待办观察是否复现）。首次运行因业务演示库容器已退出而在开工前检查处停止，启动容器后重跑。
+
+## 2026-12-03 R4 M6 记忆来源权限（训练工单，用户要求我补全；用户选方案 B，批准改表）
+- 做了什么：迁移 c6d7e8f9a0b1 给 analysis_memories 加 source_document_ids（NULL=来源不明不可用，[]=未引用文档），按公司设 app.company_id 回填（报告引用的 document_id，缺则按 chunk 反查，反查不到为 NULL）；写入时 _source_document_ids 记下来源；读取时 memories_with_visible_sources 用 visible_document_ids（一次查询）加文档 effective_to ≥ business_today() 核对，来源须全部可用；记忆列表、审计、标记、复核接口对来源不可见的记忆按不存在处理（M2 留下的内容敏感部分）。
+- 与设计文档 3.1 不同：不存 min_view_role 标签（写入时的副本会在文档权限收紧后过期而泄露），改为读取时现场核对，可见性仍只有 visible_document_ids 一条规则；文档被新版本取代或过截止日由 effective_to 覆盖。
+- 测试改动：test_memory_service 新增 8 条（记下引用、反查不到为 NULL、纯数据题可用、降级、文档权限收紧、停用/过截止日/截止日当天、列表接口隐藏）；5 处直接构造记忆的夹具（含 run_memory_evaluation.py）补 source_document_ids=[]，未改期望值。
+- 验证：全量 2483 passed / 40 skipped / 1 failed（模型网关慢服务超时测试，已知偶发，单独重跑通过）；记忆评测 8/8、必取召回 1.0；pyright 0 错误；import-linter 2 kept；开发库迁移后 315 条记忆：引用文档 4、未引用 311、来源不明 0。
+- 待办：回填未写审计事件；列表接口被隐藏的行仍占 limit（shortcut 注释，M4 后按 id 分页）。冒烟待跑。
+- 冒烟 r4-m6-source-permission（任务 1518–1527，$0.026082，70,271 token，git eabe634）：9 成功 + hybrid 待复核（已知），与基线一致；冒烟公司新记忆 2 条，source_document_ids 均为 {}（数据题未引用文档），各被选用 1 次，说明核对来源后正常记忆仍被选用；20 分钟内服务日志 RLS 报错与 Traceback 0 条。

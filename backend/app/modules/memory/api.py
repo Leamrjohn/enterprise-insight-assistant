@@ -9,6 +9,7 @@ from app.modules.memory.service import (
     MemoryReview,
     MemoryTransitionError,
     flag_memory,
+    memories_with_visible_sources,
     review_memory,
 )
 from app.modules.organizations.access import (
@@ -67,15 +68,26 @@ def _is_admin(context: CurrentCompanyContext) -> bool:
     return context.role in {"owner", "admin"}
 
 
+def _sources_visible(
+    db: Session, memories: list[AnalysisMemory], context: CurrentCompanyContext
+) -> list[AnalysisMemory]:
+    """R4 M6: content derived from documents the caller cannot see stays hidden."""
+    return memories_with_visible_sources(
+        db, company_id=context.company.id, user_id=context.user.id, memories=memories
+    )
+
+
 def _visible_memory(
     db: Session, memory_id: int, context: CurrentCompanyContext
 ) -> AnalysisMemory:
-    """Another company's memory and a colleague's memory both look like not found."""
+    """Another company's memory, a colleague's memory and a memory whose sources
+    the caller may not see all look like not found."""
     memory = db.get(AnalysisMemory, memory_id)
     if (
         memory is None
         or memory.company_id != context.company.id
         or (not _is_admin(context) and memory.user_id != context.user.id)
+        or not _sources_visible(db, [memory], context)
     ):
         raise HTTPException(status_code=404, detail="memory not found")
     return memory
@@ -95,7 +107,10 @@ def list_memories(
         query = query.filter(AnalysisMemory.user_id == context.user.id)
     if status is not None:
         query = query.filter(AnalysisMemory.status == status)
-    return query.order_by(AnalysisMemory.id.desc()).limit(limit).all()
+    # shortcut: hidden rows count against limit, so a page can come back short; fine at today's volumes, page by id once M4 lands.
+    return _sources_visible(
+        db, query.order_by(AnalysisMemory.id.desc()).limit(limit).all(), context
+    )
 
 
 @router.get("/memories/{memory_id}/audit", response_model=list[MemoryAuditOut])

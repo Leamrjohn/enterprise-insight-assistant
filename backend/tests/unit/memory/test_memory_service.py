@@ -2,6 +2,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from app.db.session import set_tenant_scope
+from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.models import Documents
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.service import (
@@ -13,7 +15,11 @@ from app.modules.memory.service import (
 )
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import Company, CompanyMember
-from app.modules.reporting.schemas import FinalAnalysisReport, MetricAssessment
+from app.modules.reporting.schemas import (
+    DocumentCitation,
+    FinalAnalysisReport,
+    MetricAssessment,
+)
 from app.modules.workflow.models import AnalysisTask
 
 
@@ -165,6 +171,7 @@ def test_expired_or_deleted_source_memory_is_never_selected(
     db_session.add(source)
     db_session.flush()
     expired = AnalysisMemory(
+        source_document_ids=[],  # cites no documents (R4 M6)
         company_id=company.id,
         user_id=test_user.id,
         source_task_id=task.id,
@@ -244,6 +251,7 @@ def test_planner_memory_selection_has_a_token_budget_and_metadata_only_manifest(
     db_session.add_all(
         [
             AnalysisMemory(
+                source_document_ids=[],  # cites no documents (R4 M6)
                 company_id=company.id,
                 user_id=test_user.id,
                 source_task_id=small_task.id,
@@ -252,6 +260,7 @@ def test_planner_memory_selection_has_a_token_budget_and_metadata_only_manifest(
                 content={"fact": "small"},
             ),
             AnalysisMemory(
+                source_document_ids=[],  # cites no documents (R4 M6)
                 company_id=company.id,
                 user_id=test_user.id,
                 source_task_id=large_task.id,
@@ -439,3 +448,217 @@ def test_another_wording_with_a_new_conclusion_supersedes_with_an_audit(
     assert audit.details["subject_metric"] == "revenue/v1"
     assert audit.details["subject_entities"] == ["EAST"]
     assert audit.details["period"] == ["2025-08-01", "2025-08-31"]
+
+
+# --- R4 M6: a memory may not show more than its sources
+
+
+def _document(db_session, company, user, name, min_view_role="any"):
+    document = Documents(
+        uploaded_by_user_id=user.id,
+        company_id=company.id,
+        name=f"{name}.md",
+        content=None,
+        source="upload",
+        file_path=f"uploads/{name}.md",
+        file_type=".md",
+        file_size=20,
+        sha256=f"sha-{name}",
+        status="completed",
+        min_view_role=min_view_role,
+    )
+    db_session.add(document)
+    db_session.flush()
+    return document
+
+
+def _chunk(db_session, document):
+    chunk = DocumentChunk(
+        document_id=document.id,
+        company_id=document.company_id,
+        chunk_strategy="paragraph",
+        chunk_index=0,
+        content="售后方案",
+        token_count=1,
+        embedding=[0.1] * 384,
+    )
+    db_session.add(chunk)
+    db_session.flush()
+    return chunk
+
+
+def _memory_citing(db_session, user, name, *, role, citations):
+    """A company where user has role and one memory whose report cites citations(company)."""
+    company = Company(name=name)
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    membership = CompanyMember(company_id=company.id, user_id=user.id, role=role)
+    task = AnalysisTask(
+        user_id=user.id,
+        company_id=company.id,
+        question="售后方案",
+        status="partial",
+        stage="completed",
+    )
+    db_session.add_all([membership, task])
+    db_session.flush()
+    report = _partial_report().model_copy(
+        update={"document_citations": citations(company)}
+    )
+    memory = persist_report_memory(db_session, task=task, report=report)
+    db_session.flush()
+    return company, membership, memory
+
+
+def _cite(document, chunk_id=None):
+    return DocumentCitation(
+        chunk_id=chunk_id or 1, document_id=document.id, excerpt="售后方案"
+    )
+
+
+def _selected(db_session, company, user):
+    return planner_memories(db_session, company_id=company.id, user_id=user.id)
+
+
+def test_a_memory_records_the_documents_its_report_cited(db_session, test_user) -> None:
+    documents = {}
+
+    def citations(company):
+        first = _document(db_session, company, test_user, "m6-first")
+        second = _document(db_session, company, test_user, "m6-second")
+        documents.update(first=first, second=second)
+        chunk = _chunk(db_session, second)
+        # The second citation has no document_id: it is found through its chunk.
+        return [
+            _cite(second, chunk.id).model_copy(update={"document_id": None}),
+            _cite(first),
+            _cite(first),
+        ]
+
+    _, _, memory = _memory_citing(
+        db_session, test_user, "m6-records", role="analyst", citations=citations
+    )
+
+    assert memory.source_document_ids == sorted(
+        [documents["first"].id, documents["second"].id]
+    )
+
+
+def test_a_citation_that_cannot_be_resolved_leaves_the_sources_unknown(
+    db_session, test_user
+) -> None:
+    def citations(company):
+        return [DocumentCitation(chunk_id=987654321, excerpt="已删除的片段")]
+
+    company, _, memory = _memory_citing(
+        db_session, test_user, "m6-unknown", role="analyst", citations=citations
+    )
+
+    assert memory.source_document_ids is None
+    assert _selected(db_session, company, test_user) == []
+
+
+def test_a_memory_citing_no_documents_is_still_used(db_session, test_user) -> None:
+    company, _, memory = _memory_citing(
+        db_session, test_user, "m6-data-only", role="analyst", citations=lambda c: []
+    )
+
+    assert memory.source_document_ids == []
+    assert len(_selected(db_session, company, test_user)) == 1
+
+
+def test_a_lowered_role_hides_a_memory_citing_an_admin_document(
+    db_session, test_user
+) -> None:
+    company, membership, _ = _memory_citing(
+        db_session,
+        test_user,
+        "m6-lowered",
+        role="admin",
+        citations=lambda c: [
+            _cite(_document(db_session, c, test_user, "m6-admin-doc", "admin"))
+        ],
+    )
+    assert len(_selected(db_session, company, test_user)) == 1
+
+    membership.role = "analyst"
+    db_session.flush()
+
+    assert _selected(db_session, company, test_user) == []
+
+
+def test_a_document_raised_after_the_memory_was_written_hides_it(
+    db_session, test_user
+) -> None:
+    documents = []
+
+    def citations(company):
+        documents.append(_document(db_session, company, test_user, "m6-raised"))
+        return [_cite(documents[0])]
+
+    company, _, _ = _memory_citing(
+        db_session, test_user, "m6-raised", role="analyst", citations=citations
+    )
+    assert len(_selected(db_session, company, test_user)) == 1
+
+    documents[0].min_view_role = "admin"
+    db_session.flush()
+
+    assert _selected(db_session, company, test_user) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "still_used"),
+    [
+        ({"retired_at": datetime.now(timezone.utc)}, False),
+        ({"effective_to": business_today() - timedelta(days=1)}, False),
+        ({"effective_to": business_today()}, True),
+    ],
+)
+def test_a_retired_or_ended_source_hides_the_memory(
+    db_session, test_user, change, still_used
+) -> None:
+    documents = []
+
+    def citations(company):
+        documents.append(_document(db_session, company, test_user, "m6-ended"))
+        return [_cite(documents[0])]
+
+    company, _, _ = _memory_citing(
+        db_session, test_user, "m6-ended", role="analyst", citations=citations
+    )
+    for field, value in change.items():
+        setattr(documents[0], field, value)
+    db_session.flush()
+
+    assert (len(_selected(db_session, company, test_user)) == 1) is still_used
+
+
+def test_the_memory_list_hides_what_the_caller_may_no_longer_see(
+    db_session, test_user
+) -> None:
+    from app.modules.memory.api import list_memories, list_memory_audit
+    from app.modules.organizations.access import CurrentCompanyContext
+    from fastapi import HTTPException
+
+    company, membership, memory = _memory_citing(
+        db_session,
+        test_user,
+        "m6-list",
+        role="admin",
+        citations=lambda c: [
+            _cite(_document(db_session, c, test_user, "m6-list-doc", "admin"))
+        ],
+    )
+    context = CurrentCompanyContext(
+        user=test_user, company=company, membership=membership
+    )
+    assert [m.id for m in list_memories(None, 50, context, db_session)] == [memory.id]
+
+    membership.role = "analyst"
+    db_session.flush()
+
+    assert list_memories(None, 50, context, db_session) == []
+    with pytest.raises(HTTPException):
+        list_memory_audit(memory.id, context, db_session)
