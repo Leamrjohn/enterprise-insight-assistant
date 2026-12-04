@@ -1458,3 +1458,9 @@
 - 验证：对抗加校验器 140 passed（改前 17 failed）；analysis 486 passed / 31 skipped；全量 2555 passed，2 个失败是在仓库根目录跑导致的相对路径问题，在 backend 下重跑通过；fixture 和录音中 73 条模型 SQL 无一被新规则拦；冒烟 p0a-func-allowlist 9 成功 + 混合题待复核，与基线一致，$0.026。
 - 测试改动：test_sql_adversarial 新增 17 个攻击和 10 个常用函数用例，未改已有期望。
 - 待办：真实库只读角色下这些函数的行为（S04-M02）；sqlglot 不认识的正常函数（to_jsonb 等）会被拦，需要时加进 _ALLOWED_UNKNOWN_FUNCTIONS。
+
+## 2026-12-04 P0-d：指标校验拦截一对多关联导致的重复计算（生产标准审核 S04-F03）
+- 症状：`SUM(o.total_amount)` 关联订单明细或工单后被判 supported，虚高数字成为确认事实；必选筛选被 OR、NOT、CASE 绕过；`COUNT(DISTINCT o.id)` 和 `IN ('delivered')` 反被拒。改为：聚合同一层关联了指标主表“多”一侧的表（按 BUSINESS_JOINS 方向）即拒，COUNT(DISTINCT 主键) 放行；必选筛选只认 WHERE 和内连接（或被筛表自身）ON 的顶层 AND 条件。
+- 验证：metric_validation 18 passed（新增 12）；录音中 66 条模型 SQL 新旧对比改判 8 条，逐条核对均正确；逐题回放只有 big-refund、big-bottom-reps 两题路径改变，只替换其录音（16 增 8 删）；sql_results 21/24、错放 0 不变；model_route 11→12 通过、错放 3→2，基线按批准收紧。
+- 花费：重录 $0.137（批准 $0.15）；SQL 题集重录结果最终未使用（旧录音在新规则下全部命中）。
+- 待办：BUSINESS_JOINS 之外的表（regions、employees、returns）不判断基数；指标校验遇 sqlglot TokenError 会抛异常而非判 irrelevant；确定性指标编译器（审核方案 B）进备选清单。

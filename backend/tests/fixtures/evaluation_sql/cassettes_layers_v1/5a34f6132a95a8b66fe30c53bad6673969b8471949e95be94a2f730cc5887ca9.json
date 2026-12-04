@@ -1,0 +1,1 @@
+{"key": "5a34f6132a95a8b66fe30c53bad6673969b8471949e95be94a2f730cc5887ca9", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 完整表达了 2025 年已交付订单销售额（使用 sales_orders.status='delivered' 且按 order_date 限定 2025 年，符合 revenue/v1 口径）、退款金额（returns.refund_amount 按订单汇总）以及客户维度，并通过 HAVING 筛选退款金额超过销售额 10% 的客户，覆盖了问题所需的指标、范围和比较条件。\",\"missing_requirements\":[]}"}
