@@ -19,6 +19,9 @@ _CHINESE_ERROR_MESSAGES = {
     "task not found": "未找到分析任务。",
     "member not found": "未找到公司成员。",
     "document not found": "未找到文档。",
+    "document is cited by past analysis tasks": (
+        "该文档已被历史分析任务引用，不能删除，以保证旧报告的证据可以追溯。"
+    ),
     "membership application not found": "未找到成员申请。",
     "account already belongs to a company": "该账户已经加入了一家公司。",
     "cannot change the last owner": "不能修改公司最后一位所有者。",

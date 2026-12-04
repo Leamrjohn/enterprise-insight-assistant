@@ -2,7 +2,9 @@ from collections.abc import Collection
 
 from app.modules.documents.models import Documents
 from app.modules.organizations.models import CompanyMember
+from psycopg import errors as psycopg_errors
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 
@@ -136,8 +138,19 @@ def delete_document(
         return None
 
     db.delete(record)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        # analysis_task_documents keeps old reports' evidence (ON DELETE RESTRICT).
+        if isinstance(exc.orig, psycopg_errors.ForeignKeyViolation):
+            raise DocumentInUseError(document_id) from exc
+        raise
     return record
+
+
+class DocumentInUseError(ValueError):
+    """A past analysis task froze this document as evidence; it cannot go."""
 
 
 def update_document(

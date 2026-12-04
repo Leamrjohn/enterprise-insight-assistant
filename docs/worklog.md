@@ -1470,3 +1470,9 @@
 - 改动：迁移 b3d4e5f6a7b8（schema_snapshots 加 company_id 并按数据源回填、复合外键 (company_id, data_source_id) → business_data_sources(company_id, id)，三表 ENABLE + FORCE RLS，策略同记忆表）；模型、发现表结构和评测准备脚本给快照写 company_id；运维登记连接脚本先设租户范围。
 - 验证：新增 RLS 集成测试 4 个先红后绿；organizations 17 passed；测试库迁移往返 ok；全量 2561 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
 - 测试改动：新增 test_data_source_rls.py；另 8 个测试文件只改准备步骤（插入前设租户范围、快照带 company_id），未改断言和期望。本机开发库已升级到 b3d4e5f6a7b8（用户批准 P0-c）。
+
+## 2026-12-04 P0-e：修两个 500（生产标准审核 S02-F03、S05-F03）
+- 消息列表：数据库允许 awaiting_review，接口的 MessageStatus 漏了它，有待复核草稿的会话 GET /conversations/{id}/messages 报 500；补上，并加契约测试让接口状态集合与数据库检查约束一致。
+- 删除文档：被 analysis_task_documents 引用（ON DELETE RESTRICT）时 DELETE /documents/{id} 报 500；改为捕获外键冲突、回滚、返回 409 和中文原因，文档保留（documents 在依赖分层最底层，不能查 workflow 表，捕获冲突也覆盖竞态）。
+- 验证：两个回归测试先红后绿（删除测试撤掉修复后重跑确认失败）；全量 2567 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
+- 测试改动：新增 3 个测试，未改已有期望。待办：前端对 409 的提示文案。

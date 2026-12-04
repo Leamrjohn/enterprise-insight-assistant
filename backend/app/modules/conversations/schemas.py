@@ -9,6 +9,8 @@ MessageRole = Literal["user", "assistant"]
 MessageStatus = Literal[
     "queued",
     "running",
+    # Same set as the conversation_messages status check (x1a2b3c4d5e6).
+    "awaiting_review",
     "completed",
     "partial",
     "failed",

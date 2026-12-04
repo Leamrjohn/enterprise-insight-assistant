@@ -238,3 +238,36 @@ def test_analyst_cannot_create_owner_only_document(client: TestClient) -> None:
     )
 
     assert response.status_code == 403
+
+
+def test_a_document_cited_by_a_past_task_is_kept_with_409(
+    client: TestClient, db_session, test_user, approved_company_for_document_api
+) -> None:
+    """P0-e (audit S05-F03): the evidence of old reports stays; no 500."""
+    from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
+
+    document_id = client.post(
+        "/documents",
+        json={
+            "name": "cited-document",
+            "content": "旧报告引用过的资料。",
+            "source": "pytest",
+        },
+    ).json()["id"]
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=approved_company_for_document_api.id,
+        question="引用过这份资料的旧任务",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add(task)
+    db_session.flush()
+    db_session.add(AnalysisTaskDocument(task_id=task.id, document_id=document_id))
+    db_session.flush()
+
+    response = client.delete(f"/documents/{document_id}")
+
+    assert response.status_code == 409
+    assert "历史分析任务引用" in response.json()["message"]
+    assert client.get(f"/documents/{document_id}").status_code == 200
