@@ -75,11 +75,45 @@ _DENIED_FUNCTIONS = frozenset(
 )
 
 
+# sqlglot 认识但只会泄露服务器信息的函数节点（version()、current_user 等）
+_DENIED_FUNCTION_NODES = tuple(
+    getattr(exp, name)
+    for name in (
+        "CurrentUser",
+        "SessionUser",
+        "CurrentDatabase",
+        "CurrentSchema",
+        "CurrentVersion",
+    )
+    if hasattr(exp, name)
+)
+# sqlglot 不认识、但已确认对只读分析安全的函数名（小写）。目前为空。
+_ALLOWED_UNKNOWN_FUNCTIONS: frozenset[str] = frozenset()
+
+
 def _function_names(node: exp.Func) -> set[str]:
     names = {node.sql_name().lower()}
-    if isinstance(node, exp.Anonymous):
+    if isinstance(node, (exp.Anonymous, exp.AnonymousAggFunc)):
         names.add(str(node.name).lower())
     return names
+
+
+def _denied_function_name(node: exp.Func) -> str | None:
+    """返回要拒绝的函数名；允许则返回 None。
+
+    黑名单只能拦已知的坏函数；PostgreSQL 内置函数太多（如 database_to_xml
+    不点名任何表就能导出整库），所以 sqlglot 不认识的函数默认拒绝。
+    """
+    for name in _function_names(node):
+        if name in _DENIED_FUNCTIONS or name.startswith(_DENIED_FUNCTION_PREFIXES):
+            return name
+    if isinstance(node, (exp.Anonymous, exp.AnonymousAggFunc)):
+        name = str(node.name).lower()
+        if name not in _ALLOWED_UNKNOWN_FUNCTIONS:
+            return name
+    if isinstance(node, _DENIED_FUNCTION_NODES):
+        return node.sql_name().lower()
+    return None
 
 
 def _validate_no_side_effects(statement: exp.Select) -> None:
@@ -90,11 +124,9 @@ def _validate_no_side_effects(statement: exp.Select) -> None:
         if isinstance(node, exp.Lock):
             raise ValueError("查询中不允许加锁（FOR UPDATE / FOR SHARE）")  # noqa: TRY004
         if isinstance(node, exp.Func):
-            for name in _function_names(node):
-                if name in _DENIED_FUNCTIONS or name.startswith(
-                    _DENIED_FUNCTION_PREFIXES
-                ):
-                    raise ValueError(f"函数 {name} 不允许在业务查询中使用")
+            denied = _denied_function_name(node)
+            if denied is not None:
+                raise ValueError(f"函数 {denied} 不允许在业务查询中使用")
 
 
 def _visible_cte_names(table: exp.Table) -> set[str]:
