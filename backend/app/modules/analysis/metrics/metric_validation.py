@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import sqlglot
+from app.modules.analysis.catalog.semantic_catalog import BUSINESS_JOINS
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
     MetricDefinition,
@@ -80,15 +81,34 @@ def assess_metric_query(
             }
         )
     )
-    if not _has_required_aggregate(statement, aliases, definition):
+    aggregates = _required_aggregates(statement, aliases, definition)
+    if not aggregates:
         return MetricQueryAssessment(
             status="insufficient",
             reason=f"候选 SQL 未按指标定义聚合：{definition.aggregate_display}",
             definition=definition,
             lineage_columns=lineage_columns,
         )
+    aggregate_table = definition.aggregate_source_column.split(".", 1)[0]
+    safe = [
+        node
+        for node in aggregates
+        if _is_count_distinct(node) or not _fan_out_tables(node, aggregate_table)
+    ]
+    if not safe:
+        tables = "、".join(_fan_out_tables(aggregates[0], aggregate_table))
+        return MetricQueryAssessment(
+            status="insufficient",
+            reason=(
+                f"候选 SQL 在聚合的同一层关联了 {tables}，{aggregate_table} 的一行会被"
+                "重复计算；请改用 IN/EXISTS 子查询筛选，或先汇总再关联。"
+            ),
+            definition=definition,
+            lineage_columns=lineage_columns,
+        )
+    scope = safe[0].find_ancestor(exp.Select) or statement
     for column, expected_value in definition.mandatory_equals:
-        if not _has_required_equality(statement, aliases, column, expected_value):
+        if not _has_required_equality(scope, aliases, column, expected_value):
             return MetricQueryAssessment(
                 status="insufficient",
                 reason=f"候选 SQL 缺少指标定义要求的筛选：{column} = {expected_value}",
@@ -232,44 +252,127 @@ def _canonical_expression(argument: exp.Expression, aliases: dict[str, str]) -> 
 
 
 def _has_required_equality(
-    statement: exp.Select,
+    scope: exp.Select,
     aliases: dict[str, str],
     expected_column: str,
     expected_value: str,
 ) -> bool:
-    for equality in statement.find_all(exp.EQ):
-        left, right = equality.left, equality.right
-        for column, value in ((left, right), (right, left)):
-            if not isinstance(column, exp.Column) or not isinstance(value, exp.Literal):
-                continue
+    """The filter must narrow every aggregated row: a top-level AND conjunct.
+
+    It may sit in WHERE, or in the ON of a join that cannot keep unfiltered rows
+    of that table (an inner join, or the joined table itself).  Inside OR, NOT or
+    CASE the literal can appear without restricting anything.
+    """
+    conditions = []
+    where = scope.args.get("where")
+    if where is not None:
+        conditions.append(where.this)
+    filtered_table = expected_column.split(".", 1)[0]
+    for join in scope.args.get("joins") or []:
+        on = join.args.get("on")
+        joined = join.this.name if isinstance(join.this, exp.Table) else None
+        if on is not None and (not join.side or joined == filtered_table):
+            conditions.append(on)
+    conjuncts = [
+        part.unnest()
+        for condition in conditions
+        for part in (
+            condition.flatten() if isinstance(condition, exp.And) else [condition]
+        )
+    ]
+    for conjunct in conjuncts:
+        if isinstance(conjunct, exp.EQ):
+            pairs = [(conjunct.left, conjunct.right), (conjunct.right, conjunct.left)]
+        elif isinstance(conjunct, exp.In) and len(conjunct.expressions) == 1:
+            pairs = [(conjunct.this, conjunct.expressions[0])]
+        else:
+            continue
+        for column, value in pairs:
             if (
-                _canonical_column(column, aliases) == expected_column
+                isinstance(column, exp.Column)
+                and isinstance(value, exp.Literal)
+                and _canonical_column(column, aliases) == expected_column
                 and value.this == expected_value
             ):
                 return True
     return False
 
 
-def _has_required_aggregate(
+def _required_aggregates(
     statement: exp.Select,
     aliases: dict[str, str],
     definition: MetricDefinition,
-) -> bool:
+) -> list[exp.Expression]:
     aggregate_type = exp.Sum if definition.aggregate_function == "SUM" else exp.Count
+    found: list[exp.Expression] = []
     for aggregate in statement.find_all(aggregate_type):
         # A defaulted sum would report 0 where the honest answer is "no data".
         if aggregate.find_ancestor(exp.Coalesce) is not None:
             continue
         argument = aggregate.this
+        if _is_count_distinct(aggregate):
+            argument = argument.expressions[0]
         if definition.aggregate_expressions:
             if (
                 _canonical_expression(argument, aliases)
                 in definition.aggregate_expressions
             ):
-                return True
+                found.append(aggregate)
             continue
         if isinstance(argument, exp.Column) and (
             _canonical_column(argument, aliases) == definition.aggregate_source_column
         ):
-            return True
-    return False
+            found.append(aggregate)
+    return found
+
+
+def _is_count_distinct(aggregate: exp.Expression) -> bool:
+    """COUNT(DISTINCT key) counts each row once however many rows a join adds."""
+    argument = aggregate.this
+    return (
+        isinstance(aggregate, exp.Count)
+        and isinstance(argument, exp.Distinct)
+        and len(argument.expressions) == 1
+    )
+
+
+def _many_to_one_parents() -> dict[str, set[str]]:
+    # The foreign-key side of a join is the "many" side: an order has many items.
+    parents: dict[str, set[str]] = {}
+    for join in BUSINESS_JOINS:
+        parents.setdefault(join.left_table, set()).add(join.right_table)
+    return parents
+
+
+def _fan_out_tables(aggregate: exp.Expression, aggregate_table: str) -> list[str]:
+    """Tables joined next to the aggregate that can repeat an aggregate_table row.
+
+    Only tables reached from aggregate_table by many-to-one steps keep one row per
+    aggregate row.  Tables inside subqueries (IN/EXISTS filters) add no rows.
+    shortcut: a table absent from BUSINESS_JOINS (regions, employees: lookups) is
+    not judged, since its cardinality is unknown; add its joins to the catalog
+    to cover it.
+    """
+    parents = _many_to_one_parents()
+    known = set(parents) | {table for ups in parents.values() for table in ups}
+    safe, frontier = {aggregate_table}, [aggregate_table]
+    while frontier:
+        for parent in parents.get(frontier.pop(), ()):
+            if parent not in safe:
+                safe.add(parent)
+                frontier.append(parent)
+    scope = aggregate.find_ancestor(exp.Select)
+    if scope is None:
+        return []
+    from_ = scope.args.get("from_")
+    sources = [from_.this] if from_ is not None else []
+    sources += [join.this for join in scope.args.get("joins") or []]
+    return sorted(
+        {
+            source.name
+            for source in sources
+            if isinstance(source, exp.Table)
+            and source.name in known
+            and source.name not in safe
+        }
+    )

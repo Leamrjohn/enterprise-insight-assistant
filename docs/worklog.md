@@ -1471,6 +1471,12 @@
 - 验证：新增 RLS 集成测试 4 个先红后绿；organizations 17 passed；测试库迁移往返 ok；全量 2561 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
 - 测试改动：新增 test_data_source_rls.py；另 8 个测试文件只改准备步骤（插入前设租户范围、快照带 company_id），未改断言和期望。本机开发库已升级到 b3d4e5f6a7b8（用户批准 P0-c）。
 
+## 2026-12-04 P0-d：指标校验拦截一对多关联导致的重复计算（生产标准审核 S04-F03）
+- 症状：`SUM(o.total_amount)` 关联订单明细或工单后被判 supported，虚高数字成为确认事实；必选筛选被 OR、NOT、CASE 绕过；`COUNT(DISTINCT o.id)` 和 `IN ('delivered')` 反被拒。改为：聚合同一层关联了指标主表“多”一侧的表（按 BUSINESS_JOINS 方向）即拒，COUNT(DISTINCT 主键) 放行；必选筛选只认 WHERE 和内连接（或被筛表自身）ON 的顶层 AND 条件。
+- 验证：metric_validation 18 passed（新增 12）；录音中 66 条模型 SQL 新旧对比改判 8 条，逐条核对均正确；逐题回放只有 big-refund、big-bottom-reps 两题路径改变，只替换其录音（16 增 8 删）；sql_results 21/24、错放 0 不变；model_route 11→12 通过、错放 3→2，基线按批准收紧。
+- 花费：重录 $0.137（批准 $0.15）；SQL 题集重录结果最终未使用（旧录音在新规则下全部命中）。
+- 待办：BUSINESS_JOINS 之外的表（regions、employees、returns）不判断基数；指标校验遇 sqlglot TokenError 会抛异常而非判 irrelevant；确定性指标编译器（审核方案 B）进备选清单。
+
 ## 2026-12-04 P0-e：修两个 500（生产标准审核 S02-F03、S05-F03）
 - 消息列表：数据库允许 awaiting_review，接口的 MessageStatus 漏了它，有待复核草稿的会话 GET /conversations/{id}/messages 报 500；补上，并加契约测试让接口状态集合与数据库检查约束一致。
 - 删除文档：被 analysis_task_documents 引用（ON DELETE RESTRICT）时 DELETE /documents/{id} 报 500；改为捕获外键冲突、回滚、返回 409 和中文原因，文档保留（documents 在依赖分层最底层，不能查 workflow 表，捕获冲突也覆盖竞态）。
