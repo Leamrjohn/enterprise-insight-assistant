@@ -1452,3 +1452,9 @@
 - 结论写入 ADR-0002 第 8 节：投毒全拦有数据；帮助度有数据但很小，不扩大记忆，先查 Planner 看到记忆仍澄清的原因。
 - 测试改动：test_planner_route_evaluation 新增 1 条（记忆只在要求时传入、给记忆时用 acceptable_with_memory）；未改已有期望；评分优先级 bug（in 和 or）在写测试前已修。
 - 待办：带录音的 PR 用合并提交（gitleaks 指纹绑定分支提交）；P3 失败原因；Planner 看到记忆仍澄清的原因；M8b 题目已设计（传控、回款口径、重点客户、大客户），待实现后再申请付费。
+
+## 2026-12-04 P0-a：SQL 校验未识别函数默认拒绝（生产标准审核 S04-F01）
+- 症状：`SELECT database_to_xml(...) FROM customers` 通过 validate_sql，函数黑名单漏了 9 个 XML 导出函数和服务器探测函数；改为 sqlglot 不认识的函数（Anonymous / AnonymousAggFunc）默认拒绝，另拒 version()、current_user 等 5 个信息节点，原黑名单保留。
+- 验证：对抗加校验器 140 passed（改前 17 failed）；analysis 486 passed / 31 skipped；全量 2555 passed，2 个失败是在仓库根目录跑导致的相对路径问题，在 backend 下重跑通过；fixture 和录音中 73 条模型 SQL 无一被新规则拦；冒烟 p0a-func-allowlist 9 成功 + 混合题待复核，与基线一致，$0.026。
+- 测试改动：test_sql_adversarial 新增 17 个攻击和 10 个常用函数用例，未改已有期望。
+- 待办：真实库只读角色下这些函数的行为（S04-M02）；sqlglot 不认识的正常函数（to_jsonb 等）会被拦，需要时加进 _ALLOWED_UNKNOWN_FUNCTIONS。
