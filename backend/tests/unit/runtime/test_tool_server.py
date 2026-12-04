@@ -393,6 +393,7 @@ def data_context(db_session, seeded):
         db_session.add(source)
         db_session.flush()
         snapshot = SchemaSnapshot(
+            company_id=source.company_id,
             data_source_id=source.id,
             fingerprint=key[0] * 64,
             catalog=CATALOG,

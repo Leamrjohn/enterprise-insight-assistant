@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Integer,
     String,
     Text,
@@ -149,6 +150,12 @@ class PlatformDataConnection(Base):
 
 class BusinessDataSource(Base):
     __tablename__ = "business_data_sources"
+    # Target of schema_snapshots' same-company foreign key (P0-c).
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id", "id", name="uq_business_data_sources_company_id_id"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(
@@ -180,8 +187,24 @@ class BusinessDataSource(Base):
 
 class SchemaSnapshot(Base):
     __tablename__ = "schema_snapshots"
+    # Foreign-key checks ignore RLS; this keeps a snapshot on its own company's source.
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "data_source_id"],
+            ["business_data_sources.company_id", "business_data_sources.id"],
+            name="fk_schema_snapshots_source_same_company",
+            ondelete="CASCADE",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "companies.id", ondelete="CASCADE", name="fk_schema_snapshots_company_id"
+        ),
+        nullable=False,
+        index=True,
+    )
     data_source_id: Mapped[int] = mapped_column(
         ForeignKey("business_data_sources.id", ondelete="CASCADE"),
         nullable=False,
