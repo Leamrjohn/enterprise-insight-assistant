@@ -77,12 +77,7 @@ def execute_registered_readonly_query(
     cur = conn.cursor()
 
     try:
-        cur.execute("SET TRANSACTION READ ONLY")
-        cur.execute(
-            psycopg_sql.SQL("SET statement_timeout = {}").format(
-                psycopg_sql.Literal(timeout_ms)
-            )
-        )
+        _begin_readonly_session(cur, connection["schema"], timeout_ms)
         cur.execute(psycopg_sql.SQL(cast(LiteralString, sql)), parameters)
         rows = cur.fetchall()
         description = cur.description
@@ -127,15 +122,7 @@ def execute_readonly_sql(
     cur = conn.cursor()
 
     try:
-        cur.execute("SET TRANSACTION READ ONLY")
-        # 4. 设置超时
-        cur.execute(
-            psycopg_sql.SQL("SET statement_timeout = {}").format(
-                psycopg_sql.Literal(timeout_ms)
-            )
-        )
-
-        # 5. 执行
+        _begin_readonly_session(cur, connection["schema"], timeout_ms)
         cur.execute(psycopg_sql.SQL(cast(LiteralString, sql)))
         rows = cur.fetchall()
         description = cur.description
@@ -165,12 +152,32 @@ def execute_readonly_sql(
         conn.close()
 
 
+def _begin_readonly_session(cur, schema: str, timeout_ms: int) -> None:
+    """Both execution paths open the session the same way: read-only, bounded, in the source's schema.
+
+    Table names are never schema-qualified (sql_validator), so search_path alone
+    decides whose `sales_orders` a query reads.  pg_catalog stays implicitly first.
+    """
+    cur.execute("SET TRANSACTION READ ONLY")
+    cur.execute(
+        psycopg_sql.SQL("SET statement_timeout = {}").format(
+            psycopg_sql.Literal(timeout_ms)
+        )
+    )
+    cur.execute(
+        psycopg_sql.SQL("SET LOCAL search_path TO {}").format(
+            psycopg_sql.Identifier(schema)
+        )
+    )
+
+
 class _ConnectionDetails(TypedDict):
     host: str
     port: int
     dbname: str
     user: str
     password: str
+    schema: str
 
 
 def _connection_details(
@@ -190,4 +197,5 @@ def _connection_details(
         "dbname": details["dbname"],
         "user": details["user"],
         "password": details["password"],
+        "schema": details["schema"],
     }

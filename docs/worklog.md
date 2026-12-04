@@ -1458,3 +1458,9 @@
 - 验证：对抗加校验器 140 passed（改前 17 failed）；analysis 486 passed / 31 skipped；全量 2555 passed，2 个失败是在仓库根目录跑导致的相对路径问题，在 backend 下重跑通过；fixture 和录音中 73 条模型 SQL 无一被新规则拦；冒烟 p0a-func-allowlist 9 成功 + 混合题待复核，与基线一致，$0.026。
 - 测试改动：test_sql_adversarial 新增 17 个攻击和 10 个常用函数用例，未改已有期望。
 - 待办：真实库只读角色下这些函数的行为（S04-M02）；sqlglot 不认识的正常函数（to_jsonb 等）会被拦，需要时加进 _ALLOWED_UNKNOWN_FUNCTIONS。
+
+## 2026-12-04 P0-b：SQL 执行按数据源 Schema 固定 search_path（生产标准审核 S04-F02 前半）
+- 症状：数据源 schema_name=tenant_b，`SELECT amount FROM sales_orders` 读到 public 同名表（临时 Postgres 实测 999999 vs 100），模型 SQL 和登记模板两条路径都中；根因是 _connection_details 丢掉 schema，会话从不设 search_path。
+- 改动：新增 _begin_readonly_session，两条路径统一执行只读、超时和 `SET LOCAL search_path TO <Identifier>`。
+- 验证：executor 10 passed / 2 skipped（新增 3 个先红后绿）；临时库 tenant_b→100、public→999999、不存在或注入的 Schema 名报 UndefinedTable 不回落 public；全量 2560 passed / 40 skipped；ruff、pyright 通过。
+- 测试改动：test_sql_executor 新增 3 个离线测试，未改已有期望。待办：P0-c 数据源三表 RLS（改表，需批准）。
