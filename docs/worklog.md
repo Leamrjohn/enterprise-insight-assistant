@@ -1459,6 +1459,18 @@
 - 测试改动：test_sql_adversarial 新增 17 个攻击和 10 个常用函数用例，未改已有期望。
 - 待办：真实库只读角色下这些函数的行为（S04-M02）；sqlglot 不认识的正常函数（to_jsonb 等）会被拦，需要时加进 _ALLOWED_UNKNOWN_FUNCTIONS。
 
+## 2026-12-04 P0-b：SQL 执行按数据源 Schema 固定 search_path（生产标准审核 S04-F02 前半）
+- 症状：数据源 schema_name=tenant_b，`SELECT amount FROM sales_orders` 读到 public 同名表（临时 Postgres 实测 999999 vs 100），模型 SQL 和登记模板两条路径都中；根因是 _connection_details 丢掉 schema，会话从不设 search_path。
+- 改动：新增 _begin_readonly_session，两条路径统一执行只读、超时和 `SET LOCAL search_path TO <Identifier>`。
+- 验证：executor 10 passed / 2 skipped（新增 3 个先红后绿）；临时库 tenant_b→100、public→999999、不存在或注入的 Schema 名报 UndefinedTable 不回落 public；全量 2560 passed / 40 skipped；ruff、pyright 通过。
+- 测试改动：test_sql_executor 新增 3 个离线测试，未改已有期望。待办：P0-c 数据源三表 RLS（改表，需批准）。
+
+## 2026-12-04 P0-c：数据源三表开 RLS，快照表补 company_id 和同公司复合外键（生产标准审核 S04-F02 后半）
+- 症状：租户范围设为 B 时，不带公司条件查 platform_data_connections、business_data_sources 能看到 A 和 B 两家；不设范围能看到全部（开发库回滚事务实测）。
+- 改动：迁移 b3d4e5f6a7b8（schema_snapshots 加 company_id 并按数据源回填、复合外键 (company_id, data_source_id) → business_data_sources(company_id, id)，三表 ENABLE + FORCE RLS，策略同记忆表）；模型、发现表结构和评测准备脚本给快照写 company_id；运维登记连接脚本先设租户范围。
+- 验证：新增 RLS 集成测试 4 个先红后绿；organizations 17 passed；测试库迁移往返 ok；全量 2561 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
+- 测试改动：新增 test_data_source_rls.py；另 8 个测试文件只改准备步骤（插入前设租户范围、快照带 company_id），未改断言和期望。本机开发库已升级到 b3d4e5f6a7b8（用户批准 P0-c）。
+
 ## 2026-12-04 P0-d：指标校验拦截一对多关联导致的重复计算（生产标准审核 S04-F03）
 - 症状：`SUM(o.total_amount)` 关联订单明细或工单后被判 supported，虚高数字成为确认事实；必选筛选被 OR、NOT、CASE 绕过；`COUNT(DISTINCT o.id)` 和 `IN ('delivered')` 反被拒。改为：聚合同一层关联了指标主表“多”一侧的表（按 BUSINESS_JOINS 方向）即拒，COUNT(DISTINCT 主键) 放行；必选筛选只认 WHERE 和内连接（或被筛表自身）ON 的顶层 AND 条件。
 - 验证：metric_validation 18 passed（新增 12）；录音中 66 条模型 SQL 新旧对比改判 8 条，逐条核对均正确；逐题回放只有 big-refund、big-bottom-reps 两题路径改变，只替换其录音（16 增 8 删）；sql_results 21/24、错放 0 不变；model_route 11→12 通过、错放 3→2，基线按批准收紧。

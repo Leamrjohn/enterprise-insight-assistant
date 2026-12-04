@@ -416,6 +416,7 @@ def test_cleanup_deletes_a_discovered_snapshot_before_its_user(
                 status="approved",
             )
         )
+        set_tenant_scope(db, company.id)
         source = BusinessDataSource(
             company_id=company.id,
             name="p0-cleanup-source",
@@ -426,6 +427,7 @@ def test_cleanup_deletes_a_discovered_snapshot_before_its_user(
         db.add(source)
         db.flush()
         snapshot = SchemaSnapshot(
+            company_id=source.company_id,
             data_source_id=source.id,
             fingerprint="a" * 64,
             catalog={"tables": {}},

@@ -19,7 +19,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.organizations.connections import new_connection
 from app.modules.organizations.models import Company
 from app.modules.organizations.service import list_data_connections
@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> None:
     with SessionLocal() as db:
         if db.get(Company, args.company_id) is None:
             parser.exit(2, f"refused: company {args.company_id} does not exist\n")
+        # P0-c: the connections table is under RLS; act as that company only.
+        set_tenant_scope(db, args.company_id)
         if args.command == "list":
             for item in list_data_connections(db, company_id=args.company_id):
                 print(f"{item.id}\t{item.name}\t{item.status}\t{item.host}")

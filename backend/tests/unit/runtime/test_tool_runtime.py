@@ -1030,6 +1030,7 @@ def test_a_failure_on_the_service_keeps_its_own_code(db_session, monkeypatch) ->
 def _with_data_source(db_session, attempt, company):
     """Give the task the frozen company data source the service will resolve."""
     task = db_session.get(AnalysisTask, attempt.task_id)
+    set_tenant_scope(db_session, company.id)
     source = BusinessDataSource(
         company_id=company.id,
         name="runtime-business",
@@ -1039,6 +1040,7 @@ def _with_data_source(db_session, attempt, company):
     db_session.add(source)
     db_session.flush()
     snapshot = SchemaSnapshot(
+        company_id=source.company_id,
         data_source_id=source.id,
         fingerprint="r" * 64,
         catalog={"tables": {"sales_orders": [{"name": "region"}]}},

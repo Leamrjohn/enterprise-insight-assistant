@@ -12,6 +12,7 @@ from app.core.exceptions import (
     TaskCapacitySignalUnavailableError,
 )
 from app.core.settings import get_settings
+from app.db.session import set_tenant_scope
 from app.main import app
 from app.modules.conversations.models import ConversationMessage
 from app.modules.identity.authentication import get_current_user
@@ -35,6 +36,7 @@ def _setup_company_data_source(
 ) -> int:
     company = client.post("/companies", json={"name": "Acme"})
     assert company.status_code == 201
+    set_tenant_scope(db_session, company.json()["id"])
     source = BusinessDataSource(
         company_id=company.json()["id"],
         name="business-db",
@@ -44,6 +46,7 @@ def _setup_company_data_source(
     db_session.add(source)
     db_session.flush()
     snapshot = SchemaSnapshot(
+        company_id=source.company_id,
         data_source_id=source.id,
         fingerprint="a" * 64,
         catalog={"tables": {}},
@@ -513,6 +516,7 @@ def test_conversation_requires_a_ready_data_source(
     company = client.post("/companies", json={"name": "Acme"})
     assert company.status_code == 201
     company_id = company.json()["id"]
+    set_tenant_scope(db_session, company_id)
     source = BusinessDataSource(
         company_id=company_id,
         name="not-ready-db",
