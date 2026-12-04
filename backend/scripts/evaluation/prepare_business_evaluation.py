@@ -347,6 +347,7 @@ def _create_source_snapshot(
         db.flush()
         catalog, fingerprint = discover_postgres_schema(source)
         snapshot = SchemaSnapshot(
+            company_id=company_id,
             data_source_id=source.id,
             catalog=catalog,
             fingerprint=fingerprint,

@@ -394,6 +394,7 @@ def discover_data_source_schema(
     try:
         catalog, fingerprint = discover_postgres_schema(source)
         snapshot = SchemaSnapshot(
+            company_id=source.company_id,
             data_source_id=source.id,
             catalog=catalog,
             fingerprint=fingerprint,

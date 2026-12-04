@@ -1,6 +1,7 @@
 """A11b: company admins pick a platform-registered connection of their own company."""
 
 import pytest
+from app.db.session import set_tenant_scope
 from app.main import app
 from app.modules.analysis.catalog import schema_discovery
 from app.modules.identity.authentication import get_current_user
@@ -17,6 +18,8 @@ from sqlalchemy import select
 
 
 def _register(db_session, company_id: int, name: str):
+    # Like scripts/db/register_data_connection.py: the table is under RLS (P0-c).
+    set_tenant_scope(db_session, company_id)
     connection = new_connection(
         company_id=company_id,
         name=name,
@@ -138,6 +141,7 @@ def test_discovery_refuses_another_companys_connection_before_connecting(
         raise AssertionError("must not connect")
 
     monkeypatch.setattr(schema_discovery.psycopg, "connect", fail_connect)
+    set_tenant_scope(db_session, two_companies["beta_id"])
     source = BusinessDataSource(
         company_id=two_companies["beta_id"],
         name="tampered",

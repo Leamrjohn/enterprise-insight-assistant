@@ -57,6 +57,7 @@ def world(db_session):
     db_session.add(source)
     db_session.flush()
     snapshot = SchemaSnapshot(
+        company_id=source.company_id,
         data_source_id=source.id,
         fingerprint="t" * 64,
         catalog=CATALOG,

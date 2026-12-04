@@ -3,7 +3,7 @@ import time
 from uuid import uuid4
 
 import pytest
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, set_tenant_scope
 from app.main import app
 from app.modules.conversations.models import Conversation
 from app.modules.identity.models import User
@@ -173,6 +173,7 @@ def test_conversation_api_commits_before_real_worker_and_returns_assistant_messa
                 status="approved",
             )
         )
+        set_tenant_scope(db, company.id)
         source = BusinessDataSource(
             company_id=company.id,
             name="e2e-direct-response-source",
@@ -190,6 +191,7 @@ def test_conversation_api_commits_before_real_worker_and_returns_assistant_messa
         db.flush()
         data_source_id = source.id
         snapshot = SchemaSnapshot(
+            company_id=source.company_id,
             data_source_id=source.id,
             fingerprint="e" * 64,
             catalog={"tables": {}},

@@ -1,6 +1,7 @@
 """Company onboarding and current-company management integration tests."""
 
 from app.core.security import hash_password
+from app.db.session import set_tenant_scope
 from app.main import app
 from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
@@ -318,6 +319,7 @@ def test_analyst_can_choose_a_data_source_without_reading_its_configuration(
     client: TestClient, db_session, test_user: User
 ) -> None:
     company_id = _bootstrap_company(client, "Acme")
+    set_tenant_scope(db_session, company_id)  # data sources are under RLS (P0-c)
     source = BusinessDataSource(
         company_id=company_id,
         name="经营数据库",
