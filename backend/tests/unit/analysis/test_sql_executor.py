@@ -70,3 +70,117 @@ def test_invalid_sql_rejected():
         assert False
     except ValueError as e:
         assert "仅允许SELECT" in str(e)
+
+
+class _RecordingCursor:
+    """Stands in for a psycopg cursor; keeps the SQL text of every statement."""
+
+    description = (("amount",),)
+
+    def __init__(self, statements: list[str]) -> None:
+        self.statements = statements
+
+    def execute(self, query, params=None) -> None:
+        text = query if isinstance(query, str) else query.as_string(None)
+        self.statements.append(text)
+
+    def fetchall(self):
+        return [(100,)]
+
+    def close(self) -> None:
+        pass
+
+
+class _RecordingConnection:
+    def __init__(self, statements: list[str]) -> None:
+        self.statements = statements
+
+    def cursor(self) -> _RecordingCursor:
+        return _RecordingCursor(self.statements)
+
+    def close(self) -> None:
+        pass
+
+
+def _record_session(monkeypatch, schema: str) -> list[str]:
+    from app.modules.analysis.data import sql_executor
+
+    statements: list[str] = []
+    monkeypatch.setattr(
+        sql_executor,
+        "resolve_connection",
+        lambda _source: {
+            "host": "db",
+            "port": 5432,
+            "dbname": "business",
+            "user": "reader",
+            "password": "x",
+            "schema": schema,
+        },
+    )
+    monkeypatch.setattr(
+        sql_executor.psycopg,
+        "connect",
+        lambda **_kwargs: _RecordingConnection(statements),
+    )
+    return statements
+
+
+def _source():
+    from app.modules.organizations.models import BusinessDataSource
+
+    return BusinessDataSource(company_id=2, dialect="postgresql")
+
+
+def _search_path_before_query(statements: list[str], query_prefix: str) -> str:
+    query_at = next(i for i, s in enumerate(statements) if s.startswith(query_prefix))
+    paths = [s for s in statements[:query_at] if "search_path" in s]
+    assert paths, f"no search_path set before the query: {statements}"
+    return paths[-1]
+
+
+def test_model_sql_runs_inside_the_sources_own_schema(monkeypatch):
+    """S04-F02: unqualified tables must resolve in the tenant schema, never public."""
+    statements = _record_session(monkeypatch, "tenant_b")
+
+    execute_readonly_sql(
+        "SELECT amount FROM sales_orders",
+        {"sales_orders"},
+        data_source=_source(),
+    )
+
+    assert _search_path_before_query(statements, "SELECT amount") == (
+        'SET LOCAL search_path TO "tenant_b"'
+    )
+
+
+def test_registered_query_runs_inside_the_sources_own_schema(monkeypatch):
+    from app.modules.analysis.data.sql_executor import (
+        execute_registered_readonly_query,
+    )
+
+    statements = _record_session(monkeypatch, "tenant_b")
+
+    execute_registered_readonly_query(
+        "SELECT amount FROM sales_orders WHERE id = %(id)s",
+        {"id": 1},
+        data_source=_source(),
+    )
+
+    assert _search_path_before_query(statements, "SELECT amount") == (
+        'SET LOCAL search_path TO "tenant_b"'
+    )
+
+
+def test_schema_name_is_quoted_as_one_identifier(monkeypatch):
+    statements = _record_session(monkeypatch, 'x"; SET ROLE postgres; --')
+
+    execute_readonly_sql(
+        "SELECT amount FROM sales_orders",
+        {"sales_orders"},
+        data_source=_source(),
+    )
+
+    assert _search_path_before_query(statements, "SELECT amount") == (
+        'SET LOCAL search_path TO "x""; SET ROLE postgres; --"'
+    )
