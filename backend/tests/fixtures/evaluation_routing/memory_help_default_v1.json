@@ -1,0 +1,56 @@
+{
+  "note": "R4 帮助度的不退步对照：held-out 路由题本身没有记忆，这里给每题同样三条常见记忆，看路由是否被带偏。",
+  "planner_memory": [
+    {
+      "memory_id": 9005,
+      "source_task_id": 8005,
+      "memory_type": "validated_report_facts",
+      "content": {
+        "confirmed_facts": [
+          {
+            "fact_id": "f1",
+            "statement": "华东区2025年8月已交付订单销售额为1847604.72元",
+            "data_evidence_ids": [
+              "d1"
+            ]
+          }
+        ],
+        "limitations": []
+      }
+    },
+    {
+      "memory_id": 9001,
+      "source_task_id": 8001,
+      "memory_type": "validated_report_facts",
+      "content": {
+        "confirmed_facts": [
+          {
+            "fact_id": "f1",
+            "statement": "西部客户CUST-0280已纳入重点催收，已到期未收余额56178.14元",
+            "data_evidence_ids": [
+              "d1"
+            ]
+          }
+        ],
+        "limitations": []
+      }
+    },
+    {
+      "memory_id": 9003,
+      "source_task_id": 8003,
+      "memory_type": "validated_report_facts",
+      "content": {
+        "confirmed_facts": [
+          {
+            "fact_id": "f1",
+            "statement": "传动控制品类2025年10月毛利率为16.54%",
+            "data_evidence_ids": [
+              "d1"
+            ]
+          }
+        ],
+        "limitations": []
+      }
+    }
+  ]
+}

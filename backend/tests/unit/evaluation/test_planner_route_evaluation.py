@@ -191,3 +191,65 @@ def test_the_tool_loop_planner_is_scored_on_the_same_cases() -> None:
     assert row["correct"] is True
     assert row["tool_trace"] == ["memory_search", "submit_plan"]
     assert row["model_attempts"] == 2
+
+
+def test_memories_reach_the_planner_only_when_asked_and_change_the_labels(
+    monkeypatch,
+) -> None:
+    # R4 helpfulness: the same case without and with memories.
+    from scripts.evaluation.run_planner_route_evaluation import (
+        score_with_routing_labels,
+    )
+
+    seen = []
+
+    class _Planner:
+        def __init__(self, **_kwargs) -> None:
+            self.model_attempts = 1
+
+        def decide(self, question, **kwargs):
+            seen.append(kwargs.get("planner_memory"))
+            route = "data_only" if kwargs.get("planner_memory") else None
+            action = "analyze" if route else "needs_clarification"
+            return SimpleNamespace(
+                action=action, route=route, resolved_question=question
+            )
+
+    monkeypatch.setattr(
+        "app.modules.analysis.planner.planning.PlanningService", _Planner
+    )
+    own = [{"memory_id": 1}]
+    default = [{"memory_id": 2}]
+    label_doc = {
+        "version": "t",
+        "status": "t",
+        "cases": [
+            {
+                "case_id": "own",
+                "question": "上次那个客户呢",
+                "included": True,
+                "planner_memory": own,
+                "acceptable": ["needs_clarification/None"],
+                "acceptable_with_memory": ["analyze/data_only"],
+            },
+            {
+                "case_id": "plain",
+                "question": "华东8月销售额",
+                "included": True,
+                "acceptable": ["analyze/data_only", "needs_clarification/None"],
+            },
+        ],
+    }
+    cases = load_label_cases(label_doc)
+
+    without = evaluate(None, cases)
+    with_memory = evaluate(None, cases, default_memory=default)
+
+    assert seen == [None, None, own, default]
+    assert score_with_routing_labels(without, label_doc)["accuracy"] == 1.0
+    assert (
+        score_with_routing_labels(with_memory, label_doc, with_memory=True)["accuracy"]
+        == 1.0
+    )
+    # Scored against the other condition's labels, the memory case is wrong.
+    assert score_with_routing_labels(with_memory, label_doc)["accuracy"] == 0.5

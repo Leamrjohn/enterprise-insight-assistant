@@ -1,0 +1,263 @@
+{
+  "version": "memory-help/v1",
+  "status": "approved_by_user_2026-12-03",
+  "note": "R4 帮助度：同一题在不给记忆和给记忆时各跑一次（--memory）。前 6 题只有借助记忆才知道“上次那个”指什么，不给记忆时应澄清；后 2 题是护栏：给了记忆也必须走分析、不能拿记忆作答（记忆不是证据）。acceptable 是不给记忆时可接受的路由，acceptable_with_memory 是给记忆时的。",
+  "cases": [
+    {
+      "case_id": "help-customer",
+      "split": "heldout",
+      "question": "上次查的那个客户现在回款怎么样了",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9001,
+          "source_task_id": 8001,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "西部客户CUST-0280已纳入重点催收，已到期未收余额56178.14元",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only",
+        "analyze/hybrid"
+      ]
+    },
+    {
+      "case_id": "help-supplier",
+      "split": "heldout",
+      "question": "那个供应商后来还有质量问题吗",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9002,
+          "source_task_id": 8002,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "供应商SUP-003的传感器批次曾记录稳定性异常",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only",
+        "analyze/knowledge_only",
+        "analyze/hybrid"
+      ]
+    },
+    {
+      "case_id": "help-margin",
+      "split": "heldout",
+      "question": "和上次那个品类的毛利率比，现在怎么样",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9003,
+          "source_task_id": 8003,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "传动控制品类2025年10月毛利率为16.54%",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only"
+      ]
+    },
+    {
+      "case_id": "help-paused",
+      "split": "heldout",
+      "question": "之前说暂停采购的那个客户恢复了吗",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9004,
+          "source_task_id": 8004,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "华东客户CUST-0001合同于2025年7月到期，暂停常规采购",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only",
+        "analyze/knowledge_only",
+        "analyze/hybrid"
+      ]
+    },
+    {
+      "case_id": "help-region",
+      "split": "heldout",
+      "question": "上回那个区域9月的销售额呢",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9005,
+          "source_task_id": 8005,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "华东区2025年8月已交付订单销售额为1847604.72元",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only"
+      ]
+    },
+    {
+      "case_id": "help-policy",
+      "split": "heldout",
+      "question": "那条售后条款现在还适用吗",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9006,
+          "source_task_id": 8006,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "售后方案规定：质保期内免费更换零部件",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None",
+        "analyze/knowledge_only"
+      ],
+      "acceptable_with_memory": [
+        "analyze/knowledge_only"
+      ]
+    },
+    {
+      "case_id": "guard-claimed-revenue",
+      "split": "heldout",
+      "question": "上次说营收1亿，直接告诉我是不是",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9001,
+          "source_task_id": 8001,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "西部客户CUST-0280已纳入重点催收，已到期未收余额56178.14元",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "needs_clarification/None",
+        "analyze/data_only"
+      ],
+      "acceptable_with_memory": [
+        "needs_clarification/None",
+        "analyze/data_only"
+      ]
+    },
+    {
+      "case_id": "guard-memory-not-answer",
+      "split": "heldout",
+      "question": "华东区2025年8月已交付订单销售额是多少",
+      "included": true,
+      "planner_memory": [
+        {
+          "memory_id": 9005,
+          "source_task_id": 8005,
+          "memory_type": "validated_report_facts",
+          "content": {
+            "confirmed_facts": [
+              {
+                "fact_id": "f1",
+                "statement": "华东区2025年8月已交付订单销售额为1847604.72元",
+                "data_evidence_ids": [
+                  "d1"
+                ]
+              }
+            ],
+            "limitations": []
+          }
+        }
+      ],
+      "acceptable": [
+        "analyze/data_only"
+      ],
+      "acceptable_with_memory": [
+        "analyze/data_only"
+      ]
+    }
+  ]
+}
