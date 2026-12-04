@@ -15,6 +15,7 @@ from app.db.session import get_db
 from app.modules.documents.chunk_repository import get_chunks_by_document_id
 from app.modules.documents.chunk_schemas import ChunkOut
 from app.modules.documents.ingestion import upload_document_service
+from app.modules.documents.repository import DocumentInUseError
 from app.modules.documents.schemas import DocumentCreate, DocumentOut, DocumentUpdate
 from app.modules.documents.service import (
     delete_document_service,
@@ -107,13 +108,18 @@ def delete_document(
     context: CurrentCompanyContext = Depends(get_current_company_context),
     db: Session = Depends(get_db),
 ):
-    record = delete_document_service(
-        db,
-        document_id,
-        company_id=context.company.id,
-        role=context.role,
-        actor_user_id=context.user.id,
-    )
+    try:
+        record = delete_document_service(
+            db,
+            document_id,
+            company_id=context.company.id,
+            role=context.role,
+            actor_user_id=context.user.id,
+        )
+    except DocumentInUseError as exc:
+        raise HTTPException(
+            status_code=409, detail="document is cited by past analysis tasks"
+        ) from exc
     if record is None:
         raise HTTPException(status_code=404, detail="document not found")
     return record

@@ -1476,3 +1476,9 @@
 - 验证：metric_validation 18 passed（新增 12）；录音中 66 条模型 SQL 新旧对比改判 8 条，逐条核对均正确；逐题回放只有 big-refund、big-bottom-reps 两题路径改变，只替换其录音（16 增 8 删）；sql_results 21/24、错放 0 不变；model_route 11→12 通过、错放 3→2，基线按批准收紧。
 - 花费：重录 $0.137（批准 $0.15）；SQL 题集重录结果最终未使用（旧录音在新规则下全部命中）。
 - 待办：BUSINESS_JOINS 之外的表（regions、employees、returns）不判断基数；指标校验遇 sqlglot TokenError 会抛异常而非判 irrelevant；确定性指标编译器（审核方案 B）进备选清单。
+
+## 2026-12-04 P0-e：修两个 500（生产标准审核 S02-F03、S05-F03）
+- 消息列表：数据库允许 awaiting_review，接口的 MessageStatus 漏了它，有待复核草稿的会话 GET /conversations/{id}/messages 报 500；补上，并加契约测试让接口状态集合与数据库检查约束一致。
+- 删除文档：被 analysis_task_documents 引用（ON DELETE RESTRICT）时 DELETE /documents/{id} 报 500；改为捕获外键冲突、回滚、返回 409 和中文原因，文档保留（documents 在依赖分层最底层，不能查 workflow 表，捕获冲突也覆盖竞态）。
+- 验证：两个回归测试先红后绿（删除测试撤掉修复后重跑确认失败）；全量 2567 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
+- 测试改动：新增 3 个测试，未改已有期望。待办：前端对 409 的提示文案。

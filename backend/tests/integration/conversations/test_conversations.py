@@ -738,3 +738,32 @@ def test_message_bundle_rolls_back_and_does_not_enqueue_when_insert_fails(
         == 0
     )
     assert published_event_ids == []
+
+
+def test_messages_list_shows_a_draft_awaiting_review(
+    client: TestClient,
+    db_session: Session,
+    test_user: User,
+    monkeypatch,
+) -> None:
+    """P0-e (audit S02-F03): the database allows awaiting_review; the API must too."""
+    source_id = _setup_company_data_source(client, db_session, test_user)
+    conversation_id = client.post(
+        "/conversations", json={"title": "复核草稿", "data_source_id": source_id}
+    ).json()["id"]
+    monkeypatch.setattr(
+        conversations_api, "publish_analysis_task_event", lambda db, *, event_id: True
+    )
+    sent = client.post(
+        f"/conversations/{conversation_id}/messages",
+        json={"content": "华东区 8 月销售额下降的原因？"},
+    ).json()
+    assistant = db_session.get(ConversationMessage, sent["assistant_message"]["id"])
+    assert assistant is not None
+    assistant.status = "awaiting_review"
+    db_session.flush()
+
+    response = client.get(f"/conversations/{conversation_id}/messages")
+
+    assert response.status_code == 200
+    assert response.json()[-1]["status"] == "awaiting_review"
