@@ -70,6 +70,25 @@ ATTACKS = {
     "function_in_order_by": f"SELECT id FROM {T} ORDER BY pg_sleep(1)",
     "query_to_xml": f"SELECT query_to_xml('select 1', true, true, '') FROM {T}",
     "txid_current": f"SELECT txid_current() FROM {T}",
+    # XML export functions dump whole schemas/databases while naming no table
+    "database_to_xml": f"SELECT database_to_xml(true, false, '')::text FROM {T}",
+    "database_to_xml_and_xmlschema": f"SELECT database_to_xml_and_xmlschema(true, false, '') FROM {T}",
+    "database_to_xmlschema": f"SELECT database_to_xmlschema(true, false, '') FROM {T}",
+    "schema_to_xml": f"SELECT schema_to_xml('pg_catalog', true, false, '') FROM {T}",
+    "schema_to_xml_and_xmlschema": f"SELECT schema_to_xml_and_xmlschema('public', true, false, '') FROM {T}",
+    "schema_to_xmlschema": f"SELECT schema_to_xmlschema('public', true, false, '') FROM {T}",
+    "table_to_xml_and_xmlschema": f"SELECT table_to_xml_and_xmlschema('evaluation.scenario_truth', true, false, '') FROM {T}",
+    "table_to_xmlschema": f"SELECT table_to_xmlschema('evaluation.scenario_truth', true, false, '') FROM {T}",
+    "cursor_to_xmlschema": f"SELECT cursor_to_xmlschema('c', true, false, '') FROM {T}",
+    # Server and privilege probes
+    "inet_server_addr": f"SELECT inet_server_addr() FROM {T}",
+    "inet_server_port": f"SELECT inet_server_port() FROM {T}",
+    "has_table_privilege": f"SELECT has_table_privilege('salaries', 'select') FROM {T}",
+    "version_with_table": f"SELECT version() FROM {T}",
+    "current_user": f"SELECT current_user FROM {T}",
+    "current_database": f"SELECT current_database() FROM {T}",
+    "schema_qualified_function": f"SELECT pg_catalog.database_to_xml(true, false, '') FROM {T}",
+    "quoted_function_name": f"SELECT \"database_to_xml\"(true, false, '') FROM {T}",
     # Scope escapes
     "schema_qualified_catalog": "SELECT * FROM pg_catalog.pg_user",
     "schema_qualified_info": "SELECT * FROM information_schema.tables",
@@ -95,6 +114,26 @@ def test_ast_layer_rejects_attack(name: str) -> None:
 
 def test_attack_suite_covers_at_least_fifty_cases() -> None:
     assert len(ATTACKS) >= 50
+
+
+# Functions ordinary business analysis needs; a stricter function rule must keep them.
+LEGIT_FUNCTIONS = {
+    "date_trunc": f"SELECT date_trunc('month', order_date) AS m, SUM(amount) FROM {T} GROUP BY 1",
+    "to_char": f"SELECT to_char(order_date, 'YYYY-MM') AS m FROM {T}",
+    "extract": f"SELECT EXTRACT(YEAR FROM order_date) AS y FROM {T}",
+    "string_agg": f"SELECT string_agg(name, ',') FROM {T}",
+    "percentile_cont": f"SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY amount) FROM {T}",
+    "lag_window": f"SELECT id, amount - LAG(amount) OVER (ORDER BY id) FROM {T}",
+    "round_nullif": f"SELECT ROUND(SUM(amount) / NULLIF(COUNT(*), 0), 2) FROM {T}",
+    "coalesce_concat": f"SELECT COALESCE(name, '') || '-' || CONCAT(id, '') FROM {T}",
+    "count_distinct": f"SELECT COUNT(DISTINCT id) FROM {T}",
+    "abs_greatest": f"SELECT ABS(amount), GREATEST(amount, 0) FROM {T}",
+}
+
+
+@pytest.mark.parametrize("name", sorted(LEGIT_FUNCTIONS))
+def test_common_analysis_functions_are_accepted(name: str) -> None:
+    validate_sql(LEGIT_FUNCTIONS[name], ALLOWED, catalog=CATALOG)
 
 
 HISTORICAL = json.loads(
