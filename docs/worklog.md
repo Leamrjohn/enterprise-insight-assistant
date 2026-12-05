@@ -1488,3 +1488,9 @@
 - 改动：快照发现多读单列主键和唯一约束（unique_columns，旧快照为空）；assess_metric_query 接收快照，沿 ON 等值条件从被求和表出发，只走“孩子→父亲”或“唯一外键的父亲→孩子”，走不到的表判为会重复计算（拿不准就拒绝）；4 个调用处传入快照。
 - 验证：对抗集 22 例转正式测试全过（放行 0/16、误拒 0/6）；全量 2608 passed / 40 skipped；pyright 0；lint_imports 2 kept；sql_results 21/24、model_route 12/20 回放与改前逐类相同，门禁通过。
 - 测试改动：发现测试查询次数 2→3 并断言唯一列；regions 录音题改为传入带外键的快照（期望仍为放行）；模板测试快照补订单→客户外键。待办：主链已存快照需重新发现才有唯一列，刷新前 invoices、shipments 这类一对一关联会被保守拒绝。
+
+## 2026-12-05 P0-f：成员管理按角色级别限制，admin 不能自升 owner（生产标准审核 S10-F01）
+- 症状：PATCH /company/members/{id} 只防“最后一个 owner”，不看调用者角色、也不禁止改自己；admin 可把自己或他人升为 owner、可禁用其他 owner（审核探针复现）。
+- 改动：roles.py 增加 ROLE_RANK 和 may_manage_member（owner 管所有人；admin 只能管理并授予 analyst/viewer；analyst、viewer 不管任何人）；接口先查级别（403），再查最后一个 owner（409），再禁止改自己（403）。前端成员页按同一规则禁用不能操作的下拉框和按钮，后端仍是唯一权限边界。
+- 验证：新增 5 个集成测试（3 个先红后绿）和 12 例规则表测试；组织模块 60 passed；全量 2596 passed / 40 skipped；pyright 0；lint_imports 2 kept；前端 tsc 通过、7 passed；审核探针三个场景均 403。
+- 测试改动：只新增测试，未改已有期望（“唯一 owner 不能禁用自己”仍为 409，靠调整检查顺序保持）。待办：前端报错仍显示后端英文 detail，统一错误格式见计划 R10 B16a。
