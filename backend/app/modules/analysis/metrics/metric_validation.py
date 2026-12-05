@@ -6,6 +6,7 @@ from datetime import date
 
 import sqlglot
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_JOINS
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
     MetricDefinition,
@@ -28,8 +29,13 @@ def assess_metric_query(
     contract: QueryContract | None,
     *,
     evaluation_scope: dict[str, object] | None = None,
+    catalog: SnapshotCatalog | None = None,
 ) -> MetricQueryAssessment:
-    """Accept only a declared metric whose technical lineage is visible in SQL."""
+    """Accept only a declared metric whose technical lineage is visible in SQL.
+
+    catalog is the tenant's schema snapshot; its foreign keys and unique columns
+    decide which joins can repeat a row (P0-d2).
+    """
     if contract is None or contract.metric_definition_ref is None:
         return MetricQueryAssessment(
             status="insufficient",
@@ -93,10 +99,11 @@ def assess_metric_query(
     safe = [
         node
         for node in aggregates
-        if _is_count_distinct(node) or not _fan_out_tables(node, aggregate_table)
+        if _is_count_distinct(node)
+        or not _fan_out_tables(node, aggregate_table, catalog)
     ]
     if not safe:
-        tables = "、".join(_fan_out_tables(aggregates[0], aggregate_table))
+        tables = "、".join(_fan_out_tables(aggregates[0], aggregate_table, catalog))
         return MetricQueryAssessment(
             status="insufficient",
             reason=(
@@ -336,43 +343,148 @@ def _is_count_distinct(aggregate: exp.Expression) -> bool:
     )
 
 
-def _many_to_one_parents() -> dict[str, set[str]]:
-    # The foreign-key side of a join is the "many" side: an order has many items.
-    parents: dict[str, set[str]] = {}
-    for join in BUSINESS_JOINS:
-        parents.setdefault(join.left_table, set()).add(join.right_table)
-    return parents
+ForeignKey = tuple[str, str, str, str]  # (child table, child column, parent, key)
+Equality = tuple[str, str, str, str]  # (alias, column, alias, column) from ON
 
 
-def _fan_out_tables(aggregate: exp.Expression, aggregate_table: str) -> list[str]:
+def _key_metadata(
+    catalog: SnapshotCatalog | None,
+) -> tuple[frozenset[ForeignKey], frozenset[tuple[str, str]]]:
+    """Foreign keys and unique columns, read from the tenant's own database.
+
+    Without a snapshot (scripts, older tests) the demo BUSINESS_JOINS stand in,
+    with no unique columns: every unregistered join is then judged one-to-many.
+    """
+    if catalog is not None:
+        return catalog.joins, catalog.unique_columns
+    return (
+        frozenset(
+            (j.left_table, j.left_column, j.right_table, j.right_column)
+            for j in BUSINESS_JOINS
+        ),
+        frozenset(),
+    )
+
+
+def _join_equalities(scope: exp.Select) -> list[Equality]:
+    """column = column pairs in the ON clauses of this SELECT's joins.
+
+    Only top-level AND terms count: an OR or a function hides which rows match.
+    """
+    equalities: list[Equality] = []
+    for join in scope.args.get("joins") or []:
+        condition = join.args.get("on")
+        terms = list(condition.flatten()) if isinstance(condition, exp.And) else []
+        for term in terms or ([condition] if condition is not None else []):
+            if (
+                isinstance(term, exp.EQ)
+                and isinstance(term.this, exp.Column)
+                and isinstance(term.expression, exp.Column)
+                and term.this.table
+                and term.expression.table
+            ):
+                equalities.append(
+                    (
+                        term.this.table,
+                        term.this.name,
+                        term.expression.table,
+                        term.expression.name,
+                    )
+                )
+    return equalities
+
+
+def rows_kept_once(
+    start: set[str],
+    aliases: dict[str, str],
+    equalities: list[Equality],
+    foreign_keys: frozenset[ForeignKey],
+    unique_columns: frozenset[tuple[str, str]],
+) -> set[str]:
+    """P0-d2（补全题）：从被求和的表出发，哪些别名的关联不会复制它的行。
+
+    输入:
+      start          被求和的表在 SQL 里的别名，例如 {"e"}
+      aliases        别名 → 真实表名，例如 {"e": "expense_entries", "cc": "cost_centers"}
+      equalities     ON 里的等值条件，例如 [("e", "cost_center_id", "cc", "id")]
+      foreign_keys   数据库外键 (孩子表, 孩子列, 父亲表, 父亲列)，
+                     例如 ("expense_entries", "cost_center_id", "cost_centers", "id")
+      unique_columns 每行取值唯一的 (表, 列)，例如 ("invoices", "order_id")
+    输出:
+      从 start 出发、每一步都不会复制行能走到的全部别名（含 start 本身）。
+    一步不会复制行，只有两种情况：
+      1. 从孩子走到父亲（多对一）：这一步正好是一条外键；
+      2. 从父亲走到孩子，但孩子的外键列是唯一的（一对一）。
+    等值条件两个方向都要试；走不到的别名由调用方当作“会复制行”。
+    """
+
+    def keeps_rows_once(
+        here: str, here_column: str, there: str, there_column: str
+    ) -> bool:
+        here_table, there_table = aliases.get(here), aliases.get(there)
+        # 1. child -> parent along a foreign key: many-to-one.
+        if (here_table, here_column, there_table, there_column) in foreign_keys:
+            return True
+        # 2. parent -> child, but the child's key column is unique: one-to-one.
+        return (
+            there_table,
+            there_column,
+            here_table,
+            here_column,
+        ) in foreign_keys and (
+            there_table,
+            there_column,
+        ) in unique_columns
+
+    kept = set(start)
+    grew = True
+    while grew:  # a step can open another: o -> c first, then c -> m
+        grew = False
+        for left, left_column, right, right_column in equalities:
+            for here, here_column, there, there_column in (
+                (left, left_column, right, right_column),
+                (right, right_column, left, left_column),
+            ):
+                if (
+                    here in kept
+                    and there not in kept
+                    and keeps_rows_once(here, here_column, there, there_column)
+                ):
+                    kept.add(there)
+                    grew = True
+    return kept
+
+
+def _fan_out_tables(
+    aggregate: exp.Expression,
+    aggregate_table: str,
+    catalog: SnapshotCatalog | None = None,
+) -> list[str]:
     """Tables joined next to the aggregate that can repeat an aggregate_table row.
 
-    Only tables reached from aggregate_table by many-to-one steps keep one row per
-    aggregate row.  Tables inside subqueries (IN/EXISTS filters) add no rows.
-    shortcut: a table absent from BUSINESS_JOINS (regions, employees: lookups) is
-    not judged, since its cardinality is unknown; add its joins to the catalog
-    to cover it.
+    A joined table is safe only if a chain of key steps from the aggregate's own
+    table proves each of its rows meets one aggregate row (rows_kept_once).  A
+    table nothing proves safe, including one the snapshot knows no key for, is
+    reported: an unknown cardinality must not pass as a confirmed fact.  Tables
+    inside subqueries (IN/EXISTS filters) add no rows and are not looked at.
     """
-    parents = _many_to_one_parents()
-    known = set(parents) | {table for ups in parents.values() for table in ups}
-    safe, frontier = {aggregate_table}, [aggregate_table]
-    while frontier:
-        for parent in parents.get(frontier.pop(), ()):
-            if parent not in safe:
-                safe.add(parent)
-                frontier.append(parent)
     scope = aggregate.find_ancestor(exp.Select)
     if scope is None:
         return []
     from_ = scope.args.get("from_")
     sources = [from_.this] if from_ is not None else []
     sources += [join.this for join in scope.args.get("joins") or []]
-    return sorted(
-        {
-            source.name
-            for source in sources
-            if isinstance(source, exp.Table)
-            and source.name in known
-            and source.name not in safe
-        }
+    aliases = {
+        source.alias_or_name: source.name
+        for source in sources
+        if isinstance(source, exp.Table)
+    }
+    start = {alias for alias, table in aliases.items() if table == aggregate_table}
+    if not start:
+        # The aggregate reads a CTE or derived table; lineage checks judge those.
+        return []
+    foreign_keys, unique_columns = _key_metadata(catalog)
+    kept = rows_kept_once(
+        start, aliases, _join_equalities(scope), foreign_keys, unique_columns
     )
+    return sorted({table for alias, table in aliases.items() if alias not in kept})
