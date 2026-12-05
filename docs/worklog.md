@@ -1494,3 +1494,8 @@
 - 改动：roles.py 增加 ROLE_RANK 和 may_manage_member（owner 管所有人；admin 只能管理并授予 analyst/viewer；analyst、viewer 不管任何人）；接口先查级别（403），再查最后一个 owner（409），再禁止改自己（403）。前端成员页按同一规则禁用不能操作的下拉框和按钮，后端仍是唯一权限边界。
 - 验证：新增 5 个集成测试（3 个先红后绿）和 12 例规则表测试；组织模块 60 passed；全量 2596 passed / 40 skipped；pyright 0；lint_imports 2 kept；前端 tsc 通过、7 passed；审核探针三个场景均 403。
 - 测试改动：只新增测试，未改已有期望（“唯一 owner 不能禁用自己”仍为 409，靠调整检查顺序保持）。待办：前端报错仍显示后端英文 detail，统一错误格式见计划 R10 B16a。
+
+## 2026-12-05 S1a：计分板逐题跑法（计划第 0.1 节 S1 第一步）
+- 做了什么：新增 backend/scripts/evaluation/run_scoreboard.py，复用冒烟 runner 的容器内执行方式；一次运行一个临时公司、文档只传一次，每题独立会话，失败、超时、接口报错只记录不中断；每题按链路顺序记“第一个出错的环节”（environment/timeout/worker/planning/data/knowledge/validation/publication/answer/unmeasured）；汇总按题型给通过率和 Wilson 95% 区间、分桶计数、费用和耗时 P50/P95；结果写 artifacts/scoreboard/（不入库）。
+- 验证：新增 19 个单元测试；--self-test 通过；真实试跑 2 次共 5 题 $0.016：4 题分到 planning:route、answer:limitations_correct、data:metric_contract_incomplete、unmeasured:sql_result_equivalent；全量测试与 pyright 见提交说明。
+- 遗留：business_gold_v1 期望值过期、部分题无参考答案（unmeasured），由 S1b 重写；security/collaboration 类题需专用跑法，S1b 一并处理。

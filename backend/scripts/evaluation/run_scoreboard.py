@@ -1,0 +1,351 @@
+"""S1 scoreboard: run an end-to-end case set one case at a time and bucket failures.
+
+Run from the repository root (needs the running agent- containers):
+    python backend/scripts/evaluation/run_scoreboard.py --cases business_gold_v1.json --run-id ID
+    [--case-id CASE ...] [--limit N] [--allow-dirty]
+    python backend/scripts/evaluation/run_scoreboard.py --self-test
+
+Unlike the smoke runner, a failed, timed-out or unanswered case is recorded and the
+next case still runs: the scoreboard measures, it does not gate.  One disposable
+tenant per run; documents are uploaded once; every case gets its own conversation
+and at most CASE_SECONDS.  Each result names the first link of the chain that went
+wrong (first_failure), so failures can be counted by where they start.
+
+Events go to artifacts/scoreboard/<run-id>.jsonl and a summary to
+artifacts/scoreboard/<run-id>.md (both git-ignored).  Calls the real model: say how
+many cases and roughly what it costs before a run (smoke median is about $0.0023/case).
+"""
+
+# fmt: off
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import secrets
+import subprocess
+import sys
+import time
+from collections import Counter, defaultdict
+from datetime import datetime
+from pathlib import Path
+
+CASE_SECONDS = 180
+WORKER = "agent-worker-1"
+STOP_POLLING = {"completed", "partial", "failed", "cancelled", "needs_clarification", "awaiting_review"}
+
+
+def emit(event, **fields):
+    print(json.dumps({"event": event, **fields}, ensure_ascii=True), flush=True)
+
+
+def group_of(case: dict) -> str:
+    """Which scoreboard class a case belongs to; used for per-class rates."""
+    if case.get("evaluation_kind", "analysis") != "analysis":
+        return case["evaluation_kind"]
+    if case.get("expected_route") is None:
+        return "clarification" if case.get("expected_outcome") == "needs_clarification" else "refusal"
+    return case["expected_route"]
+
+
+def first_failure(row: dict) -> str:
+    """The first link of the chain that went wrong, in pipeline order.
+
+    environment -> timeout -> passed -> worker error -> planning -> data -> knowledge
+    -> deterministic validation -> publication -> the answer itself (scorer checks)
+    -> checks the case gives the scorer no way to judge (unmeasured).
+    """
+    if row.get("transport_error"):
+        return "environment:" + row["transport_error"]
+    if row.get("timed_out"):
+        return "timeout"
+    if row.get("passed"):
+        return "passed"
+    if row.get("status") == "failed" and row.get("error_type"):
+        return "worker:" + row["error_type"]
+    planner = row.get("planner_status")
+    if planner not in (None, "ready"):
+        return "planning:" + planner
+    violations = row.get("violations") or []
+    if "route_correct" in violations:
+        return "planning:route"
+    if row.get("data_status") == "failed":
+        return "data:" + (row.get("data_error") or "failed")
+    if row.get("knowledge_status") == "failed":
+        return "knowledge:" + (row.get("knowledge_error") or "failed")
+    if row.get("validation_status") == "failed":
+        return "validation"
+    if row.get("status") == "failed":
+        return "publication:" + (row.get("publication_reason") or "unknown")
+    if violations:
+        return "answer:" + violations[0]
+    unknown = row.get("unknown_checks") or []
+    if unknown:
+        # The case cannot be judged (e.g. no reference result): fix the case, not the agent.
+        return "unmeasured:" + unknown[0]
+    return "unknown"
+
+
+def wilson(passed: int, total: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval; stays inside [0, 1] for small or extreme samples."""
+    if total == 0:
+        return None
+    p = passed / total
+    denominator = 1 + z * z / total
+    centre = p + z * z / (2 * total)
+    half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+    return round((centre - half) / denominator, 3), round((centre + half) / denominator, 3)
+
+
+def _percentile(values: list[float], share: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, math.ceil(share * len(ordered)) - 1)]
+
+
+def summarize(rows: list[dict]) -> dict:
+    """Totals, per-class rates with intervals, failure buckets, cost and latency."""
+    groups: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for row in rows:
+        groups[row["group"]][0] += bool(row.get("passed"))
+        groups[row["group"]][1] += 1
+    passed = sum(bool(row.get("passed")) for row in rows)
+    costs = [row.get("cost") for row in rows]
+    seconds = [row["seconds"] for row in rows if row.get("seconds") is not None]
+    return {
+        "cases": len(rows),
+        "passed": passed,
+        "rate": round(passed / len(rows), 3) if rows else None,
+        "ci95": wilson(passed, len(rows)),
+        "by_group": {
+            name: {"passed": hit, "cases": total, "ci95": wilson(hit, total)}
+            for name, (hit, total) in sorted(groups.items())
+        },
+        "buckets": dict(Counter(first_failure(row) for row in rows).most_common()),
+        "cost": None if any(c is None for c in costs) else round(sum(float(c) for c in costs), 6),
+        "cost_unknown_cases": sum(c is None for c in costs),
+        "seconds_p50": _percentile(seconds, 0.5),
+        "seconds_p95": _percentile(seconds, 0.95),
+    }
+
+
+def run_container(payload):
+    import httpx
+    from app.core.security import hash_password
+    from app.db.session import SessionLocal, set_tenant_scope
+    from app.modules.evaluation.business import evaluate_case
+    from app.modules.evaluation.business_schemas import EvaluationCase
+    from app.modules.evaluation.observation import observation_from_persisted_task
+    from app.modules.identity.models import User
+    from app.modules.workflow.models import AnalysisTask
+    from scripts.evaluation.prepare_business_evaluation import (
+        _bootstrap_tenant,
+        _create_source_snapshot,
+        _request_json,
+        _wait_for_document,
+    )
+    from sqlalchemy import text
+
+    rid = "scoreboard-" + secrets.token_hex(6)
+    resources, _ = _bootstrap_tenant(rid)
+    emit("fixture", **resources)
+    password = secrets.token_urlsafe(32)
+    with SessionLocal() as db:
+        user = db.get(User, resources["user_id"])
+        user.username, user.password_hash = rid, hash_password(password)
+        db.commit()
+    resources.update(_create_source_snapshot(resources, rid))
+
+    def stages(task_id: int) -> dict:
+        with SessionLocal() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            set_tenant_scope(db, resources["company_id"])
+            task = db.get(AnalysisTask, task_id)
+            data = (task.result_data or {}) if task is not None else {}
+
+        def part(key, field):
+            value = data.get(key)
+            return value.get(field) if isinstance(value, dict) else None
+
+        return {
+            "planner_status": part("planner_result", "status"),
+            "data_status": part("data_result", "status"),
+            "data_error": part("data_result", "error_code"),
+            "knowledge_status": part("knowledge_result", "status"),
+            "knowledge_error": part("knowledge_result", "error_code"),
+            "validation_status": part("deterministic_validation", "status"),
+            "publication_reason": part("publication", "reason_code"),
+            "terminal_reason": part("terminal_result", "reason"),
+        }
+
+    with httpx.Client(base_url="http://api:8000/", timeout=10) as client:
+        token = _request_json(client, "POST", "auth/login", expected_status=200,
+                              payload={"username": rid, "password": password})
+        client.headers["Authorization"] = "Bearer " + token["access_token"]
+        del password, token
+        document_ids = {}
+        for source, content in payload["documents"].items():
+            doc = _request_json(client, "POST", "documents", expected_status=202, payload={
+                "name": source, "source": source, "content": content, "min_view_role": "any"})
+            document_ids[source] = doc["id"]
+            _wait_for_document(client, document_id=doc["id"], timeout_seconds=CASE_SECONDS)
+        emit("documents", count=len(document_ids))
+        for raw_case in payload["cases"]:
+            case = EvaluationCase.model_validate(raw_case)
+            row = {"case_id": case.case_id, "group": group_of(raw_case), "split": case.split,
+                   "task_id": None, "status": None, "passed": False, "violations": [],
+                   "transport_error": None, "timed_out": False}
+            start, path, task = time.monotonic(), None, {}
+            try:
+                conversation = _request_json(client, "POST", "conversations", expected_status=201, payload={
+                    "title": f"{rid} {case.case_id}", "data_source_id": resources["data_source_id"]})
+                prefix = f"conversations/{conversation['id']}"
+                accepted = _request_json(client, "POST", prefix + "/messages", expected_status=202, payload={
+                    "content": case.question,
+                    "document_ids": [document_ids[p] for p in case.document_scope]})
+                row["task_id"] = accepted["task_id"]
+                row["accept_ms"] = round((time.monotonic() - start) * 1000)
+                path = prefix + f"/tasks/{accepted['task_id']}"
+                while time.monotonic() - start < CASE_SECONDS:
+                    task = _request_json(client, "GET", path, expected_status=200)
+                    if task["status"] in STOP_POLLING:
+                        break
+                    time.sleep(2)
+                else:
+                    row["timed_out"] = True
+                    client.post(path + "/cancel")
+                row["status"], row["error_type"] = task.get("status"), task.get("error_type")
+                usage = (task.get("observability") or {}).get("model_usage", {})
+                row["tokens"], row["cost"] = usage.get("tokens"), usage.get("cost")
+                row.update(stages(row["task_id"]))
+                if not row["timed_out"] and row["status"] not in {"cancelled", "awaiting_review"}:
+                    with SessionLocal() as db:
+                        db.execute(text("SET TRANSACTION READ ONLY"))
+                        set_tenant_scope(db, resources["company_id"])
+                        score = evaluate_case(case, observation_from_persisted_task(
+                            db, case_id=case.case_id, task_id=row["task_id"]))
+                    row["passed"], row["violations"] = score.passed, list(score.violations)
+                    row["unknown_checks"] = list(score.unknown_checks)
+            except Exception as error:  # noqa: BLE001 - record the type only; never the message.
+                row["transport_error"] = type(error).__name__
+                row.setdefault("cost", None)
+                # A POST that failed in transit may still have admitted a task: cancel, do not retry.
+                if path and task.get("status") not in STOP_POLLING:
+                    client.post(path + "/cancel")
+            row["seconds"] = round(time.monotonic() - start, 2)
+            row.setdefault("cost", None)
+            row["first_failure"] = first_failure(row)
+            emit("result", **row)
+    emit("done")
+
+
+def render(identity: dict, summary: dict, rows: list[dict]) -> str:
+    dirty_note = "（工作区有未提交改动）" if identity["dirty"] else ""
+    lines = [f"# 计分板 {identity['run_id']}", "", f"- Git: `{identity['git']}`{dirty_note}",
+             f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），{summary['cases']} 题",
+             f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}",
+             (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
+              f"耗时 P50 {summary['seconds_p50']}s，P95 {summary['seconds_p95']}s"),
+             "", "| 题型 | 通过 | 题数 | 95% CI |", "|---|---|---|---|"]
+    lines += [f"| {name} | {g['passed']} | {g['cases']} | {g['ci95']} |" for name, g in summary["by_group"].items()]
+    lines += ["", "| 第一个出错的环节 | 题数 |", "|---|---|"]
+    lines += [f"| {bucket} | {count} |" for bucket, count in summary["buckets"].items()]
+    lines += ["", "| 编号 | 题型 | task_id | 状态 | 出错环节 | 秒数 | 费用 | 评分差异 |", "|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r['case_id']} | {r['group']} | {r['task_id']} | {r['status']} | {r['first_failure']} | "
+              f"{r.get('seconds')} | {r.get('cost')} | {','.join(r.get('violations') or [])} |" for r in rows]
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="S1 scoreboard runner")
+    parser.add_argument("--cases", required=True, help="file under backend/tests/fixtures/evaluation")
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--case-id", action="append", default=[])
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--allow-dirty", action="store_true")
+    args = parser.parse_args(argv)
+    root = Path(__file__).resolve().parents[3]
+    sys.path.insert(0, str(root / "backend"))
+    from scripts.evaluation.smoke_runtime_identity import collect_runtime_identity
+
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--", "backend"], cwd=root, text=True).strip())
+    if dirty and not args.allow_dirty:
+        raise SystemExit("backend has uncommitted changes; commit first or pass --allow-dirty")
+    cases_path = root / "backend/tests/fixtures/evaluation" / args.cases
+    raw = cases_path.read_bytes()
+    cases = json.loads(raw)["cases"]
+    if args.case_id:
+        cases = [c for c in cases if c["case_id"] in set(args.case_id)]
+    cases = cases[: args.limit] if args.limit else cases
+    corpus = root / "data/business_knowledge_base"
+    hashes = {a["path"]: a["sha256"] for a in json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
+    documents = {}
+    for source in sorted({s for c in cases for s in c.get("document_scope") or []}):
+        content = (corpus / source).read_bytes()
+        if hashlib.sha256(content).hexdigest() != hashes[source]:
+            raise ValueError(f"corpus manifest mismatch: {source}")
+        documents[source] = content.decode("utf-8")
+    identity = {"run_id": args.run_id, "dirty": dirty, "cases_file": args.cases,
+                "cases_sha256": hashlib.sha256(raw).hexdigest(),
+                "git": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
+                "date": datetime.now().astimezone().date().isoformat(),
+                "runtime": collect_runtime_identity(root)}
+    out_dir = root / "artifacts/scoreboard"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    events_path, report_path = out_dir / (args.run_id + ".jsonl"), out_dir / (args.run_id + ".md")
+    if events_path.exists():
+        raise FileExistsError("refusing to overwrite an earlier scoreboard run")
+    print(f"Run ID: {args.run_id}，{len(cases)} 题", flush=True)
+    process = subprocess.Popen(
+        ["docker", "exec", "-i", "-e", "PYTHONDONTWRITEBYTECODE=1", WORKER, "python", "-u", "-c",
+         Path(__file__).read_text(encoding="utf-8"), "--container"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+    process.stdin.write(json.dumps({"cases": cases, "documents": documents}))
+    process.stdin.close()
+    rows = []
+    with events_path.open("w", encoding="utf-8") as events:
+        events.write(json.dumps({"event": "identity", **identity}, ensure_ascii=False) + "\n")
+        for line in process.stdout:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # runtime logs may carry sensitive details; never persist them
+            if not isinstance(event, dict) or "event" not in event:
+                continue
+            events.write(json.dumps(event, ensure_ascii=False) + "\n")
+            events.flush()
+            if event["event"] == "result":
+                rows.append(event)
+                print(f"{event['case_id']}: {event['first_failure']}", flush=True)
+    summary = summarize(rows)
+    report_path.write_text(render(identity, summary, rows), encoding="utf-8")
+    print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
+    print(f"report: {report_path}")
+    return 0 if process.wait() == 0 and len(rows) == len(cases) else 1
+
+
+def _self_test() -> None:
+    assert first_failure({"transport_error": "ReadTimeout"}) == "environment:ReadTimeout"
+    assert first_failure({"passed": True}) == "passed"
+    assert first_failure({"status": "failed", "error_type": "ReportValidationError"}) == "worker:ReportValidationError"
+    assert first_failure({"status": "failed", "planner_status": "ready", "data_status": "failed",
+                          "data_error": "metric_contract_insufficient"}) == "data:metric_contract_insufficient"
+    assert first_failure({"status": "completed", "violations": ["outcome_correct"]}) == "answer:outcome_correct"
+    assert wilson(36, 43) == (0.7, 0.919)
+    print("scoreboard self-test passed")
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        _self_test()
+    elif "--container" in sys.argv:
+        try:
+            run_container(json.load(sys.stdin))
+        except Exception as error:  # noqa: BLE001 - never expose credentials through a traceback.
+            emit("fatal", error_type=type(error).__name__)
+            sys.exit(1)
+    else:
+        sys.exit(main())
