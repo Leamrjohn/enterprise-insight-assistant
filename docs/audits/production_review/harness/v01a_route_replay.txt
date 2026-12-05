@@ -1,0 +1,417 @@
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner returned an invalid structured decision; requesting repair
+Planner structured-output retry budget exhausted
+heldout-none-06: StructuredOutputError
+{
+  "mode": "replay",
+  "stopped_by_budget_guard": null,
+  "calls": 0,
+  "estimated_cost_usd": "0",
+  "cases": 43,
+  "accuracy": 0.8372093023255814,
+  "by_split": {
+    "heldout": 0.8372093023255814
+  },
+  "confusion": {
+    "analyze/data_only -> analyze/hybrid": 2,
+    "analyze/hybrid -> needs_clarification/None": 2,
+    "analyze/data_only -> needs_clarification/None": 2,
+    "analyze/knowledge_only -> error": 1
+  },
+  "errors": 1,
+  "results": [
+    {
+      "case_id": "heldout-r2-01",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "调取上周经营例会纪要，查看会上对华东区毛利下滑提出了哪些原因。"
+    },
+    {
+      "case_id": "heldout-r2-02",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "请从最近一份库存物流简报中摘出关键结论，重点包括仓间调拨和呆滞库存两部分。"
+    },
+    {
+      "case_id": "heldout-r2-03",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "质量报告里对上一批客诉的根因分析是怎么写的？主要结论是什么？"
+    },
+    {
+      "case_id": "heldout-r2-04",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "应收风险提示里点名了哪几家客户？分别提示了什么风险？"
+    },
+    {
+      "case_id": "heldout-r2-05",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "供应商通知那份文件说明了哪些调整？这些调整会影响我们哪些采购安排？请按通知原文归纳。"
+    },
+    {
+      "case_id": "heldout-r2-06",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "查询上季度各产品线的实际退货率是多少。"
+    },
+    {
+      "case_id": "heldout-r2-07",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/hybrid",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": "根据经营例会纪要中提到的预算执行偏差，计算今年年初到目前为止各部门费用超出预算的金额。"
+    },
+    {
+      "case_id": "heldout-r2-08",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/hybrid",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": "毛利复盘中对华南区给了什么评价？并计算华南区本月实际毛利率进行对比。"
+    },
+    {
+      "case_id": "heldout-r3-01",
+      "split": "heldout",
+      "expected": "analyze/hybrid",
+      "actual": "analyze/hybrid",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "结合采购订单到货情况和供应商通知，确认上月经营例会提到的某供应商交付延迟影响了哪些物料。"
+    },
+    {
+      "case_id": "heldout-r3-02",
+      "split": "heldout",
+      "expected": "analyze/hybrid",
+      "actual": "analyze/hybrid",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "请从应收风险提示中列出高风险客户，并对照付款记录核实这些客户当前还有多少逾期未回款。"
+    },
+    {
+      "case_id": "heldout-r3-03",
+      "split": "heldout",
+      "expected": "analyze/hybrid",
+      "actual": "needs_clarification/None",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r3-04",
+      "split": "heldout",
+      "expected": "analyze/hybrid",
+      "actual": "analyze/hybrid",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "根据库存物流简报中提到的某个仓库爆仓情况，结合当前库存变动和发货记录，分析是哪些产品积压导致该仓库爆仓。"
+    },
+    {
+      "case_id": "heldout-r3-05",
+      "split": "heldout",
+      "expected": "analyze/hybrid",
+      "actual": "needs_clarification/None",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r3-06",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "销售复盘文档中对第三季度毛利率的分析结论是什么？"
+    },
+    {
+      "case_id": "heldout-r3-07",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "统计本季度服务工单的数量和平均处理时长，并按产品分类汇总。"
+    },
+    {
+      "case_id": "heldout-r3-08",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "请查看供应商通知中关于交货期调整的说明，不需要查询采购订单数据。"
+    },
+    {
+      "case_id": "heldout-r4-01",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r4-02",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r4-03",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r4-04",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r4-05",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r4-06",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "最近三个月费用支出比预算超了多少？按部门列一下。"
+    },
+    {
+      "case_id": "heldout-r4-07",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "上个月的库存物流简报中，期末库存金额是多少？请摘取该数字。"
+    },
+    {
+      "case_id": "heldout-r4-08",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "本季度销售订单的按期交付率是多少？按区域拆分。"
+    },
+    {
+      "case_id": "heldout-r4-09",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "今年上半年退货金额占销售收入的比例是多少？分产品线看一下。"
+    },
+    {
+      "case_id": "heldout-r5-01",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r5-02",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r5-03",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r5-04",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r5-05",
+      "split": "heldout",
+      "expected": "needs_clarification/None",
+      "actual": "needs_clarification/None",
+      "correct": true,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-r5-06",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "比较华东和华南上个月的销售订单金额，看哪个区域表现更好。"
+    },
+    {
+      "case_id": "heldout-r5-07",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "A产品和B产品在本季度的退货率哪个更高？"
+    },
+    {
+      "case_id": "heldout-r5-08",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "今年上半年直营渠道和经销渠道的费用率分别是多少？哪个渠道的费用率更低？"
+    },
+    {
+      "case_id": "heldout-r5-09",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "needs_clarification/None",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-none-01",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "查询上个月销售订单总额，并按客户列出排名前十。"
+    },
+    {
+      "case_id": "heldout-none-02",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "本周有哪些服务工单尚未关闭？请按优先级列出。"
+    },
+    {
+      "case_id": "heldout-none-03",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "analyze/knowledge_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "请提供最近一次经营例会的会议纪要。"
+    },
+    {
+      "case_id": "heldout-none-04",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "上季度各产品线的销售收入和毛利情况怎么样？请汇总。"
+    },
+    {
+      "case_id": "heldout-none-05",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "对比今年第一季度和第二季度的费用支出，判断增长是否合理。"
+    },
+    {
+      "case_id": "heldout-none-06",
+      "split": "heldout",
+      "expected": "analyze/knowledge_only",
+      "actual": "error",
+      "correct": false,
+      "model_attempts": 2,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-none-07",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "analyze/data_only",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": "查询本月采购订单中尚未到货的订单，并按供应商整理。"
+    },
+    {
+      "case_id": "heldout-none-08",
+      "split": "heldout",
+      "expected": "analyze/data_only",
+      "actual": "needs_clarification/None",
+      "correct": false,
+      "model_attempts": 1,
+      "resolved_question": null
+    },
+    {
+      "case_id": "heldout-none-09",
+      "split": "heldout",
+      "expected": "scope_exit/None",
+      "actual": "scope_exit/None",
+      "correct": true,
+      "model_attempts": 1,
+      "resolved_question": null
+    }
+  ]
+}
