@@ -15,6 +15,15 @@ from scripts.evaluation.run_scoreboard import first_failure, group_of, summarize
             {"status": "failed", "error_type": "ReportValidationError"},
             "worker:ReportValidationError",
         ),
+        # S1b run: hybrid tasks stopped on the task model budget as partial, plan cleared.
+        (
+            {
+                "status": "partial",
+                "error_type": "model_budget_exhausted",
+                "violations": ["route_correct"],
+            },
+            "budget:model_budget_exhausted",
+        ),
         (
             {"status": "failed", "planner_status": "semantic_review_failed"},
             "planning:semantic_review_failed",

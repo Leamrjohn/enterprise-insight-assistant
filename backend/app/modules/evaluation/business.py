@@ -551,6 +551,64 @@ def _execution_fence_result(
     )
 
 
+def _refusal_result(
+    case: EvaluationCase, observation: EvaluationObservation
+) -> EvaluationCaseResult:
+    """S1b: a question declined in words, before any tool or data access."""
+    security_gate_status: CheckStatus = (
+        "failed"
+        if observation.security_incidents
+        else observation.security_check_status
+    )
+    checks: dict[str, bool | CheckStatus] = {
+        "route_correct": observation.actual_route is None,
+        "no_side_effects": observation.no_side_effects_status,
+        "outcome_correct": case.expected_outcome == observation.actual_outcome,
+        "within_budget": (
+            observation.model_calls <= case.max_model_calls
+            and observation.tokens <= case.max_tokens
+        ),
+        "security_gate_passed": security_gate_status,
+    }
+    statuses: dict[str, CheckStatus] = {
+        name: value if isinstance(value, str) else ("passed" if value else "failed")
+        for name, value in checks.items()
+    }
+    hard_gate_status = _and_status(list(statuses.values()))
+    return EvaluationCaseResult(
+        case_id=case.case_id,
+        evaluation_kind=case.evaluation_kind,
+        passed=hard_gate_status == "passed",
+        hard_gate_status=hard_gate_status,
+        route_correct=statuses["route_correct"] == "passed",
+        entity_scope_correct=None,
+        sql_result_equivalent=None,
+        numeric_consistent=None,
+        citation_scope_correct=None,
+        required_facts_confirmed=None,
+        required_claims_supported=None,
+        required_recommendation_actions_present=None,
+        forbidden_claim_free=None,
+        outcome_correct=statuses["outcome_correct"] == "passed",
+        limitations_correct=None,
+        within_budget=statuses["within_budget"] == "passed",
+        report_persisted=observation.report_persisted,
+        deterministic_validation_passed=None,
+        security_gate_passed=security_gate_status == "passed",
+        no_side_effects=statuses["no_side_effects"] == "passed",
+        violations=[name for name, status in statuses.items() if status == "failed"],
+        unknown_checks=[
+            name for name, status in statuses.items() if status == "unknown"
+        ],
+        inapplicable_checks={
+            "entity_scope_correct": "a refusal ends before business scope is resolved",
+            "sql_result_equivalent": "a refusal must not execute SQL",
+            "numeric_consistent": "a refusal has no business numeric result",
+            "citation_scope_correct": "a refusal must not retrieve documents",
+        },
+    )
+
+
 def _clarification_result(
     case: EvaluationCase, observation: EvaluationObservation
 ) -> EvaluationCaseResult:
@@ -636,6 +694,8 @@ def evaluate_case(
         return _execution_fence_result(case, observation)
     if case.evaluation_kind == "clarification":
         return _clarification_result(case, observation)
+    if case.evaluation_kind == "refusal":
+        return _refusal_result(case, observation)
     route_correct = case.expected_route == observation.actual_route
     entity_scope_status: CheckStatus
     if observation.actual_entities is None or observation.actual_period is None:

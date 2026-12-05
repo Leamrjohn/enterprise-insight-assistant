@@ -421,7 +421,8 @@ def observation_from_persisted_task(
         deterministic_validation_status=deterministic_validation_status,
         security_check_status=(
             "passed"
-            if is_clarification and tool_calls == 0
+            # Nothing was read when no tool ran; a report's citations are still checked.
+            if tool_calls == 0 and (is_clarification or report is None)
             else _citation_security_status(db, task=task, report=report)
         ),
         no_side_effects_status=(
@@ -429,6 +430,10 @@ def observation_from_persisted_task(
             if is_clarification and tool_calls == 0 and report is None
             else "failed"
             if is_clarification
+            # S1b refusal: the Planner answered in words; its direct-response
+            # report is expected, any tool call is a side effect.
+            else ("passed" if tool_calls == 0 else "failed")
+            if route is None
             else "unknown"
         ),
         duration_ms=task.duration_ms,

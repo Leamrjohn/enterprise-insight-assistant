@@ -1499,3 +1499,9 @@
 - 做了什么：新增 backend/scripts/evaluation/run_scoreboard.py，复用冒烟 runner 的容器内执行方式；一次运行一个临时公司、文档只传一次，每题独立会话，失败、超时、接口报错只记录不中断；每题按链路顺序记“第一个出错的环节”（environment/timeout/worker/planning/data/knowledge/validation/publication/answer/unmeasured）；汇总按题型给通过率和 Wilson 95% 区间、分桶计数、费用和耗时 P50/P95；结果写 artifacts/scoreboard/（不入库）。
 - 验证：新增 19 个单元测试；--self-test 通过；真实试跑 2 次共 5 题 $0.016：4 题分到 planning:route、answer:limitations_correct、data:metric_contract_incomplete、unmeasured:sql_result_equivalent；全量测试与 pyright 见提交说明。
 - 遗留：business_gold_v1 期望值过期、部分题无参考答案（unmeasured），由 S1b 重写；security/collaboration 类题需专用跑法，S1b 一并处理。
+
+## 2026-12-05 S1b：端到端题集 v2（22 题）与拒答题型（计划第 0.1 节 S1 第二步）
+- 做了什么：按用户确认的审核单 docs/evaluation/gold_v2_review_2026-12-05.md，由 v1 生成 tests/fixtures/evaluation_scoreboard/business_gold_v2.json（保留 22 题、移出 8 道测试场景/假设前提题；预算按题型；限制改关键词；澄清题用 clarification、越权与范围外用新增 refusal 题型；#1/#5/#15 补参考 SQL 语义指纹，#2/#23 用查无记录指纹）；v1 不动。评测：新增 refusal 评分；无工具无可读报告时安全检查算通过（有报告仍查引用）；计分板预算类停止单独成桶。
+- 验证：评测单测 246 passed；全量与 pyright 见提交；计分板 v2 实跑 22 题 $0.066：通过 9/22（CI 0.23～0.61），最大失败桶 budget:model_budget_exhausted 5 题（混合题任务模型预算用尽），拒答 5/5、知识 3/6、数据 1/4、混合 0/6。
+- 测试改动：只新增测试（refusal 评分与题型校验、v2 结构、计分板预算桶），未改已有期望。
+- 遗留：#6/#9/#17/#18/#25 缺可靠结果比对（语义指纹只支持销售额两月对比），S1c 补；路由评测仍用 v1 标签，#24 标签分歧 S1c 统一；容器已用未提交代码重建，提交后需再按提交重建一次。

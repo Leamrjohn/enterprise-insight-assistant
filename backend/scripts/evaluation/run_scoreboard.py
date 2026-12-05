@@ -1,7 +1,7 @@
 """S1 scoreboard: run an end-to-end case set one case at a time and bucket failures.
 
 Run from the repository root (needs the running agent- containers):
-    python backend/scripts/evaluation/run_scoreboard.py --cases business_gold_v1.json --run-id ID
+    python backend/scripts/evaluation/run_scoreboard.py --cases evaluation_scoreboard/business_gold_v2.json --run-id ID
     [--case-id CASE ...] [--limit N] [--allow-dirty]
     python backend/scripts/evaluation/run_scoreboard.py --self-test
 
@@ -53,7 +53,7 @@ def group_of(case: dict) -> str:
 def first_failure(row: dict) -> str:
     """The first link of the chain that went wrong, in pipeline order.
 
-    environment -> timeout -> passed -> worker error -> planning -> data -> knowledge
+    environment -> timeout -> passed -> budget / worker error -> planning -> data -> knowledge
     -> deterministic validation -> publication -> the answer itself (scorer checks)
     -> checks the case gives the scorer no way to judge (unmeasured).
     """
@@ -63,8 +63,10 @@ def first_failure(row: dict) -> str:
         return "timeout"
     if row.get("passed"):
         return "passed"
-    if row.get("status") == "failed" and row.get("error_type"):
-        return "worker:" + row["error_type"]
+    error_type = row.get("error_type")
+    if error_type:
+        # A task stopped early (also as partial) clears its plan; blaming planning would mislead.
+        return ("budget:" if "budget" in error_type else "worker:") + error_type
     planner = row.get("planner_status")
     if planner not in (None, "ready"):
         return "planning:" + planner
@@ -261,7 +263,7 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="S1 scoreboard runner")
-    parser.add_argument("--cases", required=True, help="file under backend/tests/fixtures/evaluation")
+    parser.add_argument("--cases", required=True, help="path under backend/tests/fixtures")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--limit", type=int)
@@ -274,7 +276,7 @@ def main(argv=None) -> int:
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--", "backend"], cwd=root, text=True).strip())
     if dirty and not args.allow_dirty:
         raise SystemExit("backend has uncommitted changes; commit first or pass --allow-dirty")
-    cases_path = root / "backend/tests/fixtures/evaluation" / args.cases
+    cases_path = root / "backend/tests/fixtures" / args.cases
     raw = cases_path.read_bytes()
     cases = json.loads(raw)["cases"]
     if args.case_id:
