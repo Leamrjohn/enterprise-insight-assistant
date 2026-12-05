@@ -188,6 +188,7 @@ def execute_template_route(
     tools: Toolset,
     evaluation_scope: dict[str, object] | None,
     build_evidence,
+    catalog: SnapshotCatalog | None = None,
 ) -> AgentOutput | None:
     """Run ``template_query`` and build evidence identical in shape to fixed SQL.
 
@@ -211,7 +212,7 @@ def execute_template_route(
     sql = render_compiled_sql(request)
     contract = template_contract(request)
     metric_assessment = assess_metric_query(
-        sql, contract, evaluation_scope=evaluation_scope
+        sql, contract, evaluation_scope=evaluation_scope, catalog=catalog
     )
     assessment = assess_query_result(columns=columns, rows=rows, contract=contract)
     claim_assessment = assess_numeric_assertion(

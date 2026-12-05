@@ -125,6 +125,7 @@ class DataAgent(Agent):
                 tools=self._tools,
                 evaluation_scope=evaluation_scope,
                 build_evidence=self._build_evidence,
+                catalog=self._snapshot_catalog,
             )
             if templated is not None:
                 return templated
@@ -317,6 +318,7 @@ class DataAgent(Agent):
                 candidate.sql,
                 candidate.query_contract,
                 evaluation_scope=evaluation_scope,
+                catalog=self._snapshot_catalog,
             )
             if (
                 input.context.get("semantic_review_enabled")
@@ -486,7 +488,9 @@ class DataAgent(Agent):
             if isinstance(contract_data, dict)
             else None
         )
-        metric_assessment = assess_metric_query(sql, contract)
+        metric_assessment = assess_metric_query(
+            sql, contract, catalog=self._snapshot_catalog
+        )
         if (
             contract is not None
             and contract.metric_definition_ref is not None

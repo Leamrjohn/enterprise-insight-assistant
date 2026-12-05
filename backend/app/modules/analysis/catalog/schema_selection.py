@@ -122,4 +122,7 @@ def narrow_catalog(
         joins=frozenset(
             join for join in catalog.joins if join[0] in kept and join[2] in kept
         ),
+        unique_columns=frozenset(
+            pair for pair in catalog.unique_columns if pair[0] in kept
+        ),
     )
