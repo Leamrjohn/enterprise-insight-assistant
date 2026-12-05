@@ -12,6 +12,7 @@ from app.modules.organizations.access import (
 )
 from app.modules.organizations.models import BusinessDataSource, CompanyMember
 from app.modules.organizations.repository import get_data_source, get_snapshots
+from app.modules.organizations.roles import may_manage_member
 from app.modules.organizations.schemas import (
     AssistantDataSourceOut,
     BusinessDataSourceCreate,
@@ -463,6 +464,10 @@ def update_member(
     )
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
+    if not may_manage_member(context.role, member.role, request.role):
+        raise HTTPException(
+            status_code=403, detail="cannot manage a member at or above your role"
+        )
     if member.role == "owner" and (
         request.role not in {None, "owner"}
         or request.status in {"disabled", "rejected"}
@@ -474,6 +479,9 @@ def update_member(
         )
         if owner_count <= 1:
             raise HTTPException(status_code=409, detail="cannot change the last owner")
+    # After the last-owner rule, so a sole owner still gets its 409 explanation.
+    if member.user_id == context.user.id:
+        raise HTTPException(status_code=403, detail="cannot change your own membership")
     if request.role is not None:
         member.role = request.role
     if request.status is not None:

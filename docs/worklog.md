@@ -1482,3 +1482,9 @@
 - 删除文档：被 analysis_task_documents 引用（ON DELETE RESTRICT）时 DELETE /documents/{id} 报 500；改为捕获外键冲突、回滚、返回 409 和中文原因，文档保留（documents 在依赖分层最底层，不能查 workflow 表，捕获冲突也覆盖竞态）。
 - 验证：两个回归测试先红后绿（删除测试撤掉修复后重跑确认失败）；全量 2567 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
 - 测试改动：新增 3 个测试，未改已有期望。待办：前端对 409 的提示文案。
+
+## 2026-12-05 P0-f：成员管理按角色级别限制，admin 不能自升 owner（生产标准审核 S10-F01）
+- 症状：PATCH /company/members/{id} 只防“最后一个 owner”，不看调用者角色、也不禁止改自己；admin 可把自己或他人升为 owner、可禁用其他 owner（审核探针复现）。
+- 改动：roles.py 增加 ROLE_RANK 和 may_manage_member（owner 管所有人；admin 只能管理并授予 analyst/viewer；analyst、viewer 不管任何人）；接口先查级别（403），再查最后一个 owner（409），再禁止改自己（403）。前端成员页按同一规则禁用不能操作的下拉框和按钮，后端仍是唯一权限边界。
+- 验证：新增 5 个集成测试（3 个先红后绿）和 12 例规则表测试；组织模块 60 passed；全量 2596 passed / 40 skipped；pyright 0；lint_imports 2 kept；前端 tsc 通过、7 passed；审核探针三个场景均 403。
+- 测试改动：只新增测试，未改已有期望（“唯一 owner 不能禁用自己”仍为 409，靠调整检查顺序保持）。待办：前端报错仍显示后端英文 detail，统一错误格式见计划 R10 B16a。
