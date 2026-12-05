@@ -75,6 +75,7 @@ from scripts.evaluation.run_scoreboard import first_failure, group_of, summarize
             {"status": "completed", "unknown_checks": ["sql_result_equivalent"]},
             "unmeasured:sql_result_equivalent",
         ),
+        ({"status": "awaiting_review"}, "awaiting_review"),
         ({"status": "completed"}, "unknown"),
     ],
 )
@@ -149,3 +150,43 @@ def test_summarize_counts_groups_buckets_cost_and_latency() -> None:
     assert summary["cost"] is None  # one unknown cost is not counted as zero
     assert summary["cost_unknown_cases"] == 1
     assert (summary["seconds_p50"], summary["seconds_p95"]) == (10.0, 16.0)
+
+
+def test_pending_semantic_judge_cases_are_listed_but_not_scored() -> None:
+    """S1c option A: qualitative answers wait for a calibrated judge."""
+    assert (
+        group_of(
+            {
+                "answer_judgment": "pending_semantic_judge",
+                "expected_route": "knowledge_only",
+            }
+        )
+        == "pending_judge"
+    )
+    rows = [
+        {
+            "group": "knowledge_only",
+            "passed": True,
+            "status": "completed",
+            "cost": "0.001",
+            "seconds": 5.0,
+        },
+        {
+            "group": "pending_judge",
+            "passed": False,
+            "status": "completed",
+            "cost": "0.001",
+            "seconds": 6.0,
+        },
+    ]
+
+    summary = summarize(rows)
+
+    assert (summary["cases"], summary["passed"], summary["pending_judge_cases"]) == (
+        1,
+        1,
+        1,
+    )
+    assert "pending_judge" not in summary["by_group"]
+    assert summary["buckets"]["pending:semantic_judge"] == 1
+    assert summary["cost"] == 0.002  # every run case still costs money
