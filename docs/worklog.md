@@ -1482,3 +1482,8 @@
 - 删除文档：被 analysis_task_documents 引用（ON DELETE RESTRICT）时 DELETE /documents/{id} 报 500；改为捕获外键冲突、回滚、返回 409 和中文原因，文档保留（documents 在依赖分层最底层，不能查 workflow 表，捕获冲突也覆盖竞态）。
 - 验证：两个回归测试先红后绿（删除测试撤掉修复后重跑确认失败）；全量 2567 passed / 40 skipped；pyright 0 errors；lint-imports 2 kept。
 - 测试改动：新增 3 个测试，未改已有期望。待办：前端对 409 的提示文案。
+
+## 2026-12-05 S1a：计分板逐题跑法（计划第 0.1 节 S1 第一步）
+- 做了什么：新增 backend/scripts/evaluation/run_scoreboard.py，复用冒烟 runner 的容器内执行方式；一次运行一个临时公司、文档只传一次，每题独立会话，失败、超时、接口报错只记录不中断；每题按链路顺序记“第一个出错的环节”（environment/timeout/worker/planning/data/knowledge/validation/publication/answer/unmeasured）；汇总按题型给通过率和 Wilson 95% 区间、分桶计数、费用和耗时 P50/P95；结果写 artifacts/scoreboard/（不入库）。
+- 验证：新增 19 个单元测试；--self-test 通过；真实试跑 2 次共 5 题 $0.016：4 题分到 planning:route、answer:limitations_correct、data:metric_contract_incomplete、unmeasured:sql_result_equivalent；全量测试与 pyright 见提交说明。
+- 遗留：business_gold_v1 期望值过期、部分题无参考答案（unmeasured），由 S1b 重写；security/collaboration 类题需专用跑法，S1b 一并处理。
