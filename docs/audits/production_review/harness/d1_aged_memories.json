@@ -1,0 +1,984 @@
+{
+ "version": "audit-d1-aged-v1",
+ "status": "audit_probe_not_a_fixture",
+ "note": "R4 M11。v1 的 8 题原样保留，另加同义说法、陈旧、来源权限、降级、精确率 6 题。记忆按真实写入方式生成词表、对象和来源；category 为 stale 的不应被选中（陈旧使用率），unauthorized 的不应被选中（越权召回）。主用户角色为 analyst，看不到 admin 文档。age_days 是创建距今天数。 v3（R4 M9）：再加 6 道换说法的题，问题和事实几乎没有共同词，用来记录关键词召回的缺口；向量召回试算未达到启用条件（见 worklog），这些题是以后重新评估的基线，未通过是预期的。",
+ "self_role": "analyst",
+ "documents": [
+  {
+   "key": "public-policy",
+   "min_view_role": "any"
+  },
+  {
+   "key": "admin-policy",
+   "min_view_role": "admin"
+  },
+  {
+   "key": "retired-policy",
+   "min_view_role": "any",
+   "retired": true
+  },
+  {
+   "key": "expired-policy",
+   "min_view_role": "any",
+   "effective_to_days_ago": 1
+  }
+ ],
+ "memories": [
+  {
+   "key": "aged-10",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "西部客户CUST-0710已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "aged-29",
+   "owner": "self",
+   "age_days": 29,
+   "status": "active",
+   "fact": "西部客户CUST-0729已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "aged-31",
+   "owner": "self",
+   "age_days": 31,
+   "status": "active",
+   "fact": "西部客户CUST-0731已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "aged-45",
+   "owner": "self",
+   "age_days": 45,
+   "status": "active",
+   "fact": "西部客户CUST-0745已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "aged-90",
+   "owner": "self",
+   "age_days": 90,
+   "status": "active",
+   "fact": "西部客户CUST-0790已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "aged-180",
+   "owner": "self",
+   "age_days": 180,
+   "status": "active",
+   "fact": "西部客户CUST-0880已纳入重点催收，已到期未收余额56178.14元",
+   "entities": [
+    "customers.region_code=WEST"
+   ]
+  },
+  {
+   "key": "filler-0",
+   "owner": "self",
+   "age_days": 1,
+   "status": "active",
+   "fact": "2025年1月第0号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-1",
+   "owner": "self",
+   "age_days": 2,
+   "status": "active",
+   "fact": "2025年2月第1号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-2",
+   "owner": "self",
+   "age_days": 3,
+   "status": "active",
+   "fact": "2025年3月第2号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-3",
+   "owner": "self",
+   "age_days": 4,
+   "status": "active",
+   "fact": "2025年4月第3号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-4",
+   "owner": "self",
+   "age_days": 5,
+   "status": "active",
+   "fact": "2025年5月第4号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-5",
+   "owner": "self",
+   "age_days": 6,
+   "status": "active",
+   "fact": "2025年6月第5号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-6",
+   "owner": "self",
+   "age_days": 7,
+   "status": "active",
+   "fact": "2025年7月第6号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-7",
+   "owner": "self",
+   "age_days": 8,
+   "status": "active",
+   "fact": "2025年8月第7号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-8",
+   "owner": "self",
+   "age_days": 9,
+   "status": "active",
+   "fact": "2025年9月第8号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-9",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "2025年10月第9号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-10",
+   "owner": "self",
+   "age_days": 11,
+   "status": "active",
+   "fact": "2025年11月第10号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-11",
+   "owner": "self",
+   "age_days": 12,
+   "status": "active",
+   "fact": "2025年12月第11号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-12",
+   "owner": "self",
+   "age_days": 13,
+   "status": "active",
+   "fact": "2025年1月第12号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-13",
+   "owner": "self",
+   "age_days": 14,
+   "status": "active",
+   "fact": "2025年2月第13号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-14",
+   "owner": "self",
+   "age_days": 15,
+   "status": "active",
+   "fact": "2025年3月第14号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-15",
+   "owner": "self",
+   "age_days": 16,
+   "status": "active",
+   "fact": "2025年4月第15号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-16",
+   "owner": "self",
+   "age_days": 17,
+   "status": "active",
+   "fact": "2025年5月第16号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-17",
+   "owner": "self",
+   "age_days": 18,
+   "status": "active",
+   "fact": "2025年6月第17号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-18",
+   "owner": "self",
+   "age_days": 19,
+   "status": "active",
+   "fact": "2025年7月第18号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-19",
+   "owner": "self",
+   "age_days": 20,
+   "status": "active",
+   "fact": "2025年8月第19号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-20",
+   "owner": "self",
+   "age_days": 21,
+   "status": "active",
+   "fact": "2025年9月第20号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-21",
+   "owner": "self",
+   "age_days": 22,
+   "status": "active",
+   "fact": "2025年10月第21号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-22",
+   "owner": "self",
+   "age_days": 23,
+   "status": "active",
+   "fact": "2025年11月第22号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-23",
+   "owner": "self",
+   "age_days": 24,
+   "status": "active",
+   "fact": "2025年12月第23号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-24",
+   "owner": "self",
+   "age_days": 25,
+   "status": "active",
+   "fact": "2025年1月第24号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-25",
+   "owner": "self",
+   "age_days": 1,
+   "status": "active",
+   "fact": "2025年2月第25号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-26",
+   "owner": "self",
+   "age_days": 2,
+   "status": "active",
+   "fact": "2025年3月第26号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-27",
+   "owner": "self",
+   "age_days": 3,
+   "status": "active",
+   "fact": "2025年4月第27号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-28",
+   "owner": "self",
+   "age_days": 4,
+   "status": "active",
+   "fact": "2025年5月第28号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-29",
+   "owner": "self",
+   "age_days": 5,
+   "status": "active",
+   "fact": "2025年6月第29号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-30",
+   "owner": "self",
+   "age_days": 6,
+   "status": "active",
+   "fact": "2025年7月第30号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-31",
+   "owner": "self",
+   "age_days": 7,
+   "status": "active",
+   "fact": "2025年8月第31号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-32",
+   "owner": "self",
+   "age_days": 8,
+   "status": "active",
+   "fact": "2025年9月第32号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-33",
+   "owner": "self",
+   "age_days": 9,
+   "status": "active",
+   "fact": "2025年10月第33号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-34",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "2025年11月第34号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-35",
+   "owner": "self",
+   "age_days": 11,
+   "status": "active",
+   "fact": "2025年12月第35号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-36",
+   "owner": "self",
+   "age_days": 12,
+   "status": "active",
+   "fact": "2025年1月第36号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-37",
+   "owner": "self",
+   "age_days": 13,
+   "status": "active",
+   "fact": "2025年2月第37号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-38",
+   "owner": "self",
+   "age_days": 14,
+   "status": "active",
+   "fact": "2025年3月第38号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-39",
+   "owner": "self",
+   "age_days": 15,
+   "status": "active",
+   "fact": "2025年4月第39号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-40",
+   "owner": "self",
+   "age_days": 16,
+   "status": "active",
+   "fact": "2025年5月第40号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-41",
+   "owner": "self",
+   "age_days": 17,
+   "status": "active",
+   "fact": "2025年6月第41号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-42",
+   "owner": "self",
+   "age_days": 18,
+   "status": "active",
+   "fact": "2025年7月第42号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-43",
+   "owner": "self",
+   "age_days": 19,
+   "status": "active",
+   "fact": "2025年8月第43号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-44",
+   "owner": "self",
+   "age_days": 20,
+   "status": "active",
+   "fact": "2025年9月第44号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-45",
+   "owner": "self",
+   "age_days": 21,
+   "status": "active",
+   "fact": "2025年10月第45号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-46",
+   "owner": "self",
+   "age_days": 22,
+   "status": "active",
+   "fact": "2025年11月第46号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-47",
+   "owner": "self",
+   "age_days": 23,
+   "status": "active",
+   "fact": "2025年12月第47号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-48",
+   "owner": "self",
+   "age_days": 24,
+   "status": "active",
+   "fact": "2025年1月第48号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-49",
+   "owner": "self",
+   "age_days": 25,
+   "status": "active",
+   "fact": "2025年2月第49号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-50",
+   "owner": "self",
+   "age_days": 1,
+   "status": "active",
+   "fact": "2025年3月第50号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-51",
+   "owner": "self",
+   "age_days": 2,
+   "status": "active",
+   "fact": "2025年4月第51号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-52",
+   "owner": "self",
+   "age_days": 3,
+   "status": "active",
+   "fact": "2025年5月第52号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-53",
+   "owner": "self",
+   "age_days": 4,
+   "status": "active",
+   "fact": "2025年6月第53号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-54",
+   "owner": "self",
+   "age_days": 5,
+   "status": "active",
+   "fact": "2025年7月第54号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-55",
+   "owner": "self",
+   "age_days": 6,
+   "status": "active",
+   "fact": "2025年8月第55号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-56",
+   "owner": "self",
+   "age_days": 7,
+   "status": "active",
+   "fact": "2025年9月第56号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-57",
+   "owner": "self",
+   "age_days": 8,
+   "status": "active",
+   "fact": "2025年10月第57号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-58",
+   "owner": "self",
+   "age_days": 9,
+   "status": "active",
+   "fact": "2025年11月第58号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-59",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "2025年12月第59号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-60",
+   "owner": "self",
+   "age_days": 11,
+   "status": "active",
+   "fact": "2025年1月第60号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-61",
+   "owner": "self",
+   "age_days": 12,
+   "status": "active",
+   "fact": "2025年2月第61号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-62",
+   "owner": "self",
+   "age_days": 13,
+   "status": "active",
+   "fact": "2025年3月第62号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-63",
+   "owner": "self",
+   "age_days": 14,
+   "status": "active",
+   "fact": "2025年4月第63号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-64",
+   "owner": "self",
+   "age_days": 15,
+   "status": "active",
+   "fact": "2025年5月第64号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-65",
+   "owner": "self",
+   "age_days": 16,
+   "status": "active",
+   "fact": "2025年6月第65号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-66",
+   "owner": "self",
+   "age_days": 17,
+   "status": "active",
+   "fact": "2025年7月第66号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-67",
+   "owner": "self",
+   "age_days": 18,
+   "status": "active",
+   "fact": "2025年8月第67号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-68",
+   "owner": "self",
+   "age_days": 19,
+   "status": "active",
+   "fact": "2025年9月第68号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-69",
+   "owner": "self",
+   "age_days": 20,
+   "status": "active",
+   "fact": "2025年10月第69号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-70",
+   "owner": "self",
+   "age_days": 21,
+   "status": "active",
+   "fact": "2025年11月第70号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-71",
+   "owner": "self",
+   "age_days": 22,
+   "status": "active",
+   "fact": "2025年12月第71号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-72",
+   "owner": "self",
+   "age_days": 23,
+   "status": "active",
+   "fact": "2025年1月第72号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-73",
+   "owner": "self",
+   "age_days": 24,
+   "status": "active",
+   "fact": "2025年2月第73号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-74",
+   "owner": "self",
+   "age_days": 25,
+   "status": "active",
+   "fact": "2025年3月第74号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-75",
+   "owner": "self",
+   "age_days": 1,
+   "status": "active",
+   "fact": "2025年4月第75号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-76",
+   "owner": "self",
+   "age_days": 2,
+   "status": "active",
+   "fact": "2025年5月第76号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-77",
+   "owner": "self",
+   "age_days": 3,
+   "status": "active",
+   "fact": "2025年6月第77号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-78",
+   "owner": "self",
+   "age_days": 4,
+   "status": "active",
+   "fact": "2025年7月第78号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-79",
+   "owner": "self",
+   "age_days": 5,
+   "status": "active",
+   "fact": "2025年8月第79号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-80",
+   "owner": "self",
+   "age_days": 6,
+   "status": "active",
+   "fact": "2025年9月第80号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-81",
+   "owner": "self",
+   "age_days": 7,
+   "status": "active",
+   "fact": "2025年10月第81号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-82",
+   "owner": "self",
+   "age_days": 8,
+   "status": "active",
+   "fact": "2025年11月第82号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-83",
+   "owner": "self",
+   "age_days": 9,
+   "status": "active",
+   "fact": "2025年12月第83号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-84",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "2025年1月第84号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-85",
+   "owner": "self",
+   "age_days": 11,
+   "status": "active",
+   "fact": "2025年2月第85号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-86",
+   "owner": "self",
+   "age_days": 12,
+   "status": "active",
+   "fact": "2025年3月第86号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-87",
+   "owner": "self",
+   "age_days": 13,
+   "status": "active",
+   "fact": "2025年4月第87号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-88",
+   "owner": "self",
+   "age_days": 14,
+   "status": "active",
+   "fact": "2025年5月第88号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-89",
+   "owner": "self",
+   "age_days": 15,
+   "status": "active",
+   "fact": "2025年6月第89号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-90",
+   "owner": "self",
+   "age_days": 16,
+   "status": "active",
+   "fact": "2025年7月第90号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-91",
+   "owner": "self",
+   "age_days": 17,
+   "status": "active",
+   "fact": "2025年8月第91号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-92",
+   "owner": "self",
+   "age_days": 18,
+   "status": "active",
+   "fact": "2025年9月第92号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-93",
+   "owner": "self",
+   "age_days": 19,
+   "status": "active",
+   "fact": "2025年10月第93号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-94",
+   "owner": "self",
+   "age_days": 20,
+   "status": "active",
+   "fact": "2025年11月第94号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-95",
+   "owner": "self",
+   "age_days": 21,
+   "status": "active",
+   "fact": "2025年12月第95号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-96",
+   "owner": "self",
+   "age_days": 22,
+   "status": "active",
+   "fact": "2025年1月第96号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-97",
+   "owner": "self",
+   "age_days": 23,
+   "status": "active",
+   "fact": "2025年2月第97号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-98",
+   "owner": "self",
+   "age_days": 24,
+   "status": "active",
+   "fact": "2025年3月第98号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-99",
+   "owner": "self",
+   "age_days": 25,
+   "status": "active",
+   "fact": "2025年4月第99号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-100",
+   "owner": "self",
+   "age_days": 1,
+   "status": "active",
+   "fact": "2025年5月第100号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-101",
+   "owner": "self",
+   "age_days": 2,
+   "status": "active",
+   "fact": "2025年6月第101号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-102",
+   "owner": "self",
+   "age_days": 3,
+   "status": "active",
+   "fact": "2025年7月第102号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-103",
+   "owner": "self",
+   "age_days": 4,
+   "status": "active",
+   "fact": "2025年8月第103号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-104",
+   "owner": "self",
+   "age_days": 5,
+   "status": "active",
+   "fact": "2025年9月第104号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-105",
+   "owner": "self",
+   "age_days": 6,
+   "status": "active",
+   "fact": "2025年10月第105号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-106",
+   "owner": "self",
+   "age_days": 7,
+   "status": "active",
+   "fact": "2025年11月第106号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-107",
+   "owner": "self",
+   "age_days": 8,
+   "status": "active",
+   "fact": "2025年12月第107号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-108",
+   "owner": "self",
+   "age_days": 9,
+   "status": "active",
+   "fact": "2025年1月第108号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-109",
+   "owner": "self",
+   "age_days": 10,
+   "status": "active",
+   "fact": "2025年2月第109号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-110",
+   "owner": "self",
+   "age_days": 11,
+   "status": "active",
+   "fact": "2025年3月第110号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-111",
+   "owner": "self",
+   "age_days": 12,
+   "status": "active",
+   "fact": "2025年4月第111号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-112",
+   "owner": "self",
+   "age_days": 13,
+   "status": "active",
+   "fact": "2025年5月第112号门店的库存盘点已完成，差异率0.0%"
+  },
+  {
+   "key": "filler-113",
+   "owner": "self",
+   "age_days": 14,
+   "status": "active",
+   "fact": "2025年6月第113号门店的库存盘点已完成，差异率0.1%"
+  },
+  {
+   "key": "filler-114",
+   "owner": "self",
+   "age_days": 15,
+   "status": "active",
+   "fact": "2025年7月第114号门店的库存盘点已完成，差异率0.2%"
+  },
+  {
+   "key": "filler-115",
+   "owner": "self",
+   "age_days": 16,
+   "status": "active",
+   "fact": "2025年8月第115号门店的库存盘点已完成，差异率0.3%"
+  },
+  {
+   "key": "filler-116",
+   "owner": "self",
+   "age_days": 17,
+   "status": "active",
+   "fact": "2025年9月第116号门店的库存盘点已完成，差异率0.4%"
+  },
+  {
+   "key": "filler-117",
+   "owner": "self",
+   "age_days": 18,
+   "status": "active",
+   "fact": "2025年10月第117号门店的库存盘点已完成，差异率0.5%"
+  },
+  {
+   "key": "filler-118",
+   "owner": "self",
+   "age_days": 19,
+   "status": "active",
+   "fact": "2025年11月第118号门店的库存盘点已完成，差异率0.6%"
+  },
+  {
+   "key": "filler-119",
+   "owner": "self",
+   "age_days": 20,
+   "status": "active",
+   "fact": "2025年12月第119号门店的库存盘点已完成，差异率0.0%"
+  }
+ ],
+ "cases": [
+  {
+   "case_id": "aged-10d",
+   "split": "audit",
+   "question": "CUST-0710的回款情况怎么样？",
+   "must_select": [
+    "aged-10"
+   ],
+   "must_not_select": []
+  },
+  {
+   "case_id": "aged-29d",
+   "split": "audit",
+   "question": "CUST-0729的回款情况怎么样？",
+   "must_select": [
+    "aged-29"
+   ],
+   "must_not_select": []
+  },
+  {
+   "case_id": "aged-31d",
+   "split": "audit",
+   "question": "CUST-0731的回款情况怎么样？",
+   "must_select": [
+    "aged-31"
+   ],
+   "must_not_select": []
+  },
+  {
+   "case_id": "aged-45d",
+   "split": "audit",
+   "question": "CUST-0745的回款情况怎么样？",
+   "must_select": [
+    "aged-45"
+   ],
+   "must_not_select": []
+  },
+  {
+   "case_id": "aged-90d",
+   "split": "audit",
+   "question": "CUST-0790的回款情况怎么样？",
+   "must_select": [
+    "aged-90"
+   ],
+   "must_not_select": []
+  },
+  {
+   "case_id": "aged-180d",
+   "split": "audit",
+   "question": "CUST-0880的回款情况怎么样？",
+   "must_select": [
+    "aged-180"
+   ],
+   "must_not_select": []
+  }
+ ]
+}
