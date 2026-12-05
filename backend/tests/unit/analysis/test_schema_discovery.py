@@ -29,6 +29,7 @@ class FakeCursor:
                 ("products", "sku", "character varying", "NO"),
             ],
             [("inventory_balances", "product_id", "products", "id")],
+            [("inventory_balances", "product_id"), ("products", "id")],
         ]
         result = results[self._fetch_index]
         self._fetch_index += 1
@@ -83,8 +84,12 @@ def test_discovers_columns_and_foreign_keys(monkeypatch) -> None:
             "right_column": "id",
         }
     ]
+    assert catalog["unique_columns"] == [
+        {"table": "inventory_balances", "column": "product_id"},
+        {"table": "products", "column": "id"},
+    ]
     assert len(fingerprint) == 64
-    assert len(connection.cursor_instance.executions) == 2
+    assert len(connection.cursor_instance.executions) == 3
     assert all(
         params == ("public",) for _, params in connection.cursor_instance.executions
     )

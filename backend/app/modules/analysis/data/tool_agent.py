@@ -393,6 +393,7 @@ class _DataToolSession:
             candidate.sql,
             candidate.query_contract,
             evaluation_scope=self.evaluation_scope,
+            catalog=self._catalog,
         )
         refused = self._gate(candidate, metric_assessment)
         if refused is not None:

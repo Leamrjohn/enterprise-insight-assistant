@@ -1,5 +1,10 @@
+import pytest
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
-from app.modules.analysis.metrics.metric_validation import assess_metric_query
+from app.modules.analysis.metrics.metric_validation import (
+    assess_metric_query,
+    rows_kept_once,
+)
 
 
 def _revenue_contract(**overrides: object) -> QueryContract:
@@ -287,8 +292,25 @@ def test_status_filter_in_the_on_of_the_metric_table_counts() -> None:
     assert assessment.status == "supported"
 
 
-def test_lookup_tables_outside_the_join_catalog_are_not_judged() -> None:
-    """Recorded model SQL: regions is a lookup by region code, one row per order."""
+def test_lookup_joined_by_its_foreign_key_keeps_one_row_per_order() -> None:
+    """Recorded model SQL: regions is a lookup by region code, one row per order.
+
+    P0-d2: the snapshot's foreign key customers.region_code -> regions.code proves
+    it; before, the join passed only because regions was missing from BUSINESS_JOINS.
+    """
+    catalog = SnapshotCatalog(
+        tables={
+            "sales_orders": frozenset(),
+            "customers": frozenset(),
+            "regions": frozenset(),
+        },
+        joins=frozenset(
+            {
+                ("sales_orders", "customer_id", "customers", "id"),
+                ("customers", "region_code", "regions", "code"),
+            }
+        ),
+    )
     assessment = assess_metric_query(
         f"""
         SELECT r.name, SUM(o.total_amount) AS "销售额"
@@ -299,6 +321,269 @@ def test_lookup_tables_outside_the_join_catalog_are_not_judged() -> None:
         GROUP BY r.name
         """,
         _revenue_contract(),
+        catalog=catalog,
     )
 
     assert assessment.status == "supported"
+
+
+# P0-d2: one-to-many joins are judged by the tenant's own foreign keys and unique
+# columns, not by the hand-written demo join list.  Keys below mirror the acme demo
+# database (scripts/data/generate_business_data.py).
+
+_DEMO_FOREIGN_KEYS = frozenset(
+    {
+        ("sales_orders", "customer_id", "customers", "id"),
+        ("sales_orders", "sales_rep_id", "employees", "id"),
+        ("sales_order_items", "order_id", "sales_orders", "id"),
+        ("sales_order_items", "product_id", "products", "id"),
+        ("invoices", "order_id", "sales_orders", "id"),
+        ("payments", "invoice_id", "invoices", "id"),
+        ("shipments", "order_id", "sales_orders", "id"),
+        ("returns", "order_item_id", "sales_order_items", "id"),
+        ("inventory_movements", "product_id", "products", "id"),
+        ("purchase_order_items", "product_id", "products", "id"),
+        ("customers", "account_manager_id", "employees", "id"),
+        ("employees", "cost_center_id", "cost_centers", "id"),
+        ("monthly_budgets", "cost_center_id", "cost_centers", "id"),
+        ("expense_entries", "cost_center_id", "cost_centers", "id"),
+        ("crm_notes", "customer_id", "customers", "id"),
+        ("crm_notes", "employee_id", "employees", "id"),
+        ("business_documents", "related_customer_id", "customers", "id"),
+        ("service_tickets", "customer_id", "customers", "id"),
+        ("service_tickets", "order_id", "sales_orders", "id"),
+        ("service_tickets", "product_id", "products", "id"),
+    }
+)
+_DEMO_TABLES = {t for fk in _DEMO_FOREIGN_KEYS for t in (fk[0], fk[2])}
+_DEMO_UNIQUE = frozenset(
+    {(table, "id") for table in _DEMO_TABLES}
+    | {("invoices", "order_id"), ("shipments", "order_id")}
+)
+DEMO_CATALOG = SnapshotCatalog(
+    tables={table: frozenset({"id"}) for table in _DEMO_TABLES},
+    joins=_DEMO_FOREIGN_KEYS,
+    unique_columns=_DEMO_UNIQUE,
+)
+
+
+def _contract(ref: str, time_column: str) -> QueryContract:
+    return QueryContract.model_validate(
+        {
+            "required_concepts": ["指标"],
+            "expected_columns": ["指标"],
+            "result_kind": "aggregate",
+            "metric_definition_ref": ref,
+            "time_scope_column": time_column,
+        }
+    )
+
+
+_REV = ("revenue/v1", "sales_orders.order_date")
+_CNT = ("delivered_order_count/v1", "sales_orders.order_date")
+_EXP = ("expense_amount/v1", "expense_entries.expense_date")
+_TIX = ("ticket_count/v1", "service_tickets.opened_date")
+_W = (
+    "o.status = 'delivered' AND o.order_date >= DATE '2025-01-01'"
+    " AND o.order_date < DATE '2026-01-01'"
+)
+_S = "SELECT SUM(o.total_amount) FROM sales_orders o"
+_K = "SELECT COUNT(o.id) FROM sales_orders o"
+_EW = "e.expense_date >= DATE '2025-01-01'"
+_TW = "t.opened_date >= DATE '2025-01-01'"
+
+# (case, metric, sql, repeats_rows) — audit D6 adversarial set, 16 fan-out + 6 safe.
+FAN_OUT_CASES = [
+    (
+        "rev_crm_notes_via_customer",
+        _REV,
+        f"{_S} JOIN customers c ON c.id = o.customer_id JOIN crm_notes n ON n.customer_id = c.id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_crm_notes_via_rep",
+        _REV,
+        f"{_S} JOIN employees m ON m.id = o.sales_rep_id JOIN crm_notes n ON n.employee_id = m.id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_documents_via_customer",
+        _REV,
+        f"{_S} JOIN customers c ON c.id = o.customer_id JOIN business_documents d ON d.related_customer_id = c.id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_returns_via_items",
+        _REV,
+        f"{_S} JOIN sales_order_items i ON i.order_id = o.id JOIN returns r ON r.order_item_id = i.id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_inventory_via_items",
+        _REV,
+        f"{_S} JOIN sales_order_items i ON i.order_id = o.id JOIN inventory_movements v ON v.product_id = i.product_id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_customers_of_manager",
+        _REV,
+        f"{_S} JOIN customers c ON c.id = o.customer_id JOIN employees m ON m.id = c.account_manager_id JOIN customers c2 ON c2.account_manager_id = m.id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_budget_via_rep",
+        _REV,
+        f"{_S} JOIN employees m ON m.id = o.sales_rep_id JOIN monthly_budgets b ON b.cost_center_id = m.cost_center_id WHERE {_W}",
+        True,
+    ),
+    (
+        "rev_tickets_via_customer",
+        _REV,
+        f"{_S} JOIN service_tickets t ON t.customer_id = o.customer_id WHERE {_W}",
+        True,
+    ),
+    (
+        "cnt_crm_notes_via_customer",
+        _CNT,
+        f"{_K} JOIN customers c ON c.id = o.customer_id JOIN crm_notes n ON n.customer_id = c.id WHERE {_W}",
+        True,
+    ),
+    (
+        "cnt_payments_via_invoice",
+        _CNT,
+        f"{_K} JOIN invoices iv ON iv.order_id = o.id JOIN payments p ON p.invoice_id = iv.id WHERE {_W}",
+        True,
+    ),
+    (
+        "exp_employees_via_cost_center",
+        _EXP,
+        f"SELECT SUM(e.amount) FROM expense_entries e JOIN cost_centers cc ON cc.id = e.cost_center_id JOIN employees m ON m.cost_center_id = cc.id WHERE {_EW}",
+        True,
+    ),
+    (
+        "exp_budgets_via_cost_center",
+        _EXP,
+        f"SELECT SUM(e.amount) FROM expense_entries e JOIN monthly_budgets b ON b.cost_center_id = e.cost_center_id WHERE {_EW}",
+        True,
+    ),
+    (
+        "tix_items_via_order",
+        _TIX,
+        f"SELECT COUNT(t.id) FROM service_tickets t JOIN sales_order_items i ON i.order_id = t.order_id WHERE {_TW}",
+        True,
+    ),
+    (
+        "tix_crm_notes_via_customer",
+        _TIX,
+        f"SELECT COUNT(t.id) FROM service_tickets t JOIN crm_notes n ON n.customer_id = t.customer_id WHERE {_TW}",
+        True,
+    ),
+    (
+        "tix_inventory_via_product",
+        _TIX,
+        f"SELECT COUNT(t.id) FROM service_tickets t JOIN inventory_movements v ON v.product_id = t.product_id WHERE {_TW}",
+        True,
+    ),
+    (
+        "tix_po_items_via_product",
+        _TIX,
+        f"SELECT COUNT(t.id) FROM service_tickets t JOIN purchase_order_items pi ON pi.product_id = t.product_id WHERE {_TW}",
+        True,
+    ),
+    (
+        "rev_shipments_one_to_one",
+        _REV,
+        f"{_S} JOIN shipments s ON s.order_id = o.id WHERE {_W}",
+        False,
+    ),
+    (
+        "rev_invoices_one_to_one",
+        _REV,
+        f"{_S} JOIN invoices iv ON iv.order_id = o.id WHERE {_W}",
+        False,
+    ),
+    (
+        "rev_customer_many_to_one",
+        _REV,
+        f"{_S} JOIN customers c ON c.id = o.customer_id WHERE {_W}",
+        False,
+    ),
+    (
+        "rev_rep_many_to_one",
+        _REV,
+        f"{_S} JOIN employees m ON m.id = o.sales_rep_id WHERE {_W}",
+        False,
+    ),
+    (
+        "exp_cost_center_many_to_one",
+        _EXP,
+        f"SELECT SUM(e.amount) FROM expense_entries e JOIN cost_centers cc ON cc.id = e.cost_center_id WHERE {_EW}",
+        False,
+    ),
+    (
+        "tix_customer_many_to_one",
+        _TIX,
+        f"SELECT COUNT(t.id) FROM service_tickets t JOIN customers c ON c.id = t.customer_id WHERE {_TW}",
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql", "repeats_rows"),
+    [case[1:] for case in FAN_OUT_CASES],
+    ids=[case[0] for case in FAN_OUT_CASES],
+)
+def test_fan_out_is_judged_by_tenant_keys(metric, sql, repeats_rows) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
+
+    assert (assessment.status != "supported") is repeats_rows, assessment.reason
+
+
+def test_old_snapshot_without_unique_columns_treats_one_to_one_as_risky() -> None:
+    """Fail closed: without proof that invoices.order_id is unique, it may repeat."""
+    old = SnapshotCatalog(tables=DEMO_CATALOG.tables, joins=_DEMO_FOREIGN_KEYS)
+    sql = f"{_S} JOIN invoices iv ON iv.order_id = o.id WHERE {_W}"
+
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=old)
+
+    assert assessment.status == "insufficient"
+    assert "invoices" in assessment.reason
+
+
+def test_rows_kept_once_follows_only_safe_key_steps() -> None:
+    aliases = {"e": "expense_entries", "cc": "cost_centers", "m": "employees"}
+    equalities = [
+        ("cc", "id", "e", "cost_center_id"),
+        ("m", "cost_center_id", "cc", "id"),
+    ]
+
+    kept = rows_kept_once({"e"}, aliases, equalities, _DEMO_FOREIGN_KEYS, _DEMO_UNIQUE)
+
+    # Expense -> cost centre is many-to-one; cost centre -> employees is one-to-many.
+    assert kept == {"e", "cc"}
+
+
+def test_rows_kept_once_needs_a_unique_child_key_to_step_down() -> None:
+    aliases = {"o": "sales_orders", "iv": "invoices"}
+    equalities = [("iv", "order_id", "o", "id")]
+
+    with_unique = rows_kept_once(
+        {"o"}, aliases, equalities, _DEMO_FOREIGN_KEYS, _DEMO_UNIQUE
+    )
+    without = rows_kept_once(
+        {"o"}, aliases, equalities, _DEMO_FOREIGN_KEYS, frozenset()
+    )
+
+    assert with_unique == {"o", "iv"}
+    assert without == {"o"}
+
+
+def test_rows_kept_once_ignores_joins_that_are_not_a_foreign_key() -> None:
+    # Two children of customers matched to each other: many-to-many.
+    aliases = {"o": "sales_orders", "t": "service_tickets"}
+    equalities = [("t", "customer_id", "o", "customer_id")]
+
+    assert rows_kept_once(
+        {"o"}, aliases, equalities, _DEMO_FOREIGN_KEYS, _DEMO_UNIQUE
+    ) == {"o"}

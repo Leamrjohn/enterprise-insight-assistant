@@ -66,6 +66,27 @@ def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
             (schema,),
         )
         join_rows = cursor.fetchall()
+        # P0-d2: single-column primary keys and unique constraints; a foreign key on
+        # a unique column is one-to-one, so joining from its parent repeats no row.
+        cursor.execute(
+            """
+                SELECT key_table.relname, key_column.attname
+                FROM pg_catalog.pg_constraint AS key_constraint
+                JOIN pg_catalog.pg_class AS key_table
+                  ON key_table.oid = key_constraint.conrelid
+                JOIN pg_catalog.pg_namespace AS key_namespace
+                  ON key_namespace.oid = key_table.relnamespace
+                JOIN pg_catalog.pg_attribute AS key_column
+                  ON key_column.attrelid = key_table.oid
+                 AND key_column.attnum = key_constraint.conkey[1]
+                WHERE key_constraint.contype IN ('p', 'u')
+                  AND key_namespace.nspname = %s
+                  AND array_length(key_constraint.conkey, 1) = 1
+                ORDER BY key_table.relname, key_column.attname
+                """,
+            (schema,),
+        )
+        unique_rows = cursor.fetchall()
     tables: dict[str, list[dict]] = {}
     for table_name, column_name, data_type, is_nullable in rows:
         tables.setdefault(table_name, []).append(
@@ -83,6 +104,9 @@ def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
                 "right_column": right_column,
             }
             for left_table, left_column, right_table, right_column in join_rows
+        ],
+        "unique_columns": [
+            {"table": table, "column": column} for table, column in unique_rows
         ],
     }
     encoded = json.dumps(catalog, ensure_ascii=False, sort_keys=True).encode()

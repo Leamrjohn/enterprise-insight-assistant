@@ -359,3 +359,133 @@ def test_analyst_can_choose_a_data_source_without_reading_its_configuration(
         ]
     finally:
         app.dependency_overrides[get_current_user] = lambda: test_user
+
+
+def _add_member(db_session, company_id: int, username: str, role: str) -> CompanyMember:
+    user = User(
+        name=username,
+        username=username,
+        password_hash=hash_password(username + "-password"),
+        api_key=username + "-api-key",
+    )
+    db_session.add(user)
+    db_session.flush()
+    member = CompanyMember(
+        company_id=company_id, user_id=user.id, role=role, status="approved"
+    )
+    db_session.add(member)
+    db_session.commit()
+    return member
+
+
+def _as(user: User):
+    app.dependency_overrides[get_current_user] = lambda: user
+
+
+def test_admin_cannot_grant_owner_to_self_or_others(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    """P0-f: audit S10-F01 — an admin made itself owner through PATCH."""
+    company_id = _bootstrap_company(client, "Acme")
+    admin = _add_member(db_session, company_id, "escalating-admin", "admin")
+    analyst = _add_member(db_session, company_id, "plain-analyst", "analyst")
+
+    _as(db_session.get(User, admin.user_id))
+    try:
+        to_self = client.patch(f"/company/members/{admin.id}", json={"role": "owner"})
+        to_other = client.patch(
+            f"/company/members/{analyst.id}", json={"role": "owner"}
+        )
+    finally:
+        _as(test_user)
+
+    assert to_self.status_code == 403
+    assert to_other.status_code == 403
+    db_session.refresh(admin)
+    db_session.refresh(analyst)
+    assert (admin.role, analyst.role) == ("admin", "analyst")
+
+
+def test_admin_cannot_change_an_owner_even_when_another_owner_remains(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    company_id = _bootstrap_company(client, "Acme")
+    second_owner = _add_member(db_session, company_id, "second-owner", "owner")
+    admin = _add_member(db_session, company_id, "owner-hunting-admin", "admin")
+
+    _as(db_session.get(User, admin.user_id))
+    try:
+        disabled = client.patch(
+            f"/company/members/{second_owner.id}", json={"status": "disabled"}
+        )
+        demoted = client.patch(
+            f"/company/members/{second_owner.id}", json={"role": "viewer"}
+        )
+    finally:
+        _as(test_user)
+
+    assert disabled.status_code == 403
+    assert demoted.status_code == 403
+    db_session.refresh(second_owner)
+    assert (second_owner.role, second_owner.status) == ("owner", "approved")
+
+
+def test_nobody_changes_their_own_role_or_status(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    company_id = _bootstrap_company(client, "Acme")
+    _add_member(db_session, company_id, "other-owner", "owner")
+    own = db_session.query(CompanyMember).filter_by(user_id=test_user.id).one()
+
+    demote_self = client.patch(f"/company/members/{own.id}", json={"role": "admin"})
+    disable_self = client.patch(
+        f"/company/members/{own.id}", json={"status": "disabled"}
+    )
+
+    assert demote_self.status_code == 403
+    assert disable_self.status_code == 403
+
+
+def test_owner_still_manages_other_members(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    company_id = _bootstrap_company(client, "Acme")
+    analyst = _add_member(db_session, company_id, "promoted-analyst", "analyst")
+
+    promoted = client.patch(f"/company/members/{analyst.id}", json={"role": "owner"})
+
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "owner"
+
+
+def test_admin_manages_only_members_below_admin(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    """P0-f option B: only an owner appoints or removes admins."""
+    company_id = _bootstrap_company(client, "Acme")
+    admin = _add_member(db_session, company_id, "managing-admin", "admin")
+    other_admin = _add_member(db_session, company_id, "peer-admin", "admin")
+    analyst = _add_member(db_session, company_id, "managed-analyst", "analyst")
+    viewer = _add_member(db_session, company_id, "managed-viewer", "viewer")
+
+    _as(db_session.get(User, admin.user_id))
+    try:
+        promote_to_admin = client.patch(
+            f"/company/members/{analyst.id}", json={"role": "admin"}
+        )
+        touch_peer = client.patch(
+            f"/company/members/{other_admin.id}", json={"status": "disabled"}
+        )
+        demote = client.patch(f"/company/members/{analyst.id}", json={"role": "viewer"})
+        disable = client.patch(
+            f"/company/members/{viewer.id}", json={"status": "disabled"}
+        )
+    finally:
+        _as(test_user)
+
+    assert promote_to_admin.status_code == 403
+    assert touch_peer.status_code == 403
+    assert demote.status_code == 200
+    assert demote.json()["role"] == "viewer"
+    assert disable.status_code == 200
+    assert disable.json()["status"] == "disabled"

@@ -64,3 +64,24 @@ ROLE_CLEARANCE: dict[str, DataClass] = {
 def may_analyze(role: str) -> bool:
     """True if role may run an analysis: submit a task, and have memories used in it."""
     return "data:query" in ROLE_PERMISSIONS.get(role, frozenset())
+
+
+# P0-f (audit S10-F01): who may change whose membership.  Higher manages lower.
+ROLE_RANK: dict[str, int] = {"viewer": 0, "analyst": 1, "admin": 2, "owner": 3}
+
+
+def may_manage_member(actor_role: str, target_role: str, new_role: str | None) -> bool:
+    """True if actor_role may change a member holding target_role (to new_role).
+
+    An owner manages everyone (the last-owner rule is checked separately); anyone
+    else only members ranked below them, and only into a role ranked below them.
+    Nobody manages their own membership: the caller checks that first.
+    """
+    if actor_role == "owner":
+        return True
+    rank = ROLE_RANK.get(actor_role, -1)
+    if rank < ROLE_RANK["admin"]:
+        return False  # analysts and viewers manage no one
+    return ROLE_RANK.get(target_role, rank) < rank and (
+        new_role is None or ROLE_RANK.get(new_role, rank) < rank
+    )
