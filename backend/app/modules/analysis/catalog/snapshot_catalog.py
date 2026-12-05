@@ -12,6 +12,9 @@ class SnapshotCatalog:
 
     tables: dict[str, frozenset[str]]
     joins: frozenset[tuple[str, str, str, str]]
+    # P0-d2: (table, column) pairs that hold one value per row.  Snapshots taken
+    # before this field existed have none, so every join is judged as one-to-many.
+    unique_columns: frozenset[tuple[str, str]] = frozenset()
 
     @classmethod
     def from_snapshot(cls, snapshot: dict[str, Any]) -> SnapshotCatalog:
@@ -58,7 +61,28 @@ class SnapshotCatalog:
                 )
             joins.add((left_table, left_column, right_table, right_column))
 
-        return cls(tables=tables, joins=frozenset(joins))
+        unique_columns: set[tuple[str, str]] = set()
+        raw_unique = snapshot.get("unique_columns", [])
+        if not isinstance(raw_unique, list):
+            raise ValueError("Schema snapshot contains invalid unique metadata")  # noqa: TRY004
+        for item in raw_unique:
+            table = item.get("table") if isinstance(item, dict) else None
+            column = item.get("column") if isinstance(item, dict) else None
+            if not (
+                isinstance(table, str)
+                and isinstance(column, str)
+                and column in tables.get(table, ())
+            ):
+                raise ValueError(
+                    "Schema snapshot unique metadata references an unknown column"
+                )
+            unique_columns.add((table, column))
+
+        return cls(
+            tables=tables,
+            joins=frozenset(joins),
+            unique_columns=frozenset(unique_columns),
+        )
 
     def has_table(self, table_name: str) -> bool:
         return table_name in self.tables

@@ -14,6 +14,11 @@ from app.modules.analysis.data.sql_validator import validate_sql
         {"tables": {1: [{"name": "id"}]}},
         {"tables": {"orders": [{"name": "id"}]}, "joins": {}},
         {"tables": {"orders": [{"name": "id"}]}, "joins": ["not-a-join"]},
+        {"tables": {"orders": [{"name": "id"}]}, "unique_columns": {}},
+        {
+            "tables": {"orders": [{"name": "id"}]},
+            "unique_columns": [{"table": "orders", "column": "missing"}],
+        },
     ],
 )
 def test_malformed_snapshot_contents_keep_value_error_contract(snapshot):
@@ -72,3 +77,21 @@ def test_rejects_table_with_wrong_schema() -> None:
 def test_rejects_table_not_present_in_company_snapshot() -> None:
     with pytest.raises(ValueError, match="不在当前公司数据目录中"):
         validate("SELECT o.total_amount FROM sales_orders AS o")
+
+
+def test_reads_unique_columns_and_defaults_to_none_for_old_snapshots() -> None:
+    """P0-d2: unique columns decide one-to-one joins; old snapshots have none."""
+    tables = {"orders": [{"name": "id"}], "invoices": [{"name": "order_id"}]}
+    current = SnapshotCatalog.from_snapshot(
+        {
+            "tables": tables,
+            "unique_columns": [
+                {"table": "orders", "column": "id"},
+                {"table": "invoices", "column": "order_id"},
+            ],
+        }
+    )
+    old = SnapshotCatalog.from_snapshot({"tables": tables})
+
+    assert current.unique_columns == {("orders", "id"), ("invoices", "order_id")}
+    assert old.unique_columns == frozenset()

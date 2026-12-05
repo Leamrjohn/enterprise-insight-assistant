@@ -22,7 +22,8 @@ from app.modules.evaluation.result_fingerprint import (
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 CATALOG = SnapshotCatalog(
     tables={name: list(table.columns) for name, table in BUSINESS_TABLES.items()},
-    joins=[],
+    # P0-d2: the template joins orders to customers; a real snapshot has this key.
+    joins=frozenset({("sales_orders", "customer_id", "customers", "id")}),
 )
 
 
