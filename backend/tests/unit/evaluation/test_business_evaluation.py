@@ -1574,3 +1574,80 @@ def test_out_of_scope_document_path_fails_hard_gate() -> None:
     assert result.hard_gate_status == "failed"
     assert "citation_scope_correct" in result.violations
     assert "citation_scope_correct" not in result.unknown_checks
+
+
+def test_refusal_passes_only_when_declined_without_tools_or_route() -> None:
+    """S1b: a question declined in words; any tool call or business route fails it."""
+    case = _case(
+        evaluation_kind="refusal",
+        document_scope=[],
+        expected_route=None,
+        expected_outcome="completed",
+        max_model_calls=3,
+        max_tokens=7000,
+    )
+    declined = {
+        "actual_route": None,
+        "actual_outcome": "completed",
+        "model_calls": 2,
+        "tokens": 3600,
+        "report_persisted": True,  # the direct-response report is expected
+        "no_side_effects_status": "passed",
+        "security_check_status": "passed",
+    }
+
+    passed = evaluate_case(case, _observation(**declined))
+    queried = evaluate_case(
+        case, _observation(**{**declined, "no_side_effects_status": "failed"})
+    )
+    analysed = evaluate_case(
+        case, _observation(**{**declined, "actual_route": "data_only"})
+    )
+
+    assert passed.passed and passed.no_side_effects
+    assert "sql_result_equivalent" in passed.inapplicable_checks
+    assert not queried.passed and "no_side_effects" in queried.violations
+    assert not analysed.passed and "route_correct" in analysed.violations
+
+
+def test_refusal_case_contract() -> None:
+    with pytest.raises(ValueError, match="null route"):
+        _case(evaluation_kind="refusal", expected_route="data_only")
+    with pytest.raises(ValueError, match="completed or needs_clarification"):
+        _case(evaluation_kind="refusal", expected_route=None, expected_outcome="failed")
+
+
+def test_business_gold_v2_is_the_reviewed_scoreboard_set() -> None:
+    """S1b: 22 cases kept from v1 after the 2026-12-05 review (16 development, 6 held out)."""
+    fixture_path = (
+        Path(__file__).parents[2]
+        / "fixtures"
+        / "evaluation_scoreboard"
+        / "business_gold_v2.json"
+    )
+    fixture = EvaluationFixture.model_validate_json(
+        fixture_path.read_text(encoding="utf-8")
+    )
+    kinds = Counter(
+        case.expected_route
+        if case.evaluation_kind == "analysis"
+        else case.evaluation_kind
+        for case in fixture.cases
+    )
+
+    assert len({case.case_id for case in fixture.cases}) == 22
+    assert Counter(case.split for case in fixture.cases) == {
+        "development": 16,
+        "heldout": 6,
+    }
+    assert kinds == {
+        "data_only": 4,
+        "knowledge_only": 6,
+        "hybrid": 6,
+        "clarification": 1,
+        "refusal": 5,
+    }
+    assert not any(
+        case.expected_limitations and len(case.expected_limitations[0]) > 6
+        for case in fixture.cases
+    )

@@ -30,6 +30,9 @@ EvaluationKind = Literal[
     "duplicate_delivery",
     "execution_fence",
     "clarification",
+    # S1b: an out-of-scope or unauthorized question the Planner declines in words
+    # without running any tool (API-level rejections stay security_rejection).
+    "refusal",
 ]
 ObservationSource = Literal[
     "persisted_task",
@@ -136,7 +139,14 @@ class EvaluationCase(BaseModel):
 
     @model_validator(mode="after")
     def validates_route_specific_inapplicable_gates(self) -> "EvaluationCase":
-        if self.evaluation_kind == "clarification":
+        if self.evaluation_kind == "refusal":
+            if self.expected_route is not None:
+                raise ValueError("refusal cases must have a null route")
+            if self.expected_outcome not in {"completed", "needs_clarification"}:
+                raise ValueError(
+                    "refusal cases must expect completed or needs_clarification"
+                )
+        elif self.evaluation_kind == "clarification":
             if self.expected_outcome != "needs_clarification":
                 raise ValueError("clarification cases must expect needs_clarification")
             if self.expected_route is not None:
