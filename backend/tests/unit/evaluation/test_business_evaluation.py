@@ -1651,3 +1651,166 @@ def test_business_gold_v2_is_the_reviewed_scoreboard_set() -> None:
         case.expected_limitations and len(case.expected_limitations[0]) > 6
         for case in fixture.cases
     )
+
+
+def _data_case(**overrides) -> EvaluationCase:
+    values = {
+        "expected_route": "data_only",
+        "document_scope": [],
+        "expected_outcome": "completed",
+        "expected_limitations": [],
+        "expected_confirmed_facts": [],
+        "expected_supported_claims": [],
+        "inapplicable_hard_gates": {"citation_scope_correct": "pure data case"},
+        "expected_result_shape": "rows",
+        "expected_reference_rows": [
+            ["2025-07", "2014010.64"],
+            ["2025-08", "1847604.72"],
+        ],
+    }
+    values.update(overrides)
+    return _case(**values)
+
+
+def test_reference_rows_are_compared_by_value_not_column_names() -> None:
+    """S1c E1: aliases, column order and an extra column do not matter; values do."""
+    case = _data_case()
+    observed = {"actual_route": "data_only", "actual_data_status": "ready"}
+
+    same = evaluate_case(
+        case,
+        _observation(
+            **observed,
+            actual_result_rows=[
+                [1847604.72, "2025-08", "华东"],
+                [2014010.64, "2025-07", "华东"],
+            ],
+        ),
+    )
+    wrong = evaluate_case(
+        case,
+        _observation(
+            **observed, actual_result_rows=[["2025-07", 1.0], ["2025-08", 2.0]]
+        ),
+    )
+
+    assert same.sql_result_equivalent
+    assert not wrong.sql_result_equivalent
+    assert "sql_result_equivalent" in wrong.violations
+
+
+def test_no_data_reference_accepts_only_no_matching_records() -> None:
+    case = _data_case(
+        expected_outcome="insufficient_evidence",
+        expected_result_shape="no_data",
+        expected_reference_rows=None,
+    )
+
+    no_match = evaluate_case(
+        case,
+        _observation(
+            actual_route="data_only",
+            actual_data_status="insufficient_evidence",
+            actual_data_error_code="no_matching_records",
+            actual_result_rows=None,
+        ),
+    )
+
+    assert no_match.sql_result_equivalent
+
+
+def test_term_matching_ignores_spaces_and_thousands_commas_only() -> None:
+    """S1c E2: formatting differences pass; different wording still fails."""
+    case = _case(
+        expected_supported_claims=[],
+        expected_document_claim_terms=[{"all_of": ["758,531.08", "009"]}],
+    )
+    formatted = evaluate_case(
+        case,
+        _observation(actual_supported_claims=["客户 009 的未收余额为 758531.08 元。"]),
+    )
+    other_client = evaluate_case(
+        case,
+        _observation(actual_supported_claims=["客户 054 的未收余额为 758531.08 元。"]),
+    )
+
+    assert formatted.required_claims_supported
+    assert not other_client.required_claims_supported  # number right, entity wrong
+
+
+def test_factual_answer_must_cite_its_source_document() -> None:
+    case = _case(
+        document_scope=["events/2025-08-east-sales-review.md", "monthly/2025-08.md"],
+        expected_citation_documents=["monthly/2025-08.md"],
+    )
+
+    cited = evaluate_case(
+        case, _observation(returned_document_paths=["monthly/2025-08.md"])
+    )
+    elsewhere = evaluate_case(
+        case,
+        _observation(returned_document_paths=["events/2025-08-east-sales-review.md"]),
+    )
+
+    assert "required_citations_present" not in cited.violations
+    assert "required_citations_present" in elsewhere.violations
+
+
+def test_reference_result_and_citation_contracts() -> None:
+    with pytest.raises(ValueError, match="needs expected_reference_rows"):
+        _data_case(expected_reference_rows=None)
+    with pytest.raises(ValueError, match="inside the frozen scope"):
+        _case(expected_citation_documents=["not/in/scope.md"])
+
+
+@pytest.mark.parametrize(
+    ("expected", "actual"),
+    [
+        (
+            (["华西"], "2025-03 compared_to 2025-02"),
+            (["华西区"], "2025-03 compared_to 2025-02"),
+        ),
+        ((["传动控制"], "2025-10"), (["传动控制品类"], "2025-10")),
+        ((["华南"], "2025"), (["华南区"], "2025年全年")),
+        ((["华东"], "2025-Q3"), (["华东"], "2025年第三季度")),
+        ((["华东"], "2025-Q2"), (["华东"], "2025-Q2 by month")),
+    ],
+)
+def test_entity_scope_ignores_spelling_only(expected, actual) -> None:
+    """S1c: suffixes and period spellings do not change the scope."""
+    case = _case(expected_entities=expected[0], expected_period=expected[1])
+
+    result = evaluate_case(
+        case, _observation(actual_entities=actual[0], actual_period=actual[1])
+    )
+
+    assert result.entity_scope_correct
+
+
+def test_entity_scope_still_rejects_a_different_scope() -> None:
+    case = _case(expected_entities=["华东"], expected_period="2025-08")
+
+    other_region = evaluate_case(
+        case, _observation(actual_entities=["华南区"], actual_period="2025-08")
+    )
+    other_year = evaluate_case(
+        case, _observation(actual_entities=["华东"], actual_period="2024年全年")
+    )
+
+    assert not other_region.entity_scope_correct
+    assert not other_year.entity_scope_correct
+
+
+def test_company_wide_data_case_may_skip_entity_scope() -> None:
+    _data_case(
+        expected_entities=["全公司"],
+        inapplicable_hard_gates={
+            "citation_scope_correct": "pure data case",
+            "entity_scope_correct": "company-wide question names no entity",
+        },
+    )
+    with pytest.raises(ValueError, match="only for knowledge_only"):
+        _data_case(
+            expected_entities=["华东"],
+            inapplicable_hard_gates={"entity_scope_correct": "not allowed here"},
+        )

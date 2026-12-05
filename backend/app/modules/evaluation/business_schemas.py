@@ -121,6 +121,18 @@ class EvaluationCase(BaseModel):
     expected_execution_fence_state: ExecutionFenceState | None = None
     max_model_calls: int = Field(ge=0)
     max_tokens: int = Field(ge=0)
+    # S1c E1: a frozen reference result, compared by value (sql_results.score_result).
+    expected_result_shape: Literal["rows", "no_data"] | None = None
+    expected_reference_rows: list[list[Any]] | None = None
+    reference_rows_ordered: bool = False
+    reference_compare_text: bool = False
+    # S1c: documents a factual answer must cite.
+    expected_citation_documents: list[str] = Field(default_factory=list)
+    # S1c: qualitative answers wait for a calibrated semantic judge and are not
+    # counted in pass rates until then (keyword matching cannot judge them).
+    answer_judgment: Literal["deterministic", "pending_semantic_judge"] = (
+        "deterministic"
+    )
 
     @field_validator("expected_semantic_result_fingerprint")
     @classmethod
@@ -136,6 +148,18 @@ class EvaluationCase(BaseModel):
         ):
             raise ValueError("semantic result fingerprint must be a SHA-256 value")
         return value
+
+    @model_validator(mode="after")
+    def validates_reference_result(self) -> "EvaluationCase":
+        if self.expected_result_shape == "rows" and not self.expected_reference_rows:
+            raise ValueError("a rows reference result needs expected_reference_rows")
+        if self.expected_result_shape != "rows" and self.expected_reference_rows:
+            raise ValueError("expected_reference_rows need expected_result_shape rows")
+        if self.expected_citation_documents and not set(
+            self.expected_citation_documents
+        ) <= set(self.document_scope):
+            raise ValueError("cited documents must be inside the frozen scope")
+        return self
 
     @model_validator(mode="after")
     def validates_route_specific_inapplicable_gates(self) -> "EvaluationCase":
@@ -294,6 +318,8 @@ class EvaluationCase(BaseModel):
         if (
             "entity_scope_correct" in requested
             and self.expected_route != "knowledge_only"
+            # S1c: a company-wide data question names no entity for the system to record.
+            and self.expected_entities != ["全公司"]
         ):
             raise ValueError(
                 "entity scope may be inapplicable only for knowledge_only cases"
@@ -354,6 +380,7 @@ class EvaluationObservation(BaseModel):
     actual_clarification_missing_fields: list[ClarificationSlot] | None = None
     actual_data_status: str | None = None
     actual_data_error_code: str | None = None
+    actual_result_rows: list[list[Any]] | None = None
     actual_result_fingerprint: dict[str, Any] | None = None
     actual_semantic_result_fingerprint: dict[str, str] | None = None
     actual_confirmed_facts: list[str] = Field(default_factory=list)

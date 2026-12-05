@@ -1,5 +1,6 @@
 """Deterministic evaluator for persisted Worker observations, not an LLM judge."""
 
+import re
 from decimal import Decimal, InvalidOperation
 from math import ceil
 
@@ -13,6 +14,7 @@ from app.modules.evaluation.business_schemas import (
     EvaluationObservation,
     RequiredTerms,
 )
+from app.modules.evaluation.sql_results import PASSING_VERDICTS, score_result
 
 _REGISTERED_REGION_NAMES = frozenset(
     FILTER_VALUE_DEFINITIONS["customers.region_code"].values()
@@ -23,7 +25,27 @@ def _canonical_entity_scope(value: str) -> str:
     normalized = value.strip()
     if normalized.endswith("区") and normalized[:-1] in _REGISTERED_REGION_NAMES:
         return normalized[:-1]
+    # S1c: format-only suffixes, e.g. "华西区" / "传动控制品类" name the same scope.
+    for suffix in ("品类", "区"):
+        if normalized.endswith(suffix) and len(normalized) > len(suffix) + 1:
+            return normalized[: -len(suffix)]
     return normalized
+
+
+_QUARTER_NUMBERS = {"一": "1", "二": "2", "三": "3", "四": "4"}
+
+
+def _canonical_period(value: str | None) -> str | None:
+    """S1c: one spelling per period ("2025年全年" -> "2025", "2025年第三季度" -> "2025-Q3")."""
+    if value is None:
+        return None
+    text = "".join(value.split()).removesuffix("bymonth")
+    text = re.sub(r"^(\d{4})年全年$", r"\1", text)
+    return re.sub(
+        r"^(\d{4})年第([一二三四])季度$",
+        lambda match: f"{match[1]}-Q{_QUARTER_NUMBERS[match[2]]}",
+        text,
+    )
 
 
 def _contains_all(expected: list[str], actual: list[str]) -> bool:
@@ -74,8 +96,20 @@ def _term_is_negated(item: str, start: int) -> bool:
     )
 
 
+_DIGIT_GROUP_COMMA = re.compile(r"(?<=\d),(?=\d)")
+
+
+def _normalize_term_text(text: str) -> str:
+    """S1c E2: drop spaces and thousands commas only; wording is never relaxed."""
+    return _DIGIT_GROUP_COMMA.sub("", "".join(text.split()))
+
+
 def _contains_document_term(term: str, item: str) -> bool:
-    candidates = (term, *_DOCUMENT_TERM_VARIANTS.get(term, ()))
+    item = _normalize_term_text(item)
+    candidates = tuple(
+        _normalize_term_text(candidate)
+        for candidate in (term, *_DOCUMENT_TERM_VARIANTS.get(term, ()))
+    )
     for candidate in candidates:
         start = item.find(candidate)
         while start >= 0:
@@ -712,7 +746,8 @@ def evaluate_case(
                         for entity in observation.actual_entities
                     }
                 )
-                and case.expected_period == observation.actual_period
+                and _canonical_period(case.expected_period)
+                == _canonical_period(observation.actual_period)
             )
             else "failed"
         )
@@ -727,7 +762,19 @@ def evaluate_case(
         if case.expected_semantic_result_fingerprint is not None
         else observation.actual_result_fingerprint
     )
-    if actual_fingerprint is None or (
+    if case.expected_result_shape is not None:
+        # S1c E1: compare values with the reference result, as the SQL evaluation does.
+        verdict = score_result(
+            expect=case.expected_result_shape,
+            agent_success=observation.actual_data_status == "ready",
+            actual_rows=observation.actual_result_rows,
+            reference_rows=case.expected_reference_rows,
+            ordered=case.reference_rows_ordered,
+            compare_text=case.reference_compare_text,
+            error_code=observation.actual_data_error_code,
+        )
+        sql_result_equivalent = "passed" if verdict in PASSING_VERDICTS else "failed"
+    elif actual_fingerprint is None or (
         _is_sha256_result_fingerprint(actual_fingerprint)
         != _is_sha256_result_fingerprint(expected_fingerprint)
     ):
@@ -809,6 +856,14 @@ def evaluate_case(
         "deterministic_validation_passed": observation.deterministic_validation_status,
         "security_gate_passed": security_gate_status,
     }
+    if case.expected_citation_documents:
+        # S1c: a factual answer must cite the document the answer comes from.
+        checks["required_citations_present"] = (
+            "unknown"
+            if observation.returned_document_paths is None
+            else set(case.expected_citation_documents)
+            <= set(observation.returned_document_paths)
+        )
     statuses: dict[str, CheckStatus] = {
         name: value if isinstance(value, str) else ("passed" if value else "failed")
         for name, value in checks.items()

@@ -43,6 +43,8 @@ def emit(event, **fields):
 
 def group_of(case: dict) -> str:
     """Which scoreboard class a case belongs to; used for per-class rates."""
+    if case.get("answer_judgment") == "pending_semantic_judge":
+        return "pending_judge"  # not counted until a calibrated semantic judge exists
     if case.get("evaluation_kind", "analysis") != "analysis":
         return case["evaluation_kind"]
     if case.get("expected_route") is None:
@@ -61,8 +63,12 @@ def first_failure(row: dict) -> str:
         return "environment:" + row["transport_error"]
     if row.get("timed_out"):
         return "timeout"
+    if row.get("group") == "pending_judge":
+        return "pending:semantic_judge"
     if row.get("passed"):
         return "passed"
+    if row.get("status") == "awaiting_review":
+        return "awaiting_review"  # held for a human reviewer; the scorer does not judge it
     error_type = row.get("error_type")
     if error_type:
         # A task stopped early (also as partial) clears its plan; blaming planning would mislead.
@@ -109,14 +115,19 @@ def _percentile(values: list[float], share: float) -> float | None:
 
 
 def summarize(rows: list[dict]) -> dict:
-    """Totals, per-class rates with intervals, failure buckets, cost and latency."""
+    """Totals, per-class rates with intervals, failure buckets, cost and latency.
+
+    Cases waiting for a semantic judge are listed but left out of every rate.
+    """
     groups: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for row in rows:
         groups[row["group"]][0] += bool(row.get("passed"))
         groups[row["group"]][1] += 1
+    pending = [row for row in rows if row["group"] == "pending_judge"]
+    all_rows, rows = rows, [row for row in rows if row["group"] != "pending_judge"]
     passed = sum(bool(row.get("passed")) for row in rows)
-    costs = [row.get("cost") for row in rows]
-    seconds = [row["seconds"] for row in rows if row.get("seconds") is not None]
+    costs = [row.get("cost") for row in all_rows]
+    seconds = [row["seconds"] for row in all_rows if row.get("seconds") is not None]
     return {
         "cases": len(rows),
         "passed": passed,
@@ -125,8 +136,10 @@ def summarize(rows: list[dict]) -> dict:
         "by_group": {
             name: {"passed": hit, "cases": total, "ci95": wilson(hit, total)}
             for name, (hit, total) in sorted(groups.items())
+            if name != "pending_judge"
         },
-        "buckets": dict(Counter(first_failure(row) for row in rows).most_common()),
+        "pending_judge_cases": len(pending),
+        "buckets": dict(Counter(first_failure(row) for row in all_rows).most_common()),
         "cost": None if any(c is None for c in costs) else round(sum(float(c) for c in costs), 6),
         "cost_unknown_cases": sum(c is None for c in costs),
         "seconds_p50": _percentile(seconds, 0.5),
@@ -248,7 +261,8 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
     dirty_note = "（工作区有未提交改动）" if identity["dirty"] else ""
     lines = [f"# 计分板 {identity['run_id']}", "", f"- Git: `{identity['git']}`{dirty_note}",
              f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），{summary['cases']} 题",
-             f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}",
+             (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}"
+              f"（另有 {summary['pending_judge_cases']} 题待语义裁判，不计入）"),
              (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
               f"耗时 P50 {summary['seconds_p50']}s，P95 {summary['seconds_p95']}s"),
              "", "| 题型 | 通过 | 题数 | 95% CI |", "|---|---|---|---|"]

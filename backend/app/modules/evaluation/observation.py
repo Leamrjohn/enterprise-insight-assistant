@@ -109,6 +109,23 @@ def _persisted_data_status(value: object) -> str | None:
     )
 
 
+def _persisted_result_rows(data_result: object) -> list[list[object]] | None:
+    """S1c E1: the first SQL evidence's rows, as the SQL evaluation reads them."""
+    if not isinstance(data_result, dict):
+        return None
+    evidence = data_result.get("evidence")
+    if (
+        not isinstance(evidence, list)
+        or not evidence
+        or not isinstance(evidence[0], dict)
+    ):
+        return None
+    rows = evidence[0].get("rows")
+    if not isinstance(rows, list) or not all(isinstance(row, list) for row in rows):
+        return None
+    return rows
+
+
 def _persisted_data_error_code(value: object) -> str | None:
     return (
         value
@@ -363,6 +380,7 @@ def observation_from_persisted_task(
         actual_data_error_code=_persisted_data_error_code(
             evaluation_facts.get("data_error_code")
         ),
+        actual_result_rows=_persisted_result_rows(result_data.get("data_result")),
         actual_clarification_missing_fields=_persisted_clarification_missing_fields(
             task.clarification_missing_fields
         ),
