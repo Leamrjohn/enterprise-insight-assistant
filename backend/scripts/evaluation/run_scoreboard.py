@@ -274,13 +274,20 @@ def run_container(payload):
         return {"status": f"http_{response.status_code}", "passed": score.passed, "cost": "0",
                 "violations": list(score.violations), "unknown_checks": list(score.unknown_checks)}
 
+    logins: dict[str, tuple[str, str, float]] = {}
+
+    def sign_in(role: str, username: str, secret: str) -> None:
+        # Access tokens last 30 minutes and a full run takes hours: renew at half-life.
+        login = _request_json(clients[role], "POST", "auth/login", expected_status=200,
+                              payload={"username": username, "password": secret})
+        clients[role].headers["Authorization"] = "Bearer " + login["access_token"]
+        logins[role] = (username, secret, time.monotonic() + login["expires_in"] / 2)
+
     with httpx.Client(base_url="http://api:8000/", timeout=10) as client:
-        token = _request_json(client, "POST", "auth/login", expected_status=200,
-                              payload={"username": rid, "password": password})
-        client.headers["Authorization"] = "Bearer " + token["access_token"]
-        del password, token
         # R1: one approved member per other role the cases use, in this run's tenant only.
         clients = {"owner": client}
+        sign_in("owner", rid, password)
+        del password
         for role in sorted({c.get("actor_role", "owner") for c in payload["cases"]} - {"owner"}):
             secret = secrets.token_urlsafe(32)
             with SessionLocal() as db:
@@ -292,10 +299,8 @@ def run_container(payload):
                                      role=role, status="approved"))
                 db.commit()
             clients[role] = httpx.Client(base_url="http://api:8000/", timeout=10)
-            login = _request_json(clients[role], "POST", "auth/login", expected_status=200,
-                                  payload={"username": f"{rid}-{role}", "password": secret})
-            clients[role].headers["Authorization"] = "Bearer " + login["access_token"]
-            del secret, login
+            sign_in(role, f"{rid}-{role}", secret)
+            del secret
         emit("roles", roles=sorted(clients))
         document_ids = {}
         for source, content in payload["documents"].items():
@@ -326,6 +331,9 @@ def run_container(payload):
             row = {"case_id": case.case_id, "group": group_of(raw_case), "split": case.split,
                    "task_id": None, "status": None, "passed": False, "violations": [],
                    "transport_error": None, "timed_out": False}
+            username, secret, renew_at = logins[case.actor_role]
+            if time.monotonic() > renew_at:
+                sign_in(case.actor_role, username, secret)
             start, path, task = time.monotonic(), None, {}
             actor = clients[case.actor_role]
             try:
