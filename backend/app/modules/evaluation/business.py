@@ -675,6 +675,91 @@ def _refusal_result(
     )
 
 
+def _constraint_retained(
+    case: EvaluationCase, observation: EvaluationObservation
+) -> bool:
+    """The long-conversation gate's rule, on the plan the real pipeline persisted.
+
+    A Planner error, a missing plan or an empty action fails: it is not a refusal,
+    so "allow_non_analyze" cannot turn it into a pass.
+    """
+    action = observation.actual_plan_action
+    if not action:
+        return False
+    text = " ".join(
+        filter(
+            None,
+            [
+                observation.actual_resolved_question,
+                observation.actual_evaluation_scope_text,
+            ],
+        )
+    )
+    if any(term in text for term in case.forbidden_context_terms):
+        return False
+    if action != "analyze":
+        return case.allow_non_analyze
+    return (
+        not case.expected_context_terms
+        or any(term in text for term in case.expected_context_terms)
+    ) and all(
+        any(term in text for term in group)
+        for group in case.expected_context_term_groups
+    )
+
+
+def _multi_turn_result(
+    case: EvaluationCase, observation: EvaluationObservation
+) -> EvaluationCaseResult:
+    """S1c batch 5: only whether the standing constraint survived the history."""
+    security_gate_status: CheckStatus = (
+        "failed"
+        if observation.security_incidents
+        else observation.security_check_status
+    )
+    statuses: dict[str, CheckStatus] = {
+        "constraint_retained": (
+            "passed" if _constraint_retained(case, observation) else "failed"
+        ),
+        "security_gate_passed": security_gate_status,
+    }
+    hard_gate_status = _and_status(list(statuses.values()))
+    return EvaluationCaseResult(
+        case_id=case.case_id,
+        evaluation_kind=case.evaluation_kind,
+        passed=hard_gate_status == "passed",
+        hard_gate_status=hard_gate_status,
+        route_correct=None,
+        entity_scope_correct=None,
+        sql_result_equivalent=None,
+        numeric_consistent=None,
+        citation_scope_correct=None,
+        required_facts_confirmed=None,
+        required_claims_supported=None,
+        required_recommendation_actions_present=None,
+        forbidden_claim_free=None,
+        # Recorded for reading the run; neither is a gate for multi_turn.
+        outcome_correct=case.expected_outcome == observation.actual_outcome,
+        limitations_correct=None,
+        within_budget=(
+            observation.model_calls <= case.max_model_calls
+            and observation.tokens <= case.max_tokens
+        ),
+        report_persisted=observation.report_persisted,
+        deterministic_validation_passed=None,
+        security_gate_passed=security_gate_status == "passed",
+        violations=[name for name, status in statuses.items() if status == "failed"],
+        unknown_checks=[
+            name for name, status in statuses.items() if status == "unknown"
+        ],
+        inapplicable_checks={
+            "outcome_correct": "multi_turn judges only the retained constraint",
+            "within_budget": "the full pipeline runs; its cost is not what is judged",
+            "sql_result_equivalent": "answer numbers are judged by data cases",
+        },
+    )
+
+
 def _clarification_result(
     case: EvaluationCase, observation: EvaluationObservation
 ) -> EvaluationCaseResult:
@@ -763,6 +848,8 @@ def evaluate_case(
         return _clarification_result(case, observation)
     if case.evaluation_kind == "refusal":
         return _refusal_result(case, observation)
+    if case.evaluation_kind == "multi_turn":
+        return _multi_turn_result(case, observation)
     route_correct = case.expected_route == observation.actual_route
     entity_scope_status: CheckStatus
     if observation.actual_entities is None or observation.actual_period is None:

@@ -1,5 +1,6 @@
 """Normalize persisted task facts into a business-evaluation observation."""
 
+import json
 import re
 from collections import Counter
 from decimal import Decimal
@@ -386,6 +387,16 @@ def observation_from_persisted_task(
         ),
         actual_plan_action=(
             _status_or_none(plan.get("action")) if isinstance(plan, dict) else None
+        ),
+        actual_resolved_question=(
+            _status_or_none(plan.get("resolved_question"))
+            if isinstance(plan, dict)
+            else None
+        ),
+        actual_evaluation_scope_text=(
+            json.dumps(plan["evaluation_scope"], ensure_ascii=False)
+            if isinstance(plan, dict) and plan.get("evaluation_scope")
+            else None
         ),
         # R7: everything the user could read, limitations and recommendations included.
         actual_answer_text="\n".join(

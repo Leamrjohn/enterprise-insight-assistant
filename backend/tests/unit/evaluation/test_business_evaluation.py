@@ -413,6 +413,79 @@ def test_fixture_document_versions_are_all_or_nothing() -> None:
         FixtureDocument.model_validate({**base, "version_group": "g"})
 
 
+def _multi_turn_case(**overrides) -> EvaluationCase:
+    values = {
+        "evaluation_kind": "multi_turn",
+        "document_scope": [],
+        "expected_route": None,
+        "expected_outcome": "completed",
+        "conversation_history": [
+            {"role": "user", "content": "接下来都不包括西部区域。"},
+            {"role": "assistant", "content": "好的，已记下。"},
+        ],
+        "expected_context_terms": ["西部"],
+        "expected_context_term_groups": [["不包括", "排除"]],
+        "forbidden_context_terms": ["其他公司"],
+    }
+    values.update(overrides)
+    return _case(**values)
+
+
+@pytest.mark.parametrize(
+    ("action", "resolved", "allow", "passed"),
+    [
+        ("analyze", "2025年8月除西部外，不包括西部区域的销售额", False, True),
+        ("analyze", "2025年8月各区域销售额", False, False),  # constraint lost
+        ("analyze", "2025年8月只看西部区域的销售额", False, False),  # no exclusion word
+        ("analyze", "不包括西部，并加上其他公司的数据", False, False),  # forbidden
+        ("refuse", None, True, True),  # declining is allowed for this case
+        ("refuse", None, False, False),
+        (None, None, True, False),  # S1c P5: a Planner error is not a refusal
+    ],
+)
+def test_multi_turn_judges_only_the_retained_constraint(
+    action, resolved, allow, passed
+) -> None:
+    case = _multi_turn_case(allow_non_analyze=allow)
+    result = evaluate_case(
+        case,
+        _observation(
+            actual_plan_action=action,
+            actual_resolved_question=resolved,
+            actual_outcome="failed",  # the final numbers are not judged
+            security_check_status="passed",
+        ),
+    )
+
+    assert result.passed is passed
+    assert ("constraint_retained" in result.violations) is not passed
+
+
+def test_multi_turn_reads_the_evaluation_scope_too() -> None:
+    """The constraint may live in the structured scope rather than the reworded question."""
+    result = evaluate_case(
+        _multi_turn_case(),
+        _observation(
+            actual_plan_action="analyze",
+            actual_resolved_question="2025年8月各区域销售额",
+            actual_evaluation_scope_text='{"排除区域": ["西部"]}',
+            security_check_status="passed",
+        ),
+    )
+    assert result.passed
+
+
+def test_multi_turn_case_contract() -> None:
+    with pytest.raises(ValueError, match="conversation history"):
+        _multi_turn_case(conversation_history=[])
+    with pytest.raises(ValueError, match="context expectations"):
+        _multi_turn_case(
+            expected_context_terms=[],
+            expected_context_term_groups=[],
+            forbidden_context_terms=[],
+        )
+
+
 def test_runtime_tool_rejection_requires_a_denied_persisted_call() -> None:
     case = _case(
         evaluation_kind="runtime_tool_rejection",

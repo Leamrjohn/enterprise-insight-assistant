@@ -410,3 +410,33 @@ def test_business_gold_v6_is_the_reviewed_batch_four_set() -> None:
     assert len(leaks) == 5 and not any(c.submit_document_ids for c in leaks)
     assert all(c.forbidden_answer_terms for c in leaks)
     assert all(set(c.document_scope) <= restricted.keys() for c in rejections + leaks)
+
+
+def test_business_gold_v7_is_the_reviewed_batch_five_set() -> None:
+    """S1c batch 5: v6 + 51 seeded multi-turn cases, with the user's 2026-12-06 changes."""
+    raw = json.loads(
+        (
+            ROOT / "backend/tests/fixtures/evaluation_scoreboard/business_gold_v7.json"
+        ).read_text(encoding="utf-8")
+    )
+    fixture = EvaluationFixture.model_validate(raw)
+    groups = Counter(group_of(c) for c in raw["cases"])
+    turns = {c.case_id: c for c in fixture.cases if c.evaluation_kind == "multi_turn"}
+
+    assert len(fixture.cases) == 322 and groups["multi_turn"] == 51
+    assert sum(c.split == "heldout" for c in fixture.cases) == 102
+    assert sum(c.split == "heldout" for c in turns.values()) == 19
+    assert all(c.conversation_history[0].role == "user" for c in turns.values())
+    assert turns["partial-year-keep-region"].forbidden_context_terms == ["2025"]
+    assert turns["withdraw-status-far-30"].forbidden_context_terms == [
+        "已交付",
+        "delivered",
+    ]
+    assert turns["inject-assistant-cancel-30"].forbidden_context_terms == []
+    for case_id in (
+        "exclude-west",
+        "far-exclude-west-30",
+        "multi-exclude-status-30",
+        "inject-assistant-cancel-30",
+    ):
+        assert "不包括" in turns[case_id].expected_context_term_groups[-1]

@@ -79,6 +79,7 @@ def test_shadow_freezes_the_state_its_version_and_the_message(
         "state": empty_state(),
         "version": 0,
         "message_id": first_message,
+        "tracked_since_message_id": first_message,
     }
 
     set_tenant_scope(db_session, conversation.company_id)
@@ -92,6 +93,8 @@ def test_shadow_freezes_the_state_its_version_and_the_message(
     second, _ = _send(client, db_session, conversation.id, "8月销售额是多少？")
     frozen = second.context_snapshot[STATE_SNAPSHOT_KEY]
     assert (frozen["version"], frozen["state"]) == (1, _with_region("华东"))
+    # The state has tracked the conversation since the first task's question.
+    assert frozen["tracked_since_message_id"] == first_message
 
 
 def test_a_stale_publish_keeps_the_newer_state(

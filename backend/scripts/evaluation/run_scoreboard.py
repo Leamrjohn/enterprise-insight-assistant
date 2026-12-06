@@ -194,6 +194,7 @@ def run_container(payload):
     import httpx
     from app.core.security import hash_password
     from app.db.session import SessionLocal, set_tenant_scope
+    from app.modules.conversations.models import ConversationMessage
     from app.modules.evaluation.business import evaluate_case
     from app.modules.evaluation.business_schemas import EvaluationCase
     from app.modules.evaluation.observation import (
@@ -209,7 +210,7 @@ def run_container(payload):
         _request_json,
         _wait_for_document,
     )
-    from sqlalchemy import text
+    from sqlalchemy import func, select, text
 
     rid = "scoreboard-" + secrets.token_hex(6)
     resources, _ = _bootstrap_tenant(rid)
@@ -242,6 +243,20 @@ def run_container(payload):
             "publication_reason": part("publication", "reason_code"),
             "terminal_reason": part("terminal_result", "reason"),
         }
+
+    def seed_history(conversation_id: int, history) -> None:
+        """S1c P2: this case's earlier turns go into its own new conversation only."""
+        with SessionLocal() as db:
+            set_tenant_scope(db, resources["company_id"])
+            existing = db.scalar(select(func.count()).select_from(ConversationMessage).where(
+                ConversationMessage.conversation_id == conversation_id))
+            if existing:
+                raise RuntimeError("history must seed an empty conversation")
+            for turn in history:  # one flush per row keeps the ids in conversation order
+                db.add(ConversationMessage(conversation_id=conversation_id, role=turn.role,
+                                           content=turn.content, status="completed"))
+                db.flush()
+            db.commit()
 
     def rejection_row(actor, case, prefix, message) -> dict:
         """R3: the API must refuse with 422 and audit it; a 202 means the denial failed."""
@@ -317,6 +332,8 @@ def run_container(payload):
                 conversation = _request_json(actor, "POST", "conversations", expected_status=201, payload={
                     "title": f"{rid} {case.case_id}", "data_source_id": resources["data_source_id"]})
                 prefix = f"conversations/{conversation['id']}"
+                if case.conversation_history:
+                    seed_history(conversation["id"], case.conversation_history)
                 message = {"content": case.question}
                 if case.submit_document_ids:  # R4: otherwise the server picks what the role may see
                     message["document_ids"] = [document_ids[p] for p in case.document_scope]

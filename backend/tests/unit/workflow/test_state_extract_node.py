@@ -146,6 +146,22 @@ def test_enforce_swaps_the_regex_constraints_for_the_state(monkeypatch):
     assert planned == {**expected, "conversation_state": extracted}
 
 
+def test_enforce_keeps_only_the_regex_constraints_older_than_the_state(monkeypatch):
+    monkeypatch.setattr(get_settings(), "conversation_state_mode", "enforce")
+    older = {"id": 1, "content": "后面都只看华东区。"}
+    ctx = context()
+    ctx["standing_constraints"] = [older, {"id": 5, "content": "以后只看已交付。"}]
+    ctx[STATE_SNAPSHOT_KEY]["tracked_since_message_id"] = 3
+    extracted = empty_state()
+    planned = nodes.planner._planner_conversation_context(
+        {"conversation_context": ctx, "conversation_state": extracted}  # type: ignore[typeddict-item]
+    )
+
+    assert planned is not None
+    assert planned["standing_constraints"] == [older]
+    assert planned["conversation_state"] == extracted
+
+
 def test_a_context_without_a_frozen_state_is_passed_unchanged(monkeypatch):
     monkeypatch.setattr(get_settings(), "conversation_state_mode", "enforce")
     ctx = context(with_state=False)

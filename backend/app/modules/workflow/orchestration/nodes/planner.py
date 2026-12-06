@@ -78,17 +78,27 @@ def _planner_conversation_context(state: WorkflowState) -> dict | None:
 
     enforce swaps the regex constraints for the extracted state, as the
     long-conversation evaluation does; shadow and off leave them as they were.
+    Regex constraints said before the state started tracking (history imported,
+    or older than the mode) are not in the state, so they stay beside it.
     """
     context = state.get("conversation_context")
     if not context or not _FROZEN_KEYS.intersection(context):
         return context
+    # A snapshot frozen before this field existed: the state saw everything.
+    since = (context.get(STATE_SNAPSHOT_KEY) or {}).get("tracked_since_message_id", 0)
     context = {k: v for k, v in context.items() if k not in _FROZEN_KEYS}
     extracted = state.get("conversation_state")
     if (
         runtime_settings().conversation_state_mode == "enforce"
         and extracted is not None
     ):
-        context.pop("standing_constraints", None)
+        untracked = [
+            c
+            for c in context.pop("standing_constraints", None) or []
+            if c["id"] < since
+        ]
+        if untracked:
+            context["standing_constraints"] = untracked
         context["conversation_state"] = extracted
     return context
 
