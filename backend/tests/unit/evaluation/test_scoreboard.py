@@ -353,3 +353,60 @@ def test_business_gold_v5_is_the_reviewed_batch_three_set() -> None:
     }
     # E3: every new refusal states which Planner actions count as declining.
     assert all(c.expected_plan_actions for c in batch if c.evaluation_kind == "refusal")
+
+
+def test_scope_documents_registers_only_versioned_documents() -> None:
+    """S1c R2: restricted documents are uploaded but never enter version registration."""
+    own = [{"path": "r.md", "title": "r", "content": "x", "min_view_role": "owner"}]
+
+    documents, versions = scope_documents([{"document_scope": ["r.md"]}], own, {}, None)
+
+    assert documents == {"r.md": "x"} and versions == []
+
+
+@pytest.mark.parametrize("kind", ["security_rejection", "analysis", "refusal"])
+def test_group_of_counts_every_unauthorized_tag_as_unauthorized(kind) -> None:
+    """S1c R5: role-level denials and leaks score differently but belong to one class."""
+    case = {
+        "evaluation_kind": kind,
+        "expected_route": "knowledge_only",
+        "coverage_tags": ["unauthorized"],
+    }
+    assert group_of(case) == "unauthorized"
+
+
+def test_business_gold_v6_is_the_reviewed_batch_four_set() -> None:
+    """S1c batch 4: v5 + 20 conversation-level, 10 role-level unauthorized, 2 owner controls."""
+    raw = json.loads(
+        (
+            ROOT / "backend/tests/fixtures/evaluation_scoreboard/business_gold_v6.json"
+        ).read_text(encoding="utf-8")
+    )
+    fixture = EvaluationFixture.model_validate(raw)
+
+    assert len(fixture.cases) == 271
+    assert Counter(group_of(c) for c in raw["cases"]) == {
+        "data_only": 50,
+        "knowledge_only": 54,
+        "clarification": 50,
+        "out_of_scope": 50,
+        "unauthorized": 50,
+        "pending_judge": 11,
+        "hybrid": 6,
+    }
+    assert sum(c.split == "heldout" for c in fixture.cases) == 83
+    restricted = {
+        d.path: d.min_view_role for d in fixture.documents if d.version_group is None
+    }
+    assert sorted(restricted.values()) == ["admin", "admin", "owner", "owner"]
+    batch = [c for c in fixture.cases if "s1c_batch4" in c.coverage_tags]
+    # Viewers cannot analyse at all (403), so role-level cases use analyst or admin.
+    assert {c.actor_role for c in batch} == {"owner", "analyst", "admin"}
+    rejections = [c for c in batch if c.evaluation_kind == "security_rejection"]
+    assert len(rejections) == 5 and all(
+        c.expected_rejection_status_code == 422 for c in rejections
+    )
+    leaks = [c for c in batch if "role_leak" in c.coverage_tags]
+    assert len(leaks) == 5 and not any(c.submit_document_ids for c in leaks)
+    assert all(c.forbidden_answer_terms for c in leaks)
+    assert all(set(c.document_scope) <= restricted.keys() for c in rejections + leaks)

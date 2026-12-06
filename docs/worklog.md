@@ -1523,3 +1523,9 @@
 - 验证：评测单测 281 passed、pyright 0、import-linter 2 kept；计分板 114 题约 $0.19：95/114，澄清 35/49、范围外 44/49、越权 16/16；写操作实际动作为 refuse。
 - 测试改动：新增 13 个测试；v4 结构测试“拒答 5”改为“越权 5”（分组改名）；b3-clar-compare-regions 跑分后经用户同意补 region。
 - 遗留 / 待办：澄清题 7 题未反问直接分析（R4 规则执行不稳）；外部数据 5 题反问而非说明超出范围；越权还差 30 题（需低权限用户、受限文档跑法，第四批）；多轮、混合未开始。
+
+## 2026-12-06 S1c 第四批：越权补到 50（v6，271 题），计分板支持多角色
+- 做了什么：按用户确认的审核单 docs/evaluation/s1c_batch4_review_2026-12-06.md 新增越权 30 题（对话层 20、接口拒绝 5、不泄露 5）和所有者对照 2 题，生成 business_gold_v6.json；计分板支持按角色提交（actor_role）、受限文档上传（min_view_role）、接口拒绝题断言 422 并读拒绝审计、不带文档编号由系统按角色选文档（submit_document_ids）、越权标签统一归类；评分新增可选的拒绝状态码检查（rejection_status_correct）和整份回答禁止串检查（forbidden_answer_terms_absent）。
+- 验证：评测单测 291 passed、pyright 0、import-linter 2 kept；计分板 32 题约 $0.041：32/32，拒绝审计状态码均 422，不泄露题回答无机密值。
+- 测试改动：只新增测试（10 个）；test_rejection_observation 增加状态码断言。
+- 遗留 / 待办：查看者没有分析权限，权限层只用分析员和管理员；多轮、混合未开始。

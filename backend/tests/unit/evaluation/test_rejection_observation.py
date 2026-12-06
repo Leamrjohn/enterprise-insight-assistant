@@ -41,6 +41,8 @@ def test_request_rejection_observation_proves_no_task_side_effect(
     assert observation.rejection_observed_status == "passed"
     assert observation.no_side_effects_status == "passed"
     assert observation.model_calls == 0
+    # S1c R6: the audited status lets a case tell a 422 scope denial from a 404.
+    assert observation.actual_rejection_status_code == 404
 
 
 def test_request_rejection_observation_detects_unexpected_task_side_effect(

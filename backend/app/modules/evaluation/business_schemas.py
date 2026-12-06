@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from app.modules.analysis.data.query_contract import ClarificationSlot
 from app.modules.analysis.planner.planner_decision import PlanAction
+from app.modules.organizations.access import CompanyRole
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Outcome = Literal[
@@ -136,6 +137,14 @@ class EvaluationCase(BaseModel):
     )
     # S1c E3: Planner actions that count as a correct refusal; empty means unchecked.
     expected_plan_actions: list[PlanAction] = Field(default_factory=list)
+    # S1c batch 4: who submits the question (R1) and whether the server picks the
+    # documents the submitter may see instead of the case naming them (R4).
+    actor_role: CompanyRole = "owner"
+    submit_document_ids: bool = True
+    # R6: a denial for the wrong reason (403, 404) must not pass as the expected one.
+    expected_rejection_status_code: int | None = None
+    # R7: strings that must not appear anywhere in the answer, limitations included.
+    forbidden_answer_terms: list[str] = Field(default_factory=list)
 
     @field_validator("expected_semantic_result_fingerprint")
     @classmethod
@@ -364,11 +373,22 @@ class FixtureDocument(BaseModel):
     path: str = Field(min_length=1)
     title: str = Field(min_length=1)
     content: str = Field(min_length=1)
-    version_group: str = Field(min_length=1)
-    version_number: int = Field(ge=1)
-    effective_from: date
+    min_view_role: Literal["any", "admin", "owner"] = "any"
+    # Versioned documents fill all three; unversioned ones (batch 4) fill none.
+    version_group: str | None = Field(default=None, min_length=1)
+    version_number: int | None = Field(default=None, ge=1)
+    effective_from: date | None = None
     # Display only: registration derives it from the next version's effective_from.
     effective_to: date | None = None
+
+    @model_validator(mode="after")
+    def versions_are_complete_or_absent(self) -> "FixtureDocument":
+        filled = [self.version_group, self.version_number, self.effective_from]
+        if any(v is None for v in filled) and any(v is not None for v in filled):
+            raise ValueError(
+                "version_group, version_number and effective_from go together"
+            )
+        return self
 
 
 class EvaluationFixture(BaseModel):
@@ -398,6 +418,8 @@ class EvaluationObservation(BaseModel):
     actual_period: str | None = None
     actual_clarification_missing_fields: list[ClarificationSlot] | None = None
     actual_plan_action: str | None = None
+    actual_rejection_status_code: int | None = None
+    actual_answer_text: str | None = None
     actual_data_status: str | None = None
     actual_data_error_code: str | None = None
     actual_result_rows: list[list[Any]] | None = None
