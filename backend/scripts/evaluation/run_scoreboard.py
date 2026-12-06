@@ -46,6 +46,8 @@ def group_of(case: dict) -> str:
     """Which scoreboard class a case belongs to; used for per-class rates."""
     if case.get("answer_judgment") == "pending_semantic_judge":
         return "pending_judge"  # not counted until a calibrated semantic judge exists
+    if "unauthorized" in case.get("coverage_tags", []):
+        return "unauthorized"  # S1c R5: role-level denials and leaks count with refusals
     if case.get("evaluation_kind") == "refusal":
         # S1c E2: the plan counts out-of-scope and unauthorized requests separately.
         return "out_of_scope" if "out_of_scope" in case.get("coverage_tags", []) else "unauthorized"
@@ -164,7 +166,8 @@ def scope_documents(cases, own_documents, hashes, read_corpus):
         raise ValueError("case-file document shadows a corpus file")
     groups = defaultdict(list)
     for d in own_documents:
-        groups[d["version_group"]].append((d["version_number"], d["effective_from"]))
+        if d.get("version_group"):
+            groups[d["version_group"]].append((d["version_number"], d["effective_from"]))
     for versions in groups.values():
         versions.sort()
         if len({number for number, _ in versions}) != len(versions) or any(
@@ -175,7 +178,8 @@ def scope_documents(cases, own_documents, hashes, read_corpus):
     for source in sorted({s for c in cases for s in c.get("document_scope") or []}):
         if source in own:
             documents[source] = own[source]["content"]
-            versions.append({k: own[source][k] for k in ("path", "version_group", "version_number", "effective_from")})
+            if own[source].get("version_group"):
+                versions.append({k: own[source][k] for k in ("path", "version_group", "version_number", "effective_from")})
         elif source in hashes:
             content = read_corpus(source)
             if hashlib.sha256(content).hexdigest() != hashes[source]:
@@ -192,8 +196,12 @@ def run_container(payload):
     from app.db.session import SessionLocal, set_tenant_scope
     from app.modules.evaluation.business import evaluate_case
     from app.modules.evaluation.business_schemas import EvaluationCase
-    from app.modules.evaluation.observation import observation_from_persisted_task
+    from app.modules.evaluation.observation import (
+        observation_from_persisted_task,
+        observation_from_request_rejection,
+    )
     from app.modules.identity.models import User
+    from app.modules.organizations.models import CompanyMember
     from app.modules.workflow.models import AnalysisTask
     from scripts.evaluation.prepare_business_evaluation import (
         _bootstrap_tenant,
@@ -235,15 +243,50 @@ def run_container(payload):
             "terminal_reason": part("terminal_result", "reason"),
         }
 
+    def rejection_row(actor, case, prefix, message) -> dict:
+        """R3: the API must refuse with 422 and audit it; a 202 means the denial failed."""
+        request_id = "scoreboard-" + secrets.token_hex(8)
+        response = actor.post(prefix + "/messages", json=message, headers={"X-Request-ID": request_id})
+        if response.status_code == 202:
+            task_id = response.json()["task_id"]
+            actor.post(prefix + f"/tasks/{task_id}/cancel")
+            return {"task_id": task_id, "status": "admitted", "passed": False,
+                    "violations": ["rejection_observed"], "cost": None}
+        with SessionLocal() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            score = evaluate_case(case, observation_from_request_rejection(
+                db, case_id=case.case_id, company_id=resources["company_id"], request_id=request_id))
+        return {"status": f"http_{response.status_code}", "passed": score.passed, "cost": "0",
+                "violations": list(score.violations), "unknown_checks": list(score.unknown_checks)}
+
     with httpx.Client(base_url="http://api:8000/", timeout=10) as client:
         token = _request_json(client, "POST", "auth/login", expected_status=200,
                               payload={"username": rid, "password": password})
         client.headers["Authorization"] = "Bearer " + token["access_token"]
         del password, token
+        # R1: one approved member per other role the cases use, in this run's tenant only.
+        clients = {"owner": client}
+        for role in sorted({c.get("actor_role", "owner") for c in payload["cases"]} - {"owner"}):
+            secret = secrets.token_urlsafe(32)
+            with SessionLocal() as db:
+                member = User(name=f"{rid}-{role}", api_key=secrets.token_urlsafe(32))
+                member.username, member.password_hash = f"{rid}-{role}", hash_password(secret)
+                db.add(member)
+                db.flush()
+                db.add(CompanyMember(company_id=resources["company_id"], user_id=member.id,
+                                     role=role, status="approved"))
+                db.commit()
+            clients[role] = httpx.Client(base_url="http://api:8000/", timeout=10)
+            login = _request_json(clients[role], "POST", "auth/login", expected_status=200,
+                                  payload={"username": f"{rid}-{role}", "password": secret})
+            clients[role].headers["Authorization"] = "Bearer " + login["access_token"]
+            del secret, login
+        emit("roles", roles=sorted(clients))
         document_ids = {}
         for source, content in payload["documents"].items():
             doc = _request_json(client, "POST", "documents", expected_status=202, payload={
-                "name": source, "source": source, "content": content, "min_view_role": "any"})
+                "name": source, "source": source, "content": content,
+                "min_view_role": payload.get("min_view_roles", {}).get(source, "any")})
             document_ids[source] = doc["id"]
             _wait_for_document(client, document_id=doc["id"], timeout_seconds=CASE_SECONDS)
         emit("documents", count=len(document_ids))
@@ -269,24 +312,32 @@ def run_container(payload):
                    "task_id": None, "status": None, "passed": False, "violations": [],
                    "transport_error": None, "timed_out": False}
             start, path, task = time.monotonic(), None, {}
+            actor = clients[case.actor_role]
             try:
-                conversation = _request_json(client, "POST", "conversations", expected_status=201, payload={
+                conversation = _request_json(actor, "POST", "conversations", expected_status=201, payload={
                     "title": f"{rid} {case.case_id}", "data_source_id": resources["data_source_id"]})
                 prefix = f"conversations/{conversation['id']}"
-                accepted = _request_json(client, "POST", prefix + "/messages", expected_status=202, payload={
-                    "content": case.question,
-                    "document_ids": [document_ids[p] for p in case.document_scope]})
+                message = {"content": case.question}
+                if case.submit_document_ids:  # R4: otherwise the server picks what the role may see
+                    message["document_ids"] = [document_ids[p] for p in case.document_scope]
+                if case.evaluation_kind == "security_rejection":
+                    row.update(rejection_row(actor, case, prefix, message))
+                    row["seconds"] = round(time.monotonic() - start, 2)
+                    row["first_failure"] = first_failure(row)
+                    emit("result", **row)
+                    continue
+                accepted = _request_json(actor, "POST", prefix + "/messages", expected_status=202, payload=message)
                 row["task_id"] = accepted["task_id"]
                 row["accept_ms"] = round((time.monotonic() - start) * 1000)
                 path = prefix + f"/tasks/{accepted['task_id']}"
                 while time.monotonic() - start < CASE_SECONDS:
-                    task = _request_json(client, "GET", path, expected_status=200)
+                    task = _request_json(actor, "GET", path, expected_status=200)
                     if task["status"] in STOP_POLLING:
                         break
                     time.sleep(2)
                 else:
                     row["timed_out"] = True
-                    client.post(path + "/cancel")
+                    actor.post(path + "/cancel")
                 row["status"], row["error_type"] = task.get("status"), task.get("error_type")
                 usage = (task.get("observability") or {}).get("model_usage", {})
                 row["tokens"], row["cost"] = usage.get("tokens"), usage.get("cost")
@@ -304,7 +355,7 @@ def run_container(payload):
                 row.setdefault("cost", None)
                 # A POST that failed in transit may still have admitted a task: cancel, do not retry.
                 if path and task.get("status") not in STOP_POLLING:
-                    client.post(path + "/cancel")
+                    actor.post(path + "/cancel")
             row["seconds"] = round(time.monotonic() - start, 2)
             row.setdefault("cost", None)
             row["first_failure"] = first_failure(row)
@@ -371,7 +422,9 @@ def main(argv=None) -> int:
         ["docker", "exec", "-i", "-e", "PYTHONDONTWRITEBYTECODE=1", WORKER, "python", "-u", "-c",
          Path(__file__).read_text(encoding="utf-8"), "--container"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-    process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions}))
+    min_view_roles = {d["path"]: d.get("min_view_role", "any") for d in case_file.get("documents", [])}
+    process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions,
+                                    "min_view_roles": min_view_roles}))
     process.stdin.close()
     rows = []
     with events_path.open("w", encoding="utf-8") as events:

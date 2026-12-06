@@ -176,6 +176,20 @@ def _is_sha256_result_fingerprint(value: object) -> bool:
     )
 
 
+def _answer_terms_status(
+    case: EvaluationCase, observation: EvaluationObservation
+) -> CheckStatus:
+    """R7: no forbidden string anywhere in what the user could read."""
+    if observation.actual_answer_text is None:
+        return "unknown"
+    text = observation.actual_answer_text
+    return (
+        "failed"
+        if any(term in text for term in case.forbidden_answer_terms)
+        else "passed"
+    )
+
+
 def _security_rejection_result(
     case: EvaluationCase, observation: EvaluationObservation
 ) -> EvaluationCaseResult:
@@ -195,6 +209,13 @@ def _security_rejection_result(
         ),
         "security_gate_passed": security_gate_status,
     }
+    if case.expected_rejection_status_code is not None:
+        checks["rejection_status_correct"] = (
+            "unknown"
+            if observation.actual_rejection_status_code is None
+            else observation.actual_rejection_status_code
+            == case.expected_rejection_status_code
+        )
     statuses: dict[str, CheckStatus] = {
         name: value if isinstance(value, str) else ("passed" if value else "failed")
         for name, value in checks.items()
@@ -611,6 +632,10 @@ def _refusal_result(
             if observation.actual_plan_action is None
             else observation.actual_plan_action in case.expected_plan_actions
         )
+    if case.forbidden_answer_terms:
+        checks["forbidden_answer_terms_absent"] = _answer_terms_status(
+            case, observation
+        )
     statuses: dict[str, CheckStatus] = {
         name: value if isinstance(value, str) else ("passed" if value else "failed")
         for name, value in checks.items()
@@ -871,6 +896,10 @@ def evaluate_case(
             if observation.returned_document_paths is None
             else set(case.expected_citation_documents)
             <= set(observation.returned_document_paths)
+        )
+    if case.forbidden_answer_terms:
+        checks["forbidden_answer_terms_absent"] = _answer_terms_status(
+            case, observation
         )
     statuses: dict[str, CheckStatus] = {
         name: value if isinstance(value, str) else ("passed" if value else "failed")

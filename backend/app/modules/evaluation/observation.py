@@ -387,6 +387,16 @@ def observation_from_persisted_task(
         actual_plan_action=(
             _status_or_none(plan.get("action")) if isinstance(plan, dict) else None
         ),
+        # R7: everything the user could read, limitations and recommendations included.
+        actual_answer_text="\n".join(
+            filter(
+                None,
+                [
+                    str(result_data.get("answer") or ""),
+                    report.model_dump_json() if report else "",
+                ],
+            )
+        ),
         actual_result_fingerprint=_persisted_result_fingerprint(
             evaluation_facts.get("result_fingerprint")
         ),
@@ -485,6 +495,7 @@ def observation_from_request_rejection(
         case_id=case_id,
         source="request_rejection",
         actual_outcome="failed",
+        actual_rejection_status_code=rejection.status_code,
         model_calls=0,
         tokens=0,
         report_persisted=False,
