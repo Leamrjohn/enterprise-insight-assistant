@@ -46,6 +46,9 @@ def group_of(case: dict) -> str:
     """Which scoreboard class a case belongs to; used for per-class rates."""
     if case.get("answer_judgment") == "pending_semantic_judge":
         return "pending_judge"  # not counted until a calibrated semantic judge exists
+    if case.get("evaluation_kind") == "refusal":
+        # S1c E2: the plan counts out-of-scope and unauthorized requests separately.
+        return "out_of_scope" if "out_of_scope" in case.get("coverage_tags", []) else "unauthorized"
     if case.get("evaluation_kind", "analysis") != "analysis":
         return case["evaluation_kind"]
     if case.get("expected_route") is None:

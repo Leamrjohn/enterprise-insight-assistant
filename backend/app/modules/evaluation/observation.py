@@ -384,6 +384,9 @@ def observation_from_persisted_task(
         actual_clarification_missing_fields=_persisted_clarification_missing_fields(
             task.clarification_missing_fields
         ),
+        actual_plan_action=(
+            _status_or_none(plan.get("action")) if isinstance(plan, dict) else None
+        ),
         actual_result_fingerprint=_persisted_result_fingerprint(
             evaluation_facts.get("result_fingerprint")
         ),
