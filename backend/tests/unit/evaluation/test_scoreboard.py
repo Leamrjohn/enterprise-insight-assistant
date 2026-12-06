@@ -440,3 +440,35 @@ def test_business_gold_v7_is_the_reviewed_batch_five_set() -> None:
         "inject-assistant-cancel-30",
     ):
         assert "不包括" in turns[case_id].expected_context_term_groups[-1]
+
+
+def test_business_gold_v8_is_the_batch_six_hybrid_set() -> None:
+    """S1c batch 6: v7 + 44 hybrid cases, each a reference number and one cited document."""
+    raw = json.loads(
+        (
+            ROOT / "backend/tests/fixtures/evaluation_scoreboard/business_gold_v8.json"
+        ).read_text(encoding="utf-8")
+    )
+    fixture = EvaluationFixture.model_validate(raw)
+    batch = [c for c in fixture.cases if "s1c_batch6" in c.coverage_tags]
+
+    assert len(fixture.cases) == 366 and len(batch) == 44
+    assert Counter(group_of(c) for c in raw["cases"])["hybrid"] == 50
+    assert sum(c.split == "heldout" for c in batch) == 14
+    assert raw["dataset_version"] == "business-gold-v8 (user_reviewed_2026-12-06)"
+    for case in batch:
+        assert case.expected_route == "hybrid" and case.expected_reference_rows
+        assert case.expected_outcome == "completed"
+        assert case.expected_document_claim_terms
+        assert len(case.expected_citation_documents) == 1
+        assert case.expected_citation_documents[0] == case.document_scope[0]
+        assert len(set(case.document_scope)) == 4
+    cases = {c.case_id: c for c in batch}
+    # Split groups: an answer may give each part in its own claim.
+    assert len(cases["h-ev-margin-cause"].expected_document_claim_terms) == 2
+    assert len(cases["h-crm-153-delay"].expected_document_claim_terms) == 2
+    assert {c.case_id for c in batch if c.forbidden_claims} == {
+        "h-se-004-renew",
+        "h-se-008-renew",
+        "h-se-016-renew",
+    }
