@@ -267,13 +267,19 @@ def test_business_gold_v4_is_the_reviewed_batch_two_set() -> None:
             encoding="utf-8"
         )
     )
-    hashes = {a["path"]: a["sha256"] for a in manifest["artifacts"]}
+    corpus = ROOT / "data/business_knowledge_base"
+    # Manifest hashes match the Windows (CRLF) checkout; CI checks out LF. This test
+    # checks the case file's structure, so hash the files as checked out.
+    hashes = {
+        a["path"]: hashlib.sha256((corpus / a["path"]).read_bytes()).hexdigest()
+        for a in manifest["artifacts"]
+    }
 
     documents, versions = scope_documents(
         raw["cases"],
         raw["documents"],
         hashes,
-        lambda p: (ROOT / "data/business_knowledge_base" / p).read_bytes(),
+        lambda p: (corpus / p).read_bytes(),
     )
 
     assert len(fixture.cases) == 125
