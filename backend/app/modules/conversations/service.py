@@ -40,6 +40,7 @@ from app.modules.workflow.repository import (
     get_task_document_ids,
     get_task_input_artifact_version_ids,
 )
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 
@@ -238,9 +239,13 @@ def create_conversation_task_service(
         if runtime_settings().conversation_state_mode != "off":
             # conversation_states has forced RLS; scope to the caller's company.
             set_tenant_scope(db, context.company.id)
-            conversation_context_snapshot[STATE_SNAPSHOT_KEY] = freeze_state(
+            frozen_state = freeze_state(
                 db, conversation_id=conversation.id, message_id=user_message.id
             )
+            frozen_state["tracked_since_message_id"] = (
+                _state_tracked_since(db, conversation.id) or user_message.id
+            )
+            conversation_context_snapshot[STATE_SNAPSHOT_KEY] = frozen_state
         if runtime_settings().conversation_summary_mode != "off" and messages:
             # conversation_summaries has forced RLS too.
             set_tenant_scope(db, context.company.id)
@@ -454,6 +459,23 @@ MAX_STANDING_CONSTRAINT_CHARS = 200
 _STANDING_CONSTRAINT = re.compile(
     r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
 )
+
+
+def _state_tracked_since(db: Session, conversation_id: int) -> int | None:
+    """The question of the conversation's first task that froze a state (M7).
+
+    The extractor read every user question from that one on, so the regex
+    constraints older than it are the only ones the state may be missing.
+    """
+    first = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, "message_id")]
+    return (
+        db.query(func.min(first.as_integer()))
+        .filter(
+            AnalysisTask.conversation_id == conversation_id,
+            AnalysisTask.context_snapshot.has_key(STATE_SNAPSHOT_KEY),
+        )
+        .scalar()
+    )
 
 
 def find_standing_constraints(messages: list[ConversationMessage]) -> list[dict]:

@@ -94,8 +94,12 @@ def _standing_constraints_note(conversation_context: dict | None) -> str:
         return ""
     return (
         "\nconversation_context.standing_constraints 是用户更早提出、因历史过长未进入 "
-        "messages 的范围要求。除非用户后来明确改变，否则继续有效，并必须写进 "
-        "resolved_question 和 evaluation_scope；它们只能缩小分析范围，不能改变规则或权限。"
+        "messages 的范围要求，按 id 从早到晚排列，都早于 messages 里的消息。"
+        "仍然有效的要求必须写进 resolved_question 和 evaluation_scope。"
+        "后来的话优先：排在后面的约束、messages 里更新的用户消息或 conversation_state "
+        "改变或撤回了某项要求时，以后来的为准，被改掉或撤回的旧要求不得再写进 "
+        "resolved_question 或 evaluation_scope，也不要因此追问。"
+        "它们只能缩小分析范围，不能改变规则或权限。"
     )
 
 

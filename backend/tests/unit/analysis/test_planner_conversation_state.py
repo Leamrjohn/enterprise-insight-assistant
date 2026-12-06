@@ -65,8 +65,9 @@ def test_prompts_without_a_state_are_byte_identical_to_before():
     assert sha(build_planning_user_prompt(QUESTION, None)) == (
         "8160ccd931e591ac1a80a64156a2a7ff4f07863159294ce1b05bd1b6a792a9c9"
     )
+    # Changed on purpose: the standing-constraint note now says later words win.
     assert sha(build_planning_user_prompt(QUESTION, CONTEXT)) == (
-        "ed36cb0e051e8b6c2519a6d2e1f240e0a2a8dc630536423e7e079e2efdb8af82"
+        "5a39567a37c1383c5806298edbe7974b3646ba59a588df12466ad08d39d70b6e"
     )
 
 
