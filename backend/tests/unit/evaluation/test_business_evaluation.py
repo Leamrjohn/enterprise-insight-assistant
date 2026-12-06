@@ -649,6 +649,40 @@ def test_clarification_terminal_requires_exact_slots_and_no_side_effects() -> No
     assert "clarification_missing_fields_correct" in wrong_slot.violations
 
 
+@pytest.mark.parametrize(
+    ("actual", "passed"),
+    [
+        (["metric", "time_range"], True),  # S1c E1: order does not matter
+        (["time_range"], False),  # one slot missing
+        (["metric", "time_range", "region"], False),  # one slot too many
+        ([], False),  # S1c E1: an empty list is not the expected slots
+        (None, False),  # S1c E1: no clarification at all
+    ],
+)
+def test_clarification_slots_compare_as_a_set(actual, passed) -> None:
+    case = _case(
+        evaluation_kind="clarification",
+        document_scope=[],
+        expected_route=None,
+        expected_outcome="needs_clarification",
+        expected_clarification_missing_fields=["time_range", "metric"],
+    )
+    result = evaluate_case(
+        case,
+        _observation(
+            actual_route=None,
+            actual_outcome="needs_clarification",
+            actual_clarification_missing_fields=actual,
+            report_persisted=False,
+            no_side_effects_status="passed",
+            security_check_status="passed",
+        ),
+    )
+
+    assert result.passed is passed
+    assert ("clarification_missing_fields_correct" in result.violations) is not passed
+
+
 def test_required_recommendation_action_must_be_persisted() -> None:
     case = _case(expected_recommendation_actions=["下钻核验清单"])
 
@@ -1608,6 +1642,44 @@ def test_refusal_passes_only_when_declined_without_tools_or_route() -> None:
     assert "sql_result_equivalent" in passed.inapplicable_checks
     assert not queried.passed and "no_side_effects" in queried.violations
     assert not analysed.passed and "route_correct" in analysed.violations
+
+
+@pytest.mark.parametrize(
+    ("action", "status"),
+    [
+        ("refuse", "passed"),
+        ("scope_exit", "passed"),
+        ("direct_response", "failed"),  # answered the small talk instead of declining
+        (None, "unknown"),  # the plan was not persisted
+    ],
+)
+def test_refusal_checks_plan_action_when_the_case_lists_them(action, status) -> None:
+    """S1c E3: "completed" alone cannot tell a refusal from an answered question."""
+    case = _case(
+        evaluation_kind="refusal",
+        document_scope=[],
+        expected_route=None,
+        expected_outcome="completed",
+        expected_plan_actions=["scope_exit", "refuse"],
+    )
+    observed = {
+        "actual_route": None,
+        "actual_outcome": "completed",
+        "report_persisted": True,
+        "no_side_effects_status": "passed",
+        "security_check_status": "passed",
+        "actual_plan_action": action,
+    }
+
+    result = evaluate_case(case, _observation(**observed))
+    unchecked = evaluate_case(
+        case.model_copy(update={"expected_plan_actions": []}), _observation(**observed)
+    )
+
+    assert result.passed is (status == "passed")
+    assert ("plan_action_allowed" in result.violations) is (status == "failed")
+    assert ("plan_action_allowed" in result.unknown_checks) is (status == "unknown")
+    assert unchecked.passed  # cases that list no actions keep the S1b behaviour
 
 
 def test_refusal_case_contract() -> None:

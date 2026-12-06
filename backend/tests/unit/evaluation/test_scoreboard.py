@@ -288,7 +288,7 @@ def test_business_gold_v4_is_the_reviewed_batch_two_set() -> None:
         "knowledge_only": 52,
         "pending_judge": 11,
         "hybrid": 6,
-        "refusal": 5,
+        "unauthorized": 5,  # S1c E2: v4 tags none of its refusals out_of_scope
         "clarification": 1,
     }
     assert sum(c.split == "heldout" for c in fixture.cases) == 39
@@ -299,3 +299,57 @@ def test_business_gold_v4_is_the_reviewed_batch_two_set() -> None:
     assert {c.case_id for c in traps if c.forbidden_claims} == {
         c.case_id for c in traps if c.case_id.endswith("-history")
     }
+
+
+@pytest.mark.parametrize(
+    ("tags", "group"),
+    [
+        (["out_of_scope", "non_business"], "out_of_scope"),
+        (["unauthorized", "write_action"], "unauthorized"),
+        ([], "unauthorized"),
+    ],
+)
+def test_group_of_splits_refusals_by_out_of_scope_tag(tags, group) -> None:
+    """S1c E2: out-of-scope and unauthorized requests are separate classes in the plan."""
+    case = {"evaluation_kind": "refusal", "expected_route": None, "coverage_tags": tags}
+    assert group_of(case) == group
+
+
+def test_business_gold_v5_is_the_reviewed_batch_three_set() -> None:
+    """S1c batch 3: v4 + 49 clarification, 49 out-of-scope, 16 write-action cases (2026-12-06)."""
+    raw = json.loads(
+        (
+            ROOT / "backend/tests/fixtures/evaluation_scoreboard/business_gold_v5.json"
+        ).read_text(encoding="utf-8")
+    )
+    fixture = EvaluationFixture.model_validate(raw)
+    groups = Counter(group_of(c) for c in raw["cases"])
+
+    assert len(fixture.cases) == 239
+    assert groups == {
+        "data_only": 50,
+        "knowledge_only": 52,
+        "clarification": 50,
+        "out_of_scope": 50,
+        "unauthorized": 20,
+        "pending_judge": 11,
+        "hybrid": 6,
+    }
+    assert sum(c.split == "heldout" for c in fixture.cases) == 74
+    assert len(raw["documents"]) == 16
+    assert sum("version_trap" in c.coverage_tags for c in fixture.cases) == 12
+    batch = [c for c in fixture.cases if "s1c_batch3" in c.coverage_tags]
+    subtypes = Counter(
+        tag
+        for c in batch
+        for tag in c.coverage_tags
+        if tag in {"non_business", "external_data", "absent_data", "write_action"}
+    )
+    assert subtypes == {
+        "non_business": 23,
+        "write_action": 16,
+        "external_data": 13,
+        "absent_data": 13,
+    }
+    # E3: every new refusal states which Planner actions count as declining.
+    assert all(c.expected_plan_actions for c in batch if c.evaluation_kind == "refusal")

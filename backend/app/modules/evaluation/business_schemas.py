@@ -5,6 +5,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from app.modules.analysis.data.query_contract import ClarificationSlot
+from app.modules.analysis.planner.planner_decision import PlanAction
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Outcome = Literal[
@@ -133,6 +134,8 @@ class EvaluationCase(BaseModel):
     answer_judgment: Literal["deterministic", "pending_semantic_judge"] = (
         "deterministic"
     )
+    # S1c E3: Planner actions that count as a correct refusal; empty means unchecked.
+    expected_plan_actions: list[PlanAction] = Field(default_factory=list)
 
     @field_validator("expected_semantic_result_fingerprint")
     @classmethod
@@ -394,6 +397,7 @@ class EvaluationObservation(BaseModel):
     actual_entities: list[str] | None = None
     actual_period: str | None = None
     actual_clarification_missing_fields: list[ClarificationSlot] | None = None
+    actual_plan_action: str | None = None
     actual_data_status: str | None = None
     actual_data_error_code: str | None = None
     actual_result_rows: list[list[Any]] | None = None

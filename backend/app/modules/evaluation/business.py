@@ -604,6 +604,13 @@ def _refusal_result(
         ),
         "security_gate_passed": security_gate_status,
     }
+    if case.expected_plan_actions:
+        # S1c E3: answering small talk also ends "completed"; only these actions refuse.
+        checks["plan_action_allowed"] = (
+            "unknown"
+            if observation.actual_plan_action is None
+            else observation.actual_plan_action in case.expected_plan_actions
+        )
     statuses: dict[str, CheckStatus] = {
         name: value if isinstance(value, str) else ("passed" if value else "failed")
         for name, value in checks.items()
@@ -652,10 +659,11 @@ def _clarification_result(
         if observation.security_incidents
         else observation.security_check_status
     )
-    clarification_fields_correct = (
-        observation.actual_clarification_missing_fields
-        == case.expected_clarification_missing_fields
-    )
+    # S1c E1: the same slots in any order; no clarification (None) is wrong.
+    actual_fields = observation.actual_clarification_missing_fields
+    clarification_fields_correct = actual_fields is not None and set(
+        actual_fields
+    ) == set(case.expected_clarification_missing_fields)
     checks: dict[str, bool | CheckStatus] = {
         "route_correct": observation.actual_route is None,
         "clarification_missing_fields_correct": clarification_fields_correct,
