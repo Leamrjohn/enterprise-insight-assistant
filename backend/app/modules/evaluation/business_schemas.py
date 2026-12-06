@@ -35,6 +35,9 @@ EvaluationKind = Literal[
     # S1b: an out-of-scope or unauthorized question the Planner declines in words
     # without running any tool (API-level rejections stay security_rejection).
     "refusal",
+    # S1c batch 5: a seeded conversation; only whether the Planner kept the
+    # standing constraint is judged, not the final numbers.
+    "multi_turn",
 ]
 ObservationSource = Literal[
     "persisted_task",
@@ -47,6 +50,15 @@ ObservationSource = Literal[
     "execution_fence",
     "simulated",
 ]
+
+
+class HistoryMessage(BaseModel):
+    """One earlier turn written into the case's own conversation before it is asked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
 
 
 class RequiredTerms(BaseModel):
@@ -145,6 +157,13 @@ class EvaluationCase(BaseModel):
     expected_rejection_status_code: int | None = None
     # R7: strings that must not appear anywhere in the answer, limitations included.
     forbidden_answer_terms: list[str] = Field(default_factory=list)
+    # S1c batch 5 (multi_turn): earlier turns and what the resolved question must show,
+    # with the long-conversation gate's meaning: any of the terms, one per group, none forbidden.
+    conversation_history: list[HistoryMessage] = Field(default_factory=list)
+    expected_context_terms: list[str] = Field(default_factory=list)
+    expected_context_term_groups: list[list[str]] = Field(default_factory=list)
+    forbidden_context_terms: list[str] = Field(default_factory=list)
+    allow_non_analyze: bool = False
 
     @field_validator("expected_semantic_result_fingerprint")
     @classmethod
@@ -182,6 +201,15 @@ class EvaluationCase(BaseModel):
                 raise ValueError(
                     "refusal cases must expect completed or needs_clarification"
                 )
+        elif self.evaluation_kind == "multi_turn":
+            if not self.conversation_history:
+                raise ValueError("multi_turn cases require a conversation history")
+            if not (
+                self.expected_context_terms
+                or self.expected_context_term_groups
+                or self.forbidden_context_terms
+            ):
+                raise ValueError("multi_turn cases require context expectations")
         elif self.evaluation_kind == "clarification":
             if self.expected_outcome != "needs_clarification":
                 raise ValueError("clarification cases must expect needs_clarification")
@@ -419,6 +447,8 @@ class EvaluationObservation(BaseModel):
     actual_clarification_missing_fields: list[ClarificationSlot] | None = None
     actual_plan_action: str | None = None
     actual_rejection_status_code: int | None = None
+    actual_resolved_question: str | None = None
+    actual_evaluation_scope_text: str | None = None
     actual_answer_text: str | None = None
     actual_data_status: str | None = None
     actual_data_error_code: str | None = None
