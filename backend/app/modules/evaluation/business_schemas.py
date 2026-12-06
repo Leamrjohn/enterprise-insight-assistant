@@ -1,7 +1,7 @@
 """Versioned, deterministic contracts for business-analysis evaluation."""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from app.modules.analysis.data.query_contract import ClarificationSlot
@@ -353,11 +353,27 @@ class EvaluationCase(BaseModel):
         return self
 
 
+class FixtureDocument(BaseModel):
+    """An evaluation-only document carried by the case file, never part of the corpus."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+    version_group: str = Field(min_length=1)
+    version_number: int = Field(ge=1)
+    effective_from: date
+    # Display only: registration derives it from the next version's effective_from.
+    effective_to: date | None = None
+
+
 class EvaluationFixture(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal["1.0"] = "1.0"
     dataset_version: str = Field(min_length=1)
+    documents: list[FixtureDocument] = Field(default_factory=list)
     cases: list[EvaluationCase] = Field(min_length=1)
 
 

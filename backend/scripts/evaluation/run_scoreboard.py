@@ -30,6 +30,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 
 CASE_SECONDS = 180
@@ -147,6 +148,41 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
+def scope_documents(cases, own_documents, hashes, read_corpus):
+    """Documents the cases need, from the corpus (hash-checked) or the case file's own list.
+
+    Returns ``(path -> content, versions to register in order)``.  Case-file documents are
+    evaluation-only fixtures (e.g. version traps) and must never shadow a corpus file.
+    """
+    own = {d["path"]: d for d in own_documents}
+    if len(own) != len(own_documents):
+        raise ValueError("duplicate case-file document path")
+    if own.keys() & hashes.keys():
+        raise ValueError("case-file document shadows a corpus file")
+    groups = defaultdict(list)
+    for d in own_documents:
+        groups[d["version_group"]].append((d["version_number"], d["effective_from"]))
+    for versions in groups.values():
+        versions.sort()
+        if len({number for number, _ in versions}) != len(versions) or any(
+            a[1] >= b[1] for a, b in pairwise(versions)
+        ):
+            raise ValueError("case-file versions must be unique with increasing effective_from")
+    documents, versions = {}, []
+    for source in sorted({s for c in cases for s in c.get("document_scope") or []}):
+        if source in own:
+            documents[source] = own[source]["content"]
+            versions.append({k: own[source][k] for k in ("path", "version_group", "version_number", "effective_from")})
+        elif source in hashes:
+            content = read_corpus(source)
+            if hashlib.sha256(content).hexdigest() != hashes[source]:
+                raise ValueError(f"corpus manifest mismatch: {source}")
+            documents[source] = content.decode("utf-8")
+        else:
+            raise ValueError(f"document not in corpus or case file: {source}")
+    return documents, sorted(versions, key=lambda v: (v["version_group"], v["version_number"]))
+
+
 def run_container(payload):
     import httpx
     from app.core.security import hash_password
@@ -208,6 +244,22 @@ def run_container(payload):
             document_ids[source] = doc["id"]
             _wait_for_document(client, document_id=doc["id"], timeout_seconds=CASE_SECONDS)
         emit("documents", count=len(document_ids))
+        if payload.get("versions"):
+            from datetime import date
+
+            from app.modules.documents.models import Documents
+            from app.modules.documents.versioning import register_document_version
+
+            # Committed, not rolled back: the documents live in this run's throwaway tenant.
+            with SessionLocal() as db:
+                set_tenant_scope(db, resources["company_id"])
+                for version in payload["versions"]:
+                    register_document_version(
+                        db, document=db.get(Documents, document_ids[version["path"]]),
+                        version_group=version["version_group"], version_number=version["version_number"],
+                        effective_from=date.fromisoformat(version["effective_from"]))
+                db.commit()
+            emit("versions", count=len(payload["versions"]))
         for raw_case in payload["cases"]:
             case = EvaluationCase.model_validate(raw_case)
             row = {"case_id": case.case_id, "group": group_of(raw_case), "split": case.split,
@@ -292,18 +344,15 @@ def main(argv=None) -> int:
         raise SystemExit("backend has uncommitted changes; commit first or pass --allow-dirty")
     cases_path = root / "backend/tests/fixtures" / args.cases
     raw = cases_path.read_bytes()
-    cases = json.loads(raw)["cases"]
+    case_file = json.loads(raw)
+    cases = case_file["cases"]
     if args.case_id:
         cases = [c for c in cases if c["case_id"] in set(args.case_id)]
     cases = cases[: args.limit] if args.limit else cases
     corpus = root / "data/business_knowledge_base"
     hashes = {a["path"]: a["sha256"] for a in json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
-    documents = {}
-    for source in sorted({s for c in cases for s in c.get("document_scope") or []}):
-        content = (corpus / source).read_bytes()
-        if hashlib.sha256(content).hexdigest() != hashes[source]:
-            raise ValueError(f"corpus manifest mismatch: {source}")
-        documents[source] = content.decode("utf-8")
+    documents, versions = scope_documents(
+        cases, case_file.get("documents", []), hashes, lambda source: (corpus / source).read_bytes())
     identity = {"run_id": args.run_id, "dirty": dirty, "cases_file": args.cases,
                 "cases_sha256": hashlib.sha256(raw).hexdigest(),
                 "git": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
@@ -319,7 +368,7 @@ def main(argv=None) -> int:
         ["docker", "exec", "-i", "-e", "PYTHONDONTWRITEBYTECODE=1", WORKER, "python", "-u", "-c",
          Path(__file__).read_text(encoding="utf-8"), "--container"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-    process.stdin.write(json.dumps({"cases": cases, "documents": documents}))
+    process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions}))
     process.stdin.close()
     rows = []
     with events_path.open("w", encoding="utf-8") as events:

@@ -1,7 +1,21 @@
 """S1a: the scoreboard's failure buckets, class groups and summary arithmetic."""
 
+import hashlib
+import json
+from collections import Counter
+from pathlib import Path
+
 import pytest
-from scripts.evaluation.run_scoreboard import first_failure, group_of, summarize, wilson
+from app.modules.evaluation.business_schemas import EvaluationFixture
+from scripts.evaluation.run_scoreboard import (
+    first_failure,
+    group_of,
+    scope_documents,
+    summarize,
+    wilson,
+)
+
+ROOT = Path(__file__).resolve().parents[4]
 
 
 @pytest.mark.parametrize(
@@ -190,3 +204,98 @@ def test_pending_semantic_judge_cases_are_listed_but_not_scored() -> None:
     assert "pending_judge" not in summary["by_group"]
     assert summary["buckets"]["pending:semantic_judge"] == 1
     assert summary["cost"] == 0.002  # every run case still costs money
+
+
+def _doc(path, group="g", number=1, start="2024-01-01"):
+    return {
+        "path": path,
+        "title": path,
+        "content": "x",
+        "version_group": group,
+        "version_number": number,
+        "effective_from": start,
+    }
+
+
+def test_scope_documents_mixes_corpus_and_case_file_documents() -> None:
+    """S1c batch 2 R1: corpus files are hash-checked; case-file documents carry versions."""
+    corpus = {"a.md": b"corpus"}
+    hashes = {"a.md": hashlib.sha256(b"corpus").hexdigest()}
+    own = [_doc("v/2.md", number=2, start="2025-01-01"), _doc("v/1.md")]
+    cases = [{"document_scope": ["v/2.md", "a.md"]}, {"document_scope": ["v/1.md"]}, {}]
+
+    documents, versions = scope_documents(cases, own, hashes, corpus.__getitem__)
+
+    assert documents == {"a.md": "corpus", "v/1.md": "x", "v/2.md": "x"}
+    assert [v["path"] for v in versions] == [
+        "v/1.md",
+        "v/2.md",
+    ]  # registered oldest first
+
+
+@pytest.mark.parametrize(
+    ("own", "scope", "message"),
+    [
+        ([_doc("v.md"), _doc("v.md", number=2)], ["v.md"], "duplicate"),
+        ([_doc("a.md")], ["a.md"], "shadows"),
+        ([_doc("v/1.md"), _doc("v/2.md")], ["v/1.md"], "unique"),
+        (
+            [_doc("v/1.md", start="2025-01-01"), _doc("v/2.md", number=2)],
+            ["v/1.md"],
+            "increasing",
+        ),
+        ([], ["missing.md"], "not in corpus"),
+        ([], ["a.md"], "manifest mismatch"),
+    ],
+)
+def test_scope_documents_rejects_bad_case_files(own, scope, message) -> None:
+    hashes = {"a.md": "0" * 64}
+    with pytest.raises(ValueError, match=message):
+        scope_documents([{"document_scope": scope}], own, hashes, lambda _: b"changed")
+
+
+def test_business_gold_v4_is_the_reviewed_batch_two_set() -> None:
+    """S1c batch 2: v3 + 9 data + 12 version-trap knowledge cases, reviewed 2026-12-06."""
+    raw = json.loads(
+        (
+            ROOT / "backend/tests/fixtures/evaluation_scoreboard/business_gold_v4.json"
+        ).read_text(encoding="utf-8")
+    )
+    fixture = EvaluationFixture.model_validate(raw)
+    manifest = json.loads(
+        (ROOT / "data/business_knowledge_base/manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    corpus = ROOT / "data/business_knowledge_base"
+    # Manifest hashes match the Windows (CRLF) checkout; CI checks out LF. This test
+    # checks the case file's structure, so hash the files as checked out.
+    hashes = {
+        a["path"]: hashlib.sha256((corpus / a["path"]).read_bytes()).hexdigest()
+        for a in manifest["artifacts"]
+    }
+
+    documents, versions = scope_documents(
+        raw["cases"],
+        raw["documents"],
+        hashes,
+        lambda p: (corpus / p).read_bytes(),
+    )
+
+    assert len(fixture.cases) == 125
+    assert Counter(group_of(c) for c in raw["cases"]) == {
+        "data_only": 50,
+        "knowledge_only": 52,
+        "pending_judge": 11,
+        "hybrid": 6,
+        "refusal": 5,
+        "clarification": 1,
+    }
+    assert sum(c.split == "heldout" for c in fixture.cases) == 39
+    assert len(versions) == 16 and all(v["path"] in documents for v in versions)
+    traps = [c for c in fixture.cases if "version_trap" in c.coverage_tags]
+    assert len(traps) == 12
+    # Only history questions forbid the newer number; "current" ones may explain the change.
+    assert {c.case_id for c in traps if c.forbidden_claims} == {
+        c.case_id for c in traps if c.case_id.endswith("-history")
+    }
