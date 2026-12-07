@@ -22,10 +22,10 @@ class ModelConfig(ConfigDomain):
     llm_timeout_seconds: int = 30
     llm_temperature: float = 0.2
     llm_max_output_tokens: int = 1024
-    analysis_task_model_max_calls: int = 8
+    analysis_task_model_max_calls: int = 10
     analysis_task_model_max_calls_per_node: int = 4
     analysis_task_model_max_repairs: int = 2
-    analysis_task_model_max_total_tokens: int = 16000
+    analysis_task_model_max_total_tokens: int = 20000
     analysis_task_model_max_cost: Decimal = Decimal("0.15")
     # Model attempts per node before the task fails (planning.py, data_agent.py).
     planner_max_attempts: int = 2

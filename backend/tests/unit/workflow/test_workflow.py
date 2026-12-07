@@ -442,7 +442,7 @@ def test_planner_semantic_review_stops_analysis_without_structured_intent(
     assert result["planner_result"]["status"] == "intent_contract_missing"
 
 
-def test_planner_semantic_review_cannot_expand_document_evidence_to_data(
+def test_planner_semantic_review_keeps_its_hybrid_for_document_evidence(
     monkeypatch,
 ) -> None:
     class FakeSemanticReviewService:
@@ -489,9 +489,10 @@ def test_planner_semantic_review_cannot_expand_document_evidence_to_data(
         }
     )
 
-    assert result["plan"]["route"] == "knowledge_only"
-    assert result["plan"]["intent"]["kind"] == "document_question"
-    assert _route_after_planner(result) == "knowledge_node"
+    # S3: the contract only adds documents; the reviewed hybrid is kept.
+    assert result["plan"]["route"] == "hybrid"
+    assert result["plan"]["intent"]["kind"] == "business_cause"
+    assert _route_after_planner(result) == "data_node"
 
 
 def test_retryable_semantic_review_failure_enters_the_worker_retry_path(

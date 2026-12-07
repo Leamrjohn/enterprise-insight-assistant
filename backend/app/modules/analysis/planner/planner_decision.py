@@ -27,9 +27,6 @@ _EXPLICIT_DOCUMENT_EVIDENCE_QUESTION = re.compile(
     r"|.+?(?:有)?哪些被(?:资料|文档)(?:支持|说明)(?:的)?(?:因素|事实|结论)?[？?]?"
     r")"
 )
-_EXPLICIT_SALES_METRIC_REQUEST = re.compile(
-    r"(?:请给出|查询|统计|计算).{0,48}销售额|销售额(?:是多少|多少)"
-)
 
 
 class EvaluationScope(BaseModel):
@@ -42,36 +39,18 @@ class EvaluationScope(BaseModel):
 def enforce_explicit_document_evidence_contract(
     question: str, decision: "PlannerDecision"
 ) -> "PlannerDecision":
-    """Keep document-only questions narrow, but preserve explicit data-plus-doc work."""
-    if decision.action != "analyze" or not _EXPLICIT_DOCUMENT_EVIDENCE_QUESTION.search(
-        question
+    """A question that explicitly asks for documents must reach them.
+
+    Only adds: data_only becomes hybrid. hybrid and knowledge_only stay the
+    Planner's call; a keyword must not take away the data it asked for (S3).
+    """
+    if (
+        decision.action != "analyze"
+        or decision.route != "data_only"
+        or not _EXPLICIT_DOCUMENT_EVIDENCE_QUESTION.search(question)
     ):
         return decision
-
-    specified_slots = (
-        decision.intent.specified_slots if decision.intent is not None else []
-    )
-    if _EXPLICIT_SALES_METRIC_REQUEST.search(question):
-        return decision.model_copy(
-            update={
-                "route": "hybrid",
-                "intent": QuestionIntent(
-                    kind="document_question",
-                    required_capabilities=["销售额", "document_evidence"],
-                    specified_slots=specified_slots,
-                ),
-            }
-        )
-    return decision.model_copy(
-        update={
-            "route": "knowledge_only",
-            "intent": QuestionIntent(
-                kind="document_question",
-                required_capabilities=["document_evidence"],
-                specified_slots=specified_slots,
-            ),
-        }
-    )
+    return decision.model_copy(update={"route": "hybrid"})
 
 
 class PlannerDecision(BaseModel):

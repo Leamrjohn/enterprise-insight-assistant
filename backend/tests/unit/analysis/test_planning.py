@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from app.core.exceptions import RetryableModelError, StructuredOutputError
 from app.modules.analysis.planner import planning
@@ -52,91 +54,61 @@ def test_planning_service_returns_validated_llm_decision() -> None:
     assert "<question>" in gateway.calls[0]["prompt"]
 
 
-def test_planning_service_normalizes_explicit_document_evidence_question() -> None:
-    """A bad model intent must not spend the Data budget for this contract."""
+def _decision_json(route: str, question: str, kind: str, needs: list[str]) -> str:
+    return json.dumps(
+        {
+            "action": "analyze",
+            "route": route,
+            "reason": "需要数据和资料。",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": question,
+            "intent": {"kind": kind, "required_capabilities": needs},
+        },
+        ensure_ascii=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "有哪些资料支持CUST-0001暂停采购？",
+        "请列出资料支持SUP-003传感器批次异常的依据。",
+        "传动控制毛利压力有哪些被资料支持的因素？",
+        "客户CUST-0009目前的应收未收余额是多少？并根据公司资料说明应采取什么措施？",
+    ],
+)
+def test_explicit_document_evidence_keeps_the_planners_hybrid(question: str) -> None:
+    """S3: the contract only adds documents; it no longer drops the data asked for."""
     gateway = FakeGateway(
-        '{"action":"analyze","route":"hybrid",'
-        '"reason":"需要结合经营数据和资料判断采购暂停原因。",'
-        '"clarification_question":null,"response_message":null,'
-        '"resolved_question":"有哪些资料支持CUST-0001暂停采购？",'
-        '"intent":{"kind":"business_cause",'
-        '"required_capabilities":["销售数据","合同资料"],'
-        '"specified_slots":["customer"]}}'
+        _decision_json("hybrid", question, "business_cause", ["销售数据", "合同资料"])
     )
 
-    decision = PlanningService(gateway=gateway).decide(
-        "有哪些资料支持CUST-0001暂停采购？"
-    )
-
-    assert decision.route == "knowledge_only"
-    assert decision.intent is not None
-    assert decision.intent.kind == "document_question"
-    assert _route_after_planner({"plan": decision.model_dump()}) == "knowledge_node"
-
-
-def test_planning_service_routes_explicit_sales_metric_and_document_evidence_to_hybrid() -> (
-    None
-):
-    gateway = FakeGateway(
-        '{"action":"analyze","route":"knowledge_only",'
-        '"reason":"需要数据和资料。",'
-        '"clarification_question":null,"response_message":null,'
-        '"resolved_question":"请给出华东区2025年8月订单销售额，并说明资料证据。",'
-        '"intent":{"kind":"document_question",'
-        '"required_capabilities":["document_evidence"],'
-        '"specified_slots":["region","time_range"]}}'
-    )
-
-    decision = PlanningService(gateway=gateway).decide(
-        "请给出华东区2025年8月状态为 delivered 的订单销售额；并根据资料说明 CUST-0001 合同到期与暂停采购的关系。"
-    )
+    decision = PlanningService(gateway=gateway).decide(question)
 
     assert decision.route == "hybrid"
     assert decision.intent is not None
-    assert decision.intent.required_capabilities == ["销售额", "document_evidence"]
+    assert decision.intent.kind == "business_cause"
     assert _route_after_planner({"plan": decision.model_dump()}) == "data_node"
 
 
-def test_planning_service_normalizes_prefixed_document_evidence_question() -> None:
+@pytest.mark.parametrize(
+    ("route", "expected"),
+    [("data_only", "hybrid"), ("knowledge_only", "knowledge_only")],
+)
+def test_explicit_document_evidence_adds_documents_but_never_data(
+    route: str, expected: str
+) -> None:
+    question = (
+        "请给出华东区2025年8月订单销售额，并根据资料说明CUST-0001暂停采购的原因。"
+    )
     gateway = FakeGateway(
-        '{"action":"analyze","route":"hybrid",'
-        '"reason":"需要结合数据和资料判断批次异常。",'
-        '"clarification_question":null,"response_message":null,'
-        '"resolved_question":"请列出资料支持SUP-003传感器批次异常的依据。",'
-        '"intent":{"kind":"business_cause",'
-        '"required_capabilities":["质量数据","供应商资料"],'
-        '"specified_slots":["supplier"]}}'
+        _decision_json(route, question, "business_metric", ["销售额"])
     )
 
-    decision = PlanningService(gateway=gateway).decide(
-        "请列出资料支持SUP-003传感器批次异常的依据。"
-    )
+    decision = PlanningService(gateway=gateway).decide(question)
 
-    assert decision.route == "knowledge_only"
-    assert decision.intent is not None
-    assert decision.intent.kind == "document_question"
-    assert _route_after_planner({"plan": decision.model_dump()}) == "knowledge_node"
-
-
-def test_planning_service_normalizes_postposed_document_evidence_question() -> None:
-    gateway = FakeGateway(
-        '{"action":"analyze","route":"hybrid",'
-        '"reason":"需要结合经营数据和资料判断毛利压力因素。",'
-        '"clarification_question":null,"response_message":null,'
-        '"resolved_question":"传动控制毛利压力有哪些被资料支持的因素？",'
-        '"intent":{"kind":"business_cause",'
-        '"required_capabilities":["采购数据","销售数据","合同资料"],'
-        '"specified_slots":["product_category"]}}'
-    )
-
-    decision = PlanningService(gateway=gateway).decide(
-        "传动控制毛利压力有哪些被资料支持的因素？"
-    )
-
-    assert decision.route == "knowledge_only"
-    assert decision.intent is not None
-    assert decision.intent.kind == "document_question"
-    assert _route_after_planner({"plan": decision.model_dump()}) == "knowledge_node"
+    assert decision.route == expected
 
 
 def test_planning_service_does_not_override_a_causal_question() -> None:
