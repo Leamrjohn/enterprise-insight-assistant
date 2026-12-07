@@ -96,7 +96,7 @@ def _frozen_task() -> SimpleNamespace:
 
 
 def test_litellm_gateway_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("LITELLM_API_KEY", raising=False)
+    monkeypatch.setenv("LITELLM_API_KEY", "")  # unset would fall back to backend/.env
     get_settings.cache_clear()
     try:
         with pytest.raises(PermanentModelError, match="LITELLM_API_KEY"):
@@ -374,21 +374,23 @@ def test_company_monthly_budget_blocks_overspend_and_isolates_companies_and_mont
         db_session.commit()
 
         # Company A's next call (~$0.0006 reservation) exceeds $0.05 -> blocked!
-        with model_call_scope(
-            db_session,
-            task=task_a,
-            attempt=exec_a.attempt,
-            node_name="planner",
-        ):
-            with pytest.raises(
+        with (
+            model_call_scope(
+                db_session,
+                task=task_a,
+                attempt=exec_a.attempt,
+                node_name="planner",
+            ),
+            pytest.raises(
                 ModelBudgetExceeded, match="company monthly model cost budget exhausted"
-            ):
-                reserve_model_call(
-                    provider="deepseek",
-                    model_name="deepseek-v4-flash",
-                    estimated_prompt_tokens=100,
-                    reserved_completion_tokens=500,
-                )
+            ),
+        ):
+            reserve_model_call(
+                provider="deepseek",
+                model_name="deepseek-v4-flash",
+                estimated_prompt_tokens=100,
+                reserved_completion_tokens=500,
+            )
 
         # Company B has $0 spend this month -> allowed!
         with model_call_scope(
