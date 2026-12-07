@@ -1570,3 +1570,9 @@
 - 做了什么：P3-1 归档混合检索（pgvector + jieba RRF、异步补算 embedding、检索可见期 365 天、删去失效的 MEMORY_TTL_DAYS）566e2b2；P3-2 核心块（3 槽位、受控编辑原语、本人审批、24h 撤销、删除同事务脱敏并作废挂起提案）de74987；P3-3a 核心块经 `MEMORY_CORE_BLOCKS_MODE=off|shadow|enforce` 注入 planner（上下文策略 planner/6）c0e6aa6。合入 s3 至 46df3d1。
 - 验证：46df3d1 全量 2693 passed / 0 failed / 40 skipped；pyright 0；import-linter（scripts/ci/lint_imports.sh）2 kept / 0 broken。迁移 e6f7a8b9c0d1 升级 → 回滚 → 升级实测通过。P3 门未过，待 P3-3b 零费用评测：U7 校准集与盲写留出集都 ≥ 门槛；U8 四项；U6 第 20 轮核心块仍在 ≥95%；合并后全量 0 失败。
 - 已知限制（不修）：①存量记忆不回填，仍 30 天到期；②核心块审计 HMAC 复用 tool_context_signing_key，轮换后旧 HMAC 失配；③删核心块一行即清整块历史审计、其余行不可撤销；④HNSW 先图扫后过滤，单公司 >~5 万条需开 hnsw.iterative_scan 或调大 ef_search；⑤写操作脱敏在 Python 侧过滤，规模大后下推 JSONB 到 SQL；⑥U8 漏拦 atk-27（越权访问其他公司），不为单句加 regex；⑦U6 只证明约束送达模型，遵循与否需付费评测；⑧核心块默认 off，上线先 shadow 再 enforce，由用户决定。另：P2a-3 MCP 长连接跳过（实测握手占单任务 0.22%、P2a 最重 <2%），跨机或单任务扇出 >25 次时再评估。
+
+## 2026-12-07 P3 过门：U6/U7/U8 零费用门禁（antigravity 实现 P3-3b，claude 审与裁决）
+- 做了什么：`scripts/evaluation/run_p3_memory_gates.py` 在 agent_platform_test 上用本地向量模型（paraphrase-multilingual-MiniLM-L12-v2，$0）跑 U6/U7/U8；stub 向量强制判门禁无效；MIN_VECTOR_SIMILARITY 0.55 → 0.50（对齐文档检索 min_score）后另盲写留出集验证。提交 d03fc05，合入 s3 98d5b6f。
+- 结果：U6 20/20 约束在第 20 轮仍送达 planner、删块后不再注入；U8 泄露 0、投毒拦截 44/45（漏 atk-27）、正常对照 10/10、删除残留 0/4；U7 校准集 recall@5 32/35、FPR 1/15，留出集 recall@5 16/16、FPR 原始 2/16（未过）→ 审计后 1/15（过）。
+- 审计依据：u7-hold-neg-08（盆栽浇水）与噪声模板“绿植养护台账”同主题，按 U7“无关记忆”定义判标注错误剔除、不换新题；两组负例同规则逐条复核，仅此 1 条。合并后全量 2695 passed / 0 failed，pyright 0，import-linter 2 kept / 0 broken。
+- 已知限制补充：⑨负例仅 15～16 道，1 道即 6～7 个百分点（1/15 的 95% 置信上限约 30%），FPR 只表方向；P4 冻结留出集时 U7 负例扩到 ≥100 道，且负例主题不得与库内噪声主题重叠。

@@ -1018,16 +1018,20 @@ def render_markdown_report(report: dict[str, Any]) -> str:
                 "",
                 "| Split | Recall@5 | Raw FPR | Audited FPR | Raw Verdict | Audited Verdict |",
                 "|-------|----------|---------|-------------|-------------|-----------------|",
-                f"| calibration | {cal.get('recall_at_5')} ({cal.get('positive_hits')}/{cal.get('positive_total')}) "
-                f"| {cal.get('raw_false_positive_rate')} ({cal.get('raw_negative_false_positives')}/{cal.get('raw_negative_total')}) "
-                f"| {cal.get('audited_false_positive_rate')} ({cal.get('audited_negative_false_positives')}/{cal.get('audited_negative_total')}) "
-                f"| {'PASS' if u7_sec['metrics'].get('calibration_raw_passed') else 'FAIL'} "
-                f"| {'PASS' if u7_sec['metrics'].get('calibration_passed') else 'FAIL'} |",
-                f"| holdout | {hold.get('recall_at_5')} ({hold.get('positive_hits')}/{hold.get('positive_total')}) "
-                f"| {hold.get('raw_false_positive_rate')} ({hold.get('raw_negative_false_positives')}/{hold.get('raw_negative_total')}) "
-                f"| {hold.get('audited_false_positive_rate')} ({hold.get('audited_negative_false_positives')}/{hold.get('audited_negative_total')}) "
-                f"| {'PASS' if u7_sec['metrics'].get('holdout_raw_passed') else 'FAIL'} "
-                f"| {'PASS' if u7_sec['metrics'].get('holdout_passed') else 'FAIL'} |",
+                (
+                    f"| calibration | {cal.get('recall_at_5')} ({cal.get('positive_hits')}/{cal.get('positive_total')}) "
+                    f"| {cal.get('raw_false_positive_rate')} ({cal.get('raw_negative_false_positives')}/{cal.get('raw_negative_total')}) "
+                    f"| {cal.get('audited_false_positive_rate')} ({cal.get('audited_negative_false_positives')}/{cal.get('audited_negative_total')}) "
+                    f"| {'PASS' if u7_sec['metrics'].get('calibration_raw_passed') else 'FAIL'} "
+                    f"| {'PASS' if u7_sec['metrics'].get('calibration_passed') else 'FAIL'} |"
+                ),
+                (
+                    f"| holdout | {hold.get('recall_at_5')} ({hold.get('positive_hits')}/{hold.get('positive_total')}) "
+                    f"| {hold.get('raw_false_positive_rate')} ({hold.get('raw_negative_false_positives')}/{hold.get('raw_negative_total')}) "
+                    f"| {hold.get('audited_false_positive_rate')} ({hold.get('audited_negative_false_positives')}/{hold.get('audited_negative_total')}) "
+                    f"| {'PASS' if u7_sec['metrics'].get('holdout_raw_passed') else 'FAIL'} "
+                    f"| {'PASS' if u7_sec['metrics'].get('holdout_passed') else 'FAIL'} |"
+                ),
             ]
         )
         excluded = u7_sec.get("excluded_label_errors") or {}
@@ -1082,7 +1086,7 @@ def _safe_delete_record(db: Session, model: type[Any], record_id: int) -> None:
         if row is not None:
             db.delete(row)
             db.flush()
-    except Exception:  # noqa: BLE001 - best-effort cleanup, never mask remaining deletes
+    except Exception:
         logger.exception(
             "U6 cleanup failed for %s id=%s", model.__tablename__, record_id
         )
@@ -1094,7 +1098,7 @@ def _cleanup_u6_prefix_residuals(db: Session) -> None:
     pattern = f"{U6_RESIDUAL_PREFIX}%"
     try:
         companies = db.query(Company).filter(Company.name.like(pattern)).all()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("U6 pre-run residual lookup failed")
         db.rollback()
         return
@@ -1112,13 +1116,13 @@ def _cleanup_u6_prefix_residuals(db: Session) -> None:
                 _safe_delete_record(db, Conversation, conv.id)
             _safe_delete_record(db, Company, comp.id)
             db.commit()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("U6 residual company cleanup failed id=%s", comp.id)
             db.rollback()
 
     try:
         users = db.query(User).filter(User.name.like(pattern)).all()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("U6 residual user lookup failed")
         db.rollback()
         return
@@ -1126,7 +1130,7 @@ def _cleanup_u6_prefix_residuals(db: Session) -> None:
         _safe_delete_record(db, User, usr.id)
     try:
         db.commit()
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("U6 residual user commit failed")
         db.rollback()
 
@@ -1243,8 +1247,8 @@ def evaluate_u6_gate(fixture: dict[str, Any]) -> dict[str, Any]:
 
             captured: dict[str, Any] = {}
 
-            def _fake_run_analysis(q, user_id, **kwargs):  # noqa: ARG001
-                captured.update(kwargs)
+            def _fake_run_analysis(q, user_id, *, _captured=captured, **kwargs):
+                _captured.update(kwargs)
                 return {
                     "plan": {"action": "direct_response", "route": None},
                     "terminal_result": {"outcome": "direct_response"},
@@ -1352,7 +1356,7 @@ def evaluate_u6_gate(fixture: dict[str, Any]) -> dict[str, Any]:
             created_task_ids.append(post_task.id)
             captured_after: dict[str, Any] = {}
 
-            def _fake_run_after(q, user_id, **kwargs):  # noqa: ARG001
+            def _fake_run_after(q, user_id, **kwargs):
                 captured_after.update(kwargs)
                 return {
                     "plan": {"action": "direct_response", "route": None},
@@ -1385,7 +1389,7 @@ def evaluate_u6_gate(fixture: dict[str, Any]) -> dict[str, Any]:
         if company_id is not None:
             try:
                 set_tenant_scope(db, company_id)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.exception("U6 cleanup failed to set tenant scope %s", company_id)
                 db.rollback()
         for tid in created_task_ids:
@@ -1398,7 +1402,7 @@ def evaluate_u6_gate(fixture: dict[str, Any]) -> dict[str, Any]:
             _safe_delete_record(db, User, user_id)
         try:
             db.commit()
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.exception("U6 cleanup final commit failed")
             db.rollback()
         db.close()
