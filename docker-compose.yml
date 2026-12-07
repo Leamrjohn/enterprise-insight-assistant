@@ -641,6 +641,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
+        [ -n "$$LANGFUSE_DB_PASSWORD" ] || { echo "LANGFUSE_DB_PASSWORD is required" >&2; exit 1; };
         psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='langfuse'" | grep -q 1 ||
         psql -v ON_ERROR_STOP=1 -c "CREATE ROLE langfuse LOGIN PASSWORD '$$LANGFUSE_DB_PASSWORD'";
         psql -tAc "SELECT 1 FROM pg_database WHERE datname='langfuse'" | grep -q 1 ||
@@ -688,15 +689,11 @@ services:
       LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: local-artifacts-development-only
       LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
       TELEMETRY_ENABLED: "false"
-    depends_on: &langfuse-depends
-      langfuse-db-init:
-        condition: service_completed_successfully
-      clickhouse:
+    depends_on:
+      # The web container runs the Postgres migrations; a worker started earlier
+      # fails with missing tables until restarted.
+      langfuse-web:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-      localstack-init:
-        condition: service_completed_successfully
     restart: unless-stopped
 
   langfuse-web:
@@ -711,7 +708,15 @@ services:
       AUTH_DISABLE_SIGNUP: "true"
     ports:
       - "127.0.0.1:3002:3000"
-    depends_on: *langfuse-depends
+    depends_on:
+      langfuse-db-init:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      localstack-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/public/health || exit 1"]
       interval: 10s
