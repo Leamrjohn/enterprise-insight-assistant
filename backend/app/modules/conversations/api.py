@@ -133,6 +133,10 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         assistant_content=assistant_message.content if assistant_message else None,
         report=task.report,
         report_draft=result_data.get("report_draft"),
+        render_mode=result_data.get("render_mode")
+        if result_data.get("render_mode") in ("answer", "report")
+        else None,
+        render_reason=result_data.get("render_reason"),
         review=review,
         observability=_task_observability(db, task),
         created_at=task.created_at,

@@ -140,7 +140,7 @@ export interface TaskObservability {
   latest_checkpoint: { completed_node: string | null; next_node: string | null; error_code: string | null; recovery_instruction: string | null; created_at: string } | null;
   model_usage: { calls: number; tokens: number; cost: string; budget: Record<string, unknown> | null; usage: Record<string, unknown> | null };
 }
-export interface Task { id: number; conversation_id: number | null; status: TaskStatus; stage: string; attempt_count: number; duration_ms: number | null; error_type: string | null; error_message: string | null; result_summary: string | null; assistant_message_id: number | null; assistant_content: string | null; report: Report | null; report_draft: Report | null; review: { id: number; status: "pending" | "approved" | "rejected"; reason_code: string; decision_note: string | null; reviewed_at: string | null } | null; observability: TaskObservability | null; created_at: string | null; updated_at: string | null; }
+export interface Task { id: number; conversation_id: number | null; status: TaskStatus; stage: string; attempt_count: number; duration_ms: number | null; error_type: string | null; error_message: string | null; result_summary: string | null; assistant_message_id: number | null; assistant_content: string | null; report: Report | null; report_draft: Report | null; render_mode?: "answer" | "report" | null; render_reason?: string | null; review: { id: number; status: "pending" | "approved" | "rejected"; reason_code: string; decision_note: string | null; reviewed_at: string | null } | null; observability: TaskObservability | null; created_at: string | null; updated_at: string | null; }
 export interface ReviewRequest {
   id: number;
   task_id: number;

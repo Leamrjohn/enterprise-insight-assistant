@@ -79,16 +79,39 @@ function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string) => void }) {
   </main>;
 }
 
-function ReportView({ report, task }: { report: Report | null; task: Task | null }) {
+const renderReasonLabels: Record<string, string> = {
+  explicit_request: "按你本次的要求",
+  user_preference: "按你的默认展示偏好",
+  auto_anomaly: "涉及被标记为疑似错误的数据",
+  auto_diagnostic: "这是诊断类问题",
+  auto_evidence_volume: "证据较多",
+  auto_default_answer: "简单问题默认简答",
+};
+const reviewReasonNotices: Record<string, string> = {
+  review_policy_strict: "公司开启了严格审核，报告尚未作为正式结论发布。管理员可在“运行与审核”处理。",
+  suspected_data_formal_report: "报告用到了被标记为疑似错误的数据，尚未作为正式结论发布。管理员可在“运行与审核”处理。",
+};
+const defaultReviewNotice = "草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“运行与审核”处理。";
+
+export function ReportView({ report, task }: { report: Report | null; task: Task | null }) {
+  const [expanded, setExpanded] = useState(false);
   if (!task) return <section className="report-placeholder"><p className="kicker">结构化输出</p><h3>结果将在这里呈现</h3><p>每次分析会分开呈现确认事实、可能原因、建议行动和证据限制。</p></section>;
   if (!terminal.has(task.status)) return <section className="report-placeholder"><span className="loading-line" /><p className="kicker">{statusLabel(task.status)}</p><h3>正在整理证据</h3><p>系统正依照当前数据源、契约快照和文档范围执行分析。</p></section>;
   if ((task.status === "failed" || task.status === "cancelled") && !report) return <section className="report-placeholder error-state"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.error_message || "本次分析没有生成报告"}</h3><p>请检查数据源快照、文档范围或稍后重新发起分析。</p></section>;
   if (!report) return <section className="report-placeholder"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.result_summary || "分析已结束"}</h3><p>后端尚未返回可展示的结构化报告。</p></section>;
+  const reasonLabel = task.render_reason ? renderReasonLabels[task.render_reason] : undefined;
+  // P0.5: the backend decides answer vs report; the full report stays one click away.
+  if (task.render_mode === "answer" && task.status !== "awaiting_review" && !expanded) return <section className="report answer-view"><header><div><p className="kicker">{statusLabel(task.status)}</p><h3>回答</h3></div></header>
+    <p className="summary">{task.assistant_content || task.result_summary || report.executive_summary}</p>
+    {reasonLabel && <small className="render-reason">展示为简答：{reasonLabel}</small>}
+    <button type="button" className="quiet-button" onClick={() => setExpanded(true)}>展开完整报告</button>
+  </section>;
   const groups: Array<[string, string, Array<{ statement?: string; action?: string; rationale?: string; support_level?: string; priority?: string }> | undefined]> = [
     ["已确认事实", "facts", report.confirmed_facts], ["可能原因", "hypotheses", report.hypotheses], ["建议行动", "recommendations", report.recommendations],
   ];
   return <section className="report"><header><div><p className="kicker">{task.status === "awaiting_review" ? "待审核草稿" : task.status === "partial" ? "部分完成" : "已完成"}</p><h3>经营分析结果</h3></div><span className={`status status-${task.status}`}>{statusLabel(task.status)}</span></header>
-    {task.status === "awaiting_review" && <p className="review-notice">草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“运行与审核”处理。</p>}
+    {task.status === "awaiting_review" && <p className="review-notice">{(task.review && reviewReasonNotices[task.review.reason_code]) || defaultReviewNotice}</p>}
+    {task.render_mode === "report" && reasonLabel && <small className="render-reason">展示为报告：{reasonLabel}</small>}
     <p className="summary">{report.executive_summary || task.result_summary}</p>
     {groups.map(([title, key, items]) => items?.length ? <section className="report-group" key={key}><h4>{title}</h4><ol>{items.map((item, index) => <li key={`${key}-${index}`}><strong>{item.statement || item.action}</strong>{item.rationale && <span>{item.rationale}</span>}{(item.support_level || item.priority) && <em>{item.support_level ? `支持度：${item.support_level}` : `优先级：${item.priority}`}</em>}</li>)}</ol></section> : null)}
     {report.data_evidence?.length ? <section className="report-group"><h4>数据证据</h4><div className="evidence-list">{report.data_evidence.map((evidence) => <article className="data-evidence" key={evidence.evidence_id}><strong>{evidence.purpose}</strong><small>证据编号：{evidence.evidence_id}</small>{evidence.columns.length && evidence.rows.length ? <div className="evidence-table-wrap"><table><thead><tr>{evidence.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{evidence.rows.map((row, rowIndex) => <tr key={rowIndex}>{evidence.columns.map((column, columnIndex) => <td key={`${column}-${columnIndex}`}>{String(row[columnIndex] ?? "暂无")}</td>)}</tr>)}</tbody></table></div> : <p>本项证据未返回可展示的数据行。</p>}</article>)}</div></section> : null}
@@ -130,7 +153,7 @@ function AssistantPage({ api, sources, documents, conversations, refreshConversa
     <main className="assistant-main"><header className="assistant-header"><div><p className="kicker">经营助手</p><h2>{conversation?.title || "开始一项经营分析"}</h2></div><div className="task-actions">{task && !terminal.has(task.status) && <button className="quiet-button" onClick={() => conversation && void api.cancelTask(conversation.id, task.id).then(async (cancelled) => { setTask(await api.task(conversation.id, cancelled.id)); setMessages(await api.messages(conversation.id)); }).catch((reason) => setError(toChineseError(reason)))}>取消分析</button>}{task && (task.status === "failed" || task.status === "cancelled") && <button className="quiet-button" onClick={() => conversation && void api.retryTask(conversation.id, task.id).then(async (accepted) => { setTask(await api.task(conversation.id, accepted.task_id)); setMessages(await api.messages(conversation.id)); }).catch((reason) => setError(toChineseError(reason)))}>重新发起</button>}</div></header>
       {task && <section className="task-context" aria-label="当前任务状态"><div><span>状态</span><strong className={`status status-${task.status}`}>{statusLabel(task.status)}</strong></div><div><span>当前阶段</span><strong>{statusLabel(task.stage)}</strong></div><div><span>尝试次数</span><strong>{task.attempt_count}</strong></div><div><span>关联请求</span><strong>{task.observability?.request_id || "尚未分配"}</strong></div></section>}
       <div className="message-list" aria-live="polite">{messages.map((message) => <article key={message.id} className={`message ${message.role}`}><span>{message.role === "user" ? "你" : "系统"} <time dateTime={message.created_at}>{formatDate(message.created_at)}</time></span><p>{message.content || statusLabel(message.status)}</p>{message.analysis_task_id && <small>任务 #{message.analysis_task_id} · {statusLabel(message.status)}</small>}</article>)}</div>
-      <ReportView task={task} report={task?.report ?? task?.report_draft ?? null} />
+      <ReportView key={task?.id ?? "none"} task={task} report={task?.report ?? task?.report_draft ?? null} />
       {task?.observability && <section className="task-observability"><h3>执行记录</h3><div><span>模型调用 {task.observability.model_usage.calls} 次</span><span>{task.observability.model_usage.tokens} tokens</span><span>成本 {task.observability.model_usage.cost}</span></div>{task.observability.latest_checkpoint && <p>最近检查点：{task.observability.latest_checkpoint.completed_node || "未完成节点"}{task.observability.latest_checkpoint.next_node ? `，下一节点 ${task.observability.latest_checkpoint.next_node}` : ""}</p>}</section>}
       <form className="composer" onSubmit={send}><textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="例如：华东区 6 月销售额较 5 月下降，哪些数据事实与文档资料能够说明情况？" aria-label="经营问题" /><div className="composer-bottom"><span>{selectedSource ? `数据源：${selectedSource.name}` : "请先选择一个可运行的数据源"}</span><span className="muted">附件上传暂未开放</span><button className="primary-button" disabled={sending || !sourceId}>{sending ? "正在提交…" : "发起分析"}</button></div></form>
       {error && <p className="inline-error" role="alert">{error}</p>}
