@@ -20,16 +20,16 @@ class ContextConfig(ConfigDomain):
     # analysis/planner/planning.py (C4): off runs no engine; shadow still sends
     # the old prompt and records the engine's manifest as "<policy>:shadow";
     # enforce sends what the engine kept and asks back when it cannot fit.
-    context_planner_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    context_planner_mode: Literal["off", "shadow", "enforce"] = "enforce"
     # analysis/data/sql_generation.py (C4): the same three modes; enforce
     # refuses an SQL call that cannot fit instead of sending it.
-    context_sql_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    context_sql_mode: Literal["off", "shadow", "enforce"] = "enforce"
     # reporting/semantic_review_service.py (C5): plan, SQL and evidence review.
     # enforce refuses a review that cannot fit instead of sending it.
-    context_review_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    context_review_mode: Literal["off", "shadow", "enforce"] = "enforce"
     # knowledge/rag/support.py and knowledge/agent.py (C5): the support check
     # and the Knowledge answer; enforce refuses a call that cannot fit.
-    context_knowledge_mode: Literal["off", "shadow", "enforce"] = "shadow"
+    context_knowledge_mode: Literal["off", "shadow", "enforce"] = "enforce"
     # conversations/state.py (M7): off freezes no state; shadow extracts and
     # saves the state but the Planner still sees the regex constraints;
     # enforce gives the Planner the state instead of them.
