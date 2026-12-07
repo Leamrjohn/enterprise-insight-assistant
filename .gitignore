@@ -12,6 +12,7 @@ htmlcov/
 !.env.example
 !.env.p0.example
 !.env.langfuse.example
+!.env.litellm.example
 *.db
 *.sqlite3
 *.egg-info/

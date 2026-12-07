@@ -246,6 +246,12 @@ class DeepSeekGateway(ModelGateway):
             timeout_override=timeout_override,
         )
 
+    def _resolve_timeout_seconds(self, timeout_override: int | None) -> int:
+        timeout_seconds = frozen_timeout_seconds(self.timeout_seconds)
+        if timeout_override is not None:
+            timeout_seconds = max(1, min(timeout_seconds, int(timeout_override)))
+        return timeout_seconds
+
     def _chat_once_impl(
         self,
         prompt: str,
@@ -259,9 +265,7 @@ class DeepSeekGateway(ModelGateway):
     ) -> str | ToolChatResponse:
         create_at = time.perf_counter()
         max_output_tokens = frozen_max_output_tokens(self.max_output_tokens)
-        timeout_seconds = frozen_timeout_seconds(self.timeout_seconds)
-        if timeout_override is not None:
-            timeout_seconds = max(1, min(timeout_seconds, int(timeout_override)))
+        timeout_seconds = self._resolve_timeout_seconds(timeout_override)
         provenance = prompt_provenance(
             prompt,
             system_prompt,
