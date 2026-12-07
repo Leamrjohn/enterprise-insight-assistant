@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import field_validator
 
 from app.core.config.base import ConfigDomain, require_positive
@@ -9,6 +11,8 @@ from app.core.config.base import ConfigDomain, require_positive
 
 class MemoryConfig(ConfigDomain):
     memory_planner_max_tokens: int = 1024
+    # P3-3: off = unchanged prompts; shadow = select and log only; enforce = inject.
+    memory_core_blocks_mode: Literal["off", "shadow", "enforce"] = "off"
     # Archival retrieval visibility window (days), decoupled from soft-delete purge.
     memory_retrieval_visible_days: int = 365
     # Soft-deleted memories are purged after this many days.

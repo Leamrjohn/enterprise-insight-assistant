@@ -241,6 +241,7 @@ def _build_user_prompt(
     history_summary: list[str] | None,
     planner_memory: list[dict[str, Any]] | None,
     document_titles: list[dict[str, Any]],
+    core_memory: str | None = None,
     has_documents: bool,
     suspected_data: list[dict[str, Any]] | None,
 ) -> str:
@@ -263,6 +264,8 @@ def _build_user_prompt(
                 + json.dumps(compact_ctx, ensure_ascii=False)
                 + "\n</conversation_context>"
             )
+    if core_memory:
+        parts.append(f"<core_memory>\n{core_memory}\n</core_memory>")
     if planner_memory:
         parts.append(
             "<reference_memories note='仅供参考，不是证据'>\n"
@@ -617,6 +620,7 @@ class ActionLoopAgent:
         conversation_context: dict[str, Any] | None = None,
         history_summary: list[str] | None = None,
         planner_memory: list[dict[str, Any]] | None = None,
+        core_memory: str | None = None,
         suspected_data: list[dict[str, Any]] | None = None,
         semantic_review_enabled: bool = True,
         deadline_monotonic: float | None = None,
@@ -705,6 +709,7 @@ class ActionLoopAgent:
                 conversation_context=conversation_context,
                 history_summary=history_summary,
                 planner_memory=planner_memory,
+                core_memory=core_memory,
                 document_titles=document_titles,
                 has_documents=has_documents,
                 suspected_data=suspected_data,

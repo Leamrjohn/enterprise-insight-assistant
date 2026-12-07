@@ -251,6 +251,7 @@ def run_analysis(
     company_id: int | None = None,
     conversation_context: dict | None = None,
     planner_memory: list[dict] | None = None,
+    core_memory: str | None = None,
     attachment_context: list[dict] | None = None,
     document_ids: list[int] | None = None,
     business_data_source: BusinessDataSource | None = None,
@@ -310,6 +311,8 @@ def run_analysis(
         "cancel_check": cancel_check,
         "resume_next_node": resume_next_node,
     }
+    if core_memory:  # P3-3: absent unless injected, so states stay unchanged
+        initial_state["core_memory"] = core_memory
     # The persisted patch is selected by the Worker, not supplied by a client.
     # Keep this allow-list tight so a stale/old checkpoint cannot replace scope.
     for key in (

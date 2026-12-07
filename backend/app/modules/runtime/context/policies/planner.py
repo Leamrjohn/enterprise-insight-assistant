@@ -12,7 +12,8 @@ PLANNER = ContextPolicy(
     # 3: history may carry the conversation state and the question's message id.
     # 4: the state is read-only, so the question's message id is no longer sent.
     # 5: the summary of messages that left the history window (C9c).
-    version="planner/5",
+    # 6: the user's confirmed core memory blocks (P3-3); never dropped.
+    version="planner/6",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -30,6 +31,7 @@ PLANNER = ContextPolicy(
             ),
             compress=compress_history,
         ),
+        "core_memory": SectionRule(),
         "feedback": SectionRule(),
         "retry": SectionRule(),
         "system": SectionRule(required=True),

@@ -81,7 +81,7 @@ def test_the_repair_prompt_keeps_the_summary():
 def test_enforce_sends_a_summary_that_fits(monkeypatch):
     call = _plan(monkeypatch, history_summary=SUMMARY)
 
-    assert call["manifest"].policy == "planner/5"
+    assert call["manifest"].policy == "planner/6"
     assert _actions(call["manifest"])["history_summary"] == "kept"
     assert SUMMARY[0] in call["prompt"]
 
