@@ -59,6 +59,7 @@ NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
         "doc_reindex",
         "memory_write",
         "memory_forget",
+        "core_memory_edit",
     ),
     # P2a: cross-source action-observation loop (every call still passes ToolRuntime).
     "action_loop": (
@@ -207,6 +208,7 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "doc_reindex": _write_only("doc_reindex"),
     "memory_write": _write_only("memory_write"),
     "memory_forget": _write_only("memory_forget"),
+    "core_memory_edit": _write_only("core_memory_edit"),
     "data_flag_suspect": _write_only("data_flag_suspect"),
     "propose_data_fix": _write_only("propose_data_fix"),
 }
