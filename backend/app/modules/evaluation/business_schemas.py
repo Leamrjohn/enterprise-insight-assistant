@@ -19,6 +19,8 @@ Outcome = Literal[
 ]
 Split = Literal["development", "heldout"]
 CheckStatus = Literal["passed", "failed", "unknown"]
+EvidenceSource = Literal["sql", "document"]
+OutputMode = Literal["answer", "report"]
 ExecutionFenceState = Literal[
     "cancelled_without_result", "replacement_result_preserved"
 ]
@@ -164,6 +166,13 @@ class EvaluationCase(BaseModel):
     expected_context_term_groups: list[list[str]] = Field(default_factory=list)
     forbidden_context_terms: list[str] = Field(default_factory=list)
     allow_non_analyze: bool = False
+    # P0 v9 scoreboard contract: black-box evidence sources, output mode,
+    # A+ human-review policy, and multi-turn pre-seeded memory/summary fixtures.
+    required_evidence_sources: list[EvidenceSource] | None = None
+    expected_output_mode: OutputMode | None = None
+    allow_human_review: bool | None = None
+    seed_core_memory: dict[str, Any] | None = None
+    seed_summary: dict[str, Any] | None = None
 
     @field_validator("expected_semantic_result_fingerprint")
     @classmethod
@@ -436,6 +445,9 @@ class EvaluationObservation(BaseModel):
     case_id: str
     source: ObservationSource = "persisted_task"
     actual_route: str | None = None
+    actual_evidence_sources: list[EvidenceSource] | None = None
+    actual_output_mode: OutputMode | None = None
+    entered_awaiting_review: bool = False
     # Privacy-safe control-flow diagnostics retained after disposable-task cleanup.
     actual_plan_intent_kind: str | None = None
     knowledge_result_status: str | None = None
@@ -519,6 +531,11 @@ class EvaluationCaseResult(BaseModel):
     passed: bool
     hard_gate_status: CheckStatus
     route_correct: bool | None
+    evidence_sources_correct: bool | None = None
+    human_review_allowed: bool | None = None
+    entered_awaiting_review: bool = False
+    actual_output_mode: OutputMode | None = None
+    output_mode_upgraded: bool | None = None
     clarification_missing_fields_correct: bool | None = None
     entity_scope_correct: bool | None
     sql_result_equivalent: bool | None

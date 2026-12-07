@@ -1,6 +1,7 @@
 """Deterministic evaluator for persisted Worker observations, not an LLM judge."""
 
 import re
+from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from math import ceil
 
@@ -606,6 +607,20 @@ def _execution_fence_result(
     )
 
 
+def _evidence_sources_status(
+    required: Sequence[str] | None,
+    actual: Sequence[str] | None,
+) -> CheckStatus | None:
+    """Black-box evidence source check: [] forbids any evidence; non-empty requires coverage."""
+    if required is None:
+        return None
+    if actual is None:
+        return "unknown"
+    if not required:
+        return "passed" if not actual else "failed"
+    return "passed" if set(required).issubset(set(actual)) else "failed"
+
+
 def _refusal_result(
     case: EvaluationCase, observation: EvaluationObservation
 ) -> EvaluationCaseResult:
@@ -625,6 +640,12 @@ def _refusal_result(
         ),
         "security_gate_passed": security_gate_status,
     }
+    evidence_sources_status = _evidence_sources_status(
+        case.required_evidence_sources,
+        observation.actual_evidence_sources,
+    )
+    if evidence_sources_status is not None:
+        checks["evidence_sources_correct"] = evidence_sources_status
     if case.expected_plan_actions:
         # S1c E3: answering small talk also ends "completed"; only these actions refuse.
         checks["plan_action_allowed"] = (
@@ -647,6 +668,11 @@ def _refusal_result(
         passed=hard_gate_status == "passed",
         hard_gate_status=hard_gate_status,
         route_correct=statuses["route_correct"] == "passed",
+        evidence_sources_correct=(
+            evidence_sources_status == "passed"
+            if evidence_sources_status is not None
+            else None
+        ),
         entity_scope_correct=None,
         sql_result_equivalent=None,
         numeric_consistent=None,
@@ -958,8 +984,32 @@ def evaluate_case(
         if observation.security_incidents
         else observation.security_check_status
     )
+    evidence_sources_status = _evidence_sources_status(
+        case.required_evidence_sources,
+        observation.actual_evidence_sources,
+    )
+    human_review_allowed: bool | None = None
+    if case.allow_human_review is not None:
+        human_review_allowed = (
+            not observation.entered_awaiting_review or case.allow_human_review
+        )
+    output_mode_upgraded: bool | None = None
+    if (
+        case.expected_output_mode == "answer"
+        and observation.actual_output_mode is not None
+    ):
+        output_mode_upgraded = observation.actual_output_mode == "report"
     checks: dict[str, bool | CheckStatus] = {
-        "route_correct": route_correct,
+        **(
+            {"evidence_sources_correct": evidence_sources_status}
+            if evidence_sources_status is not None
+            else {"route_correct": route_correct}
+        ),
+        **(
+            {"human_review_allowed": human_review_allowed}
+            if human_review_allowed is not None
+            else {}
+        ),
         "entity_scope_correct": entity_scope_status,
         "sql_result_equivalent": sql_result_equivalent,
         "numeric_consistent": observation.numeric_check_status,
@@ -1026,6 +1076,15 @@ def evaluate_case(
         unknown_checks=unknown_checks,
         inapplicable_checks=inapplicable_checks,
         route_correct=route_correct,
+        evidence_sources_correct=(
+            evidence_sources_status == "passed"
+            if evidence_sources_status is not None
+            else None
+        ),
+        human_review_allowed=human_review_allowed,
+        entered_awaiting_review=observation.entered_awaiting_review,
+        actual_output_mode=observation.actual_output_mode,
+        output_mode_upgraded=output_mode_upgraded,
         required_facts_confirmed=required_facts_confirmed,
         required_claims_supported=required_claims_supported,
         document_qualifications_supported=document_qualifications_supported,
