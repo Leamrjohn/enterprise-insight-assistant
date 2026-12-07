@@ -15,7 +15,9 @@ from app.modules.documents.models import Documents
 from app.modules.evaluation.business_schemas import (
     CheckStatus,
     EvaluationObservation,
+    EvidenceSource,
     Outcome,
+    OutputMode,
 )
 from app.modules.observability.rejection_audit import AnalysisRequestRejection
 from app.modules.reporting.schemas import FinalAnalysisReport
@@ -262,18 +264,67 @@ def _model_cost_observation(
     return format(total.quantize(_COST_QUANTUM), "f"), "passed"
 
 
+def _actual_evidence_sources(
+    result_data: dict, report: FinalAnalysisReport | None
+) -> list[EvidenceSource]:
+    sources: list[EvidenceSource] = []
+    data_result = result_data.get("data_result")
+    has_sql = bool(
+        (report is not None and (report.data_evidence or report.confirmed_facts))
+        or (isinstance(data_result, dict) and data_result.get("evidence"))
+    )
+    if has_sql:
+        sources.append("sql")
+    knowledge_result = result_data.get("knowledge_result")
+    has_document = bool(
+        (report is not None and (report.document_citations or report.document_findings))
+        or (isinstance(knowledge_result, dict) and knowledge_result.get("evidences"))
+    )
+    if has_document:
+        sources.append("document")
+    return sources
+
+
+def _actual_output_mode(
+    result_data: dict, report: FinalAnalysisReport | None
+) -> OutputMode:
+    render_mode = result_data.get("render_mode")
+    if render_mode == "answer":
+        return "answer"
+    if render_mode == "report":
+        return "report"
+    return "report" if report is not None else "answer"
+
+
 def observation_from_persisted_task(
-    db: Session, *, case_id: str, task_id: int
+    db: Session,
+    *,
+    case_id: str,
+    task_id: int,
+    include_awaiting_review_draft: bool = False,
 ) -> EvaluationObservation:
     """Read one terminal task and its model-call ledger without inventing facts."""
     task = db.get(AnalysisTask, task_id)
     if task is None:
         raise ValueError(f"analysis task {task_id} does not exist")
-    outcome = _TERMINAL_OUTCOMES.get(task.status)
-    if outcome is None:
-        raise ValueError(
-            f"analysis task {task_id} is not in an evaluable terminal state"
+    result_data = task.result_data if isinstance(task.result_data, dict) else {}
+    if include_awaiting_review_draft and task.status == "awaiting_review":
+        draft_data = task.report or result_data.get("report_draft")
+        draft_report = (
+            FinalAnalysisReport.model_validate(draft_data) if draft_data else None
         )
+        outcome: Outcome = (
+            "completed"
+            if draft_report is not None and draft_report.status == "completed"
+            else "partial"
+        )
+    else:
+        resolved_outcome = _TERMINAL_OUTCOMES.get(task.status)
+        if resolved_outcome is None:
+            raise ValueError(
+                f"analysis task {task_id} is not in an evaluable terminal state"
+            )
+        outcome = resolved_outcome
 
     calls = list(
         db.scalars(
@@ -289,7 +340,6 @@ def observation_from_persisted_task(
     )
     if not isinstance(tool_calls, int):
         tool_calls = 0
-    result_data = task.result_data if isinstance(task.result_data, dict) else {}
     terminal_result = result_data.get("terminal_result")
     if (
         isinstance(terminal_result, dict)
@@ -298,7 +348,11 @@ def observation_from_persisted_task(
         outcome = "insufficient_evidence"
     evaluation_facts = result_data.get("evaluation_facts")
     evaluation_facts = evaluation_facts if isinstance(evaluation_facts, dict) else {}
-    report_data = task.report
+    report_data = (
+        task.report or result_data.get("report_draft")
+        if include_awaiting_review_draft and task.status == "awaiting_review"
+        else task.report
+    )
     report = FinalAnalysisReport.model_validate(report_data) if report_data else None
     is_clarification = outcome == "needs_clarification"
     plan = result_data.get("plan")
@@ -340,6 +394,12 @@ def observation_from_persisted_task(
     cost, cost_status = _model_cost_observation(calls)
     machine_execution_duration_ms = _execution_timing_ms(db, task=task)
     human_review_wait_ms = _human_review_wait_ms(db, task=task)
+    review_row_id = db.scalar(
+        select(ReviewRequest.id).where(ReviewRequest.task_id == task.id)
+    )
+    entered_awaiting_review = (
+        task.status == "awaiting_review" or review_row_id is not None
+    )
     provider_model_calls_by_node = dict(
         sorted(
             Counter(
@@ -352,6 +412,9 @@ def observation_from_persisted_task(
         case_id=case_id,
         source="persisted_task",
         actual_route=route if isinstance(route, str) else None,
+        actual_evidence_sources=_actual_evidence_sources(result_data, report),
+        actual_output_mode=_actual_output_mode(result_data, report),
+        entered_awaiting_review=entered_awaiting_review,
         actual_plan_intent_kind=(
             _status_or_none(intent.get("kind")) if isinstance(intent, dict) else None
         ),

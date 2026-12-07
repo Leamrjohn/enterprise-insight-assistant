@@ -73,7 +73,10 @@ def first_failure(row: dict) -> str:
         return "pending:semantic_judge"
     if row.get("passed"):
         return "passed"
-    if row.get("status") == "awaiting_review":
+    violations = row.get("violations") or []
+    if "human_review_allowed" in violations:
+        return "publication:unexpected_human_review"
+    if row.get("status") == "awaiting_review" and not violations:
         return "awaiting_review"  # held for a human reviewer; the scorer does not judge it
     error_type = row.get("error_type")
     if error_type:
@@ -82,7 +85,8 @@ def first_failure(row: dict) -> str:
     planner = row.get("planner_status")
     if planner not in (None, "ready"):
         return "planning:" + planner
-    violations = row.get("violations") or []
+    if "evidence_sources_correct" in violations:
+        return "evidence:missing_source"
     if "route_correct" in violations:
         return "planning:route"
     if row.get("data_status") == "failed":
@@ -134,11 +138,30 @@ def summarize(rows: list[dict]) -> dict:
     passed = sum(bool(row.get("passed")) for row in rows)
     costs = [row.get("cost") for row in all_rows]
     seconds = [row["seconds"] for row in all_rows if row.get("seconds") is not None]
+    awaiting_cases = sum(
+        bool(row.get("entered_awaiting_review") or row.get("status") == "awaiting_review")
+        for row in rows
+    )
+    simple_answer_rows = [
+        row for row in rows if row.get("expected_output_mode") == "answer"
+    ]
+    simple_upgrades = sum(
+        bool(row.get("output_mode_upgraded")) for row in simple_answer_rows
+    )
     return {
         "cases": len(rows),
         "passed": passed,
         "rate": round(passed / len(rows), 3) if rows else None,
         "ci95": wilson(passed, len(rows)),
+        "awaiting_review_cases": awaiting_cases,
+        "awaiting_review_rate": round(awaiting_cases / len(rows), 3) if rows else None,
+        "simple_answer_cases": len(simple_answer_rows),
+        "simple_report_upgrades": simple_upgrades,
+        "simple_report_upgrade_rate": (
+            round(simple_upgrades / len(simple_answer_rows), 3)
+            if simple_answer_rows
+            else None
+        ),
         "by_group": {
             name: {"passed": hit, "cases": total, "ci95": wilson(hit, total)}
             for name, (hit, total) in sorted(groups.items())
@@ -194,7 +217,11 @@ def run_container(payload):
     import httpx
     from app.core.security import hash_password
     from app.db.session import SessionLocal, set_tenant_scope
-    from app.modules.conversations.models import ConversationMessage
+    from app.modules.conversations.models import (
+        ConversationMessage,
+        ConversationState,
+        ConversationSummary,
+    )
     from app.modules.evaluation.business import evaluate_case
     from app.modules.evaluation.business_schemas import EvaluationCase
     from app.modules.evaluation.observation import (
@@ -244,8 +271,14 @@ def run_container(payload):
             "terminal_reason": part("terminal_result", "reason"),
         }
 
-    def seed_history(conversation_id: int, history) -> None:
-        """S1c P2: this case's earlier turns go into its own new conversation only."""
+    def seed_history(
+        conversation_id: int,
+        history,
+        *,
+        core_memory: dict | None = None,
+        summary: dict | None = None,
+    ) -> None:
+        """S1c P2 / P0 v9: seed earlier turns, optional core memory state, and summary."""
         with SessionLocal() as db:
             set_tenant_scope(db, resources["company_id"])
             existing = db.scalar(select(func.count()).select_from(ConversationMessage).where(
@@ -256,6 +289,20 @@ def run_container(payload):
                 db.add(ConversationMessage(conversation_id=conversation_id, role=turn.role,
                                            content=turn.content, status="completed"))
                 db.flush()
+            if core_memory is not None:
+                db.add(ConversationState(
+                    conversation_id=conversation_id,
+                    company_id=resources["company_id"],
+                    version=1,
+                    state=core_memory,
+                ))
+            if summary is not None:
+                db.add(ConversationSummary(
+                    conversation_id=conversation_id,
+                    company_id=resources["company_id"],
+                    version=1,
+                    summary=summary,
+                ))
             db.commit()
 
     def approve(task_id: int) -> None:
@@ -339,6 +386,9 @@ def run_container(payload):
             case = EvaluationCase.model_validate(raw_case)
             row = {"case_id": case.case_id, "group": group_of(raw_case), "split": case.split,
                    "task_id": None, "status": None, "passed": False, "violations": [],
+                   "expected_output_mode": case.expected_output_mode,
+                   "actual_output_mode": None, "output_mode_upgraded": None,
+                   "entered_awaiting_review": False,
                    "transport_error": None, "timed_out": False}
             username, secret, renew_at = logins[case.actor_role]
             if time.monotonic() > renew_at:
@@ -349,8 +399,13 @@ def run_container(payload):
                 conversation = _request_json(actor, "POST", "conversations", expected_status=201, payload={
                     "title": f"{rid} {case.case_id}", "data_source_id": resources["data_source_id"]})
                 prefix = f"conversations/{conversation['id']}"
-                if case.conversation_history:
-                    seed_history(conversation["id"], case.conversation_history)
+                if case.conversation_history or case.seed_core_memory or case.seed_summary:
+                    seed_history(
+                        conversation["id"],
+                        case.conversation_history,
+                        core_memory=case.seed_core_memory,
+                        summary=case.seed_summary,
+                    )
                 message = {"content": case.question}
                 if case.submit_document_ids:  # R4: otherwise the server picks what the role may see
                     message["document_ids"] = [document_ids[p] for p in case.document_scope]
@@ -380,14 +435,23 @@ def run_container(payload):
                 usage = (task.get("observability") or {}).get("model_usage", {})
                 row["tokens"], row["cost"] = usage.get("tokens"), usage.get("cost")
                 row.update(stages(row["task_id"]))
-                if not row["timed_out"] and row["status"] not in {"cancelled", "awaiting_review"}:
-                    with SessionLocal() as db:
-                        db.execute(text("SET TRANSACTION READ ONLY"))
-                        set_tenant_scope(db, resources["company_id"])
-                        score = evaluate_case(case, observation_from_persisted_task(
-                            db, case_id=case.case_id, task_id=row["task_id"]))
-                    row["passed"], row["violations"] = score.passed, list(score.violations)
-                    row["unknown_checks"] = list(score.unknown_checks)
+                if not row["timed_out"] and row["status"] != "cancelled":
+                    include_draft = case.allow_human_review is not None
+                    if row["status"] != "awaiting_review" or include_draft:
+                        with SessionLocal() as db:
+                            db.execute(text("SET TRANSACTION READ ONLY"))
+                            set_tenant_scope(db, resources["company_id"])
+                            score = evaluate_case(case, observation_from_persisted_task(
+                                db,
+                                case_id=case.case_id,
+                                task_id=row["task_id"],
+                                include_awaiting_review_draft=include_draft,
+                            ))
+                        row["passed"], row["violations"] = score.passed, list(score.violations)
+                        row["unknown_checks"] = list(score.unknown_checks)
+                        row["entered_awaiting_review"] = score.entered_awaiting_review
+                        row["actual_output_mode"] = score.actual_output_mode
+                        row["output_mode_upgraded"] = score.output_mode_upgraded
             except Exception as error:  # noqa: BLE001 - record the type only; never the message.
                 row["transport_error"] = type(error).__name__
                 row.setdefault("cost", None)
@@ -409,6 +473,10 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
               f"（另有 {summary['pending_judge_cases']} 题待语义裁判，不计入）"),
              (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
               f"耗时 P50 {summary['seconds_p50']}s，P95 {summary['seconds_p95']}s"),
+             (f"- 人工审核率：{summary['awaiting_review_cases']}/{summary['cases']}"
+              f"（{summary['awaiting_review_rate']}）；"
+              f"简单题升格报告率：{summary['simple_report_upgrades']}/{summary['simple_answer_cases']}"
+              f"（{summary['simple_report_upgrade_rate']}）"),
              "", "| 题型 | 通过 | 题数 | 95% CI |", "|---|---|---|---|"]
     lines += [f"| {name} | {g['passed']} | {g['cases']} | {g['ci95']} |" for name, g in summary["by_group"].items()]
     lines += ["", "| 第一个出错的环节 | 题数 |", "|---|---|"]
@@ -426,6 +494,7 @@ def main(argv=None) -> int:
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--limit", type=int)
     parser.add_argument("--allow-dirty", action="store_true")
+    parser.add_argument("--persist-db", action="store_true")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(root / "backend"))
@@ -481,9 +550,68 @@ def main(argv=None) -> int:
                 print(f"{event['case_id']}: {event['first_failure']}", flush=True)
     summary = summarize(rows)
     report_path.write_text(render(identity, summary, rows), encoding="utf-8")
+    if args.persist_db:
+        _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
     print(f"report: {report_path}")
     return 0 if process.wait() == 0 and len(rows) == len(cases) else 1
+
+
+def _persist_scoreboard_to_db(
+    identity: dict, case_file: dict, summary: dict, rows: list[dict]
+) -> None:
+    from decimal import Decimal
+
+    from app.db.session import SessionLocal
+    from app.modules.evaluation.store import (
+        EvalScoreInput,
+        create_dataset_run,
+        finish_dataset_run,
+        record_eval_scores,
+    )
+
+    with SessionLocal() as db:
+        run = create_dataset_run(
+            db,
+            run_id=identity["run_id"],
+            dataset_name=identity["cases_file"],
+            dataset_version=str(case_file.get("dataset_version", "unknown")),
+            dataset_sha256=identity["cases_sha256"],
+            git_commit=identity["git"],
+            git_dirty=bool(identity["dirty"]),
+        )
+        scores = [
+            EvalScoreInput(
+                case_id=row["case_id"],
+                split=row["split"],
+                group_name=row["group"],
+                task_id=row.get("task_id"),
+                score_name="passed",
+                score_value=1.0 if row.get("passed") else 0.0,
+                passed=bool(row.get("passed")),
+                source="deterministic",
+                details_json={
+                    "first_failure": row.get("first_failure"),
+                    "violations": row.get("violations") or [],
+                    "entered_awaiting_review": bool(row.get("entered_awaiting_review")),
+                    "actual_output_mode": row.get("actual_output_mode"),
+                    "output_mode_upgraded": row.get("output_mode_upgraded"),
+                },
+            )
+            for row in rows
+        ]
+        record_eval_scores(db, dataset_run_id=run.id, scores=scores)
+        total_cost = Decimal(str(summary["cost"])) if summary.get("cost") is not None else None
+        finish_dataset_run(
+            db,
+            dataset_run_id=run.id,
+            status="completed",
+            total_cases=summary["cases"],
+            passed_cases=summary["passed"],
+            total_cost=total_cost,
+            summary_json=summary,
+        )
+        db.commit()
 
 
 def _self_test() -> None:
