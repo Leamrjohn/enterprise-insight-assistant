@@ -56,6 +56,8 @@ def _response_details(response, usage) -> dict:
 
 
 class DeepSeekGateway(ModelGateway):
+    provider_name: str = "deepseek"
+
     def __init__(self, model_name: str | None = None):
         settings = get_settings()
         api_key = settings.deepseek_api_key
@@ -80,11 +82,18 @@ class DeepSeekGateway(ModelGateway):
         system_prompt: str | None = None,
         *,
         json_mode: bool = False,
+        timeout_override: int | None = None,
     ) -> str:
         with fallback_chain_scope(self.model_name):
             # Without tools _chat_once returns the text.
             return cast(
-                str, self._chat_once(prompt, system_prompt, json_mode=json_mode)
+                str,
+                self._chat_once(
+                    prompt,
+                    system_prompt,
+                    json_mode=json_mode,
+                    timeout_override=timeout_override,
+                ),
             )
 
     def chat_with_tools(
@@ -93,6 +102,7 @@ class DeepSeekGateway(ModelGateway):
         tools: list[dict],
         *,
         tool_choice: str | dict = "auto",
+        timeout_override: int | None = None,
     ) -> ToolChatResponse:
         # The whole request is the "prompt" for the ledger's estimate and hash.
         prompt = json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False)
@@ -105,8 +115,20 @@ class DeepSeekGateway(ModelGateway):
                     messages=messages,
                     tools=tools,
                     tool_choice=tool_choice,
+                    timeout_override=timeout_override,
                 ),
             )
+
+    def _extra_body(self, *, json_mode: bool, has_tools: bool) -> dict | None:
+        if json_mode or has_tools:
+            # Structured internal contracts need parsed content, not a
+            # reasoning trace. DeepSeek documents this request option for
+            # turning off thinking mode.
+            return {"thinking": {"type": "disabled"}}
+        return None
+
+    def _extract_response_details(self, response, usage) -> dict:
+        return _response_details(response, usage)
 
     @traced_model_call("deepseek")
     def _chat_once(
@@ -118,10 +140,34 @@ class DeepSeekGateway(ModelGateway):
         messages: list[dict] | None = None,
         tools: list[dict] | None = None,
         tool_choice: str | dict = "auto",
+        timeout_override: int | None = None,
+    ) -> str | ToolChatResponse:
+        return self._chat_once_impl(
+            prompt,
+            system_prompt,
+            json_mode=json_mode,
+            messages=messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            timeout_override=timeout_override,
+        )
+
+    def _chat_once_impl(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        *,
+        json_mode: bool = False,
+        messages: list[dict] | None = None,
+        tools: list[dict] | None = None,
+        tool_choice: str | dict = "auto",
+        timeout_override: int | None = None,
     ) -> str | ToolChatResponse:
         create_at = time.perf_counter()
         max_output_tokens = frozen_max_output_tokens(self.max_output_tokens)
         timeout_seconds = frozen_timeout_seconds(self.timeout_seconds)
+        if timeout_override is not None:
+            timeout_seconds = max(1, min(timeout_seconds, int(timeout_override)))
         provenance = prompt_provenance(
             prompt,
             system_prompt,
@@ -131,7 +177,7 @@ class DeepSeekGateway(ModelGateway):
             max_output_tokens=max_output_tokens,
         )
         governance_scope = reserve_model_call(
-            provider="deepseek",
+            provider=self.provider_name,
             model_name=self.model_name,
             estimated_prompt_tokens=estimate_chat_prompt_tokens(
                 self.count_tokens, prompt, system_prompt
@@ -164,14 +210,14 @@ class DeepSeekGateway(ModelGateway):
             }
             if json_mode:
                 request_kwargs["response_format"] = {"type": "json_object"}
-                # Structured internal contracts need parsed content, not a
-                # reasoning trace. DeepSeek documents this request option for
-                # turning off thinking mode.
-                request_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
             if tools is not None:
                 request_kwargs["tools"] = tools
                 request_kwargs["tool_choice"] = tool_choice
-                request_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+            extra_body = self._extra_body(
+                json_mode=json_mode, has_tools=tools is not None
+            )
+            if extra_body is not None:
+                request_kwargs["extra_body"] = extra_body
             response = self.client.chat.completions.create(**request_kwargs)
 
             try:
@@ -224,7 +270,7 @@ class DeepSeekGateway(ModelGateway):
                     "cost_status": "settled_by_ledger",
                 },
             )
-            response_details = _response_details(response, usage)
+            response_details = self._extract_response_details(response, usage)
             if response_details.get("finish_reason") == "length":
                 self.logger.warning(
                     "Model output reached the output token limit",
@@ -235,7 +281,7 @@ class DeepSeekGateway(ModelGateway):
                 )
             record_model_call(
                 governance_scope,
-                provider="deepseek",
+                provider=self.provider_name,
                 model_name=self.model_name,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
@@ -257,7 +303,7 @@ class DeepSeekGateway(ModelGateway):
             self._log_failure(prompt=prompt, create_at=create_at, exc=exc)
             record_model_call(
                 governance_scope,
-                provider="deepseek",
+                provider=self.provider_name,
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="retryable_error",
@@ -276,6 +322,7 @@ class DeepSeekGateway(ModelGateway):
                         messages=messages,
                         tools=tools,
                         tool_choice=tool_choice,
+                        timeout_override=timeout_override,
                     )
                 finally:
                     self.model_name = failed_model
@@ -294,7 +341,7 @@ class DeepSeekGateway(ModelGateway):
             self._log_failure(prompt=prompt, create_at=create_at, exc=exc)
             record_model_call(
                 governance_scope,
-                provider="deepseek",
+                provider=self.provider_name,
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="permanent_error",
@@ -310,7 +357,7 @@ class DeepSeekGateway(ModelGateway):
             self._log_failure(prompt=prompt, create_at=create_at, exc=exc)
             record_model_call(
                 governance_scope,
-                provider="deepseek",
+                provider=self.provider_name,
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="retryable_error",
@@ -327,7 +374,7 @@ class DeepSeekGateway(ModelGateway):
             self._log_failure(prompt=prompt, create_at=create_at, exc=exc)
             record_model_call(
                 governance_scope,
-                provider="deepseek",
+                provider=self.provider_name,
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="unexpected_error",

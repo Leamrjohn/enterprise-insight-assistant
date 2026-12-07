@@ -15,8 +15,9 @@ MAX_LLM_TIMEOUT_SECONDS = EXECUTION_LEASE_SECONDS // 2
 
 
 class ModelConfig(ConfigDomain):
-    llm_provider: Literal["local", "openai", "deepseek"] = "deepseek"
+    llm_provider: Literal["local", "openai", "deepseek", "minimax"] = "deepseek"
     llm_model: str = "deepseek-chat"
+    llm_fallback_provider: Literal["none", "minimax", "deepseek", "openai"] = "minimax"
     openai_api_key: SecretStr | None = None
     llm_timeout_seconds: int = 30
     llm_temperature: float = 0.2
@@ -31,6 +32,10 @@ class ModelConfig(ConfigDomain):
     data_max_attempts: int = 2
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
+    minimax_api_key: SecretStr | None = None
+    minimax_base_url: str = "https://api.minimaxi.com/v1"
+    minimax_model: str = "MiniMax-M3.1-Flash"
+    minimax_reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     model_price_table_version: str = "unconfigured"
     model_price_table: list[dict[str, Any]] = Field(default_factory=list)
 

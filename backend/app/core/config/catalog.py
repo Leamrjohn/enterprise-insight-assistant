@@ -38,11 +38,14 @@ EXAMPLE_VALUES = {
     "TOOL_CONTEXT_SIGNING_KEY": "replace_with_a_long_random_secret",
     "DATABASE_PASSWORD": "replace_with_your_project_password",
     "BUSINESS_DATABASE_PASSWORD": "replace_with_readonly_password",
-    "MODEL_PRICE_TABLE_VERSION": "deepseek-v4.1-flash-peak-2026-10-10",
+    "MODEL_PRICE_TABLE_VERSION": "deepseek-minimax-2026-12-07",
     "MODEL_PRICE_TABLE": (
         '[{"price_id":"deepseek-v4.1-flash-peak-cache-miss","provider":"deepseek",'
         '"model_name":"deepseek-v4-flash","parameters":{},'
-        '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"}]'
+        '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"},'
+        '{"price_id":"minimax-m3.1-flash-standard-2026-12","provider":"minimax",'
+        '"model_name":"MiniMax-M3.1-Flash","parameters":{},'
+        '"prompt_per_1k":"0.00015","completion_per_1k":"0.0006"}]'
     ),
 }
 
@@ -63,9 +66,13 @@ COMMENTS = {
             "Clients cannot raise them."
         ),
     ],
+    "MINIMAX_API_KEY": [
+        "Set your MiniMax API key to automatically enable DeepSeek -> MiniMax fallback",
+        "(or set LLM_PROVIDER=minimax to use MiniMax directly).",
+    ],
     "MODEL_PRICE_TABLE_VERSION": [
-        "Conservative peak, cache-miss rates for the legacy deepseek-v4-flash alias.",
-        "Revalidate against the provider price page before changing models or prices.",
+        "Conservative cache-miss USD rates for DeepSeek and MiniMax fallback models.",
+        "Revalidate against the provider price pages before changing models or prices.",
     ],
     "DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST": [
         (
