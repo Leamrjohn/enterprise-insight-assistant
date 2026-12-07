@@ -74,6 +74,7 @@ from app.modules.workflow.lifecycle.execution import (
     finish_execution,
     renew_execution_lease,
     retry_resume_node,
+    task_execution_exhaustion_reason,
     transition_execution,
 )
 from app.modules.workflow.lifecycle.publication import decide_completion
@@ -86,7 +87,9 @@ from app.modules.workflow.models import (
 from app.modules.workflow.orchestration.graph import run_analysis
 from app.modules.workflow.summary_tasks import summarize_conversation
 from app.tool_service.writes import register_platform_writes
+from celery.exceptions import SoftTimeLimitExceeded
 from fastapi.encoders import jsonable_encoder
+from sqlalchemy.orm import Session
 
 # T11c: the worker applies low-risk writes, so it needs their handlers.
 register_platform_writes()
@@ -716,7 +719,57 @@ def _queue_seconds(record: AnalysisTask) -> float | None:
     return round((datetime.now(created_at.tzinfo) - created_at).total_seconds(), 3)
 
 
-@celery_app.task(bind=True, max_retries=3)
+def _retry_exhausted(
+    db: Session, *, task_id: int, retries: int, max_retries: int, exc: Exception
+) -> tuple[str, str, str] | None:
+    """Return (error_type, message, recovery_instruction) when no retry may follow."""
+    if retries >= max_retries:
+        return type(exc).__name__, "分析服务暂时不可用。", "retry_budget_exhausted"
+    task = db.get(AnalysisTask, task_id)
+    reason = task_execution_exhaustion_reason(db, task=task) if task else None
+    if reason is None:
+        return None
+    return reason[0], reason[1], "task_budget_exhausted"
+
+
+def _fail_exhausted(
+    db: Session,
+    execution: ClaimedExecution,
+    exhausted: tuple[str, str, str],
+) -> None:
+    error_type, message, recovery = exhausted
+    record = transition_execution(
+        db,
+        attempt=execution.attempt,
+        task_status="failed",
+        stage="completed",
+        attempt_status="failed",
+        error_type=error_type,
+        error_message=message,
+        recovery_instruction=recovery,
+        next_node=None,
+    )
+    if record is None:
+        return
+    record.duration_ms = _duration_ms(db, record)
+    _sync_assistant_message(
+        db,
+        record,
+        status="failed",
+        # The task-budget message tells the user why retries stopped.
+        content=message
+        if recovery == "task_budget_exhausted"
+        else GENERIC_WORKER_FAILURE_MESSAGE,
+    )
+    db.commit()
+
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    # One attempt can never legitimately outlive the whole task wall budget.
+    soft_time_limit=get_settings().analysis_task_max_wall_seconds,
+)
 def process_analysis_task(self, task_id: int):
     """用独立数据库 Session 执行一次 LangGraph 分析工作流。"""
     db = SessionLocal()
@@ -923,28 +976,15 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
-        if self.request.retries >= self.max_retries:
-            record = transition_execution(
-                db,
-                attempt=execution.attempt,
-                task_status="failed",
-                stage="completed",
-                attempt_status="failed",
-                error_type=type(exc).__name__,
-                error_message="分析服务暂时不可用。",
-                recovery_instruction="retry_budget_exhausted",
-                next_node=None,
-            )
-            if record is None:
-                return
-            record.duration_ms = _duration_ms(db, record)
-            _sync_assistant_message(
-                db,
-                record,
-                status="failed",
-                content=GENERIC_WORKER_FAILURE_MESSAGE,
-            )
-            db.commit()
+        exhausted = _retry_exhausted(
+            db,
+            task_id=task_id,
+            retries=self.request.retries,
+            max_retries=self.max_retries,
+            exc=exc,
+        )
+        if exhausted is not None:
+            _fail_exhausted(db, execution, exhausted)
             raise
 
         record = transition_execution(
@@ -1003,6 +1043,23 @@ def process_analysis_task(self, task_id: int):
         )
         db.commit()
         return
+    except SoftTimeLimitExceeded:
+        # Before `except Exception`: Celery's soft limit subclasses Exception.
+        db.rollback()
+        db.expire_all()
+        if execution is None:
+            return
+        max_wall = get_settings().analysis_task_max_wall_seconds
+        _fail_exhausted(
+            db,
+            execution,
+            (
+                "TaskDeadlineExceeded",
+                f"分析任务单次执行超过总时限（{max_wall} 秒），已停止。",
+                "task_budget_exhausted",
+            ),
+        )
+        return
     except Exception as exc:
         if _is_retryable_exception(exc):
             db.rollback()
@@ -1010,7 +1067,17 @@ def process_analysis_task(self, task_id: int):
             if execution is None:
                 return
             retry_error = RetryableAnalysisTaskError(str(exc))
-            if self.request.retries < self.max_retries:
+            exhausted = _retry_exhausted(
+                db,
+                task_id=task_id,
+                retries=self.request.retries,
+                max_retries=self.max_retries,
+                exc=exc,
+            )
+            if exhausted is not None and exhausted[2] == "task_budget_exhausted":
+                _fail_exhausted(db, execution, exhausted)
+                return
+            if exhausted is None:
                 record = transition_execution(
                     db,
                     attempt=execution.attempt,
