@@ -1,3 +1,5 @@
+from typing import cast
+
 from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.modules.identity.authentication import (
@@ -12,8 +14,10 @@ from app.modules.identity.schemas import (
     CurrentUserUpdate,
     InitialPasswordSetup,
     LoginRequest,
+    OutputMode,
     OwnerBootstrapRequest,
     PasswordChangeRequest,
+    ReviewPolicy,
 )
 from app.modules.organizations.access import (
     CurrentCompanyContext,
@@ -82,6 +86,9 @@ def read_current_user(
         company_id=context.company.id,
         company_name=context.company.name,
         membership_status=context.membership.status,
+        # The CHECK constraints keep the stored values inside these literals.
+        default_output_mode=cast(OutputMode, context.user.default_output_mode),
+        company_review_policy=cast(ReviewPolicy, context.company.review_policy),
     )
 
 
@@ -92,6 +99,8 @@ def update_current_user(
     db: Session = Depends(get_db),
 ) -> CurrentUserOut:
     context.user.name = request.name
+    if request.default_output_mode is not None:
+        context.user.default_output_mode = request.default_output_mode
     db.commit()
     db.refresh(context.user)
     return read_current_user(context)

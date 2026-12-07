@@ -1,6 +1,9 @@
 export type Role = "owner" | "admin" | "analyst" | "viewer";
 export type TaskStatus = "queued" | "running" | "retrying" | "awaiting_review" | "completed" | "partial" | "failed" | "cancelled" | "needs_clarification";
 
+export type OutputMode = "auto" | "answer" | "report";
+export type ReviewPolicy = "off" | "auto" | "strict";
+
 export interface CurrentUser {
   id: number;
   name: string;
@@ -10,6 +13,8 @@ export interface CurrentUser {
   created_at: string;
   company_id: number;
   company_name: string;
+  default_output_mode?: OutputMode;
+  company_review_policy?: ReviewPolicy;
   membership_status: string;
 }
 

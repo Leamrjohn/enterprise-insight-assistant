@@ -1,4 +1,4 @@
-import type { AssistantDataSource, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, Task, TaskMetrics } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, Task, TaskMetrics } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -60,7 +60,8 @@ export class ApiClient {
   }
 
   me = () => this.request<CurrentUser>("/auth/me");
-  updateMe = (name: string) => this.request<CurrentUser>("/auth/me", { method: "PATCH", body: JSON.stringify({ name }) });
+  updateMe = (name: string, default_output_mode?: OutputMode) => this.request<CurrentUser>("/auth/me", { method: "PATCH", body: JSON.stringify({ name, ...(default_output_mode ? { default_output_mode } : {}) }) });
+  updateCompanySettings = (review_policy: ReviewPolicy) => this.request<{ review_policy: ReviewPolicy }>("/company/settings", { method: "PATCH", body: JSON.stringify({ review_policy }) });
   changePassword = (current_password: string, new_password: string) => this.request<void>("/auth/me/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
   logout = () => this.request<void>("/auth/logout", { method: "POST" });
   dataSources = () => this.request<DataSource[]>("/company/data-sources");

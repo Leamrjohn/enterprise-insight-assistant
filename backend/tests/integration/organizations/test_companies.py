@@ -489,3 +489,46 @@ def test_admin_manages_only_members_below_admin(
     assert demote.json()["role"] == "viewer"
     assert disable.status_code == 200
     assert disable.json()["status"] == "disabled"
+
+
+def test_only_admins_change_the_company_review_policy(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    """P0.5: review_policy is owner/admin only and limited to off/auto/strict."""
+    company_id = _bootstrap_company(client, "Acme")
+    analyst = _add_member(db_session, company_id, "policy-analyst", "analyst")
+
+    assert client.get("/auth/me").json()["company_review_policy"] == "auto"
+    changed = client.patch("/company/settings", json={"review_policy": "strict"})
+    invalid = client.patch("/company/settings", json={"review_policy": "always"})
+    _as(db_session.get(User, analyst.user_id))
+    try:
+        denied = client.patch("/company/settings", json={"review_policy": "off"})
+    finally:
+        _as(test_user)
+
+    assert changed.status_code == 200
+    assert changed.json() == {"review_policy": "strict"}
+    assert invalid.status_code == 422
+    assert denied.status_code == 403
+    assert client.get("/auth/me").json()["company_review_policy"] == "strict"
+
+
+def test_any_member_sets_their_own_default_output_mode(
+    client: TestClient, test_user: User
+) -> None:
+    _bootstrap_company(client, "Acme")
+
+    updated = client.patch(
+        "/auth/me", json={"name": test_user.name, "default_output_mode": "report"}
+    )
+    invalid = client.patch(
+        "/auth/me", json={"name": test_user.name, "default_output_mode": "pdf"}
+    )
+    name_only = client.patch("/auth/me", json={"name": "新名字"})
+
+    assert updated.status_code == 200
+    assert updated.json()["default_output_mode"] == "report"
+    assert invalid.status_code == 422
+    # Leaving the field out keeps the saved preference.
+    assert name_only.json()["default_output_mode"] == "report"
