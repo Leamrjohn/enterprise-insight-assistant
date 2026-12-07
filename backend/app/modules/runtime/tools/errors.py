@@ -32,6 +32,7 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "tool_result_too_large": ErrorClass.CALLER,
     "tool_unknown": ErrorClass.CALLER,
     "tool_parallel_write_not_allowed": ErrorClass.CALLER,
+    "tool_call_duplicate": ErrorClass.CALLER,
     "result_unknown": ErrorClass.CALLER,
     "result_offset_out_of_range": ErrorClass.CALLER,
     "sql_input_missing": ErrorClass.CALLER,
