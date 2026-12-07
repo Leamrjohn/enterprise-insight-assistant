@@ -1,6 +1,10 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+OutputMode = Literal["auto", "answer", "report"]
+ReviewPolicy = Literal["off", "auto", "strict"]
 
 
 class UserOut(BaseModel):
@@ -20,6 +24,8 @@ class CurrentUserOut(UserOut):
     company_id: int
     company_name: str
     membership_status: str
+    default_output_mode: OutputMode = "auto"
+    company_review_policy: ReviewPolicy = "auto"
 
 
 class LoginRequest(BaseModel):
@@ -39,6 +45,7 @@ class CurrentUserUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: str = Field(min_length=1, max_length=255)
+    default_output_mode: OutputMode | None = None
 
 
 class PasswordChangeRequest(BaseModel):

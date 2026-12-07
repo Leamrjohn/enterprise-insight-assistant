@@ -53,29 +53,104 @@ def test_completed_report_is_published_when_no_human_review_is_required() -> Non
     assert decision.publication == "published"
 
 
-def test_causal_report_waits_for_human_review_instead_of_publishing() -> None:
-    decision = decide_completion(
-        final_answer="待审核。",
-        terminal_outcome=None,
-        review_status="completed",
-        report=_report(
-            hypotheses=[
-                {
-                    "hypothesis_id": "hypothesis-1",
-                    "statement": "可能原因。",
-                    "related_fact_ids": ["fact-1"],
-                    "citation_chunk_ids": [1],
-                    "support_level": "low",
-                }
-            ],
-            document_citations=[{"chunk_id": 1, "excerpt": "线索。"}],
-        ),
-        company_id=1,
+_HYPOTHESIS = {
+    "hypothesis_id": "hypothesis-1",
+    "statement": "可能原因（待核验）。",
+    "related_fact_ids": ["fact-1"],
+    "citation_chunk_ids": [1],
+    "support_level": "low",
+}
+
+
+def _causal_report() -> FinalAnalysisReport:
+    return _report(
+        hypotheses=[_HYPOTHESIS],
+        document_citations=[{"chunk_id": 1, "excerpt": "线索。"}],
     )
 
-    assert decision.task_status == "awaiting_review"
-    assert decision.publication == "awaiting_human_review"
-    assert decision.report_location == "report_draft"
+
+def _decide(report: FinalAnalysisReport, **policy: object):
+    return decide_completion(
+        final_answer="回答。",
+        terminal_outcome=None,
+        review_status="completed",
+        report=report,
+        company_id=1,
+        **policy,  # type: ignore[arg-type]
+    )
+
+
+def test_auto_policy_publishes_a_hypothesis_labelled_for_verification() -> None:
+    # P0.5 (v3.1): a hypothesis alone no longer waits; it is published as 待核验.
+    decision = _decide(_causal_report(), review_policy="auto", render_mode="report")
+
+    assert decision.task_status == "completed"
+    assert decision.publication == "published"
+
+
+def test_strict_policy_holds_any_hypothesis_or_formal_report_for_review() -> None:
+    with_hypothesis = _decide(
+        _causal_report(), review_policy="strict", render_mode="answer"
+    )
+    formal_report = _decide(_report(), review_policy="strict", render_mode="report")
+    plain_answer = _decide(_report(), review_policy="strict", render_mode="answer")
+
+    for decision in (with_hypothesis, formal_report):
+        assert decision.task_status == "awaiting_review"
+        assert decision.publication == "awaiting_human_review"
+        assert decision.report_location == "report_draft"
+        assert decision.reason_code == "review_policy_strict"
+    assert plain_answer.publication == "published"
+
+
+def test_auto_policy_holds_a_formal_report_built_on_suspected_data() -> None:
+    report_mode = _decide(
+        _report(),
+        review_policy="auto",
+        render_mode="report",
+        suspected_data_present=True,
+    )
+    answer_mode = _decide(
+        _report(),
+        review_policy="auto",
+        render_mode="answer",
+        suspected_data_present=True,
+    )
+
+    assert report_mode.task_status == "awaiting_review"
+    assert report_mode.reason_code == "suspected_data_formal_report"
+    assert answer_mode.publication == "published"
+
+
+def test_off_policy_never_waits_for_review() -> None:
+    decision = _decide(
+        _causal_report(),
+        review_policy="off",
+        render_mode="report",
+        suspected_data_present=True,
+    )
+
+    assert decision.publication == "published"
+
+
+def test_partial_report_keeps_its_partial_path_under_strict_policy() -> None:
+    decision = _decide(
+        _report(
+            status="partial",
+            limitations=[
+                {
+                    "code": "data_partial",
+                    "message": "部分数据缺失。",
+                    "next_step": "补数后重试。",
+                }
+            ],
+        ),
+        review_policy="strict",
+        render_mode="report",
+    )
+
+    assert decision.task_status == "partial"
+    assert decision.reason_code == "report_partial"
 
 
 def test_failed_and_partial_paths_do_not_claim_completed_publication() -> None:

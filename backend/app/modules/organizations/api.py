@@ -1,5 +1,7 @@
 """Current-company management API.  Clients never select a company id."""
 
+import logging
+
 from app.db.session import get_db
 from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
@@ -25,6 +27,8 @@ from app.modules.organizations.schemas import (
     CompanyMemberPasswordReset,
     CompanyMemberUpdate,
     CompanyOut,
+    CompanySettingsOut,
+    CompanySettingsUpdate,
     CurrentCompanyOut,
     DataConnectionOut,
     MembershipApplicationOut,
@@ -51,6 +55,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _source_out(source) -> BusinessDataSourceOut:
@@ -516,3 +521,26 @@ def reset_member_password(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if user is None:
         raise HTTPException(status_code=404, detail="member not found")
+
+
+@router.patch("/company/settings", response_model=CompanySettingsOut)
+def update_company_settings(
+    request: CompanySettingsUpdate,
+    context: CurrentCompanyContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CompanySettingsOut:
+    """P0.5: owner/admin choose when finished reports wait for human review."""
+    old_policy = context.company.review_policy
+    context.company.review_policy = request.review_policy
+    db.commit()
+    # shortcut: no audit-event table yet; a structured log line is the record.
+    logger.info(
+        "company review policy changed",
+        extra={
+            "actor_user_id": context.user.id,
+            "company_id": context.company.id,
+            "old_policy": old_policy,
+            "new_policy": request.review_policy,
+        },
+    )
+    return CompanySettingsOut(review_policy=request.review_policy)

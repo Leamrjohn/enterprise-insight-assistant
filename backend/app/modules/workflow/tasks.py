@@ -42,7 +42,7 @@ from app.modules.evaluation.result_fingerprint import (
     result_fingerprint_from_data_result,
     revenue_month_comparison_fingerprint_from_data_result,
 )
-from app.modules.identity.models import User  # noqa: F401
+from app.modules.identity.models import User
 from app.modules.input_artifacts.attachment_context import (
     build_task_attachment_context,
 )
@@ -51,7 +51,11 @@ from app.modules.input_artifacts.processing.processing_storage import (
 )
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.service import persist_report_memory, select_planner_memories
-from app.modules.organizations.models import BusinessDataSource, SchemaSnapshot
+from app.modules.organizations.models import (
+    BusinessDataSource,
+    Company,
+    SchemaSnapshot,
+)
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
@@ -73,6 +77,7 @@ from app.modules.workflow.lifecycle.execution import (
     transition_execution,
 )
 from app.modules.workflow.lifecycle.publication import decide_completion
+from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskDocument,
@@ -491,6 +496,23 @@ def _queue_summary(record: AnalysisTask) -> None:
         )
 
 
+def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
+    """P0.5: the user's display preference and the company's review policy.
+
+    Read when the task finishes, not when it was submitted.
+    shortcut: a policy changed mid-run applies to running tasks; freeze it into
+    config_snapshot if that ever matters (switching to strict mid-run is safer anyway).
+    A missing user or company falls back to auto.
+    """
+    user = db.get(User, record.user_id) if record.user_id is not None else None
+    company_id = getattr(record, "company_id", None)
+    company = db.get(Company, company_id) if company_id is not None else None
+    return (
+        user.default_output_mode if user is not None else "auto",
+        company.review_policy if company is not None else "auto",
+    )
+
+
 def _save_workflow_result(
     db,
     record: AnalysisTask,
@@ -564,6 +586,24 @@ def _save_workflow_result(
     if workflow_result.get("state_extraction") is not None:
         result_data["state_extraction"] = workflow_result["state_extraction"]
 
+    # P0.5: render mode first, because the review policy reads it.
+    suspected_data_present = report is not None and any(
+        limitation.code == "suspected_data" for limitation in report.limitations
+    )
+    plan = workflow_result.get("plan")
+    plan = plan if isinstance(plan, dict) else {}
+    default_output_mode, review_policy = _output_settings(db, record)
+    render_mode, render_reason = resolve_render_mode(
+        requested_output_mode=plan.get("requested_output_mode"),
+        default_output_mode=default_output_mode,
+        analysis_depth=plan.get("analysis_depth"),
+        report=report,
+        suspected_data_present=suspected_data_present,
+    )
+    result_data["render_mode"] = render_mode
+    result_data["render_reason"] = render_reason
+    result_data["suspected_data_present"] = suspected_data_present
+
     decision = decide_completion(
         final_answer=final_answer,
         terminal_outcome=(terminal_result or {}).get("outcome"),
@@ -571,6 +611,9 @@ def _save_workflow_result(
         report=report,
         company_id=getattr(record, "company_id", None),
         deterministic_validation=deterministic_validation,
+        review_policy=review_policy,
+        render_mode=render_mode,
+        suspected_data_present=suspected_data_present,
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -579,17 +622,17 @@ def _save_workflow_result(
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
     )
     if decision.report_location == "report_draft":
-        # A causal hypothesis may be evidence-supported but is still not a
-        # business fact. Keep it as a draft until a company admin approves it.
+        # The review policy holds this report as a draft until a company admin
+        # approves it.
         task_status = "awaiting_review"
         error_message = None
         result_data["report_draft"] = result_data.pop("report")
         result_data["review"] = {
             "status": "pending",
-            "reason_code": "causal_hypothesis_requires_human_review",
+            "reason_code": decision.reason_code,
         }
     if task_status == "awaiting_review":
-        create_review_request(db, task=record)
+        create_review_request(db, task=record, reason_code=decision.reason_code)
     if not finish_execution(
         db,
         attempt=execution.attempt,

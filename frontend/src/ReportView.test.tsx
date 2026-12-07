@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ReportView } from "./App";
+import type { Report, Task } from "./types";
+
+const report = {
+  status: "completed",
+  executive_summary: "华东区销售额为 100 万元。",
+  confirmed_facts: [{ fact_id: "fact-1", statement: "华东区销售额为 100 万元。", data_evidence_ids: ["data-1"] }],
+  hypotheses: [],
+  recommendations: [],
+  data_evidence: [{ evidence_id: "data-1", purpose: "销售额", columns: ["销售额"], rows: [[100]] }],
+  document_citations: [],
+  limitations: [],
+} as unknown as Report;
+
+function task(overrides: Partial<Task>): Task {
+  return {
+    id: 1, conversation_id: 1, status: "completed", stage: "completed", attempt_count: 1, duration_ms: 10,
+    error_type: null, error_message: null, result_summary: "华东区销售额为 100 万元。", assistant_message_id: 2,
+    assistant_content: "华东区销售额为 100 万元。", report, report_draft: null, review: null, observability: null,
+    created_at: null, updated_at: null, ...overrides,
+  };
+}
+
+afterEach(cleanup);
+
+describe("ReportView render mode (P0.5)", () => {
+  it("shows a short answer with the reason, and expands to the full report on click", async () => {
+    render(<ReportView report={report} task={task({ render_mode: "answer", render_reason: "auto_default_answer" })} />);
+
+    expect(screen.getByRole("heading", { name: "回答" })).toBeTruthy();
+    expect(screen.getByText(/简单问题默认简答/)).toBeTruthy();
+    expect(screen.queryByText("数据证据")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "展开完整报告" }));
+
+    expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
+    expect(screen.getByText("数据证据")).toBeTruthy();
+  });
+
+  it("shows the full report directly when the backend chose report", () => {
+    render(<ReportView report={report} task={task({ render_mode: "report", render_reason: "auto_diagnostic" })} />);
+
+    expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
+    expect(screen.getByText(/这是诊断类问题/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "展开完整报告" })).toBeNull();
+  });
+
+  it("keeps the old full-report view for tasks finished before P0.5", () => {
+    render(<ReportView report={report} task={task({})} />);
+
+    expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
+  });
+
+  it("shows a draft awaiting review with its notice once, even in answer mode", () => {
+    render(<ReportView report={report} task={task({
+      status: "awaiting_review", render_mode: "answer", render_reason: "auto_default_answer",
+      review: { id: 1, status: "pending", reason_code: "review_policy_strict", decision_note: null, reviewed_at: null },
+    })} />);
+
+    expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
+    const notice = screen.getByText(/公司开启了严格审核/);
+    expect(notice.textContent?.match(/正式结论发布/g)?.length).toBe(1);
+  });
+});
