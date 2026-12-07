@@ -8,6 +8,7 @@ from app.core import tracing
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.runtime.tool_runtime import ToolRuntime
 from app.modules.workflow.orchestration.nodes import (
+    action_loop_node,
     data_node,
     knowledge_node,
     planner_node,
@@ -19,11 +20,13 @@ from app.modules.workflow.orchestration.nodes import (
     state_extract_node,
 )
 from app.modules.workflow.orchestration.state import WorkflowState
+from app.modules.workflow.orchestration.toolsets import action_loop_enabled
 from langgraph.graph import END, START, StateGraph
 
 _RESUMABLE_NODES = frozenset(
     {
         "state_extract_node",
+        "action_loop_node",
         "planner_node",
         "planner_semantic_review_node",
         "planner_terminal_node",
@@ -52,6 +55,33 @@ def _route_from_start(state: WorkflowState) -> str:
     """Resume only an allow-listed graph node from a database checkpoint."""
     next_node = state.get("resume_next_node")
     return next_node if next_node in _RESUMABLE_NODES else "state_extract_node"
+
+
+def _route_after_state_extract(
+    state: WorkflowState,
+) -> Literal["action_loop_node", "planner_node"]:
+    """P2a rollout gate: uses ONLY the server-authenticated company_id."""
+    if (
+        action_loop_enabled(state.get("company_id"))
+        and state.get("routing_feedback") is None
+    ):
+        return "action_loop_node"
+    return "planner_node"
+
+
+def _route_after_action_loop(
+    state: WorkflowState,
+) -> Literal["planner_node", "reviewer_node", "planner_terminal_node", "end"]:
+    planner_result = state.get("planner_result") or {}
+    if planner_result.get("status") == "fallback_to_static":
+        return "planner_node"
+    plan = state.get("plan") or {}
+    action = plan.get("action")
+    if action == "analyze":
+        return "reviewer_node"
+    if action in {"direct_response", "scope_exit", "needs_clarification", "refuse"}:
+        return "planner_terminal_node"
+    return "end"
 
 
 def _route_after_planner(
@@ -122,6 +152,7 @@ def build_workflow() -> StateGraph:
     graph.add_node(
         "state_extract_node", _traced("state_extract_node", state_extract_node)
     )
+    graph.add_node("action_loop_node", _traced("action_loop_node", action_loop_node))
     graph.add_node("planner_node", _traced("planner_node", planner_node))
     graph.add_node(
         "planner_semantic_review_node",
@@ -144,7 +175,24 @@ def build_workflow() -> StateGraph:
         {node: node for node in _RESUMABLE_NODES},
     )
 
-    graph.add_edge("state_extract_node", "planner_node")
+    graph.add_conditional_edges(
+        "state_extract_node",
+        _route_after_state_extract,
+        {
+            "action_loop_node": "action_loop_node",
+            "planner_node": "planner_node",
+        },
+    )
+    graph.add_conditional_edges(
+        "action_loop_node",
+        _route_after_action_loop,
+        {
+            "planner_node": "planner_node",
+            "reviewer_node": "reviewer_node",
+            "planner_terminal_node": "planner_terminal_node",
+            "end": END,
+        },
+    )
     graph.add_edge("planner_node", "planner_semantic_review_node")
 
     # 条件边：经语义复核后的 Planner 决定分析路线，或安全地结束非分析请求。

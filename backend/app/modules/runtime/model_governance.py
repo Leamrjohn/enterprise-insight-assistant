@@ -35,6 +35,13 @@ OWN_ALLOWANCES = {
     SUMMARY.node: ("summary_max_calls", "summary budget"),
 }
 
+# P2a: action_loop consolidates planner + data + knowledge into one node without
+# raising the task's total max_calls/max_total_tokens/max_cost.  Downstream
+# semantic_review / knowledge support check / reviewer always keep this reserve.
+ACTION_LOOP_NODE_NAME = "action_loop"
+ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS = 3
+ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS = 4000
+
 
 class ModelBudgetExceeded(RuntimeError):
     """Stable, non-retryable signal: a task has exhausted its model allowance."""
@@ -49,6 +56,51 @@ class ModelCallCancelled(RuntimeError):
 
 
 CHAT_MESSAGE_OVERHEAD_TOKENS = 4
+
+
+def remaining_model_budget() -> tuple[int, int] | None:
+    """Read remaining (answer_calls, tokens) for the active governed task, if any."""
+    scope = _scope.get()
+    if scope is None:
+        return None
+    task = scope.db.get(AnalysisTask, scope.task.id, populate_existing=True)
+    if task is None:
+        return None
+    budget = task.model_budget_snapshot or {}
+    usage = task.model_budget_usage or {}
+    calls_by_node = usage.get("calls_by_node") or {}
+    calls = int(usage.get("calls", 0))
+    answer_calls = calls - sum(int(calls_by_node.get(n, 0)) for n in OWN_ALLOWANCES)
+    tokens = int(usage.get("tokens", 0))
+    return (
+        int(budget.get("max_calls", 0)) - answer_calls,
+        int(budget.get("max_total_tokens", 0)) - tokens,
+    )
+
+
+def compute_action_loop_budget(
+    *, max_rounds: int, max_total_tokens: int
+) -> tuple[int, int]:
+    """Carve action-loop rounds and tokens from remaining task budget.
+
+    Raises ModelBudgetExceeded before entering the loop when remaining budget
+    cannot leave the downstream reserve for semantic review and Reviewer.
+    """
+    remaining = remaining_model_budget()
+    if remaining is None:
+        return max_rounds, max_total_tokens
+    remaining_calls, remaining_tokens = remaining
+    allowed_rounds = min(
+        max_rounds, remaining_calls - ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS
+    )
+    allowed_tokens = min(
+        max_total_tokens, remaining_tokens - ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS
+    )
+    if allowed_rounds <= 0 or allowed_tokens <= 0:
+        raise ModelBudgetExceeded(
+            "action loop remaining task budget exhausted after downstream reserve"
+        )
+    return allowed_rounds, allowed_tokens
 
 
 def frozen_max_output_tokens(default: int) -> int:
@@ -485,10 +537,13 @@ def reserve_model_call(
         key, name = own_allowance
         if node_calls >= int(budget.get(key, 0)):
             raise ModelBudgetExceeded(f"{name} exhausted")
-    elif answer_calls >= int(budget.get("max_calls", 0)) or node_calls >= int(
-        budget.get("max_calls_per_node", 0)
-    ):
-        raise ModelBudgetExceeded("model call budget exhausted")
+    else:
+        max_calls = int(budget.get("max_calls", 0))
+        node_cap = int(budget.get("max_calls_per_node", 0))
+        if scope.node_name == ACTION_LOOP_NODE_NAME:
+            node_cap = max(node_cap, max_calls - ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS)
+        if answer_calls >= max_calls or node_calls >= node_cap:
+            raise ModelBudgetExceeded("model call budget exhausted")
     reserved_tokens = estimated_prompt_tokens + reserved_completion_tokens
     reserved_cost = _priced_cost(
         prompt_tokens=estimated_prompt_tokens,

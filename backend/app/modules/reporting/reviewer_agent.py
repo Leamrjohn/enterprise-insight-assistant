@@ -284,6 +284,29 @@ class ReviewerAgent(Agent):
             knowledge_result=knowledge_result,
             route=plan.get("route"),
         )
+        raw_incomplete = plan.get("action_loop_incomplete_reason")
+        incomplete_reason = (
+            raw_incomplete
+            if isinstance(raw_incomplete, str) and raw_incomplete.strip()
+            else None
+        )
+        if incomplete_reason is not None and report.status != "failed":
+            report = report.model_copy(
+                update={
+                    "status": "partial",
+                    "limitations": [
+                        *report.limitations,
+                        Limitation(
+                            code="action_loop_incomplete",
+                            message=(
+                                f"探索循环因 {incomplete_reason} 提前结束，"
+                                "已保留当前已核验的部分证据。"
+                            ),
+                            next_step="如需更完整结论，请缩小问题范围或补充条件后重试。",
+                        ),
+                    ],
+                }
+            )
 
         semantic_review = None
         if input.context.get("semantic_review_enabled") and (
@@ -498,11 +521,15 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status="complete",
+                        review_status="partial" if incomplete_reason else "complete",
                         data_available=True,
                         knowledge_available=True,
                         citation_chunk_ids=citation_chunk_ids,
-                        limitations=[],
+                        limitations=(
+                            [limitation.message for limitation in report.limitations]
+                            if incomplete_reason
+                            else []
+                        ),
                         answer_validation=validation,
                         **semantic_metadata,
                     )
@@ -542,11 +569,15 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status="completed",
+                        review_status="partial" if incomplete_reason else "completed",
                         data_available=True,
                         knowledge_available=False,
                         citation_chunk_ids=[],
-                        limitations=[],
+                        limitations=(
+                            [limitation.message for limitation in report.limitations]
+                            if incomplete_reason
+                            else []
+                        ),
                         answer_validation=validation,
                         **semantic_metadata,
                     )

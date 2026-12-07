@@ -10,6 +10,7 @@ from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.state import WorkflowState
+from app.modules.workflow.orchestration.toolsets import action_loop_enabled
 
 
 @dataclass
@@ -43,8 +44,14 @@ def _state_extract_node(state: WorkflowState) -> NodeStep:
     new_state, rejected = apply_update(
         frozen["state"], extraction.updates, [*history, current]
     )
+    next_node = (
+        "action_loop_node"
+        if action_loop_enabled(state.get("company_id"))
+        and state.get("routing_feedback") is None
+        else "planner_node"
+    )
     return NodeStep(
-        next_node="planner_node",
+        next_node=next_node,
         update={
             "conversation_state": new_state,
             "state_extraction": {
