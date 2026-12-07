@@ -34,10 +34,20 @@ from app.modules.documents.repository import (
 )
 from app.modules.documents.storage import save_document_file
 from app.modules.documents.versioning import register_document_version
+from app.modules.memory.core_blocks import (
+    CoreMemoryError,
+    apply_core_memory_edit,
+    hmac_sha256_text,
+    restore_core_memory_content,
+    scrub_core_memory_write_operations,
+    scrub_memory_forget_write_operations,
+    validate_core_memory_edit,
+)
 from app.modules.memory.models import AnalysisMemory
 from app.modules.memory.service import (
     MemoryTransitionError,
     forget_memory,
+    memory_embedding_text,
     persist_report_memory,
     restore_forgotten_memory,
     undo_memory_write,
@@ -449,17 +459,31 @@ def forget(db: Session, operation: WriteOperation) -> dict[str, Any]:
         or memory.user_id != operation.actor_id
     ):
         raise service.WriteRejected("memory_not_found")
+    reason = str(operation.arguments.get("reason") or "")
     try:
         previous = forget_memory(
             db,
             memory,
             actor_user_id=operation.decided_by_id or operation.actor_id,
-            reason=operation.arguments["reason"],
+            reason=reason,
         )
     except MemoryTransitionError as error:
         raise service.WriteRejected("memory_not_active") from error
+    memory_text = memory_embedding_text(memory)
+    # P3-2 / U8: clear free-text reasons from related write_operations in the same tx.
+    scrub_memory_forget_write_operations(
+        db,
+        company_id=operation.company_id,
+        memory_id=memory.id,
+        current_operation=operation,
+    )
     db.flush()
-    return {"memory_id": memory.id, "previous_status": previous}
+    return {
+        "memory_id": memory.id,
+        "previous_status": previous,
+        "content_hmac_sha256": hmac_sha256_text(memory_text),
+        "char_length": len(memory_text),
+    }
 
 
 def undo_forget(db: Session, operation: WriteOperation) -> None:
@@ -472,6 +496,95 @@ def undo_forget(db: Session, operation: WriteOperation) -> None:
             previous_status=result["previous_status"],
             actor_user_id=operation.actor_id,
         )
+
+
+# --- P3-2: user-scoped core memory blocks -----------------------------------
+
+
+def validate_core_memory_proposal(db: Session, operation: WriteOperation) -> None:
+    """Reject poisoning, budget overflow, or missing/ambiguous targets at propose time."""
+    args = operation.arguments
+    try:
+        validate_core_memory_edit(
+            db,
+            company_id=operation.company_id,
+            user_id=operation.actor_id,
+            block_key=args["block_key"],
+            op=args["op"],
+            entry=args.get("entry"),
+            old_text=args.get("old_text"),
+            new_text=args.get("new_text"),
+            target_text=args.get("target_text"),
+        )
+    except CoreMemoryError as error:
+        raise service.WriteRejected(error.code) from error
+
+
+def apply_core_memory_write(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """Apply an approved core_memory_edit; delete scrubs all audit plaintext in-tx."""
+    args = operation.arguments
+    block_key = args["block_key"]
+    op = args["op"]
+    try:
+        block, before, after = apply_core_memory_edit(
+            db,
+            company_id=operation.company_id,
+            user_id=operation.actor_id,
+            actor_id=operation.decided_by_id or operation.actor_id,
+            block_key=block_key,
+            op=op,
+            entry=args.get("entry"),
+            old_text=args.get("old_text"),
+            new_text=args.get("new_text"),
+            target_text=args.get("target_text"),
+        )
+    except CoreMemoryError as error:
+        raise service.WriteRejected(error.code) from error
+
+    if op == "delete":
+        scrub_core_memory_write_operations(
+            db,
+            company_id=operation.company_id,
+            user_id=operation.actor_id,
+            block_key=block_key,
+            extra_operations=(operation,),
+            exclude_reject_operation_id=operation.id,
+        )
+        return {
+            "block_key": block_key,
+            "op": "delete",
+            "version": block.version,
+            "content_hmac_sha256": hmac_sha256_text(before),
+            "char_length": len(before),
+            "redacted": True,
+            "undoable": False,
+        }
+
+    return {
+        "block_key": block_key,
+        "op": op,
+        "version": block.version,
+        "before_content": before,
+        "after_content": after,
+        "content_hmac_sha256": hmac_sha256_text(after),
+        "char_length": len(after),
+    }
+
+
+def undo_core_memory_write(db: Session, operation: WriteOperation) -> None:
+    result = operation.result or {}
+    if result.get("redacted") or "before_content" not in result:
+        raise service.WriteConflict(
+            "deleted core memory cannot be restored after scrub"
+        )
+    restore_core_memory_content(
+        db,
+        company_id=operation.company_id,
+        user_id=operation.actor_id,
+        actor_id=operation.actor_id,
+        block_key=result["block_key"],
+        content=result["before_content"],
+    )
 
 
 # --- T14: business data, labelled or staged, never written -------------------
@@ -582,6 +695,11 @@ PLATFORM_HANDLERS = {
     "doc_reindex": service.WriteHandler(reindex_document),
     "memory_write": service.WriteHandler(write_memory, undo_write_memory),
     "memory_forget": service.WriteHandler(forget, undo_forget),
+    "core_memory_edit": service.WriteHandler(
+        apply_core_memory_write,
+        undo_core_memory_write,
+        on_propose=validate_core_memory_proposal,
+    ),
     "data_flag_suspect": service.WriteHandler(flag_suspect, clear_suspicion),
     "propose_data_fix": service.WriteHandler(
         stage_fix, cancel_fix, on_propose=label_proposed_fix

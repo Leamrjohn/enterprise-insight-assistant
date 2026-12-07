@@ -4,6 +4,13 @@ from datetime import datetime
 from typing import Literal
 
 from app.db.session import get_db
+from app.modules.memory.core_blocks import (
+    CoreMemoryError,
+    clear_core_memory_block_direct,
+    get_core_memory_block,
+    list_core_memory_blocks,
+    replace_core_memory_block_direct,
+)
 from app.modules.memory.glossary import (
     GlossaryError,
     GlossaryTerm,
@@ -71,6 +78,27 @@ class ReviewRequest(BaseModel):
     replacement_memory_id: int | None = None
 
 
+class CoreMemoryBlockOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    block_key: str
+    content: str
+    version: int
+    updated_by: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CoreMemoryBlockPatch(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class CoreMemoryBlockDeleteOut(BaseModel):
+    deleted: bool
+    block_key: str
+
+
 def _is_admin(context: CurrentCompanyContext) -> bool:
     return context.role in {"owner", "admin"}
 
@@ -98,6 +126,85 @@ def _visible_memory(
     ):
         raise HTTPException(status_code=404, detail="memory not found")
     return memory
+
+
+# --- P3-2: user-scoped core memory blocks (owner-only, cross-tenant/user 404)
+
+
+@router.get("/memories/core-blocks", response_model=list[CoreMemoryBlockOut])
+def list_my_core_blocks(
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    return list_core_memory_blocks(
+        db, company_id=context.company.id, user_id=context.user.id
+    )
+
+
+@router.get("/memories/core-blocks/{block_key}", response_model=CoreMemoryBlockOut)
+def get_my_core_block(
+    block_key: str,
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    try:
+        block = get_core_memory_block(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            block_key=block_key,
+        )
+    except CoreMemoryError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    if block is None:
+        raise HTTPException(status_code=404, detail="core memory block not found")
+    return block
+
+
+@router.patch("/memories/core-blocks/{block_key}", response_model=CoreMemoryBlockOut)
+def patch_my_core_block(
+    block_key: str,
+    request: CoreMemoryBlockPatch,
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    try:
+        block, _audit = replace_core_memory_block_direct(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            block_key=block_key,
+            content=request.content,
+        )
+    except CoreMemoryError as error:
+        status = 404 if error.code == "core_memory_invalid_block" else 422
+        raise HTTPException(status_code=status, detail=error.code) from error
+    db.commit()
+    db.refresh(block)
+    return block
+
+
+@router.delete(
+    "/memories/core-blocks/{block_key}", response_model=CoreMemoryBlockDeleteOut
+)
+def delete_my_core_block(
+    block_key: str,
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    try:
+        deleted, _audit = clear_core_memory_block_direct(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            block_key=block_key,
+        )
+    except CoreMemoryError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    if not deleted:
+        raise HTTPException(status_code=404, detail="core memory block not found")
+    db.commit()
+    return CoreMemoryBlockDeleteOut(deleted=True, block_key=block_key)
 
 
 @router.get("/memories", response_model=list[MemoryOut])
