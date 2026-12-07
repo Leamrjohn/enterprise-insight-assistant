@@ -16,6 +16,17 @@ from app.modules.workflow.lifecycle.checkpoint import (
     CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
 )
+from app.modules.workflow.lifecycle.event_fold import (
+    EVENT_TYPE_FOLD_MISMATCH,
+    EVENT_TYPE_NODE_OBSERVATION,
+    EVENT_TYPE_RECOVERY_INVALIDATION,
+    FOLDABLE_EVENT_TYPES,
+    FoldResult,
+    OrderedWorkflowEvent,
+    build_node_observation_details,
+    build_recovery_invalidation_details,
+    fold_workflow_events,
+)
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.lifecycle.recovery import (
     apply_recovery_decision,
@@ -355,6 +366,94 @@ def _sync_failed_assistant_message(db: Session, task: AnalysisTask) -> None:
         touch_conversation(db, conversation_id=task.conversation_id)
 
 
+def _fold_resume_from_events(
+    db: Session,
+    *,
+    task: AnalysisTask,
+    current_attempt: TaskExecutionAttempt,
+) -> FoldResult:
+    """Fold ordered v2 workflow_events across prior attempts of ``task``."""
+    rows = (
+        db.query(
+            WorkflowEvent,
+            TaskExecutionAttempt.started_at,
+            TaskExecutionAttempt.id,
+        )
+        .join(
+            TaskExecutionAttempt,
+            WorkflowEvent.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            WorkflowEvent.task_id == task.id,
+            WorkflowEvent.execution_attempt_id != current_attempt.id,
+            WorkflowEvent.event_type.in_(FOLDABLE_EVENT_TYPES),
+        )
+        .order_by(
+            TaskExecutionAttempt.started_at.asc(),
+            TaskExecutionAttempt.id.asc(),
+            WorkflowEvent.sequence.asc(),
+        )
+        .all()
+    )
+    ordered = [
+        OrderedWorkflowEvent(
+            event=event,
+            attempt_started_at=started_at,
+            attempt_id=attempt_id,
+        )
+        for event, started_at, attempt_id in rows
+    ]
+    checkpoint_ids = sorted(
+        {
+            cid
+            for entry in ordered
+            if isinstance(entry.event.details, dict)
+            for cid in (entry.event.details.get("checkpoint_id"),)
+            if isinstance(cid, int) and not isinstance(cid, bool)
+        }
+    )
+    # Deployment transition guard: if any earlier stateful checkpoint lacks a
+    # corresponding v2 node_observation (e.g., attempt 1 ran before P2b deployed
+    # and attempt 2 ran after), folding only v2 events would silently drop
+    # pre-P2b state.  Fall back as a whole to the legacy checkpoint path.
+    prior_stateful_checkpoint_ids = {
+        checkpoint_id
+        for (checkpoint_id,) in db.query(WorkflowCheckpoint.id)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task.id,
+            TaskExecutionAttempt.id != current_attempt.id,
+            WorkflowCheckpoint.next_node.is_not(None),
+            WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
+        )
+        .all()
+    }
+    if prior_stateful_checkpoint_ids - set(checkpoint_ids):
+        return FoldResult(
+            has_v2_events=False,
+            resume_next_node=None,
+            resume_state=None,
+            last_event_id=None,
+        )
+    checkpoints_by_id: dict[int, WorkflowCheckpoint] = {}
+    if checkpoint_ids:
+        checkpoints = (
+            db.query(WorkflowCheckpoint)
+            .filter(WorkflowCheckpoint.id.in_(checkpoint_ids))
+            .all()
+        )
+        checkpoints_by_id = {checkpoint.id: checkpoint for checkpoint in checkpoints}
+    return fold_workflow_events(
+        ordered,
+        checkpoints_by_id,
+        expected_fingerprint=_task_input_fingerprint(db, task_id=task.id),
+        current_retry_number=current_attempt.retry_number,
+    )
+
+
 def claim_execution(
     db: Session, *, task_id: int, celery_task_id: str | None, worker_id: str | None
 ) -> ClaimedExecution | None:
@@ -478,6 +577,31 @@ def claim_execution(
     db.commit()
     db.refresh(task)
     db.refresh(attempt)
+    folded = _fold_resume_from_events(db, task=task, current_attempt=attempt)
+    if folded.has_v2_events:
+        if folded.rejection_event_type is not None:
+            details: dict[str, object] = {
+                "reason": folded.rejection_reason or "fold_rejected"
+            }
+            if folded.rejection_event_type == EVENT_TYPE_FOLD_MISMATCH:
+                details["event_id"] = folded.mismatch_event_id
+                details["checkpoint_id"] = folded.mismatch_checkpoint_id
+            append_workflow_event(
+                db,
+                attempt=attempt,
+                company_id=task.company_id,
+                event_type=folded.rejection_event_type,
+                status="running",
+                details=details,
+            )
+            db.commit()
+            return ClaimedExecution(task=task, attempt=attempt)
+        return ClaimedExecution(
+            task=task,
+            attempt=attempt,
+            resume_next_node=folded.resume_next_node,
+            resume_state=folded.resume_state,
+        )
     previous_checkpoint = (
         db.query(WorkflowCheckpoint)
         .join(
@@ -673,7 +797,7 @@ def checkpoint_workflow_state(
         .scalar()
         + 1
     )
-    _append_checkpoint(
+    checkpoint = _append_checkpoint(
         db,
         attempt=attempt,
         sequence=sequence,
@@ -682,6 +806,23 @@ def checkpoint_workflow_state(
         state_patch={"workflow_state": workflow_state},
         recovery_instruction="resume_from_next_node",
         timestamp=now,
+    )
+    task = db.get(AnalysisTask, attempt.task_id)
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id if task is not None else None,
+        event_type=EVENT_TYPE_NODE_OBSERVATION,
+        node_name=completed_node,
+        status="succeeded",
+        details=build_node_observation_details(
+            checkpoint_id=checkpoint.id,
+            sequence=checkpoint.sequence,
+            completed_node=completed_node,
+            next_node=next_node,
+            workflow_state=workflow_state,
+            task_input_fingerprint=checkpoint.task_input_fingerprint,
+        ),
     )
     attempt.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
     db.commit()
@@ -831,7 +972,7 @@ def transition_execution(
     assert record is not None
     attempt.status = attempt_status
     attempt.finished_at = now
-    _append_checkpoint(
+    checkpoint = _append_checkpoint(
         db,
         attempt=attempt,
         sequence=(
@@ -855,6 +996,33 @@ def transition_execution(
         recovery_instruction=recovery_instruction,
         timestamp=now,
     )
+    if (
+        recovery_instruction == "retry_same_execution_scope"
+        and isinstance(next_node, str)
+        and next_node
+    ):
+        decision = recovery_decision_for_node(next_node)
+        append_workflow_event(
+            db,
+            attempt=attempt,
+            company_id=record.company_id,
+            event_type=EVENT_TYPE_RECOVERY_INVALIDATION,
+            node_name=next_node,
+            status=task_status,
+            error_code=retry_error_code or error_type,
+            details=build_recovery_invalidation_details(
+                failed_node=next_node,
+                sequence=checkpoint.sequence,
+                invalidated_state_keys=(
+                    decision.invalidated_state_keys if decision is not None else []
+                ),
+                recovery_mode=decision.mode if decision is not None else "retry_node",
+                error_code=retry_error_code
+                or error_type
+                or "retryable_execution_error",
+                retry_number=attempt.retry_number + 1,
+            ),
+        )
     append_workflow_event(
         db,
         attempt=attempt,
