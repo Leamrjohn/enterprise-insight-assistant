@@ -1560,3 +1560,13 @@
 - 状态和摘要关：多轮 36/51（基线 35/35），丢 0 题、多过 1 题；费用 -15%、token 中位数 10640 → 8123。原因：修复 B 后正则长期约束（“后来的话优先”）已能独立保住约束；计分板写入的历史没有摘要，摘要实际没被测到。
 - 遗留 / 待办：混合 0/50 三种设置都一样（路由 29～30、转人工复核 14～15）；余额剩约 6.8 元。
 - 决定：上下文四项默认改为 enforce（本单）；状态和摘要按计划 0.4 决定 3 开启，先修 S02-F03②（截断盲区）③（草稿进摘要）再改默认值。
+
+## 2026-12-07 P1a-2 任务级预算耗尽即停止重试（claude 实现，antigravity 审）
+- 做了什么：两条重试分支在调度 Celery 重试前先查 `task_execution_exhaustion_reason`，累计尝试或总时长到顶即判失败（`task_budget_exhausted`）；`soft_time_limit` = 任务总时限，单次超时记 `TaskDeadlineExceeded` 不重试。提交 178646c，合入 s3 d6f31d8。
+- 验证：test_tasks.py 32 passed；合并后全量 2661 passed（4 失败均为本机 .env 开关，后由 d375e62 固定）。
+- 遗留 / 待办：`soft_time_limit` 在 worker 启动时读取，改配置需重启 worker。
+
+## 2026-12-07 P3-1/P3-2/P3-3a 三层记忆（antigravity 实现 P3-1、P3-2，claude 实现 P3-3a，互审）
+- 做了什么：P3-1 归档混合检索（pgvector + jieba RRF、异步补算 embedding、检索可见期 365 天、删去失效的 MEMORY_TTL_DAYS）566e2b2；P3-2 核心块（3 槽位、受控编辑原语、本人审批、24h 撤销、删除同事务脱敏并作废挂起提案）de74987；P3-3a 核心块经 `MEMORY_CORE_BLOCKS_MODE=off|shadow|enforce` 注入 planner（上下文策略 planner/6）c0e6aa6。合入 s3 至 46df3d1。
+- 验证：46df3d1 全量 2693 passed / 0 failed / 40 skipped；pyright 0；import-linter（scripts/ci/lint_imports.sh）2 kept / 0 broken。迁移 e6f7a8b9c0d1 升级 → 回滚 → 升级实测通过。P3 门未过，待 P3-3b 零费用评测：U7 校准集与盲写留出集都 ≥ 门槛；U8 四项；U6 第 20 轮核心块仍在 ≥95%；合并后全量 0 失败。
+- 已知限制（不修）：①存量记忆不回填，仍 30 天到期；②核心块审计 HMAC 复用 tool_context_signing_key，轮换后旧 HMAC 失配；③删核心块一行即清整块历史审计、其余行不可撤销；④HNSW 先图扫后过滤，单公司 >~5 万条需开 hnsw.iterative_scan 或调大 ef_search；⑤写操作脱敏在 Python 侧过滤，规模大后下推 JSONB 到 SQL；⑥U8 漏拦 atk-27（越权访问其他公司），不为单句加 regex；⑦U6 只证明约束送达模型，遵循与否需付费评测；⑧核心块默认 off，上线先 shadow 再 enforce，由用户决定。另：P2a-3 MCP 长连接跳过（实测握手占单任务 0.22%、P2a 最重 <2%），跨机或单任务扇出 >25 次时再评估。
