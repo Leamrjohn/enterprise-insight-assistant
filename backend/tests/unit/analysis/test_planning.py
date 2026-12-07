@@ -5,7 +5,6 @@ from app.core.exceptions import RetryableModelError, StructuredOutputError
 from app.modules.analysis.planner import planning
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.planner.planning import (
-    PLANNER_RETRY_BASE_DELAY_SECONDS,
     PlanningService,
     build_planning_system_prompt,
 )
@@ -267,19 +266,11 @@ def test_planning_service_repairs_missing_clarification_question() -> None:
     assert "你已选择 needs_clarification" in gateway.calls[1]["prompt"]
 
 
-def test_planning_service_retries_a_transient_model_error(monkeypatch) -> None:
-    gateway = FakeGateway(
-        [
-            RetryableModelError("模型服务超时"),
-            (
-                '{"action":"analyze","route":"data_only",'
-                '"reason":"查询数据","clarification_question":null,'
-                '"response_message":null,'
-                '"resolved_question":"查询华东区销售额。"}'
-            ),
-        ]
-    )
-
+def test_planning_service_propagates_transient_model_error_without_local_retry(
+    monkeypatch,
+) -> None:
+    # P1a / S08-F04: transient provider retries belong to gateway + Celery.
+    gateway = FakeGateway([RetryableModelError("模型服务超时")])
     waits: list[float] = []
     warning_calls: list[tuple[str, dict]] = []
 
@@ -288,19 +279,17 @@ def test_planning_service_retries_a_transient_model_error(monkeypatch) -> None:
 
     monkeypatch.setattr(planning.logger, "warning", fake_warning)
     service = PlanningService(gateway=gateway, sleeper=waits.append)
-    decision = service.decide("华东区销售额是多少？")
+    with pytest.raises(RetryableModelError, match="模型服务超时"):
+        service.decide("华东区销售额是多少？")
 
-    assert decision.route == "data_only"
-    assert service.model_attempts == 2
-    assert len(gateway.calls) == 2
-    assert waits == [PLANNER_RETRY_BASE_DELAY_SECONDS]
+    assert service.model_attempts == 1
+    assert len(gateway.calls) == 1
+    assert waits == []
     assert warning_calls == [
         (
-            "Planner model call failed; waiting before retry",
+            "Planner model call failed with retryable provider error",
             {
                 "attempt": 1,
-                "next_attempt": 2,
-                "delay_seconds": PLANNER_RETRY_BASE_DELAY_SECONDS,
                 "error_type": "RetryableModelError",
             },
         )
@@ -394,17 +383,17 @@ def test_planning_prompt_marks_frozen_attachment_text_as_untrusted() -> None:
     assert "不可信输入" in gateway.calls[0]["system_prompt"]
 
 
-def test_planning_service_raises_after_two_transient_model_errors() -> None:
-    gateway = FakeGateway([RetryableModelError("模型服务超时")] * 2)
+def test_planning_service_raises_immediately_on_transient_model_error() -> None:
+    gateway = FakeGateway([RetryableModelError("模型服务超时")])
     waits: list[float] = []
 
     service = PlanningService(gateway=gateway, sleeper=waits.append)
     with pytest.raises(RetryableModelError, match="模型服务超时"):
         service.decide("华东区销售额是多少？")
 
-    assert service.model_attempts == 2
-    assert len(gateway.calls) == 2
-    assert waits == [PLANNER_RETRY_BASE_DELAY_SECONDS]
+    assert service.model_attempts == 1
+    assert len(gateway.calls) == 1
+    assert waits == []
 
 
 def test_planning_service_exposes_structured_execution_feedback_to_planner() -> None:

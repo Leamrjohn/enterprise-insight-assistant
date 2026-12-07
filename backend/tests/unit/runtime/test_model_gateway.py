@@ -269,7 +269,7 @@ def test_deepseek_gateway_records_empty_json_as_retryable_provider_output(monkey
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     get_settings.cache_clear()
     try:
-        gateway = DeepSeekGateway()
+        gateway = DeepSeekGateway(sleeper=lambda _s: None)
         response = SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=None))],
             usage=None,
@@ -290,7 +290,7 @@ def test_deepseek_gateway_records_empty_json_as_retryable_provider_output(monkey
         with pytest.raises(RetryableModelError, match="empty JSON response"):
             gateway.chat("prompt", json_mode=True)
 
-        assert len(recorded) == 1
+        assert len(recorded) == 2
         record_with_approximate_duration = recorded[0] | {
             "duration_ms": pytest.approx(recorded[0]["duration_ms"])
         }
@@ -344,7 +344,7 @@ def test_deepseek_gateway_converts_timeout_to_retryable_error(monkeypatch):
 
     get_settings.cache_clear()
     try:
-        gateway = DeepSeekGateway()
+        gateway = DeepSeekGateway(sleeper=lambda _s: None)
         assert gateway.client.max_retries == 0
 
         create = Mock(
@@ -364,7 +364,7 @@ def test_deepseek_gateway_converts_timeout_to_retryable_error(monkeypatch):
         with pytest.raises(RetryableModelError, match="temporarily unavailable"):
             gateway.chat("用户问题")
 
-        create.assert_called_once()
+        assert create.call_count == 2
     finally:
         get_settings.cache_clear()
 
@@ -424,7 +424,7 @@ def test_deepseek_gateway_times_out_against_a_slow_local_http_server(monkeypatch
         assert SlowHandler.request_started_at is not None
         assert 0.8 <= time.monotonic() - SlowHandler.request_started_at < 1.3
         assert time.monotonic() - started < 2.5
-        assert recorded[0]["error_code"] == "provider_temporary_error"
+        assert recorded[0]["error_code"] == "provider_timeout"
         assert recorded[0]["model_parameters"]["timeout_seconds"] == 1
     finally:
         server.shutdown()
@@ -441,7 +441,7 @@ def test_deepseek_gateway_converts_transient_provider_faults_to_retryable_error(
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     get_settings.cache_clear()
     try:
-        gateway = DeepSeekGateway()
+        gateway = DeepSeekGateway(sleeper=lambda _s: None)
         request = Request("POST", "https://api.deepseek.com/chat/completions")
         if fault == "connection":
             error = APIConnectionError(request=request)
@@ -459,7 +459,7 @@ def test_deepseek_gateway_converts_transient_provider_faults_to_retryable_error(
         with pytest.raises(RetryableModelError, match="temporarily unavailable"):
             gateway.chat("用户问题")
 
-        create.assert_called_once()
+        assert create.call_count == 2
     finally:
         get_settings.cache_clear()
 

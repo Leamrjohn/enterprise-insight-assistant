@@ -331,37 +331,24 @@ def test_evidence_semantic_reviewer_keeps_hybrid_data_and_document_scopes_distin
     assert "文档未重复 SQL 指标" in gateway.calls[0]["system_prompt"]
 
 
-def test_semantic_reviewer_retries_a_transient_model_failure() -> None:
-    class RetryGateway(FakeGateway):
-        def __init__(self) -> None:
-            super().__init__(
-                {
-                    "decision": "execute",
-                    "reason": "候选查询满足问题。",
-                    "missing_requirements": [],
-                }
-            )
-            self.failed_once = False
-
+def test_semantic_reviewer_propagates_transient_model_failure_to_gateway() -> None:
+    class FailingGateway(FakeGateway):
         def chat(self, *args, **kwargs):
-            if not self.failed_once:
-                self.failed_once = True
-                raise RetryableModelError("temporary")
-            return super().chat(*args, **kwargs)
+            raise RetryableModelError("temporary")
 
     waits: list[float] = []
-    service = SemanticReviewService(gateway=RetryGateway(), sleeper=waits.append)
+    service = SemanticReviewService(gateway=FailingGateway({}), sleeper=waits.append)
 
-    decision = service.review_sql(
-        question="销售额是多少？",
-        plan={"action": "analyze", "route": "data_only"},
-        candidate=SQLCandidate(sql='SELECT 1 AS "销售额"', purpose="查询销售额"),
-        catalog=None,
-    )
+    with pytest.raises(RetryableModelError, match="temporary"):
+        service.review_sql(
+            question="销售额是多少？",
+            plan={"action": "analyze", "route": "data_only"},
+            candidate=SQLCandidate(sql='SELECT 1 AS "销售额"', purpose="查询销售额"),
+            catalog=None,
+        )
 
-    assert decision.decision == "execute"
-    assert service.model_attempts == 2
-    assert waits == [1.0]
+    assert service.model_attempts == 1
+    assert waits == []
 
 
 def test_evidence_review_asks_for_sentence_references_when_enabled(

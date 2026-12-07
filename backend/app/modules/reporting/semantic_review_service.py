@@ -10,7 +10,7 @@ from typing import Any, get_args
 
 import sqlglot
 from app.core.config.snapshot import runtime_settings
-from app.core.exceptions import RetryableModelError, StructuredOutputError
+from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.modules.analysis.catalog.schema_selection import (
@@ -462,16 +462,10 @@ class SemanticReviewService:
                 raise StructuredOutputError(error_message) from error
 
     def _chat(self, *, system_prompt: str, payload: dict[str, Any]) -> str:
-        for attempt_index in range(2):
-            self.model_attempts += 1
-            try:
-                return self._gateway.chat(
-                    prompt=json.dumps(payload, ensure_ascii=False),
-                    system_prompt=system_prompt,
-                    json_mode=True,
-                )
-            except RetryableModelError:
-                if attempt_index == 1:
-                    raise
-                self._sleeper(1.0)
-        raise RuntimeError("语义复核调用未返回结果")
+        # P1a / S08-F04: transient provider retries belong to the gateway.
+        self.model_attempts += 1
+        return self._gateway.chat(
+            prompt=json.dumps(payload, ensure_ascii=False),
+            system_prompt=system_prompt,
+            json_mode=True,
+        )

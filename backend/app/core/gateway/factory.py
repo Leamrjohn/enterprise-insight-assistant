@@ -3,6 +3,7 @@ from functools import lru_cache
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.deepseek import DeepSeekGateway
 from app.core.gateway.fallback import FallbackModelGateway
+from app.core.gateway.litellm import LiteLLMGateway
 from app.core.gateway.local import LocalModelGateway
 from app.core.gateway.minimax import MiniMaxGateway
 from app.core.gateway.openai import OpenAIGateway
@@ -18,6 +19,8 @@ def _build_provider_gateway(provider: str) -> ModelGateway:
         return DeepSeekGateway()
     if provider == "minimax":
         return MiniMaxGateway()
+    if provider == "litellm":
+        return LiteLLMGateway()
     raise RuntimeError(f"Unsupported LLM provider : {provider}")
 
 
@@ -38,7 +41,7 @@ def get_model_gateway() -> ModelGateway:
 
     fallback_provider = settings.llm_fallback_provider
     if (
-        settings.llm_provider != "local"
+        settings.llm_provider not in {"local", "litellm"}
         and fallback_provider != "none"
         and fallback_provider != settings.llm_provider
         and _has_provider_api_key(settings, fallback_provider)

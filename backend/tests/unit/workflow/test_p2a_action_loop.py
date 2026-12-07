@@ -1,0 +1,475 @@
+"""P2a-2 tests: ACTION_LOOP_MODE rollout, cross-source action loop, budget split,
+insufficient remaining budget -> ModelBudgetExceeded, action_loop_incomplete -> partial,
+plan.requested_output_mode / analysis_depth alignment, and static fallback."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+from app.core.gateway.base import (
+    ModelGateway,
+    ToolCall,
+    ToolCallingUnsupportedError,
+    ToolChatResponse,
+)
+from app.core.settings import get_settings
+from app.modules.analysis.action_loop import ActionLoopAgent
+from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
+from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.runtime import model_governance
+from app.modules.runtime.model_governance import (
+    ACTION_LOOP_NODE_NAME,
+    ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS,
+    ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS,
+    ModelBudgetExceeded,
+    compute_action_loop_budget,
+)
+from app.modules.workflow.orchestration import graph as graph_module
+from app.modules.workflow.orchestration import toolsets
+from app.modules.workflow.orchestration.nodes import action_loop as action_loop_node_mod
+
+CATALOG = SnapshotCatalog(
+    tables={
+        "sales_orders": frozenset(
+            {"id", "customer_id", "total_amount", "order_date", "status"}
+        ),
+        "customers": frozenset({"id", "region_code", "tier"}),
+    },
+    joins=frozenset({("sales_orders", "customer_id", "customers", "id")}),
+)
+
+
+class _ScriptedGateway(ModelGateway):
+    def __init__(self, responses: list[Any]) -> None:
+        self.responses = list(responses)
+        self.requests: list[list[dict]] = []
+        self.offered_tools: list[list[str]] = []
+
+    def chat(self, prompt, system_prompt=None, *, json_mode=False):
+        raise AssertionError("chat() should not be called by action loop")
+
+    def chat_with_tools(self, messages, tools, *, tool_choice="auto"):
+        self.requests.append([dict(m) for m in messages])
+        self.offered_tools.append([t["function"]["name"] for t in tools])
+        item = self.responses.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def count_tokens(self, text):
+        return len(text)
+
+
+class _FakeTool(Tool):
+    def __init__(self, tool_name: str, handler) -> None:
+        self._name = tool_name
+        self._handler = handler
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @property
+    def description(self) -> str:
+        return f"fake {self._name}"
+
+    def execute(self, input: ToolInput) -> ToolOutput:
+        self.calls.append(dict(input.parameters))
+        return self._handler(input.parameters)
+
+
+def _sql_contract() -> dict[str, Any]:
+    return {
+        "required_concepts": ["销售额"],
+        "expected_columns": ["销售额"],
+        "result_kind": "aggregate",
+        "empty_result_policy": "no_matching_records",
+        "metric_definition_ref": "revenue/v1",
+        "time_scope_column": "sales_orders.order_date",
+    }
+
+
+def _sql_args() -> str:
+    return json.dumps(
+        {
+            "sql": (
+                'SELECT SUM(o.total_amount) AS "销售额" FROM sales_orders o '
+                "WHERE o.status = 'delivered' "
+                "AND o.order_date >= '2025-08-01' AND o.order_date < '2025-09-01'"
+            ),
+            "purpose": "统计2025年8月销售额",
+            "query_contract": _sql_contract(),
+        },
+        ensure_ascii=False,
+    )
+
+
+# --- 1. Rollout gate & authenticated company_id allowlist -----------------------
+
+
+def test_action_loop_gate_off_and_allowlist_use_authenticated_company_id(monkeypatch):
+    off = get_settings().model_copy(
+        update={"action_loop_mode": "off", "action_loop_company_ids": [42]}
+    )
+    monkeypatch.setattr(toolsets, "runtime_settings", lambda: off)
+    assert toolsets.action_loop_enabled(42) is False
+    assert (
+        graph_module._route_after_state_extract({"company_id": 42})  # type: ignore[arg-type]
+        == "planner_node"
+    )
+
+    allow = get_settings().model_copy(
+        update={"action_loop_mode": "allowlist", "action_loop_company_ids": [42]}
+    )
+    monkeypatch.setattr(toolsets, "runtime_settings", lambda: allow)
+    assert toolsets.action_loop_enabled(42) is True
+    assert toolsets.action_loop_enabled(99) is False
+    assert toolsets.action_loop_enabled(None) is False
+    assert (
+        graph_module._route_after_state_extract({"company_id": 42})  # type: ignore[arg-type]
+        == "action_loop_node"
+    )
+    assert (
+        graph_module._route_after_state_extract({"company_id": 99})  # type: ignore[arg-type]
+        == "planner_node"
+    )
+    # Repair rounds routed by smart_router stay on the legacy repair path.
+    assert (
+        graph_module._route_after_state_extract(
+            {"company_id": 42, "routing_feedback": {"mode": "repair"}}  # type: ignore[arg-type]
+        )
+        == "planner_node"
+    )
+
+
+# --- 2. Cross-source SQL -> RAG -> finish_analysis -> Reviewer ------------------
+
+
+def test_cross_source_action_loop_collects_sql_and_rag_and_passes_output_fields():
+    sql_tool = _FakeTool(
+        "sql_query",
+        lambda _p: ToolOutput(
+            success=True, data={"columns": ["销售额"], "rows": [[128000]]}
+        ),
+    )
+    rag_tool = _FakeTool(
+        "rag_search",
+        lambda _p: ToolOutput(
+            success=True,
+            data={
+                "status": "ready",
+                "evidences": [
+                    {
+                        "chunk_id": 77,
+                        "document_id": 5,
+                        "document_name": "华东渠道复盘.md",
+                        "page_number": 1,
+                        "content": "2025年8月华东区进行了经销商切换导致发货延迟。",
+                    }
+                ],
+            },
+        ),
+    )
+    gateway = _ScriptedGateway(
+        [
+            ToolChatResponse(None, (ToolCall("c1", "run_sql", _sql_args()),)),
+            ToolChatResponse(
+                None,
+                (
+                    ToolCall(
+                        "c2", "search_documents", '{"query": "华东 销售额 下降 原因"}'
+                    ),
+                ),
+            ),
+            # First try with a fabricated chunk_id -> rejected as repairable!
+            ToolChatResponse(
+                None,
+                (
+                    ToolCall(
+                        "c3",
+                        "finish_analysis",
+                        json.dumps(
+                            {
+                                "resolved_question": "2025年8月华东区销售额与下降原因",
+                                "selected_evidence_ids": ["E1"],
+                                "cited_chunk_ids": [999],
+                                "knowledge_answer": "经销商切换导致发货延迟。",
+                                "requested_output_mode": "report",
+                                "analysis_depth": "diagnostic",
+                                "reason": "尝试引用不存在片段",
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ),
+            ),
+            # Second try with real E1 + 77 -> accepted!
+            ToolChatResponse(
+                None,
+                (
+                    ToolCall(
+                        "c4",
+                        "finish_analysis",
+                        json.dumps(
+                            {
+                                "resolved_question": "2025年8月华东区销售额与下降原因",
+                                "selected_evidence_ids": ["E1"],
+                                "cited_chunk_ids": [77],
+                                "knowledge_answer": "2025年8月华东区进行了经销商切换导致发货延迟。",
+                                "requested_output_mode": "report",
+                                "analysis_depth": "diagnostic",
+                                "reason": "已查齐销售数据与文档原因",
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ),
+            ),
+        ]
+    )
+
+    agent = ActionLoopAgent(
+        tools=Toolset.of(sql_tool, rag_tool),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    )
+    outcome = agent.run(
+        question="2025年8月华东区销售额是多少，为什么下降？请出详细报告",
+        user_id=7,
+        company_id=3,
+        document_ids=[5],
+        document_titles=[{"document_id": 5, "name": "华东渠道复盘.md"}],
+        semantic_review_enabled=False,
+    )
+
+    assert outcome.kind == "analysis"
+    assert outcome.plan is not None
+    assert outcome.plan["route"] == "hybrid"
+    assert outcome.plan["requested_output_mode"] == "report"
+    assert outcome.plan["analysis_depth"] == "diagnostic"
+    assert outcome.incomplete_reason is None
+    assert len(outcome.data_evidences) == 1
+    assert [e["chunk_id"] for e in outcome.knowledge_evidences] == [77]
+    # Code locked company_id and frozen document_ids on rag_search.
+    assert rag_tool.calls[0]["company_id"] == 3
+    assert rag_tool.calls[0]["document_ids"] == [5]
+    # Fabricated chunk_id 999 was rejected before finish_analysis succeeded.
+    assert outcome.telemetry["trace"][2]["error_code"] == "citation_unknown"
+
+
+def test_empty_document_scope_hides_document_tools():
+    sql_tool = _FakeTool(
+        "sql_query",
+        lambda _p: ToolOutput(
+            success=True, data={"columns": ["销售额"], "rows": [[10]]}
+        ),
+    )
+    doc_read_tool = _FakeTool("doc_read", lambda _p: ToolOutput(success=True, data={}))
+    gateway = _ScriptedGateway(
+        [
+            ToolChatResponse(
+                None,
+                (
+                    ToolCall(
+                        "c1",
+                        "finish_direct",
+                        json.dumps(
+                            {
+                                "action": "needs_clarification",
+                                "reason": "缺少时间范围",
+                                "clarification_question": "请问查看哪个月份？",
+                                "missing_slots": ["time_range"],
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ),
+            )
+        ]
+    )
+    agent = ActionLoopAgent(
+        tools=Toolset.of(sql_tool, doc_read_tool),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    )
+    outcome = agent.run(
+        question="销售额怎么样",
+        user_id=7,
+        company_id=3,
+        document_ids=[],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+
+    assert outcome.kind == "direct"
+    assert outcome.plan is not None
+    assert outcome.plan["action"] == "needs_clarification"
+    assert "search_documents" not in gateway.offered_tools[0]
+    assert "doc_read" not in gateway.offered_tools[0]
+    assert "当前任务没有可用文档" in gateway.requests[0][1]["content"]
+
+
+# --- 3. Budget split & remaining <= 0 raises ModelBudgetExceeded ----------------
+
+
+def test_compute_action_loop_budget_carves_and_raises_when_remaining_non_positive(
+    monkeypatch,
+):
+    # Plenty of budget left: 10 calls, 20000 tokens -> min(6, 7)=6, min(16000, 16000)=16000.
+    monkeypatch.setattr(model_governance, "remaining_model_budget", lambda: (10, 20000))
+    assert compute_action_loop_budget(max_rounds=6, max_total_tokens=16000) == (
+        6,
+        16000,
+    )
+
+    # Tighter remaining budget: 5 calls, 9000 tokens -> 5-3=2 rounds, 9000-4000=5000 tokens.
+    monkeypatch.setattr(model_governance, "remaining_model_budget", lambda: (5, 9000))
+    assert compute_action_loop_budget(max_rounds=6, max_total_tokens=16000) == (
+        2,
+        5000,
+    )
+
+    # Claude #161 edge case: remaining calls <= reserve -> raise before entering loop!
+    monkeypatch.setattr(
+        model_governance,
+        "remaining_model_budget",
+        lambda: (ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS, 20000),
+    )
+    with pytest.raises(ModelBudgetExceeded):
+        compute_action_loop_budget(max_rounds=6, max_total_tokens=16000)
+
+    # Remaining tokens <= reserve -> also raise before entering loop!
+    monkeypatch.setattr(
+        model_governance,
+        "remaining_model_budget",
+        lambda: (10, ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS),
+    )
+    with pytest.raises(ModelBudgetExceeded):
+        compute_action_loop_budget(max_rounds=6, max_total_tokens=16000)
+
+
+def test_action_loop_agent_does_not_call_model_when_remaining_budget_is_exhausted(
+    monkeypatch,
+):
+    monkeypatch.setattr(model_governance, "remaining_model_budget", lambda: (2, 10000))
+    gateway = _ScriptedGateway([ToolChatResponse("never called")])
+    agent = ActionLoopAgent(
+        tools=Toolset.of(),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    )
+
+    with pytest.raises(ModelBudgetExceeded):
+        agent.run(
+            question="查询销售额",
+            user_id=7,
+            company_id=3,
+            document_ids=[],
+            document_titles=[],
+            semantic_review_enabled=False,
+        )
+    assert gateway.requests == []
+
+
+# --- 4. Early stop with partial evidence -> action_loop_incomplete -> partial ---
+
+
+def test_early_stop_with_partial_evidence_forces_partial_report_with_limitation(
+    monkeypatch,
+):
+    # Cap action_loop to 1 round so it stops right after run_sql without finish_analysis.
+    tight_settings = get_settings().model_copy(update={"action_loop_max_rounds": 1})
+    monkeypatch.setattr(
+        "app.modules.analysis.action_loop.runtime_settings", lambda: tight_settings
+    )
+    sql_tool = _FakeTool(
+        "sql_query",
+        lambda _p: ToolOutput(
+            success=True, data={"columns": ["销售额"], "rows": [[50000]]}
+        ),
+    )
+    gateway = _ScriptedGateway(
+        [ToolChatResponse(None, (ToolCall("c1", "run_sql", _sql_args()),))]
+    )
+    agent = ActionLoopAgent(
+        tools=Toolset.of(sql_tool),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    )
+    outcome = agent.run(
+        question="2025年8月销售额及原因",
+        user_id=7,
+        company_id=3,
+        document_ids=[],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+
+    assert outcome.kind == "analysis"
+    assert outcome.incomplete_reason == "max_rounds"
+    assert outcome.plan is not None
+    assert outcome.plan["action_loop_incomplete_reason"] == "max_rounds"
+
+    # Hand off to ReviewerAgent: must NEVER publish as completed!
+    reviewer = ReviewerAgent()
+    reviewed = reviewer.run(
+        AgentInput(
+            question="2025年8月销售额及原因",
+            user_id=7,
+            context={
+                "plan": outcome.plan,
+                "data_result": {"status": "ready", "evidence": outcome.data_evidences},
+                "knowledge_result": {},
+                "semantic_review_enabled": False,
+            },
+        )
+    )
+    assert reviewed.success is True
+    meta = reviewed.evidence[0]
+    assert meta["review_status"] == "partial"
+    report = meta["report"]
+    assert report["status"] == "partial"
+    assert any(lim["code"] == "action_loop_incomplete" for lim in report["limitations"])
+
+
+# --- 5. Gateway unsupported -> clean fallback to static planner_node ------------
+
+
+def test_tool_calling_unsupported_falls_back_to_static_planner_node(monkeypatch):
+    gateway = _ScriptedGateway([ToolCallingUnsupportedError("local llm")])
+    monkeypatch.setattr(
+        "app.modules.analysis.action_loop.get_model_gateway", lambda: gateway
+    )
+    monkeypatch.setattr(action_loop_node_mod, "_frozen_document_titles", lambda _s: [])
+
+    class _DummyRuntime:
+        def wrap(self, tool):
+            return tool
+
+    step = action_loop_node_mod._action_loop_node(
+        {
+            "question": "查销售额",
+            "user_id": 7,
+            "company_id": 3,
+            "document_ids": [],
+            "tool_runtime": _DummyRuntime(),
+            "semantic_review_enabled": False,
+        }  # type: ignore[arg-type]
+    )
+
+    assert step.next_node == "planner_node"
+    assert step.update["planner_result"]["status"] == "fallback_to_static"
+    assert (
+        graph_module._route_after_action_loop(step.update)  # type: ignore[arg-type]
+        == "planner_node"
+    )
+    assert ACTION_LOOP_NODE_NAME == "action_loop"

@@ -180,16 +180,14 @@ class DataAgent(Agent):
                     error_code="sql_generation_permanent_error",
                 )
             except RetryableModelError:
-                if attempt_index == _max_data_attempts() - 1:
-                    return AgentOutput(
-                        success=False,
-                        attempts=attempts,
-                        error="经营数据 SQL 生成暂时无法完成。",
-                        error_code="sql_generation_retryable_error",
-                    )
-                repair_reason = "sql_generation_retryable_error"
-                previous_sql = None
-                continue
+                # P1a / S08-F04: transient retries belong to gateway + Celery,
+                # never a tight node-level retry loop.
+                return AgentOutput(
+                    success=False,
+                    attempts=attempts,
+                    error="经营数据 SQL 生成暂时无法完成。",
+                    error_code="sql_generation_retryable_error",
+                )
             except StructuredOutputError:
                 if attempt_index == _max_data_attempts() - 1:
                     return AgentOutput(

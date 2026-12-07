@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 from logging import getLogger
 
 from openai import (
@@ -14,12 +15,14 @@ from openai import (
     UnprocessableEntityError,
 )
 
+from app.core.config.model import MAX_LLM_TIMEOUT_SECONDS
 from app.core.exceptions import (
     MalformedModelResponseError,
     PermanentModelError,
     RetryableModelError,
 )
 from app.core.gateway.base import ModelCallRecord, ModelGateway
+from app.core.gateway.deepseek import classify_provider_error_code
 from app.core.settings import get_settings
 from app.core.tokenizer import encoding_for_model
 from app.core.tracing import traced_model_call
@@ -36,7 +39,18 @@ from app.modules.runtime.model_governance import (
 
 
 class OpenAIGateway(ModelGateway):
-    def __init__(self, model_name: str | None = None):
+    transient_max_retries: int = 1
+    retry_backoff_seconds: float = 1.0
+    _sleeper: Callable[[float], None] = staticmethod(time.sleep)
+
+    def __init__(
+        self,
+        model_name: str | None = None,
+        *,
+        transient_max_retries: int = 1,
+        retry_backoff_seconds: float = 1.0,
+        sleeper: Callable[[float], None] = time.sleep,
+    ):
         settings = get_settings()
         api_key = settings.openai_api_key
         if api_key is None or not api_key.get_secret_value():
@@ -48,6 +62,9 @@ class OpenAIGateway(ModelGateway):
         self.timeout_seconds = settings.llm_timeout_seconds
         self.temperature = settings.llm_temperature
         self.max_output_tokens = settings.llm_max_output_tokens
+        self.transient_max_retries = max(0, int(transient_max_retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        self._sleeper = sleeper
         self.logger = getLogger(__name__)
 
     def chat(
@@ -58,7 +75,24 @@ class OpenAIGateway(ModelGateway):
         json_mode: bool = False,
     ) -> str:
         with fallback_chain_scope(self.model_name):
-            return self._chat_once(prompt, system_prompt, json_mode=json_mode)
+            # shortcut: 读超时重试可能重复计费，等 unknown 费用率上升时改为只重试 429 和发送前连接失败。
+            started_at = time.monotonic()
+            per_call_timeout = frozen_timeout_seconds(self.timeout_seconds)
+            total_budget = min(MAX_LLM_TIMEOUT_SECONDS, per_call_timeout * 2)
+            for attempt in range(self.transient_max_retries + 1):
+                try:
+                    return self._chat_once(prompt, system_prompt, json_mode=json_mode)
+                except RetryableModelError:
+                    if attempt >= self.transient_max_retries:
+                        raise
+                    backoff = min(
+                        self.retry_backoff_seconds, max(0.0, per_call_timeout / 2.0)
+                    )
+                    if total_budget - (time.monotonic() - started_at) - backoff < 1.0:
+                        raise
+                    if backoff > 0:
+                        self._sleeper(backoff)
+            raise AssertionError("unreachable")
 
     @traced_model_call("openai")
     def _chat_once(
@@ -163,7 +197,7 @@ class OpenAIGateway(ModelGateway):
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="retryable_error",
-                error_code="provider_temporary_error",
+                error_code=classify_provider_error_code(exc),
                 **provenance,
             )
             fallback_model = next_fallback_model(self.model_name)

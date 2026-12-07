@@ -803,3 +803,105 @@ def test_process_retry_without_checkpoint_restarts_recorded_node_without_old_sta
         "retry_number": 3,
         "recovery_mode": "rerun_downstream",
     }
+
+
+def test_recover_expired_execution_fails_task_once_attempts_exhausted(
+    db_session, test_user, monkeypatch
+) -> None:
+    from app.core.settings import get_settings
+
+    monkeypatch.setenv("ANALYSIS_TASK_MAX_ATTEMPTS", "2")
+    get_settings.cache_clear()
+    try:
+        task = _task(db_session, test_user.id)
+        first = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c1", worker_id="w1"
+        )
+        assert first is not None
+        first.attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(
+            seconds=5
+        )
+        db_session.commit()
+        assert recover_expired_executions(db_session) == [task.id]
+        db_session.refresh(task)
+        assert task.status == "retrying"
+
+        second = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c2", worker_id="w2"
+        )
+        assert second is not None
+        second.attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(
+            seconds=5
+        )
+        db_session.commit()
+        # Attempt 2 exhausted max_attempts=2 -> terminal failed, no redelivery.
+        assert recover_expired_executions(db_session) == []
+        db_session.refresh(task)
+        assert task.status == "failed"
+        assert task.error_type == "TaskAttemptsExhausted"
+    finally:
+        get_settings.cache_clear()
+
+
+def test_approved_task_requeued_hours_after_first_attempt_claims_normally(
+    db_session, test_user, monkeypatch
+) -> None:
+    from app.core.settings import get_settings
+
+    monkeypatch.setenv("ANALYSIS_TASK_MAX_WALL_SECONDS", "300")
+    monkeypatch.setenv("ANALYSIS_TASK_MAX_ATTEMPTS", "4")
+    get_settings.cache_clear()
+    try:
+        task = _task(db_session, test_user.id)
+        first = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c1", worker_id="w1"
+        )
+        assert first is not None
+        # Simulate attempt 1 ran 20s six hours ago, then waited for human review.
+        six_hours_ago = datetime.now(timezone.utc) - timedelta(hours=6)
+        first.attempt.started_at = six_hours_ago
+        first.attempt.finished_at = six_hours_ago + timedelta(seconds=20)
+        first.attempt.status = "completed"
+        task.started_at = six_hours_ago
+        task.status = "queued"
+        task.active_execution_id = None
+        db_session.commit()
+
+        second = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c2", worker_id="w2"
+        )
+        assert second is not None
+        db_session.refresh(task)
+        assert task.status == "running"
+        assert task.attempt_count == 2
+    finally:
+        get_settings.cache_clear()
+
+
+def test_crashed_attempt_recovered_ten_minutes_late_still_retries(
+    db_session, test_user, monkeypatch
+) -> None:
+    from app.core.settings import get_settings
+
+    monkeypatch.setenv("ANALYSIS_TASK_MAX_WALL_SECONDS", "300")
+    monkeypatch.setenv("ANALYSIS_TASK_MAX_ATTEMPTS", "4")
+    get_settings.cache_clear()
+    try:
+        task = _task(db_session, test_user.id)
+        first = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c1", worker_id="w1"
+        )
+        assert first is not None
+        # Attempt 1 crashed 10 minutes ago (lease expired after 120s); delayed
+        # Beat recovery must cap its wall time at lease_expires_at (120s < 300s).
+        ten_min_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
+        first.attempt.started_at = ten_min_ago
+        first.attempt.lease_expires_at = ten_min_ago + timedelta(seconds=120)
+        db_session.commit()
+
+        assert recover_expired_executions(db_session) == [task.id]
+        db_session.refresh(task)
+        assert task.status == "retrying"
+        assert task.error_type == "ExecutionLeaseExpired"
+    finally:
+        get_settings.cache_clear()

@@ -9,7 +9,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
-from app.core.settings import MAX_LLM_TIMEOUT_SECONDS
+from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
@@ -22,7 +22,11 @@ from app.modules.runtime.context_measurement import (
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
+from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
+
+# Namespace key for Postgres pg_advisory_xact_lock(ns, company_id) on monthly budget.
+_MONTHLY_BUDGET_LOCK_NAMESPACE = 0x4D42  # "MB"
 
 # Nodes with an allowance of their own, outside max_calls (M7c, C9): the budget
 # key holding it (0 on tasks without one) and the error once it is spent.
@@ -30,6 +34,13 @@ OWN_ALLOWANCES = {
     STATE_EXTRACT.node: ("state_extract_max_calls", "state extraction budget"),
     SUMMARY.node: ("summary_max_calls", "summary budget"),
 }
+
+# P2a: action_loop consolidates planner + data + knowledge into one node without
+# raising the task's total max_calls/max_total_tokens/max_cost.  Downstream
+# semantic_review / knowledge support check / reviewer always keep this reserve.
+ACTION_LOOP_NODE_NAME = "action_loop"
+ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS = 3
+ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS = 4000
 
 
 class ModelBudgetExceeded(RuntimeError):
@@ -45,6 +56,51 @@ class ModelCallCancelled(RuntimeError):
 
 
 CHAT_MESSAGE_OVERHEAD_TOKENS = 4
+
+
+def remaining_model_budget() -> tuple[int, int] | None:
+    """Read remaining (answer_calls, tokens) for the active governed task, if any."""
+    scope = _scope.get()
+    if scope is None:
+        return None
+    task = scope.db.get(AnalysisTask, scope.task.id, populate_existing=True)
+    if task is None:
+        return None
+    budget = task.model_budget_snapshot or {}
+    usage = task.model_budget_usage or {}
+    calls_by_node = usage.get("calls_by_node") or {}
+    calls = int(usage.get("calls", 0))
+    answer_calls = calls - sum(int(calls_by_node.get(n, 0)) for n in OWN_ALLOWANCES)
+    tokens = int(usage.get("tokens", 0))
+    return (
+        int(budget.get("max_calls", 0)) - answer_calls,
+        int(budget.get("max_total_tokens", 0)) - tokens,
+    )
+
+
+def compute_action_loop_budget(
+    *, max_rounds: int, max_total_tokens: int
+) -> tuple[int, int]:
+    """Carve action-loop rounds and tokens from remaining task budget.
+
+    Raises ModelBudgetExceeded before entering the loop when remaining budget
+    cannot leave the downstream reserve for semantic review and Reviewer.
+    """
+    remaining = remaining_model_budget()
+    if remaining is None:
+        return max_rounds, max_total_tokens
+    remaining_calls, remaining_tokens = remaining
+    allowed_rounds = min(
+        max_rounds, remaining_calls - ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS
+    )
+    allowed_tokens = min(
+        max_total_tokens, remaining_tokens - ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS
+    )
+    if allowed_rounds <= 0 or allowed_tokens <= 0:
+        raise ModelBudgetExceeded(
+            "action loop remaining task budget exhausted after downstream reserve"
+        )
+    return allowed_rounds, allowed_tokens
 
 
 def frozen_max_output_tokens(default: int) -> int:
@@ -250,6 +306,162 @@ def _price_for_call(
     return version, price_id, prompt_price, completion_price
 
 
+def _resolve_served_model_price(
+    policy: dict,
+    *,
+    served_model: str,
+    parameters: dict,
+) -> tuple[
+    str | None, str | None, str | None, str | None, Decimal | None, Decimal | None
+]:
+    """Match an actual executed ``response.model`` against the frozen price table.
+
+    Supports exact model name, provider-prefixed names (``deepseek/deepseek-chat``),
+    or versioned suffixes (``MiniMax-M3.1-Flash-2026`` -> ``MiniMax-M3.1-Flash``).
+    Unlisted models return all None so callers settle as ``unknown``, never 0.
+    """
+    pricing = policy.get("model_pricing") or {}
+    version = pricing.get("version")
+    entries = pricing.get("entries") or []
+    if not isinstance(version, str) or not version:
+        return None, None, None, None, None, None
+    normalized = served_model.strip()
+    bare_name = normalized.split("/", 1)[1] if "/" in normalized else normalized
+
+    matches: list[tuple[int, int, dict]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        entry_model = entry.get("model_name")
+        entry_provider = entry.get("provider")
+        if not isinstance(entry_model, str) or not isinstance(entry_provider, str):
+            continue
+        if bare_name == entry_model:
+            match_rank = 2
+        elif bare_name.startswith(f"{entry_model}-"):
+            match_rank = 1
+        else:
+            continue
+        required = entry.get("parameters") or {}
+        if not isinstance(required, dict) or any(
+            parameters.get(key) != value for key, value in required.items()
+        ):
+            continue
+        matches.append((match_rank, len(required), entry))
+    if not matches:
+        return None, None, None, None, None, None
+    best = max(matches, key=lambda item: (item[0], item[1]))[2]
+    prompt_price = _decimal(best.get("prompt_per_1k"))
+    completion_price = _decimal(best.get("completion_per_1k"))
+    price_id = best.get("price_id")
+    if (
+        prompt_price is None
+        or completion_price is None
+        or not isinstance(price_id, str)
+        or not price_id
+    ):
+        return None, None, None, None, None, None
+    return (
+        best["provider"],
+        best["model_name"],
+        version,
+        price_id,
+        prompt_price,
+        completion_price,
+    )
+
+
+def _conservative_group_price(
+    policy: dict,
+    *,
+    parameters: dict,
+) -> tuple[str | None, str | None, Decimal | None, Decimal | None]:
+    """Conservative max unit price across frozen entries when reserving a model group."""
+    pricing = policy.get("model_pricing") or {}
+    version = pricing.get("version")
+    entries = pricing.get("entries") or []
+    if not isinstance(version, str) or not version:
+        return None, None, None, None
+    best: tuple[Decimal, str, Decimal, Decimal] | None = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        required = entry.get("parameters") or {}
+        if not isinstance(required, dict) or any(
+            parameters.get(key) != value for key, value in required.items()
+        ):
+            continue
+        prompt_price = _decimal(entry.get("prompt_per_1k"))
+        completion_price = _decimal(entry.get("completion_per_1k"))
+        price_id = entry.get("price_id")
+        if (
+            prompt_price is None
+            or completion_price is None
+            or not isinstance(price_id, str)
+            or not price_id
+        ):
+            continue
+        weight = prompt_price + completion_price
+        if best is None or weight > best[0]:
+            best = (weight, price_id, prompt_price, completion_price)
+    if best is None:
+        return None, None, None, None
+    return version, best[1], best[2], best[3]
+
+
+def _enforce_company_monthly_budget(
+    db: Session,
+    *,
+    company_id: int,
+    pending_reserved_cost: Decimal,
+) -> None:
+    """Serialize concurrent reservations per company and enforce monthly spend cap.
+
+    shortcut: 后续调用量增长后给 model_call_records 补 (task_id, created_at) 复合索引；
+    model_call_records.task_id 为非空外键，不含无 company_id 的历史遗留任务。
+    """
+    if not hasattr(db, "query"):
+        # Lightweight unit-test fake DBs without SQL query support skip monthly DB sum.
+        return
+    bind = getattr(db, "bind", None)
+    if bind is None and hasattr(db, "get_bind"):
+        try:
+            bind = db.get_bind()
+        except Exception:  # noqa: BLE001
+            bind = None
+    if bind is not None and getattr(bind.dialect, "name", None) == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(:ns, :company_id)"),
+            {"ns": _MONTHLY_BUDGET_LOCK_NAMESPACE, "company_id": company_id},
+        )
+    now = database_now(db)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    effective_cost = case(
+        (
+            ModelCallRecord.billing_status == "settled",
+            func.coalesce(ModelCallRecord.cost, Decimal(0)),
+        ),
+        (
+            ModelCallRecord.billing_status.in_(("reserved", "unknown")),
+            func.coalesce(ModelCallRecord.reserved_cost, Decimal(0)),
+        ),
+        else_=Decimal(0),
+    )
+    monthly_total = (
+        db.query(func.coalesce(func.sum(effective_cost), Decimal(0)))
+        .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
+        .filter(
+            AnalysisTask.company_id == company_id,
+            ModelCallRecord.created_at >= month_start,
+        )
+        .scalar()
+    )
+    monthly_spend = Decimal(str(monthly_total or 0))
+    monthly_limit = get_settings().company_monthly_model_max_cost
+    if monthly_spend + pending_reserved_cost > monthly_limit:
+        raise ModelBudgetExceeded("company monthly model cost budget exhausted")
+
+
 def _priced_cost(
     *,
     prompt_tokens: int,
@@ -301,6 +513,15 @@ def reserve_model_call(
         model_name=model_name,
         parameters=parameters,
     )
+    if provider == "litellm" and prompt_price is None:
+        # Reserve conservatively at the highest unit price in the frozen table
+        # until LiteLLM returns the actual executed response.model.
+        price_version, pricing_key, prompt_price, completion_price = (
+            _conservative_group_price(
+                task.model_policy_snapshot or {},
+                parameters=parameters,
+            )
+        )
     budget = task.model_budget_snapshot or {}
     usage = dict(task.model_budget_usage or {})
     calls_by_node = dict(usage.get("calls_by_node") or {})
@@ -316,10 +537,13 @@ def reserve_model_call(
         key, name = own_allowance
         if node_calls >= int(budget.get(key, 0)):
             raise ModelBudgetExceeded(f"{name} exhausted")
-    elif answer_calls >= int(budget.get("max_calls", 0)) or node_calls >= int(
-        budget.get("max_calls_per_node", 0)
-    ):
-        raise ModelBudgetExceeded("model call budget exhausted")
+    else:
+        max_calls = int(budget.get("max_calls", 0))
+        node_cap = int(budget.get("max_calls_per_node", 0))
+        if scope.node_name == ACTION_LOOP_NODE_NAME:
+            node_cap = max(node_cap, max_calls - ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS)
+        if answer_calls >= max_calls or node_calls >= node_cap:
+            raise ModelBudgetExceeded("model call budget exhausted")
     reserved_tokens = estimated_prompt_tokens + reserved_completion_tokens
     reserved_cost = _priced_cost(
         prompt_tokens=estimated_prompt_tokens,
@@ -337,6 +561,13 @@ def reserve_model_call(
         raise ModelBudgetExceeded("model cost budget exhausted")
     if scope.is_repair and repairs >= int(budget.get("max_repairs", 0)):
         raise ModelBudgetExceeded("model repair budget exhausted")
+    company_id = getattr(task, "company_id", None)
+    if charge_kind == "provider_model" and isinstance(company_id, int):
+        _enforce_company_monthly_budget(
+            scope.db,
+            company_id=company_id,
+            pending_reserved_cost=reserved_cost or Decimal(0),
+        )
     calls_by_node[scope.node_name] = node_calls + 1
     usage.update(
         {
@@ -492,12 +723,40 @@ def record_model_call(
     )
     # The reservation stores the *amount*, not individual unit prices. Resolve
     # the frozen entry again so actual provider usage can settle it exactly.
-    _version, _key, prompt_price, completion_price = _price_for_call(
-        task.model_policy_snapshot or {},
-        provider=provider,
-        model_name=model_name,
-        parameters=model_parameters or record.model_parameters,
+    effective_provider = provider
+    effective_model = model_name
+    matched_pricing_key: str | None = None
+    served_model = (
+        resource_usage.get("served_model") if isinstance(resource_usage, dict) else None
     )
+    if provider == "litellm" and isinstance(served_model, str) and served_model.strip():
+        (
+            resolved_provider,
+            resolved_model,
+            _version,
+            matched_pricing_key,
+            prompt_price,
+            completion_price,
+        ) = _resolve_served_model_price(
+            task.model_policy_snapshot or {},
+            served_model=served_model,
+            parameters=model_parameters or record.model_parameters,
+        )
+        if resolved_provider is not None and resolved_model is not None:
+            effective_provider = resolved_provider
+            effective_model = resolved_model
+        else:
+            # Unlisted response.model must stay unknown (never priced as 0).
+            effective_model = served_model.strip()
+            prompt_price = None
+            completion_price = None
+    else:
+        _version, matched_pricing_key, prompt_price, completion_price = _price_for_call(
+            task.model_policy_snapshot or {},
+            provider=provider,
+            model_name=model_name,
+            parameters=model_parameters or record.model_parameters,
+        )
     priced_cost = _priced_cost(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
@@ -505,33 +764,49 @@ def record_model_call(
         completion_price=completion_price,
     )
     is_local_resource = scope.charge_kind in {"local_resource", "simulation"}
+    # Only failures guaranteed not to have billed upstream (429 rate limit,
+    # 4xx invalid request, pre-send ConnectError/ConnectTimeout) settle at 0.
+    # Read timeouts, mid-stream disconnects, 5xx, and empty/malformed responses
+    # stay unknown so uncertain spend is never hidden.
+    is_zero_cost_failure = error_code in {
+        "provider_rate_limited",
+        "provider_connection_failed",
+        "provider_request_invalid",
+    }
     billing_status = (
         "settled"
         if (is_local_resource and result_category == "success")
         or (settled and priced_cost is not None)
+        or is_zero_cost_failure
         else "unknown"
     )
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))
     if billing_status == "settled":
-        usage["tokens"] = (
+        usage["tokens"] = max(
+            0,
             int(usage.get("tokens", 0))
             + (prompt_tokens - scope.reserved_prompt_tokens)
-            + (completion_tokens - scope.reserved_completion_tokens)
+            + (completion_tokens - scope.reserved_completion_tokens),
         )
         usage["reserved_cost"] = str(
             max(Decimal(0), current_reserved_cost - (scope.reserved_cost or Decimal(0)))
         )
-        usage["cost"] = str(
-            Decimal(str(usage.get("cost", "0"))) + (priced_cost or Decimal(0))
+        settled_cost = (
+            Decimal(0)
+            if (is_local_resource or is_zero_cost_failure)
+            else (priced_cost or Decimal(0))
         )
+        usage["cost"] = str(Decimal(str(usage.get("cost", "0"))) + settled_cost)
     else:
         # A timeout or missing provider usage can still have been billed. Keep
         # the reservation charged and expose the uncertainty instead of making
         # it look like a zero-cost failure.
         usage["unknown_cost_calls"] = int(usage.get("unknown_cost_calls", 0)) + 1
     task.model_budget_usage = usage
-    record.provider = provider
-    record.model_name = model_name
+    record.provider = effective_provider
+    record.model_name = effective_model
+    if matched_pricing_key is not None:
+        record.pricing_key = matched_pricing_key
     record.prompt_template_id = prompt_template_id
     record.prompt_hash = prompt_hash
     record.model_parameters = model_parameters or record.model_parameters
@@ -539,7 +814,7 @@ def record_model_call(
     record.completion_tokens = completion_tokens
     record.cost = (
         Decimal(0)
-        if billing_status == "settled" and is_local_resource
+        if billing_status == "settled" and (is_local_resource or is_zero_cost_failure)
         else priced_cost
         if billing_status == "settled"
         else None

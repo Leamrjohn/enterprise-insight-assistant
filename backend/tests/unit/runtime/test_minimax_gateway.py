@@ -476,8 +476,8 @@ def test_fallback_ledger_records_separate_deepseek_failure_and_minimax_settlemen
 
     get_settings.cache_clear()
     try:
-        primary = DeepSeekGateway()
-        fallback = MiniMaxGateway()
+        primary = DeepSeekGateway(sleeper=lambda _s: None)
+        fallback = MiniMaxGateway(sleeper=lambda _s: None)
         rate_limit_err = RateLimitError(
             message="too many requests",
             response=Response(
@@ -528,21 +528,30 @@ def test_fallback_ledger_records_separate_deepseek_failure_and_minimax_settlemen
             answer = gateway.chat("华东 6 月销售额是多少？")
 
         assert answer == "降级成功回答"
-        assert len(db.records) == 2
+        assert len(db.records) == 3
 
-        first, second = db.records
+        first, second, third = db.records
         assert first.provider == "deepseek"
         assert first.model_name == "deepseek-v4-flash"
         assert first.result_category == "retryable_error"
-        assert first.billing_status == "unknown"
+        assert first.error_code == "provider_rate_limited"
+        assert first.billing_status == "settled"
+        assert first.cost == Decimal(0)
 
-        assert second.provider == "minimax"
-        assert second.model_name == "MiniMax-M3.1-Flash"
-        assert second.result_category == "success"
+        assert second.provider == "deepseek"
+        assert second.result_category == "retryable_error"
+        assert second.error_code == "provider_rate_limited"
         assert second.billing_status == "settled"
-        assert second.cost == Decimal("0.00045")
-        assert second.resource_usage["served_model"] == "MiniMax-M3.1-Flash-2026"
-        assert task.model_budget_usage["calls"] == 2
+        assert second.cost == Decimal(0)
+
+        assert third.provider == "minimax"
+        assert third.model_name == "MiniMax-M3.1-Flash"
+        assert third.result_category == "success"
+        assert third.billing_status == "settled"
+        assert third.cost == Decimal("0.00045")
+        assert third.resource_usage["served_model"] == "MiniMax-M3.1-Flash-2026"
+        assert task.model_budget_usage["calls"] == 3
+        assert task.model_budget_usage.get("unknown_cost_calls", 0) == 0
         assert Decimal(task.model_budget_usage["cost"]) == Decimal("0.00045")
     finally:
         get_settings.cache_clear()

@@ -1,5 +1,7 @@
 """MiniMax OpenAI-compatible gateway (supports direct use and fallback)."""
 
+import time
+from collections.abc import Callable
 from logging import getLogger
 from typing import Any
 
@@ -26,7 +28,14 @@ class MiniMaxGateway(DeepSeekGateway):
 
     provider_name: str = "minimax"
 
-    def __init__(self, model_name: str | None = None):
+    def __init__(
+        self,
+        model_name: str | None = None,
+        *,
+        transient_max_retries: int = 1,
+        retry_backoff_seconds: float = 1.0,
+        sleeper: Callable[[float], None] = time.sleep,
+    ):
         settings = get_settings()
         api_key = settings.minimax_api_key
         if api_key is None or not api_key.get_secret_value():
@@ -43,6 +52,9 @@ class MiniMaxGateway(DeepSeekGateway):
         self.temperature = _clamped_temperature(settings.llm_temperature)
         self.max_output_tokens = settings.llm_max_output_tokens
         self.reasoning_effort = settings.minimax_reasoning_effort
+        self.transient_max_retries = max(0, int(transient_max_retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        self._sleeper = sleeper
         self.logger = getLogger(__name__)
 
     def _extra_body(self, *, json_mode: bool, has_tools: bool) -> dict | None:
