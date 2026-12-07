@@ -18,6 +18,7 @@ class Hypothesis(BaseModel):
     citation_chunk_ids: list[int] = Field(default_factory=list)
     attachment_citation_ids: list[str] = Field(default_factory=list)
     support_level: Literal["low", "medium", "high"]
+    verdict: Literal["supported", "weak"] | None = None
 
     @model_validator(mode="after")
     def requires_document_or_attachment_evidence(self) -> "Hypothesis":

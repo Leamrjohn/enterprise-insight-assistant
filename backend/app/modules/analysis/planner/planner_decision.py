@@ -18,6 +18,17 @@ AnalysisRoute = Literal[
     "hybrid",
 ]
 
+RequestedOutputMode = Literal[
+    "auto",
+    "answer",
+    "report",
+]
+
+AnalysisDepth = Literal[
+    "point",
+    "diagnostic",
+]
+
 # This deliberately recognizes only explicit document-evidence requests.  It is
 # not a general-purpose intent classifier and must not capture causal questions
 # that do not expressly ask for document support.
@@ -108,6 +119,19 @@ class PlannerDecision(BaseModel):
         default=None,
         description="供评测读取的结构化实体和业务期间；仅 analyze 可填写。",
     )
+    requested_output_mode: RequestedOutputMode = Field(
+        default="auto",
+        description=(
+            "本轮用户对展示形态的显式要求：auto 未指定；answer 要求简答/别出报告；"
+            "report 明确要求输出报告。"
+        ),
+    )
+    analysis_depth: AnalysisDepth = Field(
+        default="point",
+        description=(
+            "任务分析深度：point 单点问答；diagnostic 专题复盘/多维对比/经营诊断。"
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_action_contract(self) -> "PlannerDecision":
@@ -154,6 +178,9 @@ class PlannerDecision(BaseModel):
 
         if self.action != "analyze" and self.evaluation_scope is not None:
             raise ValueError("only analyze may include evaluation_scope")
+
+        if self.action != "analyze" and self.analysis_depth != "point":
+            raise ValueError("only analyze may set diagnostic analysis_depth")
 
         if self.action not in terminal_actions and self.response_message is not None:
             raise ValueError("only terminal actions may include response_message")

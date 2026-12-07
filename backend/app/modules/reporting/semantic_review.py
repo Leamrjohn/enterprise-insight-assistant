@@ -4,6 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+HypothesisVerdict = Literal["supported", "weak", "contradicted", "none"]
+HypothesisSupportLevel = Literal["low", "medium", "high"]
+
 
 class SQLSemanticReview(BaseModel):
     decision: Literal["execute", "repair", "insufficient_schema"]
@@ -36,3 +39,6 @@ class EvidenceSemanticReview(BaseModel):
     contradicted_memories: list[ContradictedMemory] = Field(
         default_factory=list, max_length=8
     )
+    # shortcut: 候选假设扩展为多条时改为按 hypothesis_id 的列表。
+    hypothesis_verdict: HypothesisVerdict = "none"
+    hypothesis_support_level: HypothesisSupportLevel = "low"
