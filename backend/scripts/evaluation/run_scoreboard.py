@@ -4,6 +4,7 @@ Run from the repository root (needs the running agent- containers):
     python backend/scripts/evaluation/run_scoreboard.py --cases evaluation_scoreboard/business_gold_v2.json --run-id ID
     [--case-id CASE ...] [--limit N] [--allow-dirty]
     python backend/scripts/evaluation/run_scoreboard.py --self-test
+    python backend/scripts/evaluation/run_scoreboard.py --persist-from RUN_ID   # backfill DB from the jsonl
 
 Unlike the smoke runner, a failed, timed-out or unanswered case is recorded and the
 next case still runs: the scoreboard measures, it does not gate.  One disposable
@@ -36,6 +37,21 @@ from pathlib import Path
 CASE_SECONDS = 180
 WORKER = "agent-worker-1"
 STOP_POLLING = {"completed", "partial", "failed", "cancelled", "needs_clarification", "awaiting_review"}
+
+
+CONTAINER_SCRIPT = "/tmp/run_scoreboard.py"
+
+
+def _worker_command(mode: str) -> list[str]:
+    """Copy this file into the worker and return the exec command for one mode.
+
+    Passing the source with python -c broke once the file passed the Windows
+    32K command-line limit (WinError 206).
+    """
+    subprocess.run(["docker", "cp", str(Path(__file__).resolve()), f"{WORKER}:{CONTAINER_SCRIPT}"],
+                   check=True, capture_output=True)
+    return ["docker", "exec", "-i", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "PYTHONPATH=/app", WORKER,
+            "python", "-u", CONTAINER_SCRIPT, mode]
 
 
 def emit(event, **fields):
@@ -513,8 +529,7 @@ def main(argv=None) -> int:
         raise FileExistsError("refusing to overwrite an earlier scoreboard run")
     print(f"Run ID: {args.run_id}，{len(cases)} 题", flush=True)
     process = subprocess.Popen(
-        ["docker", "exec", "-i", "-e", "PYTHONDONTWRITEBYTECODE=1", WORKER, "python", "-u", "-c",
-         Path(__file__).read_text(encoding="utf-8"), "--container"],
+        _worker_command("--container"),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
     min_view_roles = {d["path"]: d.get("min_view_role", "any") for d in case_file.get("documents", [])}
     process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions,
@@ -547,6 +562,38 @@ def main(argv=None) -> int:
 def _persist_scoreboard_to_db(
     identity: dict, case_file: dict, summary: dict, rows: list[dict]
 ) -> None:
+    """Write the run into dataset_runs/eval_scores from inside the worker container.
+
+    The host cannot reach the platform database (the configured host is the compose
+    network name), so the write runs where the other scoreboard DB work runs.
+    """
+    payload = {"identity": identity, "dataset_version": str(case_file.get("dataset_version", "unknown")),
+               "summary": summary, "rows": rows}
+    result = subprocess.run(
+        _worker_command("--persist-container"),
+        input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8",
+        check=False)
+    if result.returncode != 0:
+        # stderr only carries docker exec errors; the container side reports error types, never tracebacks.
+        tail = (result.stdout.strip() or result.stderr.strip())[-300:]
+        raise SystemExit(f"persist-db failed rc={result.returncode}: {tail}")
+    print(result.stdout.strip(), flush=True)
+
+
+def _persist_from_events(run_id: str) -> int:
+    """Backfill the database from an earlier run's artifacts/scoreboard/<run-id>.jsonl."""
+    root = Path(__file__).resolve().parents[3]
+    lines = [json.loads(line) for line in (root / "artifacts/scoreboard" / (run_id + ".jsonl")).read_text(
+        encoding="utf-8").splitlines() if line.strip()]
+    identity = next(e for e in lines if e["event"] == "identity")
+    identity = {k: v for k, v in identity.items() if k != "event"}
+    rows = [e for e in lines if e["event"] == "result"]
+    case_file = json.loads((root / "backend/tests/fixtures" / identity["cases_file"]).read_bytes())
+    _persist_scoreboard_to_db(identity, case_file, summarize(rows), rows)
+    return 0
+
+
+def _persist_in_container(payload: dict) -> None:
     from decimal import Decimal
 
     from app.db.session import SessionLocal
@@ -557,12 +604,13 @@ def _persist_scoreboard_to_db(
         record_eval_scores,
     )
 
+    identity, summary, rows = payload["identity"], payload["summary"], payload["rows"]
     with SessionLocal() as db:
         run = create_dataset_run(
             db,
             run_id=identity["run_id"],
             dataset_name=identity["cases_file"],
-            dataset_version=str(case_file.get("dataset_version", "unknown")),
+            dataset_version=payload["dataset_version"],
             dataset_sha256=identity["cases_sha256"],
             git_commit=identity["git"],
             git_dirty=bool(identity["dirty"]),
@@ -599,6 +647,7 @@ def _persist_scoreboard_to_db(
             summary_json=summary,
         )
         db.commit()
+    emit("persisted", run_id=identity["run_id"], scores=len(rows))
 
 
 def _self_test() -> None:
@@ -615,6 +664,14 @@ def _self_test() -> None:
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         _self_test()
+    elif "--persist-container" in sys.argv:
+        try:
+            _persist_in_container(json.load(sys.stdin))
+        except Exception as error:  # noqa: BLE001 - never expose credentials through a traceback.
+            emit("fatal", error_type=type(error).__name__)
+            sys.exit(1)
+    elif "--persist-from" in sys.argv:
+        sys.exit(_persist_from_events(sys.argv[sys.argv.index("--persist-from") + 1]))
     elif "--container" in sys.argv:
         try:
             run_container(json.load(sys.stdin))
