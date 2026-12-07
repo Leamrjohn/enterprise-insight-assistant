@@ -153,7 +153,8 @@ services:
     command:
       - >-
         until awslocal --endpoint-url=http://localstack:4566 s3 ls; do sleep 1; done;
-        awslocal --endpoint-url=http://localstack:4566 s3 mb s3://agent-artifacts || true
+        awslocal --endpoint-url=http://localstack:4566 s3 mb s3://agent-artifacts || true;
+        awslocal --endpoint-url=http://localstack:4566 s3 mb s3://langfuse || true
     depends_on:
       localstack:
         condition: service_started
@@ -598,9 +599,15 @@ services:
     profiles: ["observability"]
     image: otel/opentelemetry-collector-contrib:0.130.0@sha256:867d1074c2f750936fb9358ec9eefa009308053cf156b2c7ca1761ba5ef78452
     logging: *default-logging
-    command: ["--config=/etc/otelcol/config.yml"]
+    # The second --config is an overlay merged over the first; by default it is the
+    # same file (a no-op). OTEL_COLLECTOR_OVERLAY=langfuse.yml adds the Langfuse export.
+    command: ["--config=/etc/otelcol/config.yml", "--config=/etc/otelcol/${OTEL_COLLECTOR_OVERLAY:-config.yml}"]
+    env_file:
+      - path: .env.langfuse
+        required: false
     volumes:
       - ./ops/observability/otel-collector.yml:/etc/otelcol/config.yml:ro
+      - ./ops/observability/otel-collector.langfuse.yml:/etc/otelcol/langfuse.yml:ro
     depends_on:
       - tempo
     restart: unless-stopped
@@ -615,6 +622,103 @@ services:
       - tempo_data:/var/tempo
     restart: unless-stopped
 
+  # P0 (plan section 0.5): Langfuse v3, opt-in with --profile langfuse.
+  # Reuses postgres (own role and database "langfuse", never agent_platform),
+  # redis (db 1) and localstack (bucket "langfuse"); adds ClickHouse.
+  # Secrets live in the repo-root .env.langfuse (see .env.langfuse.example),
+  # never in backend/.env, whose unknown keys stop the backend.
+  # shortcut: images pinned by tag, not digest; pin digests after the first pull.
+  langfuse-db-init:
+    profiles: ["langfuse"]
+    image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    logging: *default-logging
+    env_file:
+      - path: .env.langfuse
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: changeme_in_production
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='langfuse'" | grep -q 1 ||
+        psql -v ON_ERROR_STOP=1 -c "CREATE ROLE langfuse LOGIN PASSWORD '$$LANGFUSE_DB_PASSWORD'";
+        psql -tAc "SELECT 1 FROM pg_database WHERE datname='langfuse'" | grep -q 1 ||
+        psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE langfuse OWNER langfuse"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  clickhouse:
+    profiles: ["langfuse"]
+    image: clickhouse/clickhouse-server:25.3
+    logging: *default-logging
+    user: "101:101"
+    env_file:
+      - path: .env.langfuse
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+      - clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    restart: unless-stopped
+
+  langfuse-worker:
+    profiles: ["langfuse"]
+    image: langfuse/langfuse-worker:3
+    logging: *default-logging
+    env_file:
+      - path: .env.langfuse
+    environment: &langfuse-environment
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://localstack:4566
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: local-artifacts
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: local-artifacts-development-only
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      TELEMETRY_ENABLED: "false"
+    depends_on: &langfuse-depends
+      langfuse-db-init:
+        condition: service_completed_successfully
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      localstack-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  langfuse-web:
+    profiles: ["langfuse"]
+    image: langfuse/langfuse:3
+    logging: *default-logging
+    env_file:
+      - path: .env.langfuse
+    environment:
+      <<: *langfuse-environment
+      NEXTAUTH_URL: http://localhost:3002
+      AUTH_DISABLE_SIGNUP: "true"
+    ports:
+      - "127.0.0.1:3002:3000"
+    depends_on: *langfuse-depends
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   business_data:
@@ -627,6 +731,8 @@ volumes:
   prometheus_data:
   grafana_data:
   tempo_data:
+  clickhouse_data:
+  clickhouse_logs:
 
 networks:
   default:
