@@ -84,6 +84,12 @@ COMMENTS = {
             "credentials to companies."
         ),
     ],
+    "MEMORY_RETRIEVAL_VISIBLE_DAYS": [
+        (
+            "How many days active memories remain retrievable in archival search "
+            "(decoupled from MEMORY_SOFT_DELETE_RETENTION_DAYS physical purge)."
+        ),
+    ],
 }
 
 # Data-source credentials are read by the names DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST
@@ -91,6 +97,12 @@ COMMENTS = {
 CREDENTIAL_EXAMPLES = {
     "ACME_DEMO_DATABASE_PASSWORD": "acme_demo_readonly_password",
     "BETA_DEMO_DATABASE_PASSWORD": "beta_demo_readonly_password",
+}
+
+# Retired setting names accepted with a warning so existing .env files do not
+# break startup; mapped to the replacement setting name.
+DEPRECATED_KEYS = {
+    "MEMORY_TTL_DAYS": "MEMORY_RETRIEVAL_VISIBLE_DAYS",
 }
 
 
@@ -140,6 +152,15 @@ def _prefixes(names: Iterable[str]) -> set[str]:
     return {name.split("_", 1)[0] + "_" for name in names}
 
 
+def deprecated_keys(
+    env_file_keys: Iterable[str],
+    environ: Mapping[str, str],
+) -> list[str]:
+    """Retired setting names present in the env file or process environment."""
+    present = {key.upper() for key in env_file_keys} | {key.upper() for key in environ}
+    return sorted(present & set(DEPRECATED_KEYS))
+
+
 def unknown_keys(
     env_file_keys: Iterable[str],
     environ: Mapping[str, str],
@@ -149,7 +170,7 @@ def unknown_keys(
     """Names no setting declares: every key of the env file, and process
     variables that share a prefix with a declared name (PATH, HOME and the
     like are not the platform's to judge)."""
-    declared = declared_names() | set(credential_names)
+    declared = declared_names() | set(credential_names) | set(DEPRECATED_KEYS)
     prefixes = tuple(_prefixes(declared))
     candidates = {key.upper() for key in env_file_keys} | {
         key.upper() for key in environ if key.upper().startswith(prefixes)

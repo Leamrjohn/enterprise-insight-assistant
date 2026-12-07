@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from app.db.session import set_tenant_scope
 from app.modules.identity.models import User
 from app.modules.memory.glossary import GlossaryTerm, create_draft
-from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
+from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock, MemoryAuditEvent
 from app.modules.memory.service import (
     cleanup_memories,
     flag_memory,
@@ -22,7 +22,13 @@ SQL = (
     "SELECT SUM(o.total_amount) FROM sales_orders AS o JOIN customers AS c "
     "ON c.id = o.customer_id WHERE c.name = '华东贸易'"
 )
-_TABLES = (AnalysisMemory, MemorySource, MemoryAuditEvent, GlossaryTerm)
+_TABLES = (
+    AnalysisMemory,
+    MemorySource,
+    MemoryAuditEvent,
+    GlossaryTerm,
+    CoreMemoryBlock,
+)
 
 
 def _report(statement: str) -> FinalAnalysisReport:
@@ -132,6 +138,15 @@ def test_deleting_the_company_removes_every_memory_row(db_session) -> None:
         term="回款",
         definition="到账金额。",
         kind="metric",
+    )
+    db_session.add(
+        CoreMemoryBlock(
+            company_id=company.id,
+            user_id=user.id,
+            block_key="standing_constraints",
+            content="默认口径：已交付订单",
+            updated_by=user.id,
+        )
     )
     db_session.flush()
     assert all(_rows(db_session, company.id).values())

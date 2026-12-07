@@ -21,7 +21,7 @@ MOVED_CONSTANT_DEFAULTS = {
     "context_max_rows_when_compressed": 20,
     "context_max_chunk_chars_when_compressed": 800,
     "memory_planner_max_tokens": 1024,  # memory MAX_PLANNER_MEMORY_TOKENS
-    "memory_ttl_days": 30,  # DEFAULT_MEMORY_TTL
+    "memory_retrieval_visible_days": 365,  # DEFAULT_MEMORY_RETRIEVAL_VISIBLE
     "memory_soft_delete_retention_days": 90,  # SOFT_DELETE_RETENTION
     "rag_rrf_k": 60,  # retrieval.py RRF_K
     "tool_loop_max_rounds": 6,  # LoopLimits defaults
@@ -73,7 +73,7 @@ def test_domain_methods_do_not_shadow_each_other():
         ("planner_max_attempts", 0),
         ("tool_loop_max_rounds", 0),
         ("context_compress_at", 1.5),
-        ("memory_ttl_days", 0),
+        ("memory_retrieval_visible_days", 0),
         ("rag_rrf_k", 0),
         ("input_artifact_pdf_max_ocr_pages", 0),
     ],

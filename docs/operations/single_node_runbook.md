@@ -28,7 +28,7 @@ docker compose config --quiet
 .\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini heads
 ```
 
-预期 Alembic 只有一个 head。新数据卷初始化时，Compose 会创建平台库角色和演示经营库；旧数据卷不会自动重新执行初始化脚本。
+预期 Alembic 只有一个 head。新数据卷初始化时，Compose 会创建平台库角色和演示经营库；旧数据卷不会自动重新执行初始化脚本。若含 `CREATE INDEX CONCURRENTLY` 的迁移中途失败，PostgreSQL 会遗留 `INVALID` 索引且再次执行 `IF NOT EXISTS` 会直接跳过；重跑前先检查 `pg_index.indisvalid = false`，存在则执行 `DROP INDEX CONCURRENTLY` 清理后再重建。
 
 启动并检查：
 
