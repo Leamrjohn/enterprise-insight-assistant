@@ -62,12 +62,48 @@ R2～R4 审核里查出、后续段不会再碰的问题（记忆 30 天硬过�
 
 | # | 决定 | 对工单的影响 |
 |---|---|---|
-| 1 | 取消“模型自选工具”层：自主工具模式继续关闭 | `tests/fixtures/evaluation_layers/layers_v1.json` 中期望为模型自选层的 12 题改为固定层（已批准改期望，改时逐题列出）；分流不再保留第三层 |
-| 2 | R5 收缩：先做任务级总截止时间和重试归属（审核 S08-F04，删掉节点各自的重试循环），R5 只保留 G2 配置档、G4 的错误分类、G8 配额 | V 验证、G6 备用和冷却、引入 LiteLLM 推迟到真正需要第二个供应商时；审核实测 238 次模型调用只失败 1 次，现有问题在重试归属而不在供应商切换 |
+| 1 | ~~取消“模型自选工具”层：自主工具模式继续关闭~~ **2026-12-07 由你撤销**，见 0.5 的 P2a | `tests/fixtures/evaluation_layers/layers_v1.json` 中期望为模型自选层的 12 题改为固定层（已批准改期望，改时逐题列出）；分流不再保留第三层。0.5 起 `expected_route` 不再计分，此影响随之失效 |
+| 2 | R5 收缩：先做任务级总截止时间和重试归属（审核 S08-F04，删掉节点各自的重试循环），R5 只保留 G2 配置档、G4 的错误分类、G8 配额。**2026-12-07 更新：** 第二个供应商（MiniMax）已接入，LiteLLM 的前提成立，按 0.5 的 P1 做；S08-F04 并入 P1 | V 验证、G6 备用和冷却、引入 LiteLLM 推迟到真正需要第二个供应商时；审核实测 238 次模型调用只失败 1 次，现有问题在重试归属而不在供应商切换 |
 | 3 | 会话状态和摘要默认开启，但先修截断后的约束盲区和未批准草稿进摘要（审核 S02-F03②③） | 修完再把 `CONVERSATION_STATE_MODE`、`CONVERSATION_SUMMARY_MODE` 默认值改为开启；审核 D3 实测默认配置 37/51，开启后 51/51 |
 | 4 | 检索默认策略切到 `passage_jieba_rrf_rerank_v1`，需要重建索引 | R6 B6e 提前到备选清单前列；审核 D5 实测两种语料最终召回都 ≥ 0.92（段落策略长文档 0.76），提示词短约 80% |
 
 尚未决定：记忆的检索可见期和合规保留期是否分开（审核推荐分开，见 FINAL_REPORT 第 5 节第 5 项）。
+
+### 0.5 方案 v3.1：换内核（2026-12-07，你已确认；优先于 0.1 的 S3 循环）
+
+**来源：** agentchattr #general #22～#82，claude 提案、antigravity 审核，v1→v3.1 共四轮。**为什么：** S3 逐桶修补触到了静态三选一分流和“每题都出报告、有假设就转人工”的天花板。参考 OpenHands（动作循环）、Letta（分层记忆）、LiteLLM（网关）、Langfuse（观测评测）换内核，外骨骼不动。
+
+**不动的底线：** 第 2.1 节全部约束；经营库只读、SQL 过 Schema/AST、RLS、Outbox、租约、单任务预算账本；发布由确定性校验门决定，模型只能把内容降级或送人工，不能放行代码判为不合格的内容。
+
+**终态运行逻辑：**
+1. 锁范围、立账本（代码）：冻结权限、数据与文档范围、单任务预算。
+2. 装上下文（代码）：核心记忆块 + 业务库指标目录 + 当前 `document_scope` 文档标题清单。
+3. 受限动作-观察循环（模型选工具，代码限边界）：MCP 工具、最大轮次、重复调用指纹、预算硬顶；本地网关不支持工具调用时退回静态分流。
+4. 先语义复核，再组装，再过校验门：`EvidenceSemanticReview` 给每条假设 `supported | weak | contradicted`；代码只用 supported/weak 组装 `Hypothesis` 并过 `validate_report`（丢弃编造的 fact_id/chunk_id）；复核未启用或异常时不生成假设。出口证据不变量：无 SQL 支撑的数字、无有效引用的文档结论 → 打回补查（`numeric_validation`、`citation_validation`，不用中文词表）。
+5. 展示：`requested_output_mode`（本轮，模型结构化输出）＞ `default_output_mode`（用户设置，唯一真源；记忆只能提议修改）＞ auto。auto 默认简答（3～5 句 + 关键数字 + 证据脚注 + “展开为完整报告”，不重跑模型）；数据证据 ≥2 条或行数 ≥5、事实+文档发现 ≥4 条、有异常数据告警、或模型判为专题复盘/多维对比/经营诊断时才出报告。
+6. 发布与审核：contradicted 或代码校验不过 → 删假设写进 limitations，照常发布；supported/weak → 自动发布并标“可能原因（待核验，支持度）”。只有 `review_policy=strict`、不可逆外部写操作、异常数据还要出正式报告时才 `awaiting_review`。`review_policy` 仅 owner/admin 可改，默认 `auto`。
+7. 观测：trace 与评测分数异步上报 Langfuse，失败不影响任务。
+
+**阶段（门不过不进下一阶段）：**
+
+| 阶段 | 内容 | 门 | 对应原段 |
+|---|---|---|---|
+| P0 修尺子 + 观测 | 计分 v9：`expected_route` 只做诊断，计分改断言 `required_evidence_sources`；一次标好 `expected_output_mode`；awaiting_review 按 A+（题目标 `allow_human_review`，不允许却转人工判错，单列 `awaiting_review_rate`）；多轮夹具预铺核心记忆；cassettes 按版本重录；11 道 pending_judge 用 LLM 裁判（与人工一致率 ≥0.85 才计分）；`eval_scores`、`dataset_runs` 两张表；`--profile langfuse` | 用 v9 重跑 v8 基线并给波动区间（含升格率、awaiting_review_rate 基线） | R1、R8 |
+| P0.5 简答/报告 + 自动分级发布 | 上面第 4～6 条；composer 去掉自动包装的假设和模板建议；前端简答视图 + 展开按钮 + Vitest；`default_output_mode`、`review_policy` 迁移；存量 awaiting_review 不回溯 | 简单题升格率 ≤40%；awaiting_review_rate ≈0；留出集不变差 | R8、R10 |
+| P1 网关（可与 P0 并行） | S08-F04 任务级总截止时间与重试归属；LiteLLM Proxy：模型组、降级链、熔断、限流、租户月度预算；主备总耗时 ≤60s（`MAX_LLM_TIMEOUT_SECONDS`）；备用模型进冻结价格表；CI 保留 `ReplayModelGateway`；删除过渡用的 `gateway/fallback.py` 与 `LLM_FALLBACK_PROVIDER` | 非业务失败 ≤2%；超预算 0 漏；降级总耗时 P99 ≤60s；成功结算调用 unknown 费用 0（429/连接失败记 0 费，仅真实超时保留 unknown） | R5 |
+| P2a 动作循环 | 第 3 条；allowlist 开关；MCP 长连接；context/engine、compressors 收编为无状态 Condenser | 开/关逐题对比，留出集不变差；路由桶 44 → ≤10 | R2、R3 |
+| P2b 事件流事实源 | workflow_events 升级为 Action/Observation，State = fold(events)，恢复改为事件重放 | U13 全过；全量测试全绿 | R3 |
+| P3 三层记忆 | 核心块（受控编辑原语 + 审计）+ 回忆 + 归档（pgvector + jieba 混合检索，保留 RLS、遗忘、撤销） | U6 ≥95%；U7 recall@5 ≥0.90；U8 泄露 0 / 删除 100% | R4 |
+| P3b 检索与 SQL 口径 | `passage_jieba_rrf_rerank_v1` 重建索引；data_only 指标口径与语义目录对齐 | U9 recall@5 ≥0.85、引用正确 ≥95%；U10 ≥90% | R6、R7 |
+| P4 冻结与 CI | 留出集扩到 ≥200 并冻结；U1～U14 进 CI 与每周回归 | 留出集 U1 ≥90%（95% CI 下限 ≥85%）；U11 P95 达标 | R8 |
+
+P4 之后仍做 R9 安全对抗集和 R10 上线就绪评审，第 0.1 节护栏线不变。每阶段内的工单仍按第 2.4 节分训练/共建/代做，开工前定。
+
+**模型：** 日常 DeepSeek；备用 MiniMax（国内版 `MiniMax-M3.1-Flash`），P1 前由 `gateway/fallback.py` 过渡：只对 429、5xx、连接失败、空 JSON 降级，超时不降级。价格表按美元记，以控制台实付单价核准。
+
+**Langfuse：** 独立 `langfuse` 库，复用现有 postgres/redis/localstack，新增 ClickHouse + web + worker（约多占 2.5～4GB 内存）；密钥放根目录 `.env.langfuse`（不进 `backend/.env`，否则 `check_known_keys` 拒绝启动）；上报的 prompt、输出、检索文本先脱敏，保留 14～30 天；CI 不依赖 Langfuse。
+
+**仍需你批准：** 每次改表迁移、改评测期望、批量付费运行（先报题数和费用）、新增依赖（litellm、langfuse SDK）。
 
 ---
 
@@ -597,7 +633,7 @@ Agent 层   Planner │ Data │ Knowledge │ Reviewer │ 确定性校验
 | 规则冲突时谁决定；多轮时规则读哪个问题 | R0 B2j | 由你写裁决表；我建议冲突时不启用任何规则、交给 Planner |
 | 模型原文留存策略 | R5 G5 | 脱敏后保留 7 天，仅管理员可读 |
 | 告警通知渠道 | R1 O3 | 先写本地文件并在 Grafana 显示 |
-| 自主工具模式是否开启 | R3 T9 | **已决定（2026-12-05）：保持关闭，取消“模型自选工具”层**，见第 0.4 节 |
+| 自主工具模式是否开启 | R3 T9 | **已决定（2026-12-07，撤销 12-05 的关闭决定）：P2a 开启受限动作循环，开/关逐题对比不退化才保留**，见第 0.5 节 |
 | 评测题审核 | 每个模块第 4 步 | 你审核，我带着看 |
 | 试点人员和访问方式 | R10 P1 之前 | 同事或朋友 1～3 人；只给合成或脱敏数据；访问方式开工时定 |
 | 是否启用 OpenAI 等境外模型 | 启用前（R5 G7 时评估） | 启用前先做数据出境和个人信息保护法评估；评估前只用境内供应商 |
@@ -629,6 +665,8 @@ Agent 层   Planner │ Data │ Knowledge │ Reviewer │ 确定性校验
 **已完成：** B5、A11a、B11、B12、B2c、B2d、R2/R3 规则修复；ADR-0001（待 V 验证）；R0（B2i、B2j、留出题 v1、B2e：规则全部保持影子）。
 
 **2026-12-04 起：** R0～R4 已完成，执行方式改为第 0 节的指标驱动。P0-a～P0-e 已合入；生产标准审核 12 组全部完成（终稿见 `docs/audits/production_review/out/FINAL_REPORT.md`）。当前：S0 止血，下一单 P0-d2、P0-f。
+
+**2026-12-07 起：** 执行方式改为第 0.5 节方案 v3.1。MiniMax 备用网关（过渡）已写完待提交；当前：P0（计分 v9 由 antigravity 做，`--profile langfuse` 由 claude 做），P1 可并行。
 
 **（以下为 2026-11-07 的原始下一步，保留作记录）**
 
