@@ -11,8 +11,8 @@ from app.core.config.catalog import EXAMPLE_VALUES
 from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.core.gateway.deepseek import DeepSeekGateway
-from app.core.gateway.fallback import FallbackModelGateway
 from app.core.gateway.factory import get_model_gateway
+from app.core.gateway.fallback import FallbackModelGateway
 from app.core.gateway.local import LocalModelGateway
 from app.core.gateway.minimax import MiniMaxGateway
 from app.core.settings import get_settings
@@ -79,7 +79,7 @@ class _StubGateway(ModelGateway):
 
 
 def test_minimax_gateway_requires_api_key(monkeypatch):
-    monkeypatch.delenv("MINIMAX_API_KEY", raising=False)
+    monkeypatch.setenv("MINIMAX_API_KEY", "")  # unset would fall back to backend/.env
     get_settings.cache_clear()
     try:
         with pytest.raises(PermanentModelError, match="MINIMAX_API_KEY"):

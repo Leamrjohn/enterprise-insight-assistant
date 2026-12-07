@@ -10,6 +10,12 @@ os.environ["LOG_DIR"] = "./.test-logs"
 os.environ["STORAGE_DIR"] = "./.test-storage"
 # Unit tests run tools in process; the service tests pass a server and turn it on.
 os.environ["TOOL_SERVICE_ENABLED"] = "false"
+# A developer's backend/.env must not change test outcomes: pin the switches and
+# model keys it commonly sets (an unset variable would fall back to that file).
+os.environ["CONVERSATION_SUMMARY_MODE"] = "off"
+os.environ["CONVERSATION_STATE_MODE"] = "off"
+os.environ["MINIMAX_API_KEY"] = ""
+os.environ["LITELLM_API_KEY"] = ""
 
 
 import pytest
