@@ -1012,6 +1012,91 @@ def test_worker_retries_transient_connection_error(monkeypatch) -> None:
         _delete_created_records(db, task_id, user_id)
 
 
+def _run_exhaustion_case(monkeypatch, run_analysis, *, expect_raise, message=None):
+    """P1a-2: a spent task budget fails the task instead of scheduling a retry."""
+    monkeypatch.setattr(analysis_tasks, "run_analysis", run_analysis)
+    monkeypatch.setattr(
+        analysis_tasks,
+        "task_execution_exhaustion_reason",
+        lambda db, *, task, now=None: ("TaskDeadlineExceeded", "累计时间已超上限。"),
+    )
+    db = SessionLocal()
+    task_id: int | None = None
+    user_id: int | None = None
+    try:
+        suffix = uuid4().hex
+        user = User(name=f"exhaust-user-{suffix}", api_key=f"exhaust-key-{suffix}")
+        db.add(user)
+        db.commit()
+        user_id = user.id
+        task = AnalysisTask(
+            user_id=user_id, question="销售额", status="queued", stage="queued"
+        )
+        db.add(task)
+        db.commit()
+        task_id = task.id
+
+        if expect_raise is None:
+            process_analysis_task.run(task_id=task_id)
+        else:
+            with pytest.raises(expect_raise):
+                process_analysis_task.run(task_id=task_id)
+
+        db.expire_all()
+        stored_task = db.get(AnalysisTask, task_id)
+        assert stored_task is not None
+        assert stored_task.status == "failed"
+        assert stored_task.error_type == "TaskDeadlineExceeded"
+        if message is not None:
+            assert message in (stored_task.error_message or "")
+        last = (
+            db.query(WorkflowCheckpoint)
+            .join(
+                TaskExecutionAttempt,
+                WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+            )
+            .filter(TaskExecutionAttempt.task_id == task_id)
+            .order_by(WorkflowCheckpoint.id.desc())
+            .first()
+        )
+        assert last is not None
+        assert last.recovery_instruction == "task_budget_exhausted"
+    finally:
+        _delete_created_records(db, task_id, user_id)
+
+
+def test_worker_stops_retrying_transient_error_once_task_budget_is_spent(
+    monkeypatch,
+) -> None:
+    def fail(*args, **kwargs):
+        raise ConnectionError("redis down")
+
+    _run_exhaustion_case(monkeypatch, fail, expect_raise=None)
+
+
+def test_worker_stops_retrying_retryable_result_once_task_budget_is_spent(
+    monkeypatch,
+) -> None:
+    _run_exhaustion_case(
+        monkeypatch,
+        lambda *args, **kwargs: {
+            "terminal_result": {"outcome": "failed", "retryable": True},
+        },
+        expect_raise=analysis_tasks.RetryableAnalysisTaskError,
+    )
+
+
+def test_worker_soft_time_limit_fails_task_as_deadline_exceeded(monkeypatch) -> None:
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    def time_out(*args, **kwargs):
+        raise SoftTimeLimitExceeded()
+
+    _run_exhaustion_case(
+        monkeypatch, time_out, expect_raise=None, message="单次执行超过总时限"
+    )
+
+
 def test_worker_does_not_retry_disk_full_error(monkeypatch) -> None:
     monkeypatch.setattr(
         analysis_tasks,
