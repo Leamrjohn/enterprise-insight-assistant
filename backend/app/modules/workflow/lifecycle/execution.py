@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import uuid4
 
-from app.core.settings import EXECUTION_LEASE_SECONDS
+from app.core.settings import EXECUTION_LEASE_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.events_models import WorkflowEvent
@@ -276,11 +276,111 @@ def _settle_redelivered_events(db: Session, *, task: AnalysisTask) -> None:
         db.rollback()
 
 
+def execution_wall_seconds(
+    db: Session, *, task_id: int, now: datetime | None = None
+) -> float:
+    """Cumulative actual Worker execution time across attempts (excludes waits).
+
+    Queue time, awaiting_review human wait time, and clarification waits happen
+    between attempts, never inside a TaskExecutionAttempt row. Expired or
+    unended attempts are capped at ``lease_expires_at`` so delayed Beat recovery
+    cannot inflate a crashed attempt's execution time up to ``now``.
+    """
+    current = now or database_now(db)
+    rows = (
+        db.query(
+            TaskExecutionAttempt.started_at,
+            TaskExecutionAttempt.finished_at,
+            TaskExecutionAttempt.lease_expires_at,
+            TaskExecutionAttempt.status,
+        )
+        .filter(TaskExecutionAttempt.task_id == task_id)
+        .all()
+    )
+    total = 0.0
+    for started_at, finished_at, lease_expires_at, status in rows:
+        if started_at is None:
+            continue
+        end = finished_at or current
+        if lease_expires_at is not None and (
+            finished_at is None or status == "expired"
+        ):
+            end = min(end, lease_expires_at)
+        total += max(0.0, (end - started_at).total_seconds())
+    return total
+
+
+def task_execution_exhaustion_reason(
+    db: Session, *, task: AnalysisTask, now: datetime | None = None
+) -> tuple[str, str] | None:
+    """Return (error_type, error_message) once attempts or wall budget are spent.
+
+    Approved drafts (review_publish_only) publish already-validated work and are
+    never blocked by earlier execution retries or human review wait time.
+    """
+    if bool((task.result_data or {}).get("review_publish_only")):
+        return None
+    settings = get_settings()
+    max_attempts = settings.analysis_task_max_attempts
+    max_wall_seconds = settings.analysis_task_max_wall_seconds
+    if (task.attempt_count or 0) >= max_attempts:
+        return (
+            "TaskAttemptsExhausted",
+            f"分析任务累计尝试已达上限（{max_attempts} 次），已停止重试。",
+        )
+    current = now or database_now(db)
+    if execution_wall_seconds(db, task_id=task.id, now=current) >= max_wall_seconds:
+        return (
+            "TaskDeadlineExceeded",
+            f"分析任务累计执行时间已超过总上限（{max_wall_seconds} 秒），已停止重试。",
+        )
+    return None
+
+
+def _sync_failed_assistant_message(db: Session, task: AnalysisTask) -> None:
+    """Keep the conversation message consistent when execution fails without a Worker."""
+    if getattr(task, "conversation_id", None) is None:
+        return
+    from app.modules.conversations.repository import (
+        get_assistant_message_by_task_id,
+        touch_conversation,
+    )
+
+    assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
+    if assistant_message is None:
+        return
+    assistant_message.status = "failed"
+    assistant_message.content = task.error_message or "分析任务执行失败。"
+    if task.conversation_id is not None:
+        touch_conversation(db, conversation_id=task.conversation_id)
+
+
 def claim_execution(
     db: Session, *, task_id: int, celery_task_id: str | None, worker_id: str | None
 ) -> ClaimedExecution | None:
     """Claim queued/retrying work; only one delivery can create an attempt."""
     now = database_now(db)
+    candidate = (
+        db.query(AnalysisTask)
+        .filter(
+            AnalysisTask.id == task_id, AnalysisTask.status.in_(("queued", "retrying"))
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if candidate is not None:
+        exhaustion = task_execution_exhaustion_reason(db, task=candidate, now=now)
+        if exhaustion is not None:
+            error_type, error_message = exhaustion
+            candidate.status = "failed"
+            candidate.stage = "completed"
+            candidate.active_execution_id = None
+            candidate.error_type = error_type
+            candidate.error_message = error_message
+            _sync_failed_assistant_message(db, candidate)
+            db.commit()
+            _settle_redelivered_events(db, task=candidate)
+            return None
     execution_id = str(uuid4())
     claimed = (
         db.query(AnalysisTask)
@@ -806,11 +906,6 @@ def recover_expired_executions(
             .one_or_none()
         )
         if task is not None:
-            task.status = "retrying"
-            task.stage = "retrying"
-            task.active_execution_id = None
-            task.error_type = "ExecutionLeaseExpired"
-            task.error_message = "执行租约已过期，正在恢复。"
             unsettled_calls = (
                 db.query(ModelCallRecord)
                 .filter(
@@ -833,7 +928,33 @@ def recover_expired_executions(
                     call.settled_at = current
             attempt.status = "expired"
             attempt.finished_at = current
-            task_ids.append(attempt.task_id)
+            db.flush()
+            exhaustion = task_execution_exhaustion_reason(db, task=task, now=current)
+            if exhaustion is not None:
+                error_type, error_message = exhaustion
+                task.status = "failed"
+                task.stage = "completed"
+                task.active_execution_id = None
+                task.error_type = error_type
+                task.error_message = error_message
+                _sync_failed_assistant_message(db, task)
+                append_workflow_event(
+                    db,
+                    attempt=attempt,
+                    company_id=task.company_id,
+                    event_type="execution_finished",
+                    node_name="recover_expired_executions",
+                    status="failed",
+                    error_code=error_type,
+                    details={"attempt_count": task.attempt_count},
+                )
+            else:
+                task.status = "retrying"
+                task.stage = "retrying"
+                task.active_execution_id = None
+                task.error_type = "ExecutionLeaseExpired"
+                task.error_message = "执行租约已过期，正在恢复。"
+                task_ids.append(attempt.task_id)
     db.commit()
     return task_ids
 

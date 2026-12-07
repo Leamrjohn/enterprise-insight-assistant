@@ -27,6 +27,8 @@ class ModelConfig(ConfigDomain):
     analysis_task_model_max_repairs: int = 2
     analysis_task_model_max_total_tokens: int = 20000
     analysis_task_model_max_cost: Decimal = Decimal("0.15")
+    analysis_task_max_wall_seconds: int = 300
+    analysis_task_max_attempts: int = 4
     # Model attempts per node before the task fails (planning.py, data_agent.py).
     planner_max_attempts: int = 2
     data_max_attempts: int = 2
@@ -44,6 +46,8 @@ class ModelConfig(ConfigDomain):
         "analysis_task_model_max_calls",
         "analysis_task_model_max_calls_per_node",
         "analysis_task_model_max_total_tokens",
+        "analysis_task_max_wall_seconds",
+        "analysis_task_max_attempts",
         "planner_max_attempts",
         "data_max_attempts",
     )

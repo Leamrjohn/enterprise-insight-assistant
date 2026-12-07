@@ -1,8 +1,10 @@
 import json
 import time
+from collections.abc import Callable
 from logging import getLogger
-from typing import cast
+from typing import TypeVar, cast
 
+import httpx
 from openai import (
     APIConnectionError,
     APITimeoutError,
@@ -16,6 +18,7 @@ from openai import (
     UnprocessableEntityError,
 )
 
+from app.core.config.model import MAX_LLM_TIMEOUT_SECONDS
 from app.core.exceptions import (
     MalformedModelResponseError,
     PermanentModelError,
@@ -42,6 +45,40 @@ from app.modules.runtime.model_governance import (
 )
 
 
+_T = TypeVar("_T")
+
+
+def _is_pre_send_connection_error(exc: BaseException) -> bool:
+    """True only when httpx failed before sending the HTTP request."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def classify_provider_error_code(exc: BaseException) -> str:
+    """Classify retryable provider SDK exceptions for billing and diagnostics.
+
+    Only 429 and pre-send httpx connection failures are guaranteed zero-cost;
+    read timeouts, mid-stream disconnects, and 5xx may already have billed.
+    """
+    if isinstance(exc, RateLimitError):
+        return "provider_rate_limited"
+    if isinstance(exc, (APITimeoutError, APIConnectionError)):
+        if _is_pre_send_connection_error(exc):
+            return "provider_connection_failed"
+        if isinstance(exc, APITimeoutError):
+            return "provider_timeout"
+        return "provider_connection_interrupted"
+    if isinstance(exc, InternalServerError):
+        return "provider_server_error"
+    return "provider_temporary_error"
+
+
 def _response_details(response, usage) -> dict:
     """What the provider says beyond tokens: was it cut off, who answered, cache use."""
     details = {
@@ -57,8 +94,18 @@ def _response_details(response, usage) -> dict:
 
 class DeepSeekGateway(ModelGateway):
     provider_name: str = "deepseek"
+    transient_max_retries: int = 1
+    retry_backoff_seconds: float = 1.0
+    _sleeper: Callable[[float], None] = staticmethod(time.sleep)
 
-    def __init__(self, model_name: str | None = None):
+    def __init__(
+        self,
+        model_name: str | None = None,
+        *,
+        transient_max_retries: int = 1,
+        retry_backoff_seconds: float = 1.0,
+        sleeper: Callable[[float], None] = time.sleep,
+    ):
         settings = get_settings()
         api_key = settings.deepseek_api_key
         if api_key is None or not api_key.get_secret_value():
@@ -74,7 +121,48 @@ class DeepSeekGateway(ModelGateway):
         self.timeout_seconds = settings.llm_timeout_seconds
         self.temperature = settings.llm_temperature
         self.max_output_tokens = settings.llm_max_output_tokens
+        self.transient_max_retries = max(0, int(transient_max_retries))
+        self.retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
+        self._sleeper = sleeper
         self.logger = getLogger(__name__)
+
+    def _call_with_transient_retry(
+        self,
+        call_fn: Callable[[int | None], _T],
+        *,
+        timeout_override: int | None,
+    ) -> _T:
+        """Bounded single backoff retry in the gateway (total <= MAX_LLM_TIMEOUT_SECONDS)."""
+        # shortcut: 读超时重试可能重复计费，等 unknown 费用率上升时改为只重试 429 和发送前连接失败。
+        started_at = time.monotonic()
+        per_call_timeout = frozen_timeout_seconds(self.timeout_seconds)
+        total_budget = min(
+            MAX_LLM_TIMEOUT_SECONDS,
+            int(timeout_override)
+            if timeout_override is not None
+            else per_call_timeout * 2,
+        )
+        for attempt in range(self.transient_max_retries + 1):
+            remaining = total_budget - (time.monotonic() - started_at)
+            effective_override = (
+                timeout_override if attempt == 0 else max(1, int(remaining))
+            )
+            try:
+                return call_fn(effective_override)
+            except RetryableModelError:
+                if attempt >= self.transient_max_retries:
+                    raise
+                backoff = min(
+                    self.retry_backoff_seconds, max(0.0, per_call_timeout / 2.0)
+                )
+                remaining_after = (
+                    total_budget - (time.monotonic() - started_at) - backoff
+                )
+                if remaining_after < 1.0:
+                    raise
+                if backoff > 0:
+                    self._sleeper(backoff)
+        raise AssertionError("unreachable")
 
     def chat(
         self,
@@ -88,10 +176,13 @@ class DeepSeekGateway(ModelGateway):
             # Without tools _chat_once returns the text.
             return cast(
                 str,
-                self._chat_once(
-                    prompt,
-                    system_prompt,
-                    json_mode=json_mode,
+                self._call_with_transient_retry(
+                    lambda override: self._chat_once(
+                        prompt,
+                        system_prompt,
+                        json_mode=json_mode,
+                        timeout_override=override,
+                    ),
                     timeout_override=timeout_override,
                 ),
             )
@@ -110,11 +201,14 @@ class DeepSeekGateway(ModelGateway):
             # With tools _chat_once returns the structured response.
             return cast(
                 ToolChatResponse,
-                self._chat_once(
-                    prompt,
-                    messages=messages,
-                    tools=tools,
-                    tool_choice=tool_choice,
+                self._call_with_transient_retry(
+                    lambda override: self._chat_once(
+                        prompt,
+                        messages=messages,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                        timeout_override=override,
+                    ),
                     timeout_override=timeout_override,
                 ),
             )
@@ -307,7 +401,7 @@ class DeepSeekGateway(ModelGateway):
                 model_name=self.model_name,
                 duration_ms=(time.perf_counter() - create_at) * 1000,
                 result_category="retryable_error",
-                error_code="provider_temporary_error",
+                error_code=classify_provider_error_code(exc),
                 **provenance,
             )
             fallback_model = next_fallback_model(self.model_name)

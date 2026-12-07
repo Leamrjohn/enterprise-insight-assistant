@@ -520,30 +520,16 @@ class PlanningService:
                         json_mode=True,
                     )
             except RetryableModelError as error:
-                last_failure = error
-                if attempt_number == _max_planner_attempts():
-                    logger.warning(
-                        "Planner model retry budget exhausted",
-                        extra={
-                            "attempt": attempt_number,
-                            "max_attempts": _max_planner_attempts(),
-                            "error_type": type(error).__name__,
-                        },
-                    )
-                    continue
-
-                delay_seconds = PLANNER_RETRY_BASE_DELAY_SECONDS * (2**attempt_index)
+                # P1a / S08-F04: transient provider retries belong to the gateway
+                # and task-level Celery retry; this loop only repairs invalid JSON.
                 logger.warning(
-                    "Planner model call failed; waiting before retry",
+                    "Planner model call failed with retryable provider error",
                     extra={
                         "attempt": attempt_number,
-                        "next_attempt": attempt_number + 1,
-                        "delay_seconds": delay_seconds,
                         "error_type": type(error).__name__,
                     },
                 )
-                self._sleeper(delay_seconds)
-                continue
+                raise
 
             try:
                 decision = PlannerDecision.model_validate_json(raw_output)

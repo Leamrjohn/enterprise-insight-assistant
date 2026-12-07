@@ -505,25 +505,39 @@ def record_model_call(
         completion_price=completion_price,
     )
     is_local_resource = scope.charge_kind in {"local_resource", "simulation"}
+    # Only failures guaranteed not to have billed upstream (429 rate limit,
+    # 4xx invalid request, pre-send ConnectError/ConnectTimeout) settle at 0.
+    # Read timeouts, mid-stream disconnects, 5xx, and empty/malformed responses
+    # stay unknown so uncertain spend is never hidden.
+    is_zero_cost_failure = error_code in {
+        "provider_rate_limited",
+        "provider_connection_failed",
+        "provider_request_invalid",
+    }
     billing_status = (
         "settled"
         if (is_local_resource and result_category == "success")
         or (settled and priced_cost is not None)
+        or is_zero_cost_failure
         else "unknown"
     )
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))
     if billing_status == "settled":
-        usage["tokens"] = (
+        usage["tokens"] = max(
+            0,
             int(usage.get("tokens", 0))
             + (prompt_tokens - scope.reserved_prompt_tokens)
-            + (completion_tokens - scope.reserved_completion_tokens)
+            + (completion_tokens - scope.reserved_completion_tokens),
         )
         usage["reserved_cost"] = str(
             max(Decimal(0), current_reserved_cost - (scope.reserved_cost or Decimal(0)))
         )
-        usage["cost"] = str(
-            Decimal(str(usage.get("cost", "0"))) + (priced_cost or Decimal(0))
+        settled_cost = (
+            Decimal(0)
+            if (is_local_resource or is_zero_cost_failure)
+            else (priced_cost or Decimal(0))
         )
+        usage["cost"] = str(Decimal(str(usage.get("cost", "0"))) + settled_cost)
     else:
         # A timeout or missing provider usage can still have been billed. Keep
         # the reservation charged and expose the uncertainty instead of making
@@ -539,7 +553,7 @@ def record_model_call(
     record.completion_tokens = completion_tokens
     record.cost = (
         Decimal(0)
-        if billing_status == "settled" and is_local_resource
+        if billing_status == "settled" and (is_local_resource or is_zero_cost_failure)
         else priced_cost
         if billing_status == "settled"
         else None

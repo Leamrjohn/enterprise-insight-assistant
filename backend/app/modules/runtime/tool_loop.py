@@ -196,14 +196,9 @@ def _call_model(
     limits: LoopLimits,
     sleep: Callable[[float], None],
 ):
-    for attempt in range(limits.model_retries + 1):
-        try:
-            return gateway.chat_with_tools(messages, tools)
-        except RetryableModelError:
-            if attempt == limits.model_retries:
-                raise
-            sleep(limits.backoff_seconds * (2**attempt))
-    raise AssertionError("unreachable")
+    # P1a / S08-F04: transient provider retries belong to the gateway.
+    del limits, sleep
+    return gateway.chat_with_tools(messages, tools)
 
 
 READ_RESULT_SPEC = ToolSpec.from_definition(READ_RESULT)
