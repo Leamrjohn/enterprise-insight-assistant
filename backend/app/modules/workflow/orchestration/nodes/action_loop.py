@@ -105,6 +105,7 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
             conversation_context=_planner_conversation_context(state),
             history_summary=_planner_history_summary(state),
             planner_memory=state.get("planner_memory") or [],
+            core_memory=state.get("core_memory"),
             suspected_data=state.get("suspected_data") or [],
             semantic_review_enabled=bool(state.get("semantic_review_enabled", True)),
             cancel_check=state.get("cancel_check"),

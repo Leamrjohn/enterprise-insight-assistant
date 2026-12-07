@@ -144,6 +144,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             if state.get("planner_memory")
             else {}
         ),
+        **({"core_memory": core} if (core := state.get("core_memory")) else {}),
         **(
             {"attachment_context": state["attachment_context"]}
             if state.get("attachment_context")

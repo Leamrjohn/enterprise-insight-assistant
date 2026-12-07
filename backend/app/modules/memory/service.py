@@ -23,6 +23,10 @@ from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
 from app.modules.knowledge.rag.embeddings import EmbeddingProvider
 from app.modules.knowledge.rag.validity import business_today
+from app.modules.memory.core_blocks import (
+    format_core_memory_blocks_for_prompt,
+    list_core_memory_blocks,
+)
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
@@ -327,6 +331,32 @@ def _may_use_memories(db: Session, *, company_id: int, user_id: int) -> bool:
         .scalar()
     )
     return role is not None and may_analyze(role)
+
+
+def select_planner_core_memory(
+    db: Session, *, company_id: int | None, user_id: int
+) -> tuple[str, dict]:
+    """The user's confirmed core blocks as prompt text, plus a manifest without text.
+
+    Same live access check as archival memories (R4 M2): a deactivated account or
+    a downgraded role gets nothing.
+    """
+    manifest: dict = {"blocks": [], "tokens": 0}
+    if company_id is None or not _may_use_memories(
+        db, company_id=company_id, user_id=user_id
+    ):
+        return "", manifest
+    blocks = [
+        block
+        for block in list_core_memory_blocks(db, company_id=company_id, user_id=user_id)
+        if (block.content or "").strip()
+    ]
+    text = format_core_memory_blocks_for_prompt(blocks)
+    manifest["blocks"] = [
+        {"block_key": block.block_key, "version": block.version} for block in blocks
+    ]
+    manifest["tokens"] = count_tokens(text) if text else 0
+    return text, manifest
 
 
 def select_planner_memories(
