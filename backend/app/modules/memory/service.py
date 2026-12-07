@@ -45,7 +45,8 @@ DEFAULT_MEMORY_RETRIEVAL_VISIBLE = timedelta(
 )
 PERSISTABLE_MEMORY_STATUSES = {"completed", "partial"}
 MIN_RELEVANCE = 0.3
-MIN_VECTOR_SIMILARITY = 0.55
+# Aligned with documents/vector_repository.py:46 (min_score=0.5 for MiniLM-L12-v2).
+MIN_VECTOR_SIMILARITY = 0.50
 # Memories the database hands to the scorer at most (R4 M4).
 MAX_CANDIDATES = 200
 ARCHIVAL_ROUTE_LIMIT = 30
