@@ -258,6 +258,15 @@ def run_container(payload):
                 db.flush()
             db.commit()
 
+    def approve(task_id: int) -> None:
+        """S3: the run's owner approves a draft held for review, through the real API,
+        so it is published and scored like any other report."""
+        response = clients["owner"].get("review-requests")
+        response.raise_for_status()
+        request_id = next(r["id"] for r in response.json() if r["task_id"] == task_id)
+        _request_json(clients["owner"], "POST", f"review-requests/{request_id}/approve",
+                      expected_status=202, payload={"note": "scoreboard"})
+
     def rejection_row(actor, case, prefix, message) -> dict:
         """R3: the API must refuse with 422 and audit it; a 202 means the denial failed."""
         request_id = "scoreboard-" + secrets.token_hex(8)
@@ -357,6 +366,10 @@ def run_container(payload):
                 path = prefix + f"/tasks/{accepted['task_id']}"
                 while time.monotonic() - start < CASE_SECONDS:
                     task = _request_json(actor, "GET", path, expected_status=200)
+                    if task["status"] == "awaiting_review" and not row.get("approved"):
+                        approve(row["task_id"])
+                        row["approved"] = True
+                        continue
                     if task["status"] in STOP_POLLING:
                         break
                     time.sleep(2)
@@ -401,7 +414,7 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
     lines += ["", "| 第一个出错的环节 | 题数 |", "|---|---|"]
     lines += [f"| {bucket} | {count} |" for bucket, count in summary["buckets"].items()]
     lines += ["", "| 编号 | 题型 | task_id | 状态 | 出错环节 | 秒数 | 费用 | 评分差异 |", "|---|---|---|---|---|---|---|---|"]
-    lines += [f"| {r['case_id']} | {r['group']} | {r['task_id']} | {r['status']} | {r['first_failure']} | "
+    lines += [f"| {r['case_id']} | {r['group']} | {r['task_id']} | {r['status']}{'（审批后）' if r.get('approved') else ''} | {r['first_failure']} | "
               f"{r.get('seconds')} | {r.get('cost')} | {','.join(r.get('violations') or [])} |" for r in rows]
     return "\n".join(lines) + "\n"
 
