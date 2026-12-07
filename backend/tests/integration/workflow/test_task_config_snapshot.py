@@ -57,14 +57,19 @@ def test_operator_command_reports_what_differs_from_current(
     spec.loader.exec_module(module)
 
     task = create_task(db_session, user_id=test_user.id, question="describe me")
-    created_with = task.config_snapshot["values"]["memory_ttl_days"]
+    created_with = task.config_snapshot["values"]["memory_retrieval_visible_days"]
     assert module.describe(task)["differs_from_current"] == {}
 
-    monkeypatch.setattr(get_settings(), "memory_ttl_days", created_with + 1)
+    monkeypatch.setattr(
+        get_settings(), "memory_retrieval_visible_days", created_with + 1
+    )
     report = module.describe(task, show_all=True)
 
     assert report["hash_matches_values"] is True
     assert report["differs_from_current"] == {
-        "memory_ttl_days": {"task": created_with, "current": created_with + 1}
+        "memory_retrieval_visible_days": {
+            "task": created_with,
+            "current": created_with + 1,
+        }
     }
-    assert report["values"]["memory_ttl_days"] == created_with
+    assert report["values"]["memory_retrieval_visible_days"] == created_with

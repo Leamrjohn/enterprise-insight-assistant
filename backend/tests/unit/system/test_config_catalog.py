@@ -98,3 +98,27 @@ def test_known_settings_pass(tmp_path):
     env_file = _env_file(tmp_path, "RAG_RERANK_TOP_K=1\n")
 
     assert check_known_keys(settings, env_file=env_file, environ={}) == []
+
+
+def test_deprecated_memory_ttl_days_warns_without_failing_in_production(
+    tmp_path, monkeypatch
+):
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        config_settings.logger,
+        "warning",
+        lambda msg, *args: warnings.append(msg % args if args else msg),
+    )
+    settings = Settings(
+        **REQUIRED,
+        app_env="production",
+        jwt_secret="a-real-secret",
+        tool_context_signing_key="a-real-key",
+    )
+    env_file = _env_file(tmp_path, "MEMORY_TTL_DAYS=30\n")
+
+    assert check_known_keys(settings, env_file=env_file, environ={}) == []
+    assert len(warnings) == 1
+    assert "MEMORY_TTL_DAYS" in warnings[0]
+    assert "MEMORY_RETRIEVAL_VISIBLE_DAYS" in warnings[0]
+    assert "30" not in warnings[0]

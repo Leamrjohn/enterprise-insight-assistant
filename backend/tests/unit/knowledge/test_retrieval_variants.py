@@ -4,7 +4,7 @@ from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.identity.models import User
-from app.modules.knowledge.rag.retrieval import retrieve_evidence
+from app.modules.knowledge.rag.retrieval import _fuse_routes, retrieve_evidence
 from app.modules.organizations.models import Company
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
@@ -112,3 +112,40 @@ def test_dual_chunk_retrieval_fails_closed_when_a_frozen_document_lacks_a_varian
                 SLIDING_WINDOW_CHUNK_STRATEGY,
             ),
         )
+
+
+def test_rag_fuse_routes_deduplicates_duplicate_chunks_within_same_route() -> None:
+    def _row(chunk_id: int, content: str, score: float) -> dict:
+        return {
+            "chunk_id": chunk_id,
+            "document_id": 10,
+            "content": content,
+            "score": score,
+            "chunk_strategy": PARAGRAPH_CHUNK_STRATEGY,
+        }
+
+    # "dup text" appears twice in route_a (ranks 1 and 2) but should only receive
+    # its rank-1 contribution once, so "both routes" (rank 3 in route_a + rank 1
+    # in route_b) still outranks it.
+    fused = _fuse_routes(
+        [
+            (
+                "paragraph_v1",
+                [
+                    _row(1, "dup  text", 0.90),
+                    _row(2, "dup text", 0.70),
+                    _row(3, "both routes", 0.85),
+                ],
+            ),
+            (
+                "keyword:paragraph_v1",
+                [
+                    _row(3, "both routes", 0.80),
+                ],
+            ),
+        ]
+    )
+
+    assert [item.content for item in fused] == ["both routes", "dup  text"]
+    assert fused[0].retrieval_strategies == ("paragraph_v1", "keyword:paragraph_v1")
+    assert fused[1].retrieval_strategies == ("paragraph_v1",)

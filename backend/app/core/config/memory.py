@@ -9,13 +9,14 @@ from app.core.config.base import ConfigDomain, require_positive
 
 class MemoryConfig(ConfigDomain):
     memory_planner_max_tokens: int = 1024
-    memory_ttl_days: int = 30
+    # Archival retrieval visibility window (days), decoupled from soft-delete purge.
+    memory_retrieval_visible_days: int = 365
     # Soft-deleted memories are purged after this many days.
     memory_soft_delete_retention_days: int = 90
 
     @field_validator(
         "memory_planner_max_tokens",
-        "memory_ttl_days",
+        "memory_retrieval_visible_days",
         "memory_soft_delete_retention_days",
     )
     @classmethod

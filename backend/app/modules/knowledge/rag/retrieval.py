@@ -3,6 +3,7 @@ from datetime import date
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import EmbeddingError, VectorSearchError
 from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.rrf import fuse_rrf
 from app.modules.documents.search_tokens import TOKENIZERS
 from app.modules.documents.vector_repository import (
     search_keyword_chunks,
@@ -140,19 +141,10 @@ def _evidence(row: dict, labels: tuple[str, ...]) -> EvidenceRef:
 def _fuse_routes(routes: list[tuple[str, list[dict]]]) -> list[EvidenceRef]:
     """Reciprocal rank fusion: rank position decides, so routes with different
     score scales can be combined.  Text found twice counts as one chunk."""
-    rrf_k = runtime_settings().rag_rrf_k  # a larger value flattens rank differences
-    fused: dict[tuple[int, str], dict] = {}
-    for label, rows in routes:
-        for rank, row in enumerate(rows, start=1):
-            key = (row["document_id"], " ".join(row["content"].split()))
-            entry = fused.setdefault(key, {"row": row, "labels": [], "rrf": 0.0})
-            entry["rrf"] += 1 / (rrf_k + rank)
-            entry["labels"].append(label)
-            if float(row["score"]) > float(entry["row"]["score"]):
-                entry["row"] = row
-    ranked = sorted(
-        fused.values(),
-        key=lambda entry: (entry["rrf"], entry["row"]["score"]),
-        reverse=True,
+    fused = fuse_rrf(
+        routes,
+        key_fn=lambda row: (row["document_id"], " ".join(row["content"].split())),
+        score_fn=lambda row: float(row["score"]),
+        rrf_k=runtime_settings().rag_rrf_k,
     )
-    return [_evidence(entry["row"], tuple(entry["labels"])) for entry in ranked]
+    return [_evidence(entry.item, entry.labels) for entry in fused]
