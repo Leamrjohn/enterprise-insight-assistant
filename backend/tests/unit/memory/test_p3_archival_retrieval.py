@@ -494,3 +494,110 @@ def test_backfill_celery_task_handles_failure_without_raising(monkeypatch) -> No
     result = memory_tasks.backfill_memory_embedding(123, 45)
     assert result == {"memory_id": 123, "company_id": 45, "updated": False}
     assert fake_db.rolled_back is True
+
+
+class _StubReranker:
+    """Scores by a marker word; raises when told to, like a lost tool service."""
+
+    def __init__(self, relevant: str, *, broken: bool = False) -> None:
+        self.relevant = relevant
+        self.broken = broken
+
+    def score(self, question: str, passages: list[str]) -> list[float]:
+        if self.broken:
+            raise RuntimeError("mcp_transport_unavailable")
+        return [0.9 if self.relevant in passage else 0.1 for passage in passages]
+
+
+def test_reranker_drops_vector_hits_that_only_share_phrasing(db_session, test_user):
+    company = _setup_company(db_session, test_user, "p3-rerank-filter")
+    shared = _unit_vec(5)  # both memories look identical to cosine
+    relevant = _add_memory(
+        db_session, company, test_user, "库存周转天数偏高需清理呆滞", embedding=shared
+    )
+    _add_memory(db_session, company, test_user, "一月营收环比增长", embedding=shared)
+    embedder = _StubEmbedder({"存货": shared}, default=_unit_vec(6))
+
+    selected, manifest = select_planner_memories(
+        db_session,
+        company_id=company.id,
+        user_id=test_user.id,
+        question="存货积压情况",
+        embedder=embedder,
+        reranker=_StubReranker("库存"),
+    )
+
+    assert [m["memory_id"] for m in selected] == [relevant.id]
+    assert manifest["rerank"] == {"scored": 2, "kept": 1}
+
+
+def test_reranker_failure_keeps_keyword_recall_only(db_session, test_user):
+    company = _setup_company(db_session, test_user, "p3-rerank-degrade")
+    keyword_hit = _add_memory(
+        db_session,
+        company,
+        test_user,
+        "客户CUST-0281已纳入重点催收",
+        embedding=_unit_vec(7),
+    )
+    _add_memory(
+        db_session, company, test_user, "华东仓储盘点稳定", embedding=_unit_vec(8)
+    )
+    embedder = _StubEmbedder({"CUST-0281": _unit_vec(8)}, default=_unit_vec(8))
+
+    selected, manifest = select_planner_memories(
+        db_session,
+        company_id=company.id,
+        user_id=test_user.id,
+        question="CUST-0281催收情况",
+        embedder=embedder,
+        reranker=_StubReranker("", broken=True),
+    )
+
+    assert [m["memory_id"] for m in selected] == [keyword_hit.id]
+    assert manifest["rerank"]["degraded"] is True
+
+
+def test_remote_reranker_raises_when_the_tool_service_refuses(monkeypatch):
+    from app.modules.memory import remote_rerank
+    from app.modules.runtime.tools.mcp_client import ServiceReply
+
+    monkeypatch.setattr(
+        remote_rerank,
+        "call_tool",
+        lambda *a, **k: ServiceReply(
+            success=False, error_code="tool_current_authorization_denied"
+        ),
+    )
+    reranker = remote_rerank.RemoteReranker(object(), server="http://tools", key=b"k")  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="authorization_denied"):
+        reranker.score("问题", ["记忆"])
+
+
+def test_reranker_order_replaces_cosine_order(db_session, test_user):
+    company = _setup_company(db_session, test_user, "p3-rerank-order")
+    closer = _add_memory(
+        db_session, company, test_user, "华南门店客流平稳", embedding=_unit_vec(10)
+    )
+    better = _add_memory(
+        db_session,
+        company,
+        test_user,
+        "华南门店库存积压需促销清理",
+        embedding=_mix_vec([(10, 0.8), (11, 0.6)]),
+    )
+    embedder = _StubEmbedder({"存货": _unit_vec(10)}, default=_unit_vec(12))
+
+    class _Prefers:
+        def score(self, question, passages):
+            return [0.95 if "库存" in p else 0.5 for p in passages]
+
+    selected, _ = select_planner_memories(
+        db_session,
+        company_id=company.id,
+        user_id=test_user.id,
+        question="存货滞销",  # no keyword shared with either memory
+        embedder=embedder,
+        reranker=_Prefers(),
+    )
+    assert [m["memory_id"] for m in selected] == [better.id, closer.id]

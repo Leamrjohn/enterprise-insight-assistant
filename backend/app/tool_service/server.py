@@ -118,6 +118,18 @@ def warm_up() -> None:
     _rag_tool()
 
 
+def _memory_rerank(arguments: dict[str, Any]) -> dict[str, list[float]]:
+    from app.core.settings import get_settings
+    from app.modules.knowledge.rag.reranker import LocalCrossEncoderReranker
+    from app.modules.runtime.schemas import MemoryRerankInputSchema
+
+    request = MemoryRerankInputSchema.model_validate(arguments)
+    scores = LocalCrossEncoderReranker(get_settings().reranker_model).score(
+        request.question, request.passages
+    )
+    return {"scores": scores}
+
+
 def _rag_search(arguments: dict[str, Any]) -> Any:
     from app.modules.analysis.tool_protocol import ToolInput
 
@@ -195,6 +207,7 @@ DEFAULT_TOOLS: Mapping[str, ToolHandler | ServiceTool] = {
     "doc_read": ServiceTool(read=documents.doc_read),
     "doc_version_diff": ServiceTool(read=documents.doc_version_diff),
     "memory_search": ServiceTool(read=history.memory_search),
+    "memory_rerank": ServiceTool(run=_memory_rerank),
     "report_search": ServiceTool(read=history.report_search),
     "report_export": ServiceTool(read=history.report_export),
 }

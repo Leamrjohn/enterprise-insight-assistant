@@ -14,6 +14,7 @@ from app.modules.runtime.schemas import (
     DocVersionDiffInputSchema,
     FeedbackSubmitInputSchema,
     MemoryForgetInputSchema,
+    MemoryRerankInputSchema,
     MemorySearchInputSchema,
     MemoryWriteInputSchema,
     MetricLookupInputSchema,
@@ -32,6 +33,7 @@ from app.modules.runtime.tools.evidence import (
     DocListOutput,
     DocReadOutput,
     DocVersionDiffOutput,
+    MemoryRerankOutput,
     MemorySearchOutput,
     MetricLookupOutput,
     RAGSearchOutput,
@@ -210,6 +212,18 @@ TOOLS: tuple[ToolDefinition, ...] = (
             example={"query": "华东 销售额"},
             common_errors=("把整段问题原样作为关键词",),
         ),
+    ),
+    # Worker-only (no model_text, so no toolset can offer it to a model): scores
+    # recalled memories with the reranker the tool service keeps warm.
+    ToolDefinition(
+        name="memory_rerank",
+        contract_version="memory_rerank/v1",
+        input_model=MemoryRerankInputSchema,
+        permission="memory:read",
+        data_class="public",
+        transport="mcp",
+        output_model=MemoryRerankOutput,
+        to_evidence=lambda _output: [],
     ),
     ToolDefinition(
         name="report_search",
