@@ -47,7 +47,8 @@ case "${1:-}" in
     # Only the policy the main chain uses (settings.rag_retrieval_policy); the
     # eight-policy comparison stays a manual experiment (about 25 minutes).
     HF_HUB_OFFLINE=1 python scripts/evaluation/run_retrieval_evaluation.py \
-      --policies paragraph_jieba_rrf_rerank_v1 > "$out/retrieval.json"
+      --policies "$(python -c 'from app.core.config.settings import get_settings; print(get_settings().rag_retrieval_policy)')" \
+      > "$out/retrieval.json"
     python "$gate" retrieval "$out/retrieval.json"
     ;;
   long_conversation)
