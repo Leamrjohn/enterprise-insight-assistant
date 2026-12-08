@@ -278,6 +278,8 @@ def metric_contract_lines(catalog: SnapshotCatalog | None) -> list[str]:
         ]
         if mandatory_filters:
             details.append(mandatory_filters)
+        elif definition.status_scope_note:
+            details.append(definition.status_scope_note)
         lines.append(
             f"- {definition.reference}: {definition.display_name}，"
             + "；".join(details)

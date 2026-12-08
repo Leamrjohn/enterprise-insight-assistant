@@ -532,6 +532,13 @@ def _has_required_equality(
     return False
 
 
+_AGGREGATE_NODES: dict[str, type[exp.Expression]] = {
+    "SUM": exp.Sum,
+    "COUNT": exp.Count,
+    "AVG": exp.Avg,
+}
+
+
 def _matches_metric_argument(
     argument: exp.Expression,
     aliases: dict[str, str],
@@ -552,16 +559,17 @@ def _has_disallowed_no_data_default(
     aliases: dict[str, str],
     definition: MetricDefinition,
 ) -> bool:
-    """True when any SUM on the metric masks empty groups via COALESCE or CASE ELSE non-NULL."""
-    if definition.aggregate_function != "SUM":
+    """True when SUM/AVG masks empty or NULL values via COALESCE or CASE ELSE."""
+    if definition.aggregate_function not in ("SUM", "AVG"):
         return False
-    for aggregate in statement.find_all(exp.Sum):
+    aggregate_type = _AGGREGATE_NODES[definition.aggregate_function]
+    for aggregate in statement.find_all(aggregate_type):
         scope = aggregate.find_ancestor(exp.Select)
         scope_aliases = (
             _select_table_aliases(scope) if scope is not None else None
         ) or aliases
         argument = aggregate.this
-        if isinstance(argument, exp.Case) and argument.this is None:
+        if isinstance(argument, exp.Case):
             ifs = argument.args.get("ifs") or []
             matches_any_then = any(
                 isinstance(if_node, exp.If)
@@ -578,6 +586,10 @@ def _has_disallowed_no_data_default(
             ):
                 return True
         elif (
+            definition.aggregate_function == "AVG"
+            and isinstance(argument, exp.Coalesce)
+            and _matches_metric_argument(argument.this, scope_aliases, definition)
+        ) or (
             _matches_metric_argument(argument, scope_aliases, definition)
             and aggregate.find_ancestor(exp.Coalesce) is not None
         ):
@@ -635,11 +647,11 @@ def _required_aggregates(
     *,
     passthrough_ctes: dict[str, _CtePkPassthrough] | None = None,
 ) -> list[exp.Expression]:
-    aggregate_type = exp.Sum if definition.aggregate_function == "SUM" else exp.Count
+    aggregate_type = _AGGREGATE_NODES[definition.aggregate_function]
     cte_map = passthrough_ctes or {}
     found: list[exp.Expression] = []
     for aggregate in statement.find_all(aggregate_type):
-        # A defaulted sum would report 0 where the honest answer is "no data".
+        # A defaulted sum or avg would report 0 where the honest answer is "no data".
         if aggregate.find_ancestor(exp.Coalesce) is not None:
             continue
         scope = aggregate.find_ancestor(exp.Select)

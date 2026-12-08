@@ -65,6 +65,7 @@ def test_metric_lookup_returns_only_the_metrics_this_snapshot_can_compute():
     assert [m["reference"] for m in result["metrics"]] == [
         "revenue/v1",
         "delivered_order_count/v1",
+        "avg_order_amount/v1",
     ]
 
 
@@ -91,7 +92,9 @@ def test_an_unknown_or_unavailable_metric_comes_back_with_the_choices():
         "tool_arguments_invalid",
         True,
     )
-    assert result.model_feedback.endswith("可选：销售额、已交付订单数")
+    assert result.model_feedback.endswith(
+        "可选：销售额、已交付订单数、已交付订单平均金额"
+    )
 
 
 # --- dimension_list --------------------------------------------------------------
@@ -176,6 +179,7 @@ def test_data_freshness_queries_each_time_column_once(executed):
             for reference, name in (
                 ("revenue/v1", "销售额"),
                 ("delivered_order_count/v1", "已交付订单数"),
+                ("avg_order_amount/v1", "已交付订单平均金额"),
             )
         ]
     }
