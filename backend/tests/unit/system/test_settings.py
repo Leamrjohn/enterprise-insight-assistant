@@ -1,4 +1,8 @@
 import pytest
+from app.core.config.security import (
+    DEVELOPMENT_JWT_SECRET,
+    DEVELOPMENT_TOOL_CONTEXT_SIGNING_KEY,
+)
 from app.core.settings import (
     DEVELOPMENT_CAPACITY_SIGNAL_TOKEN,
     EXECUTION_LEASE_SECONDS,
@@ -116,3 +120,32 @@ def test_input_artifact_upload_lease_seconds_rejects_non_positive_values(
 ) -> None:
     with pytest.raises(ValidationError):
         Settings(input_artifact_upload_lease_seconds=lease_seconds)
+
+
+# Explicit, so a real key in a local config file cannot change these tests.
+_DEFAULT_KEYS = {
+    "jwt_secret": DEVELOPMENT_JWT_SECRET,
+    "tool_context_signing_key": DEVELOPMENT_TOOL_CONTEXT_SIGNING_KEY,
+}
+
+
+def test_development_default_keys_log_a_warning(caplog) -> None:
+    with caplog.at_level("WARNING", logger="app.core.config.settings"):
+        Settings(app_env="development", **_DEFAULT_KEYS)
+    assert "development default" in caplog.text
+    assert "JWT_SECRET" in caplog.text
+
+
+def test_production_rejects_the_development_jwt_secret() -> None:
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(app_env="production", **_DEFAULT_KEYS)
+
+
+def test_compose_lets_app_env_be_overridden() -> None:
+    from pathlib import Path
+
+    path = Path(__file__).parents[4] / "docker-compose.yml"
+    if not path.is_file():
+        pytest.skip("docker-compose.yml is outside this checkout")
+    compose = path.read_text(encoding="utf-8")
+    assert "  APP_ENV: ${APP_ENV:-development}\n" in compose.replace("\r\n", "\n")

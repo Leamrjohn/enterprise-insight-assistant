@@ -104,6 +104,26 @@ class Settings(
             raise ValueError(
                 "TOOL_CONTEXT_SIGNING_KEY must be configured in production"
             )
+        if self.app_env == "development":
+            defaults = [
+                name
+                for name, value, default in (
+                    ("JWT_SECRET", self.jwt_secret, DEVELOPMENT_JWT_SECRET),
+                    (
+                        "TOOL_CONTEXT_SIGNING_KEY",
+                        self.tool_context_signing_key,
+                        DEVELOPMENT_TOOL_CONTEXT_SIGNING_KEY,
+                    ),
+                )
+                if value.get_secret_value() == default
+            ]
+            if defaults:
+                # Names only; production refuses these defaults outright.
+                logger.warning(
+                    "Using development default for %s; set APP_ENV=production "
+                    "with real keys before exposing this service",
+                    ", ".join(defaults),
+                )
 
         object_storage_values = (
             self.input_artifact_object_storage_endpoint_url,
