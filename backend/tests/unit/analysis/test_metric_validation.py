@@ -587,3 +587,188 @@ def test_rows_kept_once_ignores_joins_that_are_not_a_foreign_key() -> None:
     assert rows_kept_once(
         {"o"}, aliases, equalities, _DEMO_FOREIGN_KEYS, _DEMO_UNIQUE
     ) == {"o"}
+
+
+def test_cte_where_satisfies_frozen_comparison_scope() -> None:
+    sql = (
+        "WITH jul AS ("
+        "  SELECT c.id, SUM(o.total_amount) AS rev FROM sales_orders o"
+        "  JOIN customers c ON c.id = o.customer_id"
+        "  WHERE c.region_code = 'EAST' AND o.status = 'delivered'"
+        "    AND o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-08-01'"
+        "  GROUP BY c.id"
+        "), aug AS ("
+        "  SELECT c.id, SUM(o.total_amount) AS rev FROM sales_orders o"
+        "  JOIN customers c ON c.id = o.customer_id"
+        "  WHERE c.region_code = 'EAST' AND o.status = 'delivered'"
+        "    AND o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'"
+        "  GROUP BY c.id"
+        ") SELECT jul.id, aug.rev - jul.rev FROM jul FULL OUTER JOIN aug ON aug.id = jul.id"
+    )
+    assessment = assess_metric_query(
+        sql,
+        _contract(*_REV),
+        evaluation_scope={
+            "period": "2025-08 compared_to 2025-07",
+            "entities": ["华东"],
+        },
+        catalog=DEMO_CATALOG,
+    )
+    assert assessment.status == "supported", assessment.reason
+
+
+def test_cte_where_still_rejects_missing_month_or_unfiltered_second_cte() -> None:
+    missing_month = (
+        "WITH jul AS ("
+        "  SELECT c.id, SUM(o.total_amount) AS rev FROM sales_orders o"
+        "  JOIN customers c ON c.id = o.customer_id"
+        "  WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-07-01'"
+        "    AND o.order_date < DATE '2025-08-01' GROUP BY c.id"
+        ") SELECT id, rev FROM jul"
+    )
+    assert (
+        assess_metric_query(
+            missing_month,
+            _contract(*_REV),
+            evaluation_scope={"period": "2025-08 compared_to 2025-07", "entities": []},
+            catalog=DEMO_CATALOG,
+        ).status
+        == "incomplete"
+    )
+
+    unfiltered_second = (
+        "WITH jul AS ("
+        "  SELECT c.id, SUM(o.total_amount) AS rev FROM sales_orders o"
+        "  JOIN customers c ON c.id = o.customer_id"
+        "  WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-07-01'"
+        "    AND o.order_date < DATE '2025-08-01' GROUP BY c.id"
+        "), aug AS ("
+        "  SELECT c.id, SUM(o.total_amount) AS rev FROM sales_orders o"
+        "  JOIN customers c ON c.id = o.customer_id"
+        "  WHERE o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'"
+        "  GROUP BY c.id"
+        ") SELECT jul.id, aug.rev - jul.rev FROM jul JOIN aug ON aug.id = jul.id"
+    )
+    assert (
+        assess_metric_query(
+            unfiltered_second,
+            _contract(*_REV),
+            evaluation_scope={"period": "2025-08 compared_to 2025-07", "entities": []},
+            catalog=DEMO_CATALOG,
+        ).status
+        == "insufficient"
+    )
+
+
+def test_conditional_sum_case_accepts_null_else_and_rejects_else_zero() -> None:
+    good = (
+        "SELECT c.name,"
+        " SUM(CASE WHEN o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-08-01'"
+        " THEN o.total_amount END) AS jul_rev,"
+        " SUM(CASE WHEN o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'"
+        " THEN o.total_amount ELSE NULL END) AS aug_rev"
+        " FROM sales_orders o JOIN customers c ON c.id = o.customer_id"
+        " WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-07-01'"
+        "   AND o.order_date < DATE '2025-09-01' GROUP BY c.name"
+    )
+    assert (
+        assess_metric_query(
+            good,
+            _contract(*_REV),
+            evaluation_scope={"period": "2025-08 compared_to 2025-07", "entities": []},
+            catalog=DEMO_CATALOG,
+        ).status
+        == "supported"
+    )
+
+    bad_else_zero = good.replace("ELSE NULL", "ELSE 0")
+    assert (
+        assess_metric_query(
+            bad_else_zero,
+            _contract(*_REV),
+            evaluation_scope={"period": "2025-08 compared_to 2025-07", "entities": []},
+            catalog=DEMO_CATALOG,
+        ).status
+        == "insufficient"
+    )
+
+
+def test_narrow_single_table_cte_pk_passthrough_and_anti_spoofing() -> None:
+    good = (
+        "WITH top_orders AS ("
+        "  SELECT o.id, o.customer_id, o.total_amount FROM sales_orders o"
+        "  WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01'"
+        "    AND o.order_date < DATE '2026-01-01'"
+        "  ORDER BY o.total_amount DESC LIMIT 20"
+        ") SELECT c.region_code, COUNT(t.id) FROM top_orders t"
+        " JOIN customers c ON c.id = t.customer_id GROUP BY c.region_code"
+    )
+    assert (
+        assess_metric_query(good, _contract(*_CNT), catalog=DEMO_CATALOG).status
+        == "supported"
+    )
+
+    outer_fanout = (
+        "WITH top_orders AS ("
+        "  SELECT o.id, o.customer_id FROM sales_orders o"
+        "  WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01'"
+        "  LIMIT 20"
+        ") SELECT COUNT(t.id) FROM top_orders t"
+        " JOIN sales_order_items i ON i.order_id = t.id"
+    )
+    assert (
+        assess_metric_query(outer_fanout, _contract(*_CNT), catalog=DEMO_CATALOG).status
+        == "insufficient"
+    )
+
+    spoofed_fk = (
+        "WITH bad AS ("
+        "  SELECT o.id, o.sales_rep_id AS customer_id FROM sales_orders o"
+        "  WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01'"
+        "  LIMIT 20"
+        ") SELECT c.region_code, COUNT(b.id) FROM bad b"
+        " JOIN customers c ON c.id = b.customer_id GROUP BY c.region_code"
+    )
+    assert (
+        assess_metric_query(spoofed_fk, _contract(*_CNT), catalog=DEMO_CATALOG).status
+        == "insufficient"
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            "WITH d AS (SELECT o.id FROM sales_orders o"
+            " WHERE o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-09-01')"
+            " SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.status = 'delivered'"
+        ),
+        (
+            "WITH d AS (SELECT o.id FROM sales_orders o"
+            " WHERE o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-09-01')"
+            " SELECT SUM(o.total_amount) FROM sales_orders o"
+            " WHERE o.status = 'delivered' AND o.order_date >= DATE '2020-01-01'"
+        ),
+        (
+            "WITH a AS (SELECT SUM(o.total_amount) AS r FROM sales_orders o"
+            " WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-07-01'),"
+            " b AS (SELECT SUM(o.total_amount) AS r FROM sales_orders o"
+            " WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-08-01'"
+            " AND o.order_date < DATE '2025-09-01')"
+            " SELECT a.r, b.r FROM a CROSS JOIN b"
+        ),
+    ],
+    ids=[
+        "decoy_cte_without_main_time_filter",
+        "decoy_cte_with_unbounded_main_time_filter",
+        "unbounded_first_metric_cte",
+    ],
+)
+def test_decoy_and_unbounded_ctes_cannot_bypass_comparison_scope(sql: str) -> None:
+    assessment = assess_metric_query(
+        sql,
+        _contract(*_REV),
+        evaluation_scope={"period": "2025-08 compared_to 2025-07", "entities": []},
+        catalog=DEMO_CATALOG,
+    )
+    assert assessment.status == "incomplete", assessment.reason
