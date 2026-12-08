@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import re
 import time
@@ -14,7 +15,13 @@ from app.modules.observability.rejection_audit import record_analysis_request_re
 logger = logging.getLogger("app.request")
 
 # ── 限流 ──────────────────────────────────
-_rate_limit_store: dict[str, list[float]] = {}
+_rate_limit_store: dict[str, list[float]] = {}  # sha256(api key) -> request times
+# Separate store, so a flood of fake API keys cannot evict a blocked login source.
+_login_failure_store: dict[str, list[float]] = {}  # client host -> failed logins
+MAX_TRACKED_KEYS = 10_000
+LOGIN_PATH = "/auth/login"
+LOGIN_MAX_FAILURES = 10
+LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60
 _CONVERSATION_MESSAGE_PATH = re.compile(r"^/conversations/\d+/messages$")
 _AUDITED_REJECTION_STATUSES = {403, 404, 409, 422, 429}
 
@@ -28,35 +35,64 @@ def _is_audited_analysis_rejection(request: Request, response: Response) -> bool
     )
 
 
+def _rate_limited() -> JSONResponse:
+    return JSONResponse(
+        status_code=429,
+        content={
+            "code": "rate_limited",
+            "message": "请求过于频繁，请稍后重试。",
+            "details": [],
+        },
+    )
+
+
+def _recent(store: dict[str, list[float]], key: str, window: float) -> list[float]:
+    """Times for key inside the window; expired keys are dropped from the store."""
+    cutoff = time.time() - window
+    kept = [ts for ts in store.get(key, ()) if ts > cutoff]
+    if kept:
+        store[key] = kept
+    else:
+        store.pop(key, None)
+    return kept
+
+
+def _remember(store: dict[str, list[float]], key: str) -> None:
+    if key not in store and len(store) >= MAX_TRACKED_KEYS:
+        store.pop(next(iter(store)))  # oldest inserted key
+    store.setdefault(key, []).append(time.time())
+
+
+def _forget_one(store: dict[str, list[float]], key: str) -> None:
+    times = store.get(key)
+    if times:
+        times.pop()
+    if not times:
+        store.pop(key, None)
+
+
+def _client_host(request: Request) -> str:
+    # Never X-Forwarded-For: any caller can set it.
+    return request.client.host if request.client else "unknown"
+
+
 def _check_rate_limit(api_key: str) -> JSONResponse | None:
     """检查 API Key 是否超过频率限制。超限返回 429，未超限返回 None。"""
     if not api_key:
         return None
-
-    now = time.time()
-    timestamps = _rate_limit_store.get(api_key)
-
-    if timestamps is None:
-        _rate_limit_store[api_key] = [now]
-        return None
-
-    # 清理滑动窗口（RATE_LIMIT_WINDOW_SECONDS）之外的时间戳
     settings = get_settings()
-    cutoff = now - settings.rate_limit_window_seconds
-    timestamps[:] = [ts for ts in timestamps if ts > cutoff]
-
-    if len(timestamps) >= settings.rate_limit_max_requests:
-        return JSONResponse(
-            status_code=429,
-            content={
-                "code": "rate_limited",
-                "message": "请求过于频繁，请稍后重试。",
-                "details": [],
-            },
-        )
-
-    timestamps.append(now)
+    key = hashlib.sha256(api_key.encode()).hexdigest()
+    if (
+        len(_recent(_rate_limit_store, key, settings.rate_limit_window_seconds))
+        >= settings.rate_limit_max_requests
+    ):
+        return _rate_limited()
+    _remember(_rate_limit_store, key)
     return None
+
+
+def _is_login(request: Request) -> bool:
+    return request.method == "POST" and request.url.path == LOGIN_PATH
 
 
 async def request_context_middleware(
@@ -75,6 +111,17 @@ async def request_context_middleware(
     rate_limit_response = _check_rate_limit(api_key)
     if rate_limit_response is not None:
         return rate_limit_response
+    # Refuse before the handler, so blocked guesses never reach password hashing.
+    # Count the attempt up front and refund it unless it fails: checking only after
+    # the response let parallel guesses all pass the check.
+    login_host = _client_host(request) if _is_login(request) else None
+    if login_host is not None:
+        if (
+            len(_recent(_login_failure_store, login_host, LOGIN_FAILURE_WINDOW_SECONDS))
+            >= LOGIN_MAX_FAILURES
+        ):
+            return _rate_limited()
+        _remember(_login_failure_store, login_host)
 
     start_time = time.perf_counter()
 
@@ -112,6 +159,8 @@ async def request_context_middleware(
             2,
         )
         response.headers["X-Request-ID"] = request_id
+        if login_host is not None and response.status_code != 401:
+            _forget_one(_login_failure_store, login_host)
         if _is_audited_analysis_rejection(request, response):
             record_analysis_request_rejection(
                 company_id=request.state.company_id,

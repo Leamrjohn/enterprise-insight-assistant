@@ -1,5 +1,6 @@
 x-backend-environment: &backend-environment
-  APP_ENV: development
+  # Overridable so production can be selected; production refuses default keys.
+  APP_ENV: ${APP_ENV:-development}
   DATABASE_HOST: postgres
   DATABASE_PORT: 5432
   DATABASE_NAME: agent_platform

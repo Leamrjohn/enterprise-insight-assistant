@@ -32,6 +32,16 @@ from sqlalchemy.orm import Session
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limits() -> Generator[None, None, None]:
+    """Failed logins from earlier tests (one shared client host) must not add up to a 429."""
+    from app.core import middleware
+
+    middleware._rate_limit_store.clear()
+    middleware._login_failure_store.clear()
+    yield
+
+
 @pytest.fixture(scope="session")
 def migrated_test_database() -> None:
     if engine.url.database != "agent_platform_test":
