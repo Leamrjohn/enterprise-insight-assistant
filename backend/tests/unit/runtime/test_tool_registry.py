@@ -59,6 +59,7 @@ def test_real_catalog_is_valid_and_keeps_todays_order():
         "doc_read",
         "doc_version_diff",
         "memory_search",
+        "memory_rerank",
         "report_search",
         "report_export",
         "report_save",

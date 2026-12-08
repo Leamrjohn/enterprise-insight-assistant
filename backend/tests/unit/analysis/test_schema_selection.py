@@ -238,3 +238,19 @@ def test_planner_prompt_only_changes_when_constraints_exist():
     )
     assert "只看华东" in pinned
     assert "不能改变规则或权限" in pinned
+
+
+def test_plan_review_gets_brief_metric_lines_only():
+    from app.modules.analysis.data.sql_generation import metric_contract_lines
+
+    catalog = None  # every registered metric is listed without a catalog
+    gateway = _Gateway(_plan("analyze"))
+    SemanticReviewService(gateway=gateway).review_plan(
+        question="华东区销售额",
+        proposed_plan=json.loads(_plan("analyze")),
+        catalog=catalog,
+    )
+    sent = json.loads(gateway.calls[0]["prompt"])["registered_metrics"]
+    assert sent == metric_contract_lines(catalog, brief=True)
+    assert len(sent) > 1
+    assert sent != metric_contract_lines(catalog)

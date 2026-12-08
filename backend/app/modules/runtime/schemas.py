@@ -129,6 +129,14 @@ class MemorySearchInputSchema(BaseModel):
     query: str = Field(min_length=1, max_length=200, description="要找的结论关键词")
 
 
+class MemoryRerankInputSchema(BaseModel):
+    """Worker-only: score recalled memories against the question (never shown to the model)."""
+
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=2000)
+    passages: list[str] = Field(min_length=1, max_length=8)
+
+
 class ReportSearchInputSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(min_length=1, max_length=200, description="要找的报告关键词")

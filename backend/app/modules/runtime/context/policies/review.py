@@ -10,8 +10,8 @@ from app.modules.runtime.context.engine import ContextPolicy, SectionRule
 
 REVIEW_PLAN = ContextPolicy(
     node="review_plan",
-    version="review_plan/1",
-    budget_tokens=3000,
+    version="review_plan/2",
+    budget_tokens=4000,
     output_reserve_tokens=256,
     sections={
         "schema_snapshot": SectionRule(),
@@ -27,8 +27,8 @@ REVIEW_PLAN = ContextPolicy(
 
 REVIEW_SQL = ContextPolicy(
     node="review_sql",
-    version="review_sql/1",
-    budget_tokens=3000,
+    version="review_sql/2",
+    budget_tokens=4000,
     output_reserve_tokens=256,
     sections={
         "schema_snapshot": SectionRule(),

@@ -98,6 +98,10 @@ class MemorySearchOutput(_Output):
     memories: list[_Memory]
 
 
+class MemoryRerankOutput(_Output):
+    scores: list[float]
+
+
 class _ReportHit(_Output):
     task_id: int
     question: str

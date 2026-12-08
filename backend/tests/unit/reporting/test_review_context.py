@@ -84,10 +84,10 @@ def test_both_reviews_send_the_same_text_in_every_mode(mode, monkeypatch):
 
 def test_shadow_and_enforce_name_their_manifests(monkeypatch):
     assert _review_plan(monkeypatch, "shadow")[0]["manifest"].policy == (
-        "review_plan/1:shadow"
+        "review_plan/2:shadow"
     )
     manifest = _review_sql(monkeypatch, "enforce")[0]["manifest"]
-    assert manifest.policy == "review_sql/1"
+    assert manifest.policy == "review_sql/2"
     # Every payload key is a section of the policy, so enforce sends all of them.
     assert all(entry.action == "kept" for entry in manifest.sections)
 
