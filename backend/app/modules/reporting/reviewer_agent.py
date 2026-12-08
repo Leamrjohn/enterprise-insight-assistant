@@ -10,7 +10,11 @@ from app.core.exceptions import (
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.tool_protocol import Tool
-from app.modules.reporting.citation_patterns import CITATION_PATTERN
+from app.modules.reporting.citation_patterns import (
+    citation_ids,
+    has_loose_citation,
+    has_unparsed_citation,
+)
 from app.modules.reporting.composer import (
     apply_reviewed_hypothesis,
     compose_report,
@@ -119,13 +123,11 @@ def _validate_final_answer(
     else:
         # No document evidence: any citation is invented, and the number check
         # strips citations, so nothing else would stop it from being published.
-        invalid_citation_ids = list(
-            dict.fromkeys(
-                int(match.group(1) or match.group(2))
-                for match in CITATION_PATTERN.finditer(answer)
-            )
-        )
-        citations_valid = not invalid_citation_ids
+        invalid_citation_ids = citation_ids(answer)
+        citations_valid = not invalid_citation_ids and not has_loose_citation(answer)
+    # A citation-looking fragment no parser read is refused in both branches.
+    unparsed_citation = has_unparsed_citation(answer)
+    citations_valid = citations_valid and not unparsed_citation
     coverage, uncovered = calculate_coverage(question, knowledge_evidences, answer)
     # Coverage is a diagnostic signal. Citation ownership and parser checks are
     # the hard boundary; a lexical score must not discard otherwise valid evidence.
@@ -138,6 +140,7 @@ def _validate_final_answer(
             "numbers_valid": numbers_valid,
             "number_errors": number_errors,
             "citations_valid": citations_valid,
+            "unparsed_citation": unparsed_citation,
             "invalid_citation_ids": invalid_citation_ids,
             "coverage": coverage,
             "uncovered_entities": uncovered,
