@@ -24,6 +24,89 @@ class MetricQueryAssessment:
     lineage_columns: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _CtePkPassthrough:
+    """Single-table CTE explicitly projecting a COUNT metric's PK with mandatory filters."""
+
+    cte_name: str
+    base_table: str
+    select: exp.Select
+    aliases: dict[str, str]
+    pk_columns: frozenset[str]
+    verbatim_columns: frozenset[str]
+
+
+def _select_table_aliases(scope: exp.Select) -> dict[str, str]:
+    from_ = scope.args.get("from_")
+    sources = [from_.this] if from_ is not None else []
+    sources += [join.this for join in scope.args.get("joins") or []]
+    return {
+        source.alias_or_name: source.name
+        for source in sources
+        if isinstance(source, exp.Table)
+    }
+
+
+def _cte_pk_passthrough_sources(
+    statement: exp.Select,
+    definition: MetricDefinition,
+) -> dict[str, _CtePkPassthrough]:
+    """Narrow CTE passthrough for COUNT(cte.pk): single base table, no joins,
+    explicit PK projection (no SELECT *), and all mandatory_equals satisfied inside CTE.
+    """
+    if definition.aggregate_function != "COUNT":
+        return {}
+    with_ = statement.args.get("with_")
+    if not isinstance(with_, exp.With):
+        return {}
+    agg_table = definition.aggregate_source_column.split(".", 1)[0]
+    result: dict[str, _CtePkPassthrough] = {}
+    for cte in with_.expressions:
+        cte_select = cte.this
+        if not isinstance(cte_select, exp.Select):
+            continue
+        if cte_select.args.get("joins"):
+            continue
+        from_ = cte_select.args.get("from_")
+        if from_ is None or not isinstance(from_.this, exp.Table):
+            continue
+        if from_.this.name != agg_table:
+            continue
+        cte_aliases = {from_.this.alias_or_name: from_.this.name}
+        pk_cols: set[str] = set()
+        verbatim_cols: set[str] = set()
+        for expr in cte_select.expressions:
+            target = expr.this if isinstance(expr, exp.Alias) else expr
+            out_name = (
+                expr.alias
+                if isinstance(expr, exp.Alias)
+                else (target.name if isinstance(target, exp.Column) else "")
+            )
+            if not isinstance(target, exp.Column) or not out_name:
+                continue
+            canon = _canonical_column(target, cte_aliases)
+            if canon == definition.aggregate_source_column:
+                pk_cols.add(out_name)
+            if canon == f"{agg_table}.{target.name}" and out_name == target.name:
+                verbatim_cols.add(out_name)
+        if not pk_cols:
+            continue
+        if not all(
+            _has_required_equality(cte_select, cte_aliases, col, val)
+            for col, val in definition.mandatory_equals
+        ):
+            continue
+        result[cte.alias_or_name] = _CtePkPassthrough(
+            cte_name=cte.alias_or_name,
+            base_table=agg_table,
+            select=cte_select,
+            aliases=cte_aliases,
+            pk_columns=frozenset(pk_cols),
+            verbatim_columns=frozenset(verbatim_cols),
+        )
+    return result
+
+
 def assess_metric_query(
     sql: str,
     contract: QueryContract | None,
@@ -87,7 +170,17 @@ def assess_metric_query(
             }
         )
     )
-    aggregates = _required_aggregates(statement, aliases, definition)
+    if _has_disallowed_no_data_default(statement, aliases, definition):
+        return MetricQueryAssessment(
+            status="insufficient",
+            reason=f"候选 SQL 未按指标定义聚合：{definition.aggregate_display}",
+            definition=definition,
+            lineage_columns=lineage_columns,
+        )
+    passthrough_ctes = _cte_pk_passthrough_sources(statement, definition)
+    aggregates = _required_aggregates(
+        statement, aliases, definition, passthrough_ctes=passthrough_ctes
+    )
     if not aggregates:
         return MetricQueryAssessment(
             status="insufficient",
@@ -100,10 +193,22 @@ def assess_metric_query(
         node
         for node in aggregates
         if _is_count_distinct(node)
-        or not _fan_out_tables(node, aggregate_table, catalog)
+        or not _fan_out_tables(
+            node,
+            aggregate_table,
+            catalog,
+            passthrough_ctes=passthrough_ctes,
+        )
     ]
     if not safe:
-        tables = "、".join(_fan_out_tables(aggregates[0], aggregate_table, catalog))
+        tables = "、".join(
+            _fan_out_tables(
+                aggregates[0],
+                aggregate_table,
+                catalog,
+                passthrough_ctes=passthrough_ctes,
+            )
+        )
         return MetricQueryAssessment(
             status="insufficient",
             reason=(
@@ -113,15 +218,21 @@ def assess_metric_query(
             definition=definition,
             lineage_columns=lineage_columns,
         )
-    scope = safe[0].find_ancestor(exp.Select) or statement
-    for column, expected_value in definition.mandatory_equals:
-        if not _has_required_equality(scope, aliases, column, expected_value):
-            return MetricQueryAssessment(
-                status="insufficient",
-                reason=f"候选 SQL 缺少指标定义要求的筛选：{column} = {expected_value}",
-                definition=definition,
-                lineage_columns=lineage_columns,
-            )
+    for node in safe:
+        cte_source = _aggregate_passthrough_cte(node, aliases, passthrough_ctes)
+        if cte_source is not None:
+            # Mandatory filters were already verified inside the single-table CTE.
+            continue
+        scope = node.find_ancestor(exp.Select) or statement
+        scope_aliases = _select_table_aliases(scope) or aliases
+        for column, expected_value in definition.mandatory_equals:
+            if not _has_required_equality(scope, scope_aliases, column, expected_value):
+                return MetricQueryAssessment(
+                    status="insufficient",
+                    reason=f"候选 SQL 缺少指标定义要求的筛选：{column} = {expected_value}",
+                    definition=definition,
+                    lineage_columns=lineage_columns,
+                )
     missing_columns = sorted(definition.source_columns - set(lineage_columns))
     if missing_columns:
         return MetricQueryAssessment(
@@ -135,6 +246,8 @@ def assess_metric_query(
         aliases=aliases,
         contract=contract,
         evaluation_scope=evaluation_scope,
+        safe_aggregates=safe,
+        passthrough_ctes=passthrough_ctes,
     )
     if scope_reason is not None:
         return MetricQueryAssessment(
@@ -157,8 +270,10 @@ def _comparison_scope_reason(
     aliases: dict[str, str],
     contract: QueryContract,
     evaluation_scope: dict[str, object] | None,
+    safe_aggregates: list[exp.Expression] | None = None,
+    passthrough_ctes: dict[str, _CtePkPassthrough] | None = None,
 ) -> str | None:
-    """Require a frozen two-month scope to appear in the SQL time predicate."""
+    """Require a frozen two-month scope to bound every metric-aggregate scope."""
     if not isinstance(evaluation_scope, dict):
         return None
     period = evaluation_scope.get("period")
@@ -173,25 +288,137 @@ def _comparison_scope_reason(
         return None
     current = f"{match.group(1)}-{match.group(2)}"
     comparison = f"{match.group(3)}-{match.group(4)}"
-    where = statement.args.get("where")
-    if where is None or not any(
-        _canonical_column(column, aliases) == contract.time_scope_column
-        for column in where.find_all(exp.Column)
-    ):
+    time_col = contract.time_scope_column
+    if not time_col:
         return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
-    literal_months = {
-        item.this[:7]
-        for item in where.find_all(exp.Literal)
-        if item.is_string
-        and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this)
-    }
+
+    cte_map = passthrough_ctes or {}
+    metric_scopes: list[tuple[exp.Select, dict[str, str]]] = []
+    seen_scope_ids: set[int] = set()
+    for node in safe_aggregates or []:
+        cte_source = _aggregate_passthrough_cte(node, aliases, cte_map)
+        if cte_source is not None:
+            scope_sel, scope_aliases = cte_source.select, cte_source.aliases
+        else:
+            scope_sel = node.find_ancestor(exp.Select) or statement
+            scope_aliases = _select_table_aliases(scope_sel) or aliases
+        if id(scope_sel) not in seen_scope_ids:
+            seen_scope_ids.add(id(scope_sel))
+            metric_scopes.append((scope_sel, scope_aliases))
+    if not metric_scopes:
+        metric_scopes.append((statement, _select_table_aliases(statement) or aliases))
+
+    matching_wheres: list[exp.Where] = []
+    for select_node, select_aliases in metric_scopes:
+        where = select_node.args.get("where")
+        if where is None or not any(
+            _canonical_column(column, select_aliases) == time_col
+            for column in where.find_all(exp.Column)
+        ):
+            return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
+        if not _is_bounded_time_predicate(where.this, select_aliases, time_col):
+            return (
+                f"候选 SQL 的时间谓词缺少完整的上下界限定：{comparison} 与 {current}。"
+            )
+        matching_wheres.append(where)
+
+    inclusive_months: set[str] = set()
+    exclusive_upper_months: set[str] = set()
+    for where in matching_wheres:
+        for item in where.find_all(exp.Literal):
+            if not item.is_string or not re.fullmatch(
+                r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this
+            ):
+                continue
+            month = item.this[:7]
+            if item.this.endswith("-01") and _is_strict_upper_bound(item):
+                exclusive_upper_months.add(month)
+            else:
+                inclusive_months.add(month)
     expected_months = {current, comparison}
-    if expected_months.issubset(literal_months):
+    if expected_months.issubset(inclusive_months):
         return None
     lower_month, upper_month = min(expected_months), max(expected_months)
-    if {lower_month, _next_month(upper_month)}.issubset(literal_months):
+    if lower_month in inclusive_months and _next_month(upper_month) in (
+        exclusive_upper_months | inclusive_months
+    ):
         return None
     return f"候选 SQL 的时间谓词未覆盖冻结的比较月份：{comparison} 与 {current}。"
+
+
+def _expr_references_time_column(
+    expr: exp.Expression, aliases: dict[str, str], time_col: str
+) -> bool:
+    return any(
+        _canonical_column(col, aliases) == time_col for col in expr.find_all(exp.Column)
+    )
+
+
+def _time_bound_flags(
+    predicate: exp.Expression, aliases: dict[str, str], time_col: str
+) -> tuple[bool, bool]:
+    """Return (has_lower_bound, has_upper_bound) for time_col in a predicate tree."""
+    node = predicate.unnest()
+    if isinstance(node, exp.Not):
+        return (False, False)
+    if isinstance(node, exp.And):
+        has_lo = False
+        has_hi = False
+        for part in node.flatten():
+            lo, hi = _time_bound_flags(part, aliases, time_col)
+            has_lo = has_lo or lo
+            has_hi = has_hi or hi
+        return (has_lo, has_hi)
+    if isinstance(node, exp.Or):
+        parts = list(node.flatten())
+        if not parts:
+            return (False, False)
+        branch_flags = [_time_bound_flags(part, aliases, time_col) for part in parts]
+        return (
+            all(lo for lo, _ in branch_flags),
+            all(hi for _, hi in branch_flags),
+        )
+    if isinstance(node, (exp.EQ, exp.In, exp.Between)):
+        if _expr_references_time_column(node.this, aliases, time_col):
+            return (True, True)
+        if isinstance(node, exp.EQ) and _expr_references_time_column(
+            node.expression, aliases, time_col
+        ):
+            return (True, True)
+        return (False, False)
+    if isinstance(node, (exp.GTE, exp.GT)):
+        if _expr_references_time_column(node.left, aliases, time_col):
+            return (True, False)
+        if _expr_references_time_column(node.right, aliases, time_col):
+            return (False, True)
+        return (False, False)
+    if isinstance(node, (exp.LTE, exp.LT)):
+        if _expr_references_time_column(node.left, aliases, time_col):
+            return (False, True)
+        if _expr_references_time_column(node.right, aliases, time_col):
+            return (True, False)
+        return (False, False)
+    return (False, False)
+
+
+def _is_bounded_time_predicate(
+    predicate: exp.Expression, aliases: dict[str, str], time_col: str
+) -> bool:
+    has_lo, has_hi = _time_bound_flags(predicate, aliases, time_col)
+    return has_lo and has_hi
+
+
+def _is_strict_upper_bound(literal: exp.Literal) -> bool:
+    """True when literal sits on the exclusive upper side of `< literal` or `literal >`."""
+    node: exp.Expression | None = literal
+    while node is not None and not isinstance(node, exp.Where):
+        parent = node.parent
+        if isinstance(parent, exp.LT) and parent.right is node:
+            return True
+        if isinstance(parent, exp.GT) and parent.left is node:
+            return True
+        node = parent
+    return False
 
 
 def _next_month(month: str) -> str:
@@ -305,30 +532,132 @@ def _has_required_equality(
     return False
 
 
+def _matches_metric_argument(
+    argument: exp.Expression,
+    aliases: dict[str, str],
+    definition: MetricDefinition,
+) -> bool:
+    if definition.aggregate_expressions:
+        return (
+            _canonical_expression(argument, aliases) in definition.aggregate_expressions
+        )
+    return (
+        isinstance(argument, exp.Column)
+        and _canonical_column(argument, aliases) == definition.aggregate_source_column
+    )
+
+
+def _has_disallowed_no_data_default(
+    statement: exp.Select,
+    aliases: dict[str, str],
+    definition: MetricDefinition,
+) -> bool:
+    """True when any SUM on the metric masks empty groups via COALESCE or CASE ELSE non-NULL."""
+    if definition.aggregate_function != "SUM":
+        return False
+    for aggregate in statement.find_all(exp.Sum):
+        scope = aggregate.find_ancestor(exp.Select)
+        scope_aliases = (
+            _select_table_aliases(scope) if scope is not None else None
+        ) or aliases
+        argument = aggregate.this
+        if isinstance(argument, exp.Case) and argument.this is None:
+            ifs = argument.args.get("ifs") or []
+            matches_any_then = any(
+                isinstance(if_node, exp.If)
+                and if_node.args.get("true") is not None
+                and _matches_metric_argument(
+                    if_node.args["true"], scope_aliases, definition
+                )
+                for if_node in ifs
+            )
+            default = argument.args.get("default")
+            if matches_any_then and (
+                (default is not None and not isinstance(default, exp.Null))
+                or aggregate.find_ancestor(exp.Coalesce) is not None
+            ):
+                return True
+        elif (
+            _matches_metric_argument(argument, scope_aliases, definition)
+            and aggregate.find_ancestor(exp.Coalesce) is not None
+        ):
+            return True
+    return False
+
+
+def _is_valid_conditional_sum_case(
+    argument: exp.Expression,
+    aliases: dict[str, str],
+    definition: MetricDefinition,
+) -> bool:
+    """Allow SUM(CASE WHEN <cond> THEN <metric> [ELSE NULL] END), forbidding ELSE 0."""
+    if not isinstance(argument, exp.Case) or argument.this is not None:
+        return False
+    ifs = argument.args.get("ifs") or []
+    if not ifs:
+        return False
+    default = argument.args.get("default")
+    if default is not None and not isinstance(default, exp.Null):
+        return False
+    return all(
+        isinstance(if_node, exp.If)
+        and if_node.args.get("true") is not None
+        and _matches_metric_argument(if_node.args["true"], aliases, definition)
+        for if_node in ifs
+    )
+
+
+def _aggregate_passthrough_cte(
+    aggregate: exp.Expression,
+    aliases: dict[str, str],
+    passthrough_ctes: dict[str, _CtePkPassthrough],
+) -> _CtePkPassthrough | None:
+    if not passthrough_ctes or not isinstance(aggregate, exp.Count):
+        return None
+    argument = aggregate.this
+    if _is_count_distinct(aggregate):
+        argument = argument.expressions[0]
+    if not isinstance(argument, exp.Column) or not argument.table:
+        return None
+    scope = aggregate.find_ancestor(exp.Select)
+    scope_aliases = _select_table_aliases(scope) if scope is not None else aliases
+    cte_name = scope_aliases.get(argument.table, argument.table)
+    cte_info = passthrough_ctes.get(cte_name)
+    if cte_info is not None and argument.name in cte_info.pk_columns:
+        return cte_info
+    return None
+
+
 def _required_aggregates(
     statement: exp.Select,
     aliases: dict[str, str],
     definition: MetricDefinition,
+    *,
+    passthrough_ctes: dict[str, _CtePkPassthrough] | None = None,
 ) -> list[exp.Expression]:
     aggregate_type = exp.Sum if definition.aggregate_function == "SUM" else exp.Count
+    cte_map = passthrough_ctes or {}
     found: list[exp.Expression] = []
     for aggregate in statement.find_all(aggregate_type):
         # A defaulted sum would report 0 where the honest answer is "no data".
         if aggregate.find_ancestor(exp.Coalesce) is not None:
             continue
+        scope = aggregate.find_ancestor(exp.Select)
+        scope_aliases = (
+            _select_table_aliases(scope) if scope is not None else None
+        ) or aliases
         argument = aggregate.this
         if _is_count_distinct(aggregate):
             argument = argument.expressions[0]
-        if definition.aggregate_expressions:
-            if (
-                _canonical_expression(argument, aliases)
-                in definition.aggregate_expressions
-            ):
-                found.append(aggregate)
+        if _matches_metric_argument(argument, scope_aliases, definition):
+            found.append(aggregate)
             continue
-        if isinstance(argument, exp.Column) and (
-            _canonical_column(argument, aliases) == definition.aggregate_source_column
+        if definition.aggregate_function == "SUM" and _is_valid_conditional_sum_case(
+            argument, scope_aliases, definition
         ):
+            found.append(aggregate)
+            continue
+        if _aggregate_passthrough_cte(aggregate, scope_aliases, cte_map) is not None:
             found.append(aggregate)
     return found
 
@@ -459,6 +788,8 @@ def _fan_out_tables(
     aggregate: exp.Expression,
     aggregate_table: str,
     catalog: SnapshotCatalog | None = None,
+    *,
+    passthrough_ctes: dict[str, _CtePkPassthrough] | None = None,
 ) -> list[str]:
     """Tables joined next to the aggregate that can repeat an aggregate_table row.
 
@@ -479,12 +810,37 @@ def _fan_out_tables(
         for source in sources
         if isinstance(source, exp.Table)
     }
-    start = {alias for alias, table in aliases.items() if table == aggregate_table}
+    cte_map = passthrough_ctes or {}
+    cte_alias_info: dict[str, _CtePkPassthrough] = {}
+    resolved_aliases: dict[str, str] = {}
+    for alias, table in aliases.items():
+        if table in cte_map and cte_map[table].base_table == aggregate_table:
+            resolved_aliases[alias] = aggregate_table
+            cte_alias_info[alias] = cte_map[table]
+        else:
+            resolved_aliases[alias] = table
+    start = {
+        alias for alias, table in resolved_aliases.items() if table == aggregate_table
+    }
     if not start:
         # The aggregate reads a CTE or derived table; lineage checks judge those.
         return []
+    equalities = [
+        eq
+        for eq in _join_equalities(scope)
+        if (
+            eq[0] not in cte_alias_info
+            or eq[1] in cte_alias_info[eq[0]].verbatim_columns
+        )
+        and (
+            eq[2] not in cte_alias_info
+            or eq[3] in cte_alias_info[eq[2]].verbatim_columns
+        )
+    ]
     foreign_keys, unique_columns = _key_metadata(catalog)
     kept = rows_kept_once(
-        start, aliases, _join_equalities(scope), foreign_keys, unique_columns
+        start, resolved_aliases, equalities, foreign_keys, unique_columns
     )
-    return sorted({table for alias, table in aliases.items() if alias not in kept})
+    return sorted(
+        {resolved_aliases[alias] for alias in resolved_aliases if alias not in kept}
+    )
