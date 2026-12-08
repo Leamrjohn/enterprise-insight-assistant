@@ -71,6 +71,9 @@ _DENIED_FUNCTIONS = frozenset(
         "query_to_xml_and_xmlschema",
         "table_to_xml",
         "cursor_to_xml",
+        # Grow one value to gigabytes in memory before statement_timeout fires.
+        "repeat",
+        "pad",  # sqlglot parses lpad and rpad as one Pad node
     }
 )
 
