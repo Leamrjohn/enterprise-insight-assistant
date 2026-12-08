@@ -1581,3 +1581,8 @@
 - 做了什么：注册 13 项桶 A 单义指标并扩支持 `AVG` 与 `days` 单位；`metric_validation` 补齐 `AVG` 扇出与无数据默认 0 校验（不误伤 `SUM(COALESCE)`）；`semantic_catalog.METRIC_DEFINITIONS` 改为从 `metric_catalog` 单一事实源派生并保留 `open_receivable` 说明；因 19 项完整指标契约（2270 字）使 `tools_on_demand` 首轮重录退步（前 17 题 10 通过 / 6 错放），按用户批准方案 Y 在 `sql_generation.metric_contract_lines` 增加 `brief=True` 并在 `tool_agent.build_data_tool_prompt` 瘦身至 539 字引导调 `metric_lookup`（`sql` 路线一字节不变）。
 - 验证：真库 U10 SQL 门禁 OVERALL PASS（U10-1 0/42 绕过，U10-2 扇出 0/16、违规 0/31、校准 44/44、留出 21/21，U10-3 0 泄露/0 写绕过）；全量 pytest 2909 passed（27 失败均为历史/环境项），`tests/unit/analysis` 571 passed，pyright 0 错。付费重录（总计 $0.2476：首轮 sql 54 次 $0.0367 留用 + 首轮 model_route 89 次 $0.0980 截停作废 + 瘦身后 model_route 93+15=108 次 $0.1129 留用）替换 `cassettes_v2`（55→54）与 `cassettes_layers_v1`（118→107）；官方 `behavior_gate.sh` 0 miss：`sql_results` 22/24（+1）、0 错放；`model_route` 16/20（+4，20/20 主动调 `metric_lookup`）、2 错放（-1），基线门槛暂不变。
 - 遗留 / 待办：`action_loop.py:215` 仍调用全量 `metric_contract_lines`，属 P2a 路线留后续瘦身；`open_receivable/v1`、存量计数（`customer_count`/`active_product_count`）、条件 `AVG(CASE WHEN ... THEN x END)` 留后续单独处理；含录音提交后须登记 `.gitleaksignore`，合 PR 须用 `--merge` 不用 `--squash`。
+
+## 2026-12-07 P0 门：v9 计分板基线两遍（12-08 补记，原漏记）
+- 做了什么：在 b516685 上用 business_gold_v9.json（355 题，sha256 7cc5da446bea）跑两遍计分板，结果在 artifacts/scoreboard/v9-baseline-r1/r2。
+- 验证：总通过 226/355（CI 0.585～0.685）与 230/355（0.597～0.696）；费用 $0.994 + $0.997；P95 20.28s / 20.26s；人工审核率 4.2% / 4.8%；简单题升格报告率 67.2% / 66.1%。
+- 遗留 / 待办：11 道 pending_judge 未计分（LLM 裁判与人工一致率 ≥0.85 的验收未做）；P0.5～P2b 代码已合入 s3 但未过各自的门，补门方案见 #general #361～#364（默认配置先跑一遍对照本基线，再逐个开关补门）。

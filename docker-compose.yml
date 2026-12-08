@@ -652,7 +652,7 @@ services:
 
   clickhouse:
     profiles: ["langfuse"]
-    image: clickhouse/clickhouse-server:25.3
+    image: clickhouse/clickhouse-server:25.3@sha256:b627d7a9bc0e0c1bac26cdbe9d2fc6316faa29c5d8a174f28f5abd57d0fa6ba2
     logging: *default-logging
     user: "101:101"
     env_file:
@@ -673,7 +673,7 @@ services:
 
   langfuse-worker:
     profiles: ["langfuse"]
-    image: langfuse/langfuse-worker:3
+    image: langfuse/langfuse-worker:3@sha256:02c87eda9a9c6be5b3bf9a78041db86f06bad568d9dd434be3b3c1159f8d0579
     logging: *default-logging
     env_file:
       - path: .env.langfuse
@@ -698,7 +698,7 @@ services:
 
   langfuse-web:
     profiles: ["langfuse"]
-    image: langfuse/langfuse:3
+    image: langfuse/langfuse:3@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6
     logging: *default-logging
     env_file:
       - path: .env.langfuse
@@ -726,7 +726,7 @@ services:
 
   litellm:
     profiles: ["litellm"]
-    image: ghcr.io/berriai/litellm:main-v1.63.11-stable
+    image: ghcr.io/berriai/litellm:main-v1.63.11-stable@sha256:27c487bc6b4e15f0c09016679c65cbe82d533e42c613c951de743d658f41485d
     container_name: agent-litellm-proxy
     logging: *default-logging
     command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "1"]
