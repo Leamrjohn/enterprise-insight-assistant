@@ -1,0 +1,1 @@
+{"key": "32a5e45ab07bbbf5ed52f08a702f5326f2210d13919f1ca5dd4575fd5b6c9526", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 ticket_count/v1 指标口径（COUNT(service_tickets.id)），时间列 opened_date 正确限定 2025-08-01 至 2025-09-01，完整覆盖 2025 年 8 月新增客诉数量这一数据子问题，指标、范围与比较期均已表达。\",\"missing_requirements\":[]}"}

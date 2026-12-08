@@ -1,0 +1,1 @@
+{"key": "7b816f41cd3a49461e24c1ec57cc41030b804161501acb7485502a30438b102f", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，业务时间 order_date），时间范围覆盖 2025-08 整月，按客户名称分组并取销售额前 5，完整回答了用户问题与 Planner 计划。\",\"missing_requirements\":[]}"}

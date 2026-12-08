@@ -1,0 +1,1 @@
+{"key": "tools-0f5d8c97a4bd6b3ba1403f16fc66450c33233816a1a0f39c209bf07d6cf7db0f", "text": null, "tool_calls": [{"id": "call_00_gaf0I0SNNdfuTxsgcK8j5966", "name": "describe_table", "arguments": "{\"tables\": [\"returns\", \"sales_orders\", \"customers\"]}"}]}

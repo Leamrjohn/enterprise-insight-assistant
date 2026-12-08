@@ -1,0 +1,1 @@
+{"key": "f4ca1791e4f9dd91bdf4eaf8c4bc4dfc33d66f13dece2830b60270b5d2acd035", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，业务时间 order_date），按 customers.region_code='SOUTH' 正确映射华南，时间范围覆盖 2025-08-01 至 2025-09-30 并按月分组，完整表达销售额、区域、比较期三个要求，可回答数据子问题。\",\"missing_requirements\":[]}"}

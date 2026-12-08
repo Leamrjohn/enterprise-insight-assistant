@@ -1,0 +1,1 @@
+{"key": "a332c6d11581cd58e99590d73a6a9b09fa37b71d748c017ad55fe80371f18ed6", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径：SUM(sales_orders.total_amount)，业务时间列 sales_orders.order_date，固定筛选 status='delivered'；并通过 customers.region_code='EAST' 表达华东区，时间范围覆盖 2020-01-01 至 2020-02-01，完整回答指标、范围与比较期要求。\",\"missing_requirements\":[]}"}

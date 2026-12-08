@@ -8,11 +8,13 @@ from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_candidate import SQLCandidate
+from app.modules.analysis.data.sql_generation import metric_contract_lines
 from app.modules.analysis.data.tool_agent import (
     ToolCallingDataAgent,
     build_data_tool_prompt,
     summarize_rows,
 )
+from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.analysis.tool_protocol import Tool, ToolOutput
 from app.modules.runtime.tool_loop import LoopLimits
 
@@ -332,3 +334,37 @@ def test_the_prompt_gives_names_and_metrics_but_columns_only_when_seeded():
     assert "region_code" not in bare
     seeded = build_data_tool_prompt(CATALOG, seeded={"customers"})
     assert "region_code" in seeded
+
+
+def _all_metrics_catalog() -> SnapshotCatalog:
+    tables: dict[str, set[str]] = {}
+    for definition in METRIC_DEFINITIONS.values():
+        for column in definition.source_columns:
+            table, field = column.split(".", maxsplit=1)
+            tables.setdefault(table, set()).add(field)
+    return SnapshotCatalog(
+        tables={table: frozenset(cols) for table, cols in tables.items()},
+        joins=frozenset(),
+    )
+
+
+def test_the_tool_prompt_lists_brief_metrics_and_points_to_metric_lookup():
+    catalog = _all_metrics_catalog()
+    prompt = build_data_tool_prompt(catalog)
+    brief_lines = metric_contract_lines(catalog, brief=True)
+    assert len(METRIC_DEFINITIONS) == 19
+    assert len(brief_lines) == 19
+    for reference in METRIC_DEFINITIONS:
+        assert reference in prompt
+    assert "metric_lookup" in prompt
+    assert all("业务时间列" not in line for line in brief_lines)
+    assert "聚合 SUM(" not in prompt
+    assert "固定筛选 " not in prompt
+
+
+def test_metric_contract_lines_default_full_format_unchanged():
+    lines = metric_contract_lines(None)
+    assert (
+        "- revenue/v1: 销售额，单位 CNY；聚合 SUM(sales_orders.total_amount)；"
+        "业务时间列 sales_orders.order_date；固定筛选 sales_orders.status = delivered"
+    ) in lines

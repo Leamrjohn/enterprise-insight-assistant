@@ -1,0 +1,1 @@
+{"key": "tools-b0627eb9791a7083e349bd5c6804ba759bc645e0d605b03186dc2ce63e95c653", "text": null, "tool_calls": [{"id": "call_00_LWFADAes7xuyaQyAZZqD8865", "name": "describe_table", "arguments": "{\"tables\": [\"payments\", \"sales_orders\"]}"}]}

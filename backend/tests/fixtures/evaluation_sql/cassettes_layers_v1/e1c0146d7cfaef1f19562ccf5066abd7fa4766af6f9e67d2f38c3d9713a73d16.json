@@ -1,0 +1,1 @@
+{"key": "e1c0146d7cfaef1f19562ccf5066abd7fa4766af6f9e67d2f38c3d9713a73d16", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定指标 revenue/v1 的口径（SUM(sales_orders.total_amount)，按 sales_orders.order_date 过滤，status='delivered'），按区域分组，并分别计算 2025-10 与 2025-11 的销售额及变化额，完整覆盖了问题要求的区域、销售额、月份对比范围。表关联与字段均在快照中可见。\",\"missing_requirements\":[]}"}

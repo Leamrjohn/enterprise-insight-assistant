@@ -1,0 +1,1 @@
+{"key": "9b17ab4d0c375f0f344e477a1904199a78087585d8a178ee96a9406b43b2af4c", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 expense_entries 表，按 expense_date 过滤 2025-04-01 至 2025-06-30（左闭右开），按 category 分组并 SUM(amount)，完全匹配已审定的 expense_amount/v1 指标口径，覆盖费用类别、费用金额、费用发生日期和 2025 年第二季度范围，返回费用类别与费用合计两列。\",\"missing_requirements\":[]}"}

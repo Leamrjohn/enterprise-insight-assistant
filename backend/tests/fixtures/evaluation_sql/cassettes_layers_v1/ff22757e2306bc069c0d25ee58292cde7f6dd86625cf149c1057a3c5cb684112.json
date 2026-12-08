@@ -1,0 +1,1 @@
+{"key": "ff22757e2306bc069c0d25ee58292cde7f6dd86625cf149c1057a3c5cb684112", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 完整覆盖了 2025 年时间范围、既有退货又有客诉的产品筛选、退款金额聚合（符合 refund_amount/v1 口径）以及按退款金额降序取前 10 的要求，并输出产品名称、退款金额、客诉数量三个必需列。\",\"missing_requirements\":[]}"}

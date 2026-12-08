@@ -1,1 +1,0 @@
-{"key": "tools-be644d209cf8dc61ad625f24f47866f9cb3728c38abad131b1127a6fc7cab1ea", "text": "我先查看回款相关表的结构。", "tool_calls": [{"id": "call_00_Cl7hrbqomHfgy4WvacDD8924", "name": "describe_table", "arguments": "{\"tables\": [\"payments\", \"invoices\"]}"}]}

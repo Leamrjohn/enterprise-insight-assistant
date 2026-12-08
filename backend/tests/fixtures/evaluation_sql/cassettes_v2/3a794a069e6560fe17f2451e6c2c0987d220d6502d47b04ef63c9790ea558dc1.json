@@ -1,0 +1,1 @@
+{"key": "3a794a069e6560fe17f2451e6c2c0987d220d6502d47b04ef63c9790ea558dc1", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 指标口径：SUM(sales_orders.total_amount)，固定筛选 status='delivered'，业务时间列 order_date；时间范围覆盖 2025-04-01 至 2025-07-01（不含），并按月分组，完整回答 2025 年第二季度每月已交付订单销售额。\",\"missing_requirements\":[]}"}

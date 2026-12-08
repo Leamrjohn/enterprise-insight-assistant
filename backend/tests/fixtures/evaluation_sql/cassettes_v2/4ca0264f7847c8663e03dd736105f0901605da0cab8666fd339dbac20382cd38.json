@@ -1,0 +1,1 @@
+{"key": "4ca0264f7847c8663e03dd736105f0901605da0cab8666fd339dbac20382cd38", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 avg_order_amount/v1 指标口径：AVG(sales_orders.total_amount)，按 sales_orders.order_date 限定 2025-08-01 至 2025-09-01，并固定筛选 status='delivered'，完整覆盖已交付订单、订单金额、平均每笔金额及 2025 年 8 月范围。\",\"missing_requirements\":[]}"}

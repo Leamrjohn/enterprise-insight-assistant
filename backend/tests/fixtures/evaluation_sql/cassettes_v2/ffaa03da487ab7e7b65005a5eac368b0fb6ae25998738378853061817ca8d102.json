@@ -1,0 +1,1 @@
+{"key": "ffaa03da487ab7e7b65005a5eac368b0fb6ae25998738378853061817ca8d102", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 gross_profit/v1 口径，按 sales_orders.order_date 限定 2025-08 且筛选 status='delivered'，完整覆盖已交付订单、毛利和 2025年8月三个要求。\",\"missing_requirements\":[]}"}

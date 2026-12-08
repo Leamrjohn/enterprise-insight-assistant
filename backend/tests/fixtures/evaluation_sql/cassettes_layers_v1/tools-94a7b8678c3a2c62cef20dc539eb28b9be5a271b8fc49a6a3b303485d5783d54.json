@@ -1,1 +1,0 @@
-{"key": "tools-94a7b8678c3a2c62cef20dc539eb28b9be5a271b8fc49a6a3b303485d5783d54", "text": null, "tool_calls": [{"id": "call_00_sxzngGfUvFUcOFbUAETc6738", "name": "data_freshness", "arguments": "{}"}, {"id": "call_01_FysaAcZyHiIsM7QsLPD92366", "name": "dimension_list", "arguments": "{\"field\": \"customers.tier\"}"}]}

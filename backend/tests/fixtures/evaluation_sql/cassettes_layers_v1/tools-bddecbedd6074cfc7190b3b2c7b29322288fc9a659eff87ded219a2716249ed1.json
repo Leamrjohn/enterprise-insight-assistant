@@ -1,0 +1,1 @@
+{"key": "tools-bddecbedd6074cfc7190b3b2c7b29322288fc9a659eff87ded219a2716249ed1", "text": "我会先查看指标定义和相关表结构。", "tool_calls": [{"id": "call_00_OKZFb9IbGgCiNpRs719e1190", "name": "metric_lookup", "arguments": "{\"name\": \"销售额\"}"}, {"id": "call_01_4mGQXMmSuyAaOlWxAXpR1376", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"customers\", \"regions\"]}"}]}

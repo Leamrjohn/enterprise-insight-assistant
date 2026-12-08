@@ -1,0 +1,1 @@
+{"key": "4f601f8cd41fd3909c775204dde83b9eb44c3fd51493b29b2d7c9e02c6f3f2bd", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，业务时间 order_date），按 customers.region_code='EAST' 限定华东，时间范围覆盖 2024-11 与 2024-12 并按月分组，完整回答比较问题。\",\"missing_requirements\":[]}"}

@@ -4,6 +4,10 @@ from app.modules.analysis.catalog.semantic_catalog import (
     is_allowed_join,
     is_allowed_table,
 )
+from app.modules.analysis.catalog.semantic_catalog import (
+    METRIC_DEFINITIONS as SEMANTIC_METRIC_DEFINITIONS,
+)
+from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 
 
 def test_allows_catalogued_table() -> None:
@@ -57,3 +61,28 @@ def test_records_database_codes_for_business_filter_values() -> None:
     assert region_values["EAST"] == "华东"
     assert region_values["WEST"] == "西部"
     assert FILTER_VALUE_DEFINITIONS["sales_orders.status"]["delivered"]
+    assert FILTER_VALUE_DEFINITIONS["payments.method"]["bank_transfer"] == "银行转账"
+    assert (
+        FILTER_VALUE_DEFINITIONS["payments.method"]["bank_acceptance"] == "银行承兑汇票"
+    )
+    assert FILTER_VALUE_DEFINITIONS["purchase_orders.status"]["received"]
+    assert FILTER_VALUE_DEFINITIONS["returns.status"]["refunded"]
+    assert FILTER_VALUE_DEFINITIONS["shipments.status"]["delivered"]
+
+
+def test_semantic_metrics_derive_from_registered_metric_catalog() -> None:
+    expected_keys = {ref.split("/", 1)[0] for ref in METRIC_DEFINITIONS}
+    original_seven = {
+        "revenue",
+        "gross_profit",
+        "open_receivable",
+        "ticket_count",
+        "delivered_order_count",
+        "expense_amount",
+        "revenue_target",
+    }
+    assert original_seven <= set(SEMANTIC_METRIC_DEFINITIONS)
+    assert set(SEMANTIC_METRIC_DEFINITIONS) == expected_keys | {"open_receivable"}
+    assert "未回款余额" in SEMANTIC_METRIC_DEFINITIONS["open_receivable"]
+    assert "不按状态筛，含全部状态" in SEMANTIC_METRIC_DEFINITIONS["invoice_amount"]
+    assert "不按状态筛，含全部状态" in SEMANTIC_METRIC_DEFINITIONS["refund_amount"]

@@ -1,1 +1,0 @@
-{"key": "cf0c863327e4153fce7c6ae46197a11f0091cb653f296e0ede986f403a353774", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 invoices 与 payments 计算发票总金额、已回款金额、未回款金额和回款率，完整覆盖了用户关于回款整体情况的数据子问题；问题未指定时间范围，计划 period 为 unspecified，因此无需额外时间筛选。\",\"missing_requirements\":[]}"}

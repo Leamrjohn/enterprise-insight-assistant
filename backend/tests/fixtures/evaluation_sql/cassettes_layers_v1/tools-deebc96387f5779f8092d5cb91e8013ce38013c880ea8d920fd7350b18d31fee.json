@@ -1,0 +1,1 @@
+{"key": "tools-deebc96387f5779f8092d5cb91e8013ce38013c880ea8d920fd7350b18d31fee", "text": "我会先查看售后工单表的结构，以及客诉指标的定义。", "tool_calls": [{"id": "call_00_kqytyvT8Wc56XxxthpQH5793", "name": "describe_table", "arguments": "{\"tables\": [\"service_tickets\"]}"}, {"id": "call_01_jKM1KhCeHuEzWIucLadP9593", "name": "metric_lookup", "arguments": "{\"name\": \"客诉数量\"}"}]}

@@ -1,5 +1,10 @@
 from dataclasses import dataclass
 
+from app.modules.analysis.metrics.metric_catalog import (
+    METRIC_DEFINITIONS as REGISTERED_METRIC_DEFINITIONS,
+)
+from app.modules.analysis.metrics.metric_catalog import MetricDefinition
+
 
 @dataclass(frozen=True)
 class TableDefinition:
@@ -145,23 +150,31 @@ BUSINESS_JOINS = frozenset(
 )
 
 
+def _format_semantic_metric(definition: MetricDefinition) -> str:
+    clauses = [f"{definition.display_name} = {definition.aggregate_display}"]
+    if definition.mandatory_equals:
+        filters = " 且 ".join(
+            f"{column} = {value!r}" for column, value in definition.mandatory_equals
+        )
+        clauses.append(f"且 {filters}")
+    elif definition.status_scope_note:
+        clauses.append(definition.status_scope_note)
+    return "，".join(clauses) + "。"
+
+
+# Prompt-only metric descriptions not yet registered for deterministic validation.
+_DESCRIPTION_ONLY_METRICS = {
+    "open_receivable": "未回款余额 = 发票金额减去该发票已关联的回款金额。",
+}
+
+# Single source of truth: derived directly from metric_catalog.METRIC_DEFINITIONS,
+# merged with prompt-only descriptions kept for non-registered concepts.
 METRIC_DEFINITIONS = {
-    "revenue": (
-        "销售额 = SUM(sales_orders.total_amount)，"
-        "且 sales_orders.status = 'delivered'。"
-    ),
-    "gross_profit": (
-        "毛利 = SUM(sales_order_items.line_amount "
-        "- sales_order_items.unit_cost * sales_order_items.quantity)，"
-        "且 sales_orders.status = 'delivered'。"
-    ),
-    "open_receivable": ("未回款余额 = 发票金额减去该发票已关联的回款金额。"),
-    "ticket_count": "客诉数量 = COUNT(service_tickets.id)。",
-    "delivered_order_count": (
-        "已交付订单数 = COUNT(sales_orders.id)，且 sales_orders.status = 'delivered'。"
-    ),
-    "expense_amount": "费用金额 = SUM(expense_entries.amount)。",
-    "revenue_target": "收入目标 = SUM(monthly_budgets.revenue_target)。",
+    **_DESCRIPTION_ONLY_METRICS,
+    **{
+        reference.split("/", 1)[0]: _format_semantic_metric(definition)
+        for reference, definition in REGISTERED_METRIC_DEFINITIONS.items()
+    },
 }
 FILTER_VALUE_DEFINITIONS = {
     "customers.region_code": {
@@ -169,6 +182,9 @@ FILTER_VALUE_DEFINITIONS = {
         "NORTH": "华北",
         "SOUTH": "华南",
         "WEST": "西部",
+    },
+    "customers.status": {
+        "active": "正常合作客户",
     },
     "customers.tier": {
         "key": "重点客户",
@@ -193,6 +209,19 @@ FILTER_VALUE_DEFINITIONS = {
     },
     "invoices.status": {
         "open": "未结清发票。",
+    },
+    "payments.method": {
+        "bank_acceptance": "银行承兑汇票",
+        "bank_transfer": "银行转账",
+    },
+    "purchase_orders.status": {
+        "received": "已收货采购订单",
+    },
+    "returns.status": {
+        "refunded": "已退款退货单",
+    },
+    "shipments.status": {
+        "delivered": "已送达发运单",
     },
 }
 

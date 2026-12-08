@@ -1,0 +1,1 @@
+{"key": "d91f3fbcc9f46dbf32eed1fd0ded999235258f20ea3f4fd204faedf7c49f548f", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 完整覆盖了 2025 年时间范围、既有退货又有客诉的产品筛选（通过退货与客诉表按产品关联）、退款金额指标（SUM(returns.refund_amount)，符合 refund_amount/v1 口径）、客诉数量（COUNT(DISTINCT service_tickets.id)，符合 ticket_count/v1 口径），并按退款金额降序取前 10，满足用户问题与计划范围。\",\"missing_requirements\":[]}"}

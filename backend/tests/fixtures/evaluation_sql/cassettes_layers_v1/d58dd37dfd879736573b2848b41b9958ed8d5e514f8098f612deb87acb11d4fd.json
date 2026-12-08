@@ -1,1 +1,0 @@
-{"key": "d58dd37dfd879736573b2848b41b9958ed8d5e514f8098f612deb87acb11d4fd", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按 service_tickets.category 分组统计 COUNT(id)，符合已审定的 ticket_count/v1 指标口径（COUNT(service_tickets.id)，业务时间列 opened_date），并直接回答“客诉主要集中在哪里”的类别分布问题。查询包含客诉类别与客诉数量两个必需概念，时间范围未指定，因此不额外限定时间条件，属于合理范围。\",\"missing_requirements\":[]}"}

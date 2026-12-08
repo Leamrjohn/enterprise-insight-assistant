@@ -1,0 +1,1 @@
+{"key": "tools-cf1a2e31e896581434c9108be0bb5f007ec599b12c90204134ace791e64e0981", "text": "我先查询销售额指标口径，并查看相关表结构。", "tool_calls": [{"id": "call_00_K4nReXDL6xP1C3bqXlFY4386", "name": "metric_lookup", "arguments": "{\"name\": \"销售额\"}"}, {"id": "call_01_vYtExdMeeQ1yB1jXi43B0836", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"customers\", \"regions\"]}"}]}
