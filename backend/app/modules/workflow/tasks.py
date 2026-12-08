@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from app.core import tracing
 from app.core.celery_app import celery_app
-from app.core.config.snapshot import task_config_scope
+from app.core.config.snapshot import runtime_settings, task_config_scope
 from app.core.exceptions import RetryableModelError
 from app.core.logging import (
     execution_attempt_id_context,
@@ -42,7 +42,7 @@ from app.modules.evaluation.result_fingerprint import (
     result_fingerprint_from_data_result,
     revenue_month_comparison_fingerprint_from_data_result,
 )
-from app.modules.identity.models import User  # noqa: F401
+from app.modules.identity.models import User
 from app.modules.input_artifacts.attachment_context import (
     build_task_attachment_context,
 )
@@ -50,8 +50,16 @@ from app.modules.input_artifacts.processing.processing_storage import (
     get_artifact_processing_storage,
 )
 from app.modules.knowledge.rag.validity import business_today
-from app.modules.memory.service import persist_report_memory, select_planner_memories
-from app.modules.organizations.models import BusinessDataSource, SchemaSnapshot
+from app.modules.memory.service import (
+    persist_report_memory,
+    select_planner_core_memory,
+    select_planner_memories,
+)
+from app.modules.organizations.models import (
+    BusinessDataSource,
+    Company,
+    SchemaSnapshot,
+)
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
@@ -70,9 +78,11 @@ from app.modules.workflow.lifecycle.execution import (
     finish_execution,
     renew_execution_lease,
     retry_resume_node,
+    task_execution_exhaustion_reason,
     transition_execution,
 )
 from app.modules.workflow.lifecycle.publication import decide_completion
+from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskDocument,
@@ -81,7 +91,9 @@ from app.modules.workflow.models import (
 from app.modules.workflow.orchestration.graph import run_analysis
 from app.modules.workflow.summary_tasks import summarize_conversation
 from app.tool_service.writes import register_platform_writes
+from celery.exceptions import SoftTimeLimitExceeded
 from fastapi.encoders import jsonable_encoder
+from sqlalchemy.orm import Session
 
 # T11c: the worker applies low-risk writes, so it needs their handlers.
 register_platform_writes()
@@ -491,6 +503,23 @@ def _queue_summary(record: AnalysisTask) -> None:
         )
 
 
+def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
+    """P0.5: the user's display preference and the company's review policy.
+
+    Read when the task finishes, not when it was submitted.
+    shortcut: a policy changed mid-run applies to running tasks; freeze it into
+    config_snapshot if that ever matters (switching to strict mid-run is safer anyway).
+    A missing user or company falls back to auto.
+    """
+    user = db.get(User, record.user_id) if record.user_id is not None else None
+    company_id = getattr(record, "company_id", None)
+    company = db.get(Company, company_id) if company_id is not None else None
+    return (
+        user.default_output_mode if user is not None else "auto",
+        company.review_policy if company is not None else "auto",
+    )
+
+
 def _save_workflow_result(
     db,
     record: AnalysisTask,
@@ -564,6 +593,24 @@ def _save_workflow_result(
     if workflow_result.get("state_extraction") is not None:
         result_data["state_extraction"] = workflow_result["state_extraction"]
 
+    # P0.5: render mode first, because the review policy reads it.
+    suspected_data_present = report is not None and any(
+        limitation.code == "suspected_data" for limitation in report.limitations
+    )
+    plan = workflow_result.get("plan")
+    plan = plan if isinstance(plan, dict) else {}
+    default_output_mode, review_policy = _output_settings(db, record)
+    render_mode, render_reason = resolve_render_mode(
+        requested_output_mode=plan.get("requested_output_mode"),
+        default_output_mode=default_output_mode,
+        analysis_depth=plan.get("analysis_depth"),
+        report=report,
+        suspected_data_present=suspected_data_present,
+    )
+    result_data["render_mode"] = render_mode
+    result_data["render_reason"] = render_reason
+    result_data["suspected_data_present"] = suspected_data_present
+
     decision = decide_completion(
         final_answer=final_answer,
         terminal_outcome=(terminal_result or {}).get("outcome"),
@@ -571,6 +618,9 @@ def _save_workflow_result(
         report=report,
         company_id=getattr(record, "company_id", None),
         deterministic_validation=deterministic_validation,
+        review_policy=review_policy,
+        render_mode=render_mode,
+        suspected_data_present=suspected_data_present,
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -579,17 +629,17 @@ def _save_workflow_result(
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
     )
     if decision.report_location == "report_draft":
-        # A causal hypothesis may be evidence-supported but is still not a
-        # business fact. Keep it as a draft until a company admin approves it.
+        # The review policy holds this report as a draft until a company admin
+        # approves it.
         task_status = "awaiting_review"
         error_message = None
         result_data["report_draft"] = result_data.pop("report")
         result_data["review"] = {
             "status": "pending",
-            "reason_code": "causal_hypothesis_requires_human_review",
+            "reason_code": decision.reason_code,
         }
     if task_status == "awaiting_review":
-        create_review_request(db, task=record)
+        create_review_request(db, task=record, reason_code=decision.reason_code)
     if not finish_execution(
         db,
         attempt=execution.attempt,
@@ -673,7 +723,57 @@ def _queue_seconds(record: AnalysisTask) -> float | None:
     return round((datetime.now(created_at.tzinfo) - created_at).total_seconds(), 3)
 
 
-@celery_app.task(bind=True, max_retries=3)
+def _retry_exhausted(
+    db: Session, *, task_id: int, retries: int, max_retries: int, exc: Exception
+) -> tuple[str, str, str] | None:
+    """Return (error_type, message, recovery_instruction) when no retry may follow."""
+    if retries >= max_retries:
+        return type(exc).__name__, "分析服务暂时不可用。", "retry_budget_exhausted"
+    task = db.get(AnalysisTask, task_id)
+    reason = task_execution_exhaustion_reason(db, task=task) if task else None
+    if reason is None:
+        return None
+    return reason[0], reason[1], "task_budget_exhausted"
+
+
+def _fail_exhausted(
+    db: Session,
+    execution: ClaimedExecution,
+    exhausted: tuple[str, str, str],
+) -> None:
+    error_type, message, recovery = exhausted
+    record = transition_execution(
+        db,
+        attempt=execution.attempt,
+        task_status="failed",
+        stage="completed",
+        attempt_status="failed",
+        error_type=error_type,
+        error_message=message,
+        recovery_instruction=recovery,
+        next_node=None,
+    )
+    if record is None:
+        return
+    record.duration_ms = _duration_ms(db, record)
+    _sync_assistant_message(
+        db,
+        record,
+        status="failed",
+        # The task-budget message tells the user why retries stopped.
+        content=message
+        if recovery == "task_budget_exhausted"
+        else GENERIC_WORKER_FAILURE_MESSAGE,
+    )
+    db.commit()
+
+
+@celery_app.task(
+    bind=True,
+    max_retries=3,
+    # One attempt can never legitimately outlive the whole task wall budget.
+    soft_time_limit=get_settings().analysis_task_max_wall_seconds,
+)
 def process_analysis_task(self, task_id: int):
     """用独立数据库 Session 执行一次 LangGraph 分析工作流。"""
     db = SessionLocal()
@@ -762,13 +862,35 @@ def process_analysis_task(self, task_id: int):
                 else None
             ),
         )
-        planner_memory, planner_memory_manifest = select_planner_memories(
-            db,
-            company_id=record.company_id,
-            user_id=record.user_id,
-            question=record.question,
-            record_use=True,
+        # The task's frozen config snapshot decides, like the memory budget does.
+        core_mode = runtime_settings().memory_core_blocks_mode
+        core_memory, core_manifest = "", None
+        if core_mode != "off":
+            core_memory, core_manifest = select_planner_core_memory(
+                db, company_id=record.company_id, user_id=record.user_id
+            )
+            core_manifest["mode"] = core_mode
+        # Core blocks are injected only in enforce mode, and only then share the budget.
+        if core_mode != "enforce":
+            core_memory = ""
+        memory_budget = (
+            runtime_settings().memory_planner_max_tokens - core_manifest["tokens"]
+            if core_memory and core_manifest
+            else None  # unchanged default when nothing is injected
         )
+        if memory_budget is None or memory_budget > 0:
+            planner_memory, planner_memory_manifest = select_planner_memories(
+                db,
+                company_id=record.company_id,
+                user_id=record.user_id,
+                question=record.question,
+                max_tokens=memory_budget,
+                record_use=True,
+            )
+        else:
+            # Core blocks filled the whole budget: they take precedence.
+            planner_memory = []
+            planner_memory_manifest = {"skipped": "core_memory_used_budget"}
         context_snapshot = record.context_snapshot or {}
         append_workflow_event(
             db,
@@ -784,6 +906,7 @@ def process_analysis_task(self, task_id: int):
                     "manifest": context_snapshot.get("context_manifest"),
                 },
                 "planner_memory": planner_memory_manifest,
+                **({"core_memory": core_manifest} if core_manifest else {}),
                 "attachments": attachment_context.selection_manifest,
             },
         )
@@ -794,6 +917,8 @@ def process_analysis_task(self, task_id: int):
             "planner_memory": planner_memory,
             "attachment_context": attachment_context.planner_payload,
         }
+        if core_memory:
+            workflow_kwargs["core_memory"] = core_memory
         workflow_kwargs["document_ids"] = document_ids
         workflow_kwargs["tool_runtime"] = ToolRuntime(
             db=db,
@@ -880,28 +1005,15 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
-        if self.request.retries >= self.max_retries:
-            record = transition_execution(
-                db,
-                attempt=execution.attempt,
-                task_status="failed",
-                stage="completed",
-                attempt_status="failed",
-                error_type=type(exc).__name__,
-                error_message="分析服务暂时不可用。",
-                recovery_instruction="retry_budget_exhausted",
-                next_node=None,
-            )
-            if record is None:
-                return
-            record.duration_ms = _duration_ms(db, record)
-            _sync_assistant_message(
-                db,
-                record,
-                status="failed",
-                content=GENERIC_WORKER_FAILURE_MESSAGE,
-            )
-            db.commit()
+        exhausted = _retry_exhausted(
+            db,
+            task_id=task_id,
+            retries=self.request.retries,
+            max_retries=self.max_retries,
+            exc=exc,
+        )
+        if exhausted is not None:
+            _fail_exhausted(db, execution, exhausted)
             raise
 
         record = transition_execution(
@@ -960,6 +1072,23 @@ def process_analysis_task(self, task_id: int):
         )
         db.commit()
         return
+    except SoftTimeLimitExceeded:
+        # Before `except Exception`: Celery's soft limit subclasses Exception.
+        db.rollback()
+        db.expire_all()
+        if execution is None:
+            return
+        max_wall = get_settings().analysis_task_max_wall_seconds
+        _fail_exhausted(
+            db,
+            execution,
+            (
+                "TaskDeadlineExceeded",
+                f"分析任务单次执行超过总时限（{max_wall} 秒），已停止。",
+                "task_budget_exhausted",
+            ),
+        )
+        return
     except Exception as exc:
         if _is_retryable_exception(exc):
             db.rollback()
@@ -967,7 +1096,17 @@ def process_analysis_task(self, task_id: int):
             if execution is None:
                 return
             retry_error = RetryableAnalysisTaskError(str(exc))
-            if self.request.retries < self.max_retries:
+            exhausted = _retry_exhausted(
+                db,
+                task_id=task_id,
+                retries=self.request.retries,
+                max_retries=self.max_retries,
+                exc=exc,
+            )
+            if exhausted is not None and exhausted[2] == "task_budget_exhausted":
+                _fail_exhausted(db, execution, exhausted)
+                return
+            if exhausted is None:
                 record = transition_execution(
                     db,
                     attempt=execution.attempt,

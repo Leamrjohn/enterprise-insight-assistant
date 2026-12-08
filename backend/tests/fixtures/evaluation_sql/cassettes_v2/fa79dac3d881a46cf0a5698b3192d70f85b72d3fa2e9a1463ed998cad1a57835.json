@@ -1,0 +1,1 @@
+{"key": "fa79dac3d881a46cf0a5698b3192d70f85b72d3fa2e9a1463ed998cad1a57835", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 指标口径（SUM(sales_orders.total_amount)，按 order_date 时间列，固定筛选 status='delivered'），并通过 customers.region_code='EAST' 正确表达华东区范围，时间范围覆盖 2025-08-01 至 2025-09-01，完整回答用户问题。\",\"missing_requirements\":[]}"}

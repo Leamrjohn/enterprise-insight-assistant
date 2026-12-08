@@ -1,0 +1,1 @@
+{"key": "c9b1613c7319fd12e1e01bd85aabcac884b755981420f00810be7d8bc6d3b704", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 invoices.due_date 界定截至 2025 年底已到期发票，以 invoice_amount 减 payments 汇总计算未回款余额，筛选余额大于 0，按客户汇总取前 10，并关联 regions 输出区域；客户、区域、逾期未回款金额三个必需概念均已表达，时间范围与计划一致。\",\"missing_requirements\":[]}"}

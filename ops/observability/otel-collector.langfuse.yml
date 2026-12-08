@@ -1,0 +1,21 @@
+# P0 overlay, merged over otel-collector.yml when OTEL_COLLECTOR_OVERLAY=langfuse.yml.
+# Adds a second export to Langfuse; the attribute allowlist stays in the base file,
+# so Langfuse receives the same filtered spans as Tempo (no prompts, SQL rows or
+# document text). Keys come from the repo-root .env.langfuse.
+extensions:
+  basicauth/langfuse:
+    client_auth:
+      username: ${env:LANGFUSE_INIT_PROJECT_PUBLIC_KEY}
+      password: ${env:LANGFUSE_INIT_PROJECT_SECRET_KEY}
+
+exporters:
+  otlphttp/langfuse:
+    endpoint: http://langfuse-web:3000/api/public/otel
+    auth:
+      authenticator: basicauth/langfuse
+
+service:
+  extensions: [basicauth/langfuse]
+  pipelines:
+    traces:
+      exporters: [otlp/tempo, otlphttp/langfuse]

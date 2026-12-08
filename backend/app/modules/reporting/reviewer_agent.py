@@ -11,6 +11,7 @@ from app.core.exceptions import (
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.reporting.composer import (
+    apply_reviewed_hypothesis,
     compose_report,
     render_data_fields,
     render_evidence_purpose,
@@ -29,6 +30,12 @@ from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 
 logger = logging.getLogger(__name__)
+
+_SUPPORT_LEVEL_LABELS = {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+}
 
 
 def _format_data_result(data_result: dict) -> str | None:
@@ -284,6 +291,29 @@ class ReviewerAgent(Agent):
             knowledge_result=knowledge_result,
             route=plan.get("route"),
         )
+        raw_incomplete = plan.get("action_loop_incomplete_reason")
+        incomplete_reason = (
+            raw_incomplete
+            if isinstance(raw_incomplete, str) and raw_incomplete.strip()
+            else None
+        )
+        if incomplete_reason is not None and report.status != "failed":
+            report = report.model_copy(
+                update={
+                    "status": "partial",
+                    "limitations": [
+                        *report.limitations,
+                        Limitation(
+                            code="action_loop_incomplete",
+                            message=(
+                                f"探索循环因 {incomplete_reason} 提前结束，"
+                                "已保留当前已核验的部分证据。"
+                            ),
+                            next_step="如需更完整结论，请缩小问题范围或补充条件后重试。",
+                        ),
+                    ],
+                }
+            )
 
         semantic_review = None
         if input.context.get("semantic_review_enabled") and (
@@ -391,6 +421,63 @@ class ReviewerAgent(Agent):
                 ],
             )
         if (
+            data_summary
+            and semantic_review is not None
+            and semantic_review.hypothesis_verdict == "contradicted"
+            and semantic_review.verdict != "unsupported"
+        ):
+            report = apply_reviewed_hypothesis(
+                report,
+                semantic_review=semantic_review,
+                knowledge_answer=knowledge_answer,
+            )
+            answer = (
+                f"{data_summary}\n"
+                "文档中的原因说明与已确认经营数据存在冲突，未将其作为可能原因发布。"
+            )
+            valid, validation = _validate_final_answer(
+                answer=answer,
+                question=input.question,
+                user_id=input.user_id,
+                data_result=data_result,
+                knowledge_evidences=[],
+                citation_validator=self._citation_validator,
+            )
+            if not valid:
+                report = report.model_copy(
+                    update={
+                        "status": "partial",
+                        "limitations": [
+                            *report.limitations,
+                            Limitation(
+                                code="final_answer_validation_failed",
+                                message="数据回答未通过数值、引用或格式校验。",
+                                next_step="检查查询结果后重试。",
+                            ),
+                        ],
+                    }
+                )
+            return AgentOutput(
+                success=True,
+                answer=(
+                    answer if valid else _safe_validation_failure_answer(data_summary)
+                ),
+                evidence=[
+                    _review_metadata(
+                        report,
+                        review_status="partial",
+                        data_available=True,
+                        knowledge_available=False,
+                        citation_chunk_ids=[],
+                        limitations=[
+                            limitation.message for limitation in report.limitations
+                        ],
+                        answer_validation=validation,
+                        **semantic_metadata,
+                    )
+                ],
+            )
+        if (
             (
                 _is_document_question(plan)
                 or (
@@ -457,14 +544,29 @@ class ReviewerAgent(Agent):
                 ],
             )
         if data_summary and knowledge_answer and citation_chunk_ids:
+            report = apply_reviewed_hypothesis(
+                report,
+                semantic_review=semantic_review,
+                knowledge_answer=knowledge_answer,
+            )
             citations_text = " ".join(
                 f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
             )
-            answer = (
-                f"{data_summary}\n"
-                f"文档说明：{knowledge_answer}\n"
-                f"文档引用：{citations_text}"
-            )
+            if report.hypotheses:
+                support_label = _SUPPORT_LEVEL_LABELS[
+                    report.hypotheses[0].support_level
+                ]
+                answer = (
+                    f"{data_summary}\n"
+                    f"可能原因（待核验，支持度：{support_label}）：{knowledge_answer}\n"
+                    f"文档引用：{citations_text}"
+                )
+            else:
+                answer = (
+                    f"{data_summary}\n"
+                    f"文档说明：{knowledge_answer}\n"
+                    f"文档引用：{citations_text}"
+                )
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
@@ -498,11 +600,15 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status="complete",
+                        review_status="partial" if incomplete_reason else "complete",
                         data_available=True,
                         knowledge_available=True,
                         citation_chunk_ids=citation_chunk_ids,
-                        limitations=[],
+                        limitations=(
+                            [limitation.message for limitation in report.limitations]
+                            if incomplete_reason
+                            else []
+                        ),
                         answer_validation=validation,
                         **semantic_metadata,
                     )
@@ -542,11 +648,15 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status="completed",
+                        review_status="partial" if incomplete_reason else "completed",
                         data_available=True,
                         knowledge_available=False,
                         citation_chunk_ids=[],
-                        limitations=[],
+                        limitations=(
+                            [limitation.message for limitation in report.limitations]
+                            if incomplete_reason
+                            else []
+                        ),
                         answer_validation=validation,
                         **semantic_metadata,
                     )

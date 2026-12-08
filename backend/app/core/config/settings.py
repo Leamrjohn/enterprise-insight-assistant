@@ -171,12 +171,19 @@ def check_known_keys(
 
     Only names are reported, never values.
     """
-    from app.core.config.catalog import unknown_keys
+    from app.core.config.catalog import DEPRECATED_KEYS, deprecated_keys, unknown_keys
 
     env_keys = list(dotenv_values(env_file)) if env_file.is_file() else []
+    effective_environ = os.environ if environ is None else environ
+    deprecated = deprecated_keys(env_keys, effective_environ)
+    if deprecated:
+        logger.warning(
+            "Deprecated configuration keys (ignored): %s",
+            ", ".join(f"{name} (use {DEPRECATED_KEYS[name]})" for name in deprecated),
+        )
     unknown = unknown_keys(
         env_keys,
-        os.environ if environ is None else environ,
+        effective_environ,
         credential_names=settings.data_source_credential_env_allowlist,
     )
     if unknown:

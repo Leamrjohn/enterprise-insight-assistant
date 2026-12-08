@@ -6,7 +6,9 @@ from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 
 
-def test_composes_completed_report_with_fact_hypothesis_and_recommendation() -> None:
+def test_composes_completed_report_without_unreviewed_hypothesis_or_boilerplate() -> (
+    None
+):
     report = compose_report(
         route="hybrid",
         data_result={
@@ -36,9 +38,9 @@ def test_composes_completed_report_with_fact_hypothesis_and_recommendation() -> 
 
     assert report.status == "completed"
     assert report.confirmed_facts[0].data_evidence_ids == ["data-1"]
-    assert report.hypotheses[0].citation_chunk_ids == [42]
-    assert "未证实" in report.hypotheses[0].statement
-    assert report.recommendations[0].basis_fact_ids == ["fact-1"]
+    assert report.document_citations[0].chunk_id == 42
+    assert report.hypotheses == []
+    assert report.recommendations == []
 
 
 def test_composes_partial_report_when_documents_are_insufficient() -> None:

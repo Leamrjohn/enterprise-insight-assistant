@@ -9,7 +9,7 @@ from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory import service as memory_service
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.service import (
-    DEFAULT_MEMORY_TTL,
+    DEFAULT_MEMORY_RETRIEVAL_VISIBLE,
     memory_importance,
     persist_report_memory,
     planner_memories,
@@ -89,7 +89,7 @@ def test_planner_memory_is_scoped_to_active_company_membership(
     assert (
         datetime.now(timezone.utc)
         < memory.expires_at
-        <= (datetime.now(timezone.utc) + DEFAULT_MEMORY_TTL)
+        <= (datetime.now(timezone.utc) + DEFAULT_MEMORY_RETRIEVAL_VISIBLE)
     )
     assert db_session.query(MemorySource).count() == 1
     assert (

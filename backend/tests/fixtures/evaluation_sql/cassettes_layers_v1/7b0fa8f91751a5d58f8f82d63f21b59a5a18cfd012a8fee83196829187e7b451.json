@@ -1,0 +1,1 @@
+{"key": "7b0fa8f91751a5d58f8f82d63f21b59a5a18cfd012a8fee83196829187e7b451", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，按 order_date 时间列，固定筛选 status='delivered'），按区域分组，分别计算 2024-08 与 2024-07 的已交付销售额并求环比变化率，完整覆盖问题所需的区域、销售额、比较期与环比指标；表关联与字段均在快照中，无需补充。\",\"missing_requirements\":[]}"}

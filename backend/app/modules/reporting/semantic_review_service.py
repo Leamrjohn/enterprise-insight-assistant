@@ -10,7 +10,7 @@ from typing import Any, get_args
 
 import sqlglot
 from app.core.config.snapshot import runtime_settings
-from app.core.exceptions import RetryableModelError, StructuredOutputError
+from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.modules.analysis.catalog.schema_selection import (
@@ -262,16 +262,27 @@ class SemanticReviewService:
             )
         if (
             reviewed_plan.action == "analyze"
-            and reviewed_plan.evaluation_scope is None
             and proposed_plan.get("action") == "analyze"
         ):
-            original_scope = PlannerDecision.model_validate(
-                proposed_plan
-            ).evaluation_scope
-            if original_scope is not None:
-                return reviewed_plan.model_copy(
-                    update={"evaluation_scope": original_scope}
-                )
+            original_plan = PlannerDecision.model_validate(proposed_plan)
+            preserved: dict[str, Any] = {}
+            if (
+                reviewed_plan.evaluation_scope is None
+                and original_plan.evaluation_scope is not None
+            ):
+                preserved["evaluation_scope"] = original_plan.evaluation_scope
+            if (
+                reviewed_plan.requested_output_mode == "auto"
+                and original_plan.requested_output_mode != "auto"
+            ):
+                preserved["requested_output_mode"] = original_plan.requested_output_mode
+            if (
+                reviewed_plan.analysis_depth == "point"
+                and original_plan.analysis_depth != "point"
+            ):
+                preserved["analysis_depth"] = original_plan.analysis_depth
+            if preserved:
+                return reviewed_plan.model_copy(update=preserved)
         return reviewed_plan
 
     def _review_plan_once(
@@ -379,9 +390,9 @@ class SemanticReviewService:
             "不得推断、改写或补充文档未写出的限制。"
         )
         qualification_json = (
-            '"document_qualification_refs":["S编号"]}。'
+            '"document_qualification_refs":["S编号"]'
             if sentence_refs
-            else '"document_qualifications":[{"statement":"...","citation_chunk_ids":[1]}]}。'
+            else '"document_qualifications":[{"statement":"...","citation_chunk_ids":[1]}]'
         )
         if sentence_refs:
             knowledge_result = {
@@ -451,16 +462,10 @@ class SemanticReviewService:
                 raise StructuredOutputError(error_message) from error
 
     def _chat(self, *, system_prompt: str, payload: dict[str, Any]) -> str:
-        for attempt_index in range(2):
-            self.model_attempts += 1
-            try:
-                return self._gateway.chat(
-                    prompt=json.dumps(payload, ensure_ascii=False),
-                    system_prompt=system_prompt,
-                    json_mode=True,
-                )
-            except RetryableModelError:
-                if attempt_index == 1:
-                    raise
-                self._sleeper(1.0)
-        raise RuntimeError("语义复核调用未返回结果")
+        # P1a / S08-F04: transient provider retries belong to the gateway.
+        self.model_attempts += 1
+        return self._gateway.chat(
+            prompt=json.dumps(payload, ensure_ascii=False),
+            system_prompt=system_prompt,
+            json_mode=True,
+        )

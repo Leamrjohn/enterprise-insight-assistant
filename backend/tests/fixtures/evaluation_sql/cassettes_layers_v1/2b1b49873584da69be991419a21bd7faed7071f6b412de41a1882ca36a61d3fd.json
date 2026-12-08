@@ -1,1 +1,0 @@
-{"key": "2b1b49873584da69be991419a21bd7faed7071f6b412de41a1882ca36a61d3fd", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 完整回答了用户问题：按 2025 年已交付订单的 total_amount 降序取前 20 笔，再按区域统计笔数。时间范围、已交付状态、金额排序、区域关联和订单笔数聚合均已表达，且与 registered_metrics 中 delivered_order_count/v1 的口径一致。\",\"missing_requirements\":[]}"}

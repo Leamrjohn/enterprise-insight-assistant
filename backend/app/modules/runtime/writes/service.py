@@ -257,7 +257,10 @@ def _apply(db: Session, operation: WriteOperation, *, now: datetime) -> None:
     operation.status = "applied"
     operation.result = result
     operation.applied_at = now
-    operation.undo_until = now + UNDO_WINDOW if handler.undo is not None else None
+    undoable = handler.undo is not None and (
+        not isinstance(result, dict) or result.get("undoable", True) is not False
+    )
+    operation.undo_until = now + UNDO_WINDOW if undoable else None
 
 
 def _locked(db: Session, operation_id: int, company_id: int) -> WriteOperation | None:

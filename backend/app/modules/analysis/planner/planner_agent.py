@@ -25,6 +25,8 @@ def planning_kwargs(input: AgentInput) -> dict:
         kwargs["retry_context"] = input.context["retry_context"]
     if input.context.get("planner_memory"):
         kwargs["planner_memory"] = input.context["planner_memory"]
+    if input.context.get("core_memory"):
+        kwargs["core_memory"] = input.context["core_memory"]
     if input.context.get("attachment_context"):
         kwargs["attachment_context"] = input.context["attachment_context"]
     if input.context.get("history_summary"):

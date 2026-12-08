@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 
+from app.core.settings import get_settings
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime import model_governance
 from app.modules.runtime.context.manifest import content_hash
@@ -155,7 +156,8 @@ class _CapturingGateway:
         return len(text)
 
 
-def test_evidence_review_and_its_repair_carry_the_manifest():
+def test_evidence_review_and_its_repair_carry_the_manifest(monkeypatch):
+    monkeypatch.setattr(get_settings(), "context_review_mode", "shadow")
     valid = json.dumps(
         {"verdict": "supported", "reason": "数据支持结论。", "limitations": []},
         ensure_ascii=False,
@@ -172,6 +174,6 @@ def test_evidence_review_and_its_repair_carry_the_manifest():
 
     assert len(gateway.manifests) == 2  # first answer was repaired
     assert all(m is not None for m in gateway.manifests)
-    # Shadow by default: /1 is sent, /2 recorded (C5d).
+    # Shadow: /1 is sent, /2 recorded (C5d).
     assert {m.policy for m in gateway.manifests} == {"evidence_review/2:shadow"}
     assert model_governance._context_manifest.get() is None  # reset afterwards

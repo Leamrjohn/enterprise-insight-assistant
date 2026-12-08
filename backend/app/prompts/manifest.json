@@ -49,13 +49,13 @@
     "sha256": "4070ab272ecf91d7a84ae53c84708d0d91bd21b0705736455a9426cce6c49615"
   },
   "review.evidence_system": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "review/evidence_system.md",
     "variables": [
       "qualification_json",
       "qualification_rule"
     ],
-    "sha256": "c2ccdf04a6da8b01f74d2782aebaff6f416de152d778ad631c7fe3596ad0ac03"
+    "sha256": "ae0e760c35412e963dcd7dafbf380d3c37a6a79b771b9611958dfcd06bd43e3f"
   },
   "review.evidence_memory_rule": {
     "version": "1.0.0",

@@ -1159,6 +1159,8 @@ def test_planner_returns_llm_hybrid_decision_for_causal_sales_question():
         "clarification": None,
         "intent": None,
         "evaluation_scope": None,
+        "requested_output_mode": "auto",
+        "analysis_depth": "point",
     }
     assert result.attempts == {"model_attempts": 1}
 
@@ -1579,5 +1581,6 @@ def test_reviewer_combines_data_and_document_evidence():
     report = result.evidence[0]["report"]
     assert report["status"] == "completed"
     assert report["confirmed_facts"][0]["data_evidence_ids"] == ["data-1"]
-    assert report["hypotheses"][0]["citation_chunk_ids"] == [42]
-    assert report["recommendations"][0]["basis_fact_ids"] == ["fact-1"]
+    assert report["document_citations"][0]["chunk_id"] == 42
+    assert report["hypotheses"] == []
+    assert report["recommendations"] == []

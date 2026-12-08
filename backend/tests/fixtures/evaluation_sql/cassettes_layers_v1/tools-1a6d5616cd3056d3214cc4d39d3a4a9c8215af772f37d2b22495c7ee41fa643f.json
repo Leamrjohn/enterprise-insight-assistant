@@ -1,0 +1,1 @@
+{"key": "tools-1a6d5616cd3056d3214cc4d39d3a4a9c8215af772f37d2b22495c7ee41fa643f", "text": null, "tool_calls": [{"id": "call_00_nWNo3bO49UBW1NOm5bLr5376", "name": "metric_lookup", "arguments": "{\"name\": \"销售额\"}"}, {"id": "call_01_ciIooUaC7X2M4MbQtir76204", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"customers\", \"regions\"]}"}]}

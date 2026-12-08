@@ -38,15 +38,24 @@ EXAMPLE_VALUES = {
     "TOOL_CONTEXT_SIGNING_KEY": "replace_with_a_long_random_secret",
     "DATABASE_PASSWORD": "replace_with_your_project_password",
     "BUSINESS_DATABASE_PASSWORD": "replace_with_readonly_password",
-    "MODEL_PRICE_TABLE_VERSION": "deepseek-v4.1-flash-peak-2026-10-10",
+    "MODEL_PRICE_TABLE_VERSION": "deepseek-minimax-2026-12-07",
     "MODEL_PRICE_TABLE": (
         '[{"price_id":"deepseek-v4.1-flash-peak-cache-miss","provider":"deepseek",'
         '"model_name":"deepseek-v4-flash","parameters":{},'
-        '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"}]'
+        '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"},'
+        '{"price_id":"minimax-m3.1-flash-standard-2026-12","provider":"minimax",'
+        '"model_name":"MiniMax-M3.1-Flash","parameters":{},'
+        '"prompt_per_1k":"0.00015","completion_per_1k":"0.0006"}]'
     ),
 }
 
 COMMENTS = {
+    "RAG_RETRIEVAL_POLICY": [
+        (
+            "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"
+            "否则检索会失败关闭：retrieval chunk strategy index is incomplete"
+        ),
+    ],
     "REVIEW_QUALIFICATION_MODE": [
         (
             "证据复核标出文档限定条件的方式：sentence_ref（默认）让模型只返回句子编号；"
@@ -63,9 +72,13 @@ COMMENTS = {
             "Clients cannot raise them."
         ),
     ],
+    "MINIMAX_API_KEY": [
+        "Set your MiniMax API key to automatically enable DeepSeek -> MiniMax fallback",
+        "(or set LLM_PROVIDER=minimax to use MiniMax directly).",
+    ],
     "MODEL_PRICE_TABLE_VERSION": [
-        "Conservative peak, cache-miss rates for the legacy deepseek-v4-flash alias.",
-        "Revalidate against the provider price page before changing models or prices.",
+        "Conservative cache-miss USD rates for DeepSeek and MiniMax fallback models.",
+        "Revalidate against the provider price pages before changing models or prices.",
     ],
     "DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST": [
         (
@@ -77,6 +90,12 @@ COMMENTS = {
             "credentials to companies."
         ),
     ],
+    "MEMORY_RETRIEVAL_VISIBLE_DAYS": [
+        (
+            "How many days active memories remain retrievable in archival search "
+            "(decoupled from MEMORY_SOFT_DELETE_RETENTION_DAYS physical purge)."
+        ),
+    ],
 }
 
 # Data-source credentials are read by the names DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST
@@ -84,6 +103,12 @@ COMMENTS = {
 CREDENTIAL_EXAMPLES = {
     "ACME_DEMO_DATABASE_PASSWORD": "acme_demo_readonly_password",
     "BETA_DEMO_DATABASE_PASSWORD": "beta_demo_readonly_password",
+}
+
+# Retired setting names accepted with a warning so existing .env files do not
+# break startup; mapped to the replacement setting name.
+DEPRECATED_KEYS = {
+    "MEMORY_TTL_DAYS": "MEMORY_RETRIEVAL_VISIBLE_DAYS",
 }
 
 
@@ -133,6 +158,15 @@ def _prefixes(names: Iterable[str]) -> set[str]:
     return {name.split("_", 1)[0] + "_" for name in names}
 
 
+def deprecated_keys(
+    env_file_keys: Iterable[str],
+    environ: Mapping[str, str],
+) -> list[str]:
+    """Retired setting names present in the env file or process environment."""
+    present = {key.upper() for key in env_file_keys} | {key.upper() for key in environ}
+    return sorted(present & set(DEPRECATED_KEYS))
+
+
 def unknown_keys(
     env_file_keys: Iterable[str],
     environ: Mapping[str, str],
@@ -142,7 +176,7 @@ def unknown_keys(
     """Names no setting declares: every key of the env file, and process
     variables that share a prefix with a declared name (PATH, HOME and the
     like are not the platform's to judge)."""
-    declared = declared_names() | set(credential_names)
+    declared = declared_names() | set(credential_names) | set(DEPRECATED_KEYS)
     prefixes = tuple(_prefixes(declared))
     candidates = {key.upper() for key in env_file_keys} | {
         key.upper() for key in environ if key.upper().startswith(prefixes)

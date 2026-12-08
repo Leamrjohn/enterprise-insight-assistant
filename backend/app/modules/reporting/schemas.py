@@ -18,6 +18,7 @@ class Hypothesis(BaseModel):
     citation_chunk_ids: list[int] = Field(default_factory=list)
     attachment_citation_ids: list[str] = Field(default_factory=list)
     support_level: Literal["low", "medium", "high"]
+    verdict: Literal["supported", "weak"] | None = None
 
     @model_validator(mode="after")
     def requires_document_or_attachment_evidence(self) -> "Hypothesis":
@@ -197,7 +198,13 @@ class FinalAnalysisReport(BaseModel):
                 raise ValueError("建议关联了不存在的假设")
 
         # T9c: a stated assumption is a premise, not a gap in the evidence.
-        gaps = [item for item in self.limitations if item.code != "assumption"]
+        # P0.5: so is a suspected-data label (T14); the review policy, not the
+        # report status, decides whether such a report waits for a person.
+        gaps = [
+            item
+            for item in self.limitations
+            if item.code not in {"assumption", "suspected_data"}
+        ]
         if self.status == "completed":
             if not self.confirmed_facts and not self.document_findings:
                 raise ValueError("completed 状态必须包含确认事实或文档事实")

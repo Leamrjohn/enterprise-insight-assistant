@@ -1,0 +1,1 @@
+{"key": "c3464a0fe1f540bc6a4b3c4a77598863e604731ce1b680433e3a25dd66651428", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 ticket_count/v1 指标口径（COUNT(service_tickets.id)，业务时间列 opened_date），按 severity 分组，时间范围覆盖 2025 全年，完整回答新增客诉按严重程度分组的数量问题。\",\"missing_requirements\":[]}"}

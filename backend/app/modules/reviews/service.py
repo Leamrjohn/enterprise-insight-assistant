@@ -21,9 +21,31 @@ class ApprovedReviewBundle:
     outbox_event_id: int
 
 
-def requires_human_review(report: FinalAnalysisReport) -> bool:
-    """Only a deterministic policy, never the Reviewer model, gates publishing."""
-    return report.status == "completed" and bool(report.hypotheses)
+def human_review_reason(
+    report: FinalAnalysisReport,
+    *,
+    review_policy: str,
+    render_mode: str,
+    suspected_data_present: bool,
+) -> str | None:
+    """P0.5 review policy; code decides, never the Reviewer model.
+
+    off: never. strict: any hypothesis or formal report. auto (default, and any
+    unknown value): only a formal report built on data marked as suspected.
+    A hypothesis alone no longer waits for review; it is published labelled
+    "待核验" with its support level.
+    """
+    # shortcut: no irreversible external write exists yet; when one is added it
+    # must always require review, whatever the policy.
+    if report.status != "completed" or review_policy == "off":
+        return None
+    if review_policy == "strict" and (
+        bool(report.hypotheses) or render_mode == "report"
+    ):
+        return "review_policy_strict"
+    if suspected_data_present and render_mode == "report":
+        return "suspected_data_formal_report"
+    return None
 
 
 def create_review_request(

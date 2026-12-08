@@ -8,7 +8,7 @@ facts live here as reviewed, source-controlled product configuration.
 from dataclasses import dataclass
 from typing import Literal
 
-MetricUnit = Literal["CNY", "count"]
+MetricUnit = Literal["CNY", "count", "days"]
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class MetricDefinition:
     unit: MetricUnit
     source_columns: frozenset[str]
     aggregate_source_column: str
-    aggregate_function: Literal["SUM", "COUNT"]
+    aggregate_function: Literal["SUM", "COUNT", "AVG"]
     time_column: str
     time_semantics: Literal["business_calendar_date"]
     mandatory_equals: tuple[tuple[str, str], ...] = ()
@@ -28,6 +28,9 @@ class MetricDefinition:
     )
     # Accepted spellings when the aggregate argument is a formula, not one column.
     aggregate_expressions: tuple[str, ...] = ()
+    # Explicit status-scope statement when the source table has a status column
+    # and this version intentionally includes all statuses (no mandatory filter).
+    status_scope_note: str = ""
 
     @property
     def aggregate_display(self) -> str:
@@ -145,6 +148,184 @@ METRIC_DEFINITIONS = {
         time_column="monthly_budgets.month",
         time_semantics="business_calendar_date",
         rounding_scale=2,
+    ),
+    "payment_amount/v1": MetricDefinition(
+        reference="payment_amount/v1",
+        display_name="回款金额",
+        unit="CNY",
+        source_columns=frozenset({"payments.amount", "payments.payment_date"}),
+        aggregate_source_column="payments.amount",
+        aggregate_function="SUM",
+        time_column="payments.payment_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+    ),
+    "invoice_amount/v1": MetricDefinition(
+        reference="invoice_amount/v1",
+        display_name="开票金额",
+        unit="CNY",
+        source_columns=frozenset({"invoices.invoice_amount", "invoices.invoice_date"}),
+        aggregate_source_column="invoices.invoice_amount",
+        aggregate_function="SUM",
+        time_column="invoices.invoice_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "invoice_count/v1": MetricDefinition(
+        reference="invoice_count/v1",
+        display_name="发票数量",
+        unit="count",
+        source_columns=frozenset({"invoices.id", "invoices.invoice_date"}),
+        aggregate_source_column="invoices.id",
+        aggregate_function="COUNT",
+        time_column="invoices.invoice_date",
+        time_semantics="business_calendar_date",
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "discount_amount/v1": MetricDefinition(
+        reference="discount_amount/v1",
+        display_name="已交付订单折扣金额",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "sales_orders.discount_amount",
+                "sales_orders.order_date",
+                "sales_orders.status",
+            }
+        ),
+        aggregate_source_column="sales_orders.discount_amount",
+        aggregate_function="SUM",
+        time_column="sales_orders.order_date",
+        time_semantics="business_calendar_date",
+        mandatory_equals=(("sales_orders.status", "delivered"),),
+        rounding_scale=2,
+    ),
+    "sales_quantity/v1": MetricDefinition(
+        reference="sales_quantity/v1",
+        display_name="已交付销售数量",
+        unit="count",
+        source_columns=frozenset(
+            {
+                "sales_order_items.quantity",
+                "sales_orders.order_date",
+                "sales_orders.status",
+            }
+        ),
+        aggregate_source_column="sales_order_items.quantity",
+        aggregate_function="SUM",
+        time_column="sales_orders.order_date",
+        time_semantics="business_calendar_date",
+        mandatory_equals=(("sales_orders.status", "delivered"),),
+    ),
+    "order_item_amount/v1": MetricDefinition(
+        reference="order_item_amount/v1",
+        display_name="已交付订单明细销售额",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "sales_order_items.line_amount",
+                "sales_orders.order_date",
+                "sales_orders.status",
+            }
+        ),
+        aggregate_source_column="sales_order_items.line_amount",
+        aggregate_function="SUM",
+        time_column="sales_orders.order_date",
+        time_semantics="business_calendar_date",
+        mandatory_equals=(("sales_orders.status", "delivered"),),
+        rounding_scale=2,
+    ),
+    "avg_ticket_resolution_days/v1": MetricDefinition(
+        reference="avg_ticket_resolution_days/v1",
+        display_name="客诉平均解决天数",
+        unit="days",
+        source_columns=frozenset(
+            {"service_tickets.resolution_days", "service_tickets.opened_date"}
+        ),
+        aggregate_source_column="service_tickets.resolution_days",
+        aggregate_function="AVG",
+        time_column="service_tickets.opened_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "avg_order_amount/v1": MetricDefinition(
+        reference="avg_order_amount/v1",
+        display_name="已交付订单平均金额",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "sales_orders.total_amount",
+                "sales_orders.order_date",
+                "sales_orders.status",
+            }
+        ),
+        aggregate_source_column="sales_orders.total_amount",
+        aggregate_function="AVG",
+        time_column="sales_orders.order_date",
+        time_semantics="business_calendar_date",
+        mandatory_equals=(("sales_orders.status", "delivered"),),
+        rounding_scale=2,
+    ),
+    "refund_amount/v1": MetricDefinition(
+        reference="refund_amount/v1",
+        display_name="退款金额",
+        unit="CNY",
+        source_columns=frozenset({"returns.refund_amount", "returns.return_date"}),
+        aggregate_source_column="returns.refund_amount",
+        aggregate_function="SUM",
+        time_column="returns.return_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "return_count/v1": MetricDefinition(
+        reference="return_count/v1",
+        display_name="退货笔数",
+        unit="count",
+        source_columns=frozenset({"returns.id", "returns.return_date"}),
+        aggregate_source_column="returns.id",
+        aggregate_function="COUNT",
+        time_column="returns.return_date",
+        time_semantics="business_calendar_date",
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "purchase_order_count/v1": MetricDefinition(
+        reference="purchase_order_count/v1",
+        display_name="采购订单数",
+        unit="count",
+        source_columns=frozenset({"purchase_orders.id", "purchase_orders.order_date"}),
+        aggregate_source_column="purchase_orders.id",
+        aggregate_function="COUNT",
+        time_column="purchase_orders.order_date",
+        time_semantics="business_calendar_date",
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "purchase_order_amount/v1": MetricDefinition(
+        reference="purchase_order_amount/v1",
+        display_name="采购金额",
+        unit="CNY",
+        source_columns=frozenset(
+            {"purchase_orders.total_cost", "purchase_orders.order_date"}
+        ),
+        aggregate_source_column="purchase_orders.total_cost",
+        aggregate_function="SUM",
+        time_column="purchase_orders.order_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "shipment_count/v1": MetricDefinition(
+        reference="shipment_count/v1",
+        display_name="发运单数",
+        unit="count",
+        source_columns=frozenset({"shipments.id", "shipments.shipped_date"}),
+        aggregate_source_column="shipments.id",
+        aggregate_function="COUNT",
+        time_column="shipments.shipped_date",
+        time_semantics="business_calendar_date",
+        status_scope_note="不按状态筛，含全部状态",
     ),
 }
 

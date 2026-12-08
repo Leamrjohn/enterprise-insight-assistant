@@ -1,1 +1,0 @@
-{"key": "tools-5fdb523a11f9fffc3b943043f45e88a6d0bb4466ff3b6da275b310b9ce3889d5", "text": "我会先查看相关表结构，确认区域字段和订单字段。", "tool_calls": [{"id": "call_00_h9hgNBSHltg76sAkaNJc6614", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"regions\", \"customers\"]}"}]}

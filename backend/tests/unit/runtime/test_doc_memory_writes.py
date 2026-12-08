@@ -122,6 +122,7 @@ def test_risk_levels_follow_the_design():
             "doc_reindex",
             "memory_write",
             "memory_forget",
+            "core_memory_edit",
         )
     }
     assert risks == {
@@ -131,6 +132,7 @@ def test_risk_levels_follow_the_design():
         "doc_reindex": "high",
         "memory_write": "medium",
         "memory_forget": "high",
+        "core_memory_edit": "medium",
     }
 
 

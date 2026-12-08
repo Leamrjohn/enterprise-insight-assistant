@@ -308,3 +308,6 @@
 }
 .status-processing { background: #eaf2ff; color: #2265bc; }
 .login-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* P0.5: why the backend chose answer or report. */
+.render-reason{display:block;margin:-8px 0 14px;color:#6b84a1;font-size:12px}

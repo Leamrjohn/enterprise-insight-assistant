@@ -1,0 +1,1 @@
+{"key": "df7fde5ce5d13d6a8050fb9a613b4817cc2e7238dde78b3b8da797b3c65e2af9", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定指标 revenue_target/v1 的口径 SUM(monthly_budgets.revenue_target)，时间范围限定 monthly_budgets.month = 2025-08-01，聚合结果即 2025 年 8 月各成本中心收入目标合计；monthly_budgets 含 cost_center_id，可覆盖各成本中心维度，无需额外筛选。\",\"missing_requirements\":[]}"}

@@ -222,6 +222,72 @@ class MemoryForgetInputSchema(BaseModel):
     reason: str = Field(min_length=1, max_length=500, description="为什么要遗忘")
 
 
+_CORE_MEMORY_BLOCK_KEY = Literal[
+    "user_preferences", "standing_constraints", "domain_notes"
+]
+_CORE_MEMORY_OP = Literal["append", "replace", "delete"]
+
+
+class CoreMemoryEditInputSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    op: _CORE_MEMORY_OP = Field(
+        description="编辑操作：append 追加、replace 替换、delete 删除"
+    )
+    block_key: _CORE_MEMORY_BLOCK_KEY = Field(
+        description="核心记忆槽位：user_preferences、standing_constraints 或 domain_notes"
+    )
+    entry: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="append 时追加的单条内容（不超过 120 字）",
+    )
+    old_text: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=300,
+        description="replace 时待替换的原文本（须在槽位内唯一命中）",
+    )
+    new_text: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=120,
+        description="replace 后的新文本（不超过 120 字）",
+    )
+    target_text: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=300,
+        description="delete 时待删除的原文本（须在槽位内唯一命中）",
+    )
+    reason: str = Field(min_length=1, max_length=500, description="提出本次修改的原因")
+
+    @model_validator(mode="after")
+    def _validate_op_fields(self) -> "CoreMemoryEditInputSchema":
+        if self.op == "append":
+            if self.entry is None or any(
+                value is not None
+                for value in (self.old_text, self.new_text, self.target_text)
+            ):
+                raise ValueError("append requires only entry")
+        elif self.op == "replace":
+            if (
+                self.old_text is None
+                or self.new_text is None
+                or any(value is not None for value in (self.entry, self.target_text))
+            ):
+                raise ValueError("replace requires only old_text and new_text")
+        elif self.op == "delete" and (
+            self.target_text is None
+            or any(
+                value is not None
+                for value in (self.entry, self.old_text, self.new_text)
+            )
+        ):
+            raise ValueError("delete requires only target_text")
+        return self
+
+
 # T14: one cell of the task's business data; table and columns must be in the
 # task's schema snapshot, so the model can name a cell but never write SQL.
 class _DataCellInput(BaseModel):

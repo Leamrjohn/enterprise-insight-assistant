@@ -67,7 +67,7 @@ def _unknown(what: str, name: str, choices: list[str]) -> ToolOutput:
 
 
 def _describe(definition: MetricDefinition) -> dict[str, Any]:
-    return {
+    description: dict[str, Any] = {
         "reference": definition.reference,
         "name": definition.display_name,
         "unit": definition.unit,
@@ -79,6 +79,9 @@ def _describe(definition: MetricDefinition) -> dict[str, Any]:
         ],
         "rounding_scale": definition.rounding_scale,
     }
+    if definition.status_scope_note:
+        description["status_scope"] = definition.status_scope_note
+    return description
 
 
 def _readonly_sql(source: BusinessDataSource, catalog: SnapshotCatalog) -> ReadOnlySQL:

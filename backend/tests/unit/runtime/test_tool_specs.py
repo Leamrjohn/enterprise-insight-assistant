@@ -57,6 +57,7 @@ def test_every_model_facing_tool_is_in_the_one_registry():
         "doc_reindex": "runtime",
         "memory_write": "runtime",
         "memory_forget": "runtime",
+        "core_memory_edit": "runtime",
         "data_flag_suspect": "runtime",
         "propose_data_fix": "runtime",
         "describe_table": "capability",
@@ -67,6 +68,8 @@ def test_every_model_facing_tool_is_in_the_one_registry():
         "submit_answer": "control",
         "report_no_evidence": "control",
         "submit_plan": "control",
+        "finish_analysis": "control",
+        "finish_direct": "control",
     }
 
 

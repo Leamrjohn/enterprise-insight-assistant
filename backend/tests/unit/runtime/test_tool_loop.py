@@ -197,12 +197,11 @@ def test_time_is_capped():
     assert len(gateway.requests) == 1
 
 
-def test_a_temporary_model_failure_is_retried_by_code():
-    result, gateway, _ = _run(
-        [RetryableModelError("x"), _call(), ToolChatResponse("回答")]
-    )
-    assert result.stop_reason == "answered_in_text"
-    assert len(gateway.requests) == 3
+def test_a_temporary_model_failure_is_not_retried_inside_tool_loop():
+    # P1a / S08-F04: transient retries belong to the gateway, not the loop.
+    result, gateway, _ = _run([RetryableModelError("x")])
+    assert result.stop_reason == "model_error"
+    assert len(gateway.requests) == 1
 
 
 def test_a_model_failure_that_persists_ends_the_loop():

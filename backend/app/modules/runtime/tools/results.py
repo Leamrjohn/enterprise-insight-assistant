@@ -19,7 +19,140 @@ from pydantic import BaseModel, ConfigDict, Field
 READ_LIMIT_MAX = 50
 TEXT_PIECE_CHARS = 400
 PREVIEW_ITEMS = 3
-_SUMMARY_KEYS = ("evidence_id", "columns", "total_rows", "truncated", "statistics")
+_SUMMARY_KEYS = (
+    "evidence_id",
+    "columns",
+    "total_rows",
+    "truncated",
+    "statistics",
+    "write_operation_id",
+)
+
+
+def _append_unique(items: list[Any], value: Any) -> None:
+    if value not in items:
+        items.append(value)
+
+
+def _collect_refs(
+    value: Any,
+    *,
+    evidence_ids: list[str],
+    chunk_ids: list[int],
+    fact_ids: list[str],
+    write_ids: list[int | str],
+    result_ids: list[str],
+) -> None:
+    if isinstance(value, dict):
+        eid = value.get("evidence_id")
+        if isinstance(eid, str) and eid:
+            _append_unique(evidence_ids, eid)
+        eids = value.get("evidence_ids")
+        if isinstance(eids, list):
+            for item in eids:
+                if isinstance(item, str) and item:
+                    _append_unique(evidence_ids, item)
+        cid = value.get("chunk_id")
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            _append_unique(chunk_ids, cid)
+        cids = value.get("chunk_ids")
+        if isinstance(cids, list):
+            for item in cids:
+                if isinstance(item, int) and not isinstance(item, bool):
+                    _append_unique(chunk_ids, item)
+        fid = value.get("fact_id")
+        if isinstance(fid, str) and fid:
+            _append_unique(fact_ids, fid)
+        fids = value.get("fact_ids")
+        if isinstance(fids, list):
+            for item in fids:
+                if isinstance(item, str) and item:
+                    _append_unique(fact_ids, item)
+        wid = value.get("write_operation_id")
+        if isinstance(wid, (int, str)) and not isinstance(wid, bool) and wid != "":
+            _append_unique(write_ids, wid)
+        rid = value.get("result_id")
+        if isinstance(rid, str) and rid:
+            _append_unique(result_ids, rid)
+        for nested_key in ("evidences", "facts", "result", "items"):
+            if nested_key in value:
+                _collect_refs(
+                    value[nested_key],
+                    evidence_ids=evidence_ids,
+                    chunk_ids=chunk_ids,
+                    fact_ids=fact_ids,
+                    write_ids=write_ids,
+                    result_ids=result_ids,
+                )
+    elif isinstance(value, list):
+        for item in value:
+            if isinstance(item, (dict, list)):
+                _collect_refs(
+                    item,
+                    evidence_ids=evidence_ids,
+                    chunk_ids=chunk_ids,
+                    fact_ids=fact_ids,
+                    write_ids=write_ids,
+                    result_ids=result_ids,
+                )
+
+
+def extract_evidence_refs(content: Any) -> dict[str, Any]:
+    """Deterministically pull evidence, chunk, fact and write IDs from a tool payload."""
+    evidence_ids: list[str] = []
+    chunk_ids: list[int] = []
+    fact_ids: list[str] = []
+    write_ids: list[int | str] = []
+    result_ids: list[str] = []
+    _collect_refs(
+        content,
+        evidence_ids=evidence_ids,
+        chunk_ids=chunk_ids,
+        fact_ids=fact_ids,
+        write_ids=write_ids,
+        result_ids=result_ids,
+    )
+    refs: dict[str, Any] = {}
+    if len(evidence_ids) == 1:
+        refs["evidence_id"] = evidence_ids[0]
+    elif evidence_ids:
+        refs["evidence_ids"] = evidence_ids
+    if chunk_ids:
+        refs["chunk_ids"] = chunk_ids
+    if fact_ids:
+        refs["fact_ids"] = fact_ids
+    if len(write_ids) == 1:
+        refs["write_operation_id"] = write_ids[0]
+    elif write_ids:
+        refs["write_operation_ids"] = write_ids
+    if len(result_ids) == 1:
+        refs["result_id"] = result_ids[0]
+    elif result_ids:
+        refs["result_ids"] = result_ids
+    return refs
+
+
+def evidence_id_tags(content: Any) -> frozenset[str]:
+    """Canonical set of business evidence IDs that condensation must never drop."""
+    evidence_ids: list[str] = []
+    chunk_ids: list[int] = []
+    fact_ids: list[str] = []
+    write_ids: list[int | str] = []
+    result_ids: list[str] = []
+    _collect_refs(
+        content,
+        evidence_ids=evidence_ids,
+        chunk_ids=chunk_ids,
+        fact_ids=fact_ids,
+        write_ids=write_ids,
+        result_ids=result_ids,
+    )
+    tags: set[str] = set()
+    tags.update(f"evidence:{eid}" for eid in evidence_ids)
+    tags.update(f"chunk:{cid}" for cid in chunk_ids)
+    tags.update(f"fact:{fid}" for fid in fact_ids)
+    tags.update(f"write:{wid}" for wid in write_ids)
+    return frozenset(tags)
 
 
 class ReadResultArgs(BaseModel):
@@ -45,9 +178,9 @@ READ_RESULT = ToolDefinition(
 
 
 def _items(content: Any) -> list:
-    """What to page through: the rows when there are rows, otherwise text pieces."""
+    """What to page through: the rows/evidences when present, otherwise text pieces."""
     if isinstance(content, dict):
-        for key in ("rows", "result"):
+        for key in ("rows", "evidences", "result"):
             value = content.get(key)
             if isinstance(value, list):
                 return value
@@ -85,6 +218,9 @@ class ToolResultStore:
             for key in _SUMMARY_KEYS:
                 if key in content:
                     handle[key] = content[key]
+        for key, value in extract_evidence_refs(content).items():
+            if key != "result_id" and key not in handle:
+                handle[key] = value
         return handle
 
     def read(self, args: ReadResultArgs) -> tuple[dict, str | None]:

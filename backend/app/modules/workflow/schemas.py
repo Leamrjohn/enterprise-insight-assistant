@@ -72,6 +72,9 @@ class ConversationTaskOut(BaseModel):
     assistant_content: str | None
     report: FinalAnalysisReport | None
     report_draft: FinalAnalysisReport | None = None
+    # P0.5: code-decided display; None for tasks finished before P0.5.
+    render_mode: Literal["answer", "report"] | None = None
+    render_reason: str | None = None
     review: ConversationTaskReviewOut | None = None
     observability: dict[str, Any] | None = None
     created_at: datetime | None

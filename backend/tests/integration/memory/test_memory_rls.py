@@ -5,14 +5,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from app.db.session import set_tenant_scope
 from app.modules.identity.models import User
-from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
+from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import Company
 from app.modules.workflow.models import AnalysisTask
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-_MODELS = (AnalysisMemory, MemorySource, MemoryAuditEvent)
+_MODELS = (AnalysisMemory, MemorySource, MemoryAuditEvent, CoreMemoryBlock)
 
 
 def _company_with_memory(db, name: str) -> Company:
@@ -59,6 +59,15 @@ def _company_with_memory(db, name: str) -> Company:
             actor_kind="system",
         )
     )
+    db.add(
+        CoreMemoryBlock(
+            company_id=company.id,
+            user_id=user.id,
+            block_key="user_preferences",
+            content=f"{name} 默认关注华东区",
+            updated_by=user.id,
+        )
+    )
     db.flush()
     return company
 
@@ -101,6 +110,25 @@ def test_writing_a_row_for_another_company_is_refused(db_session) -> None:
             original_memory_id=0,
             action="created",
             actor_kind="system",
+        )
+    )
+    with pytest.raises(DBAPIError, match="row-level security"):
+        db_session.flush()
+
+
+def test_writing_a_core_memory_block_for_another_company_is_refused(db_session) -> None:
+    first = _company_with_memory(db_session, "rls-core-writer")
+    second = _company_with_memory(db_session, "rls-core-target")
+    target_user = db_session.query(User).filter_by(name="rls-core-target-user").one()
+
+    set_tenant_scope(db_session, first.id)
+    db_session.add(
+        CoreMemoryBlock(
+            company_id=second.id,
+            user_id=target_user.id,
+            block_key="standing_constraints",
+            content="越权写入测试",
+            updated_by=target_user.id,
         )
     )
     with pytest.raises(DBAPIError, match="row-level security"):

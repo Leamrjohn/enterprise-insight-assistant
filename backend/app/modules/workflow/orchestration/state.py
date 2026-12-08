@@ -34,6 +34,8 @@ class WorkflowState(TypedDict):
     conversation_state: NotRequired[dict | None]
     state_extraction: NotRequired[dict | None]
     planner_memory: list[dict]
+    # P3-3: the user's confirmed core memory blocks, formatted for prompts.
+    core_memory: NotRequired[str]
     # T9c: what code assumed instead of asking back; the report states each one.
     assumptions: NotRequired[list[dict]]
     attachment_context: list[dict]

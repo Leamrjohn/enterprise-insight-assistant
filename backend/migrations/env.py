@@ -22,7 +22,8 @@ from app.modules.runtime.writes.platform_models import (  # noqa: F401
     ReportFeedback,
     SavedReport,
 )
-from app.modules.memory.models import AnalysisMemory  # noqa: F401
+from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock  # noqa: F401
+from app.modules.evaluation.models import DatasetRun, EvalScore  # noqa: F401
 from app.modules.workflow.audit.events_models import WorkflowEvent  # noqa: F401
 from app.modules.input_artifacts.models import (  # noqa: F401
     ArtifactParseResult,

@@ -1,0 +1,1 @@
+{"key": "4e26fe2a77e78cb75758ec33160132fa772756b2f4324d531fcf994d21a55890", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按 service_tickets.category 分组统计 COUNT(id)，与已审定的 ticket_count/v1 指标口径一致；查询覆盖了“客诉类别”和“客诉数量”两个必需概念，时间范围未指定，因此不添加时间过滤是合理的；结果按数量降序排列，直接回答客诉集中在哪里。\",\"missing_requirements\":[]}"}

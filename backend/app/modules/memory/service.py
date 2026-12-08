@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import logging
+import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from typing import Any, cast
 
 from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
@@ -15,28 +18,42 @@ from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import visible_document_ids
+from app.modules.documents.rrf import fuse_rrf
 from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
+from app.modules.knowledge.rag.embeddings import EmbeddingProvider
 from app.modules.knowledge.rag.validity import business_today
+from app.modules.memory.core_blocks import (
+    format_core_memory_blocks_for_prompt,
+    list_core_memory_blocks,
+)
 from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.models import AnalysisTask
+from sqlalchemy import event as sa_event
 from sqlalchemy import func, literal_column, or_, text
 from sqlalchemy.orm import Session
 
+logger = logging.getLogger(__name__)
+
 # Defaults only; the running values come from MEMORY_* settings (K1).
-DEFAULT_MEMORY_TTL = timedelta(
-    days=MemoryConfig.model_fields["memory_ttl_days"].default
+DEFAULT_MEMORY_RETRIEVAL_VISIBLE = timedelta(
+    days=MemoryConfig.model_fields["memory_retrieval_visible_days"].default
 )
 PERSISTABLE_MEMORY_STATUSES = {"completed", "partial"}
 MIN_RELEVANCE = 0.3
+# Aligned with documents/vector_repository.py:46 (min_score=0.5 for MiniLM-L12-v2).
+MIN_VECTOR_SIMILARITY = 0.50
 # Memories the database hands to the scorer at most (R4 M4).
 MAX_CANDIDATES = 200
+ARCHIVAL_ROUTE_LIMIT = 30
+MEMORY_EMBEDDING_DIM = 384
 RECENCY_HALF_LIFE_DAYS = 90
 MIN_RECENCY = 0.25
+_PENDING_EMBEDDING_BACKFILL_KEY = "_pending_memory_embedding_backfill"
 _IDENTIFYING_TOKEN = re.compile(r"\d{3,}")
 _YEAR_TOKEN = re.compile(r"20\d{2}")
 _NOT_A_WORD = re.compile(r"[^\w]+")
@@ -65,6 +82,123 @@ def _memory_tokens(payload: dict) -> int:
 def _facts_text(row: AnalysisMemory) -> str:
     facts = (row.content or {}).get("confirmed_facts") or []
     return " ".join(str(fact.get("statement", "")) for fact in facts)
+
+
+def memory_embedding_text(row: AnalysisMemory) -> str:
+    """Canonical text embedded for archival pgvector recall (P3-1)."""
+    parts: list[str] = []
+    facts_text = _facts_text(row).strip()
+    if facts_text:
+        parts.append(facts_text)
+    if row.subject_entities:
+        entity_values = [
+            entity.split("=", 1)[1] if "=" in entity else entity
+            for entity in row.subject_entities
+        ]
+        joined = " ".join(v for v in entity_values if v)
+        if joined:
+            parts.append(joined)
+    return " ".join(parts).strip()
+
+
+def _default_embedder() -> EmbeddingProvider:
+    from app.modules.knowledge.rag.embeddings_local import LocalEmbeddingProvider
+
+    return LocalEmbeddingProvider()
+
+
+def _embed_query_safely(
+    question: str, *, embedder: EmbeddingProvider | None = None
+) -> list[float] | None:
+    """Best-effort query embedding; falls back to keyword-only recall on failure."""
+    try:
+        provider = embedder or _default_embedder()
+        vector = provider.embed(question)
+        if len(vector) != MEMORY_EMBEDDING_DIM:
+            raise ValueError(
+                f"expected {MEMORY_EMBEDDING_DIM}-d embedding, got {len(vector)}"
+            )
+        return [float(v) for v in vector]
+    except Exception as exc:  # noqa: BLE001 - keyword search still serves recall
+        logger.warning(
+            "Archival memory vector query degraded to keyword-only: %s",
+            type(exc).__name__,
+        )
+        return None
+
+
+def compute_memory_embedding(
+    db: Session,
+    *,
+    memory_id: int,
+    company_id: int,
+    embedder: EmbeddingProvider | None = None,
+) -> bool:
+    """Compute and store the 384-d semantic embedding for one active memory."""
+    memory = (
+        db.query(AnalysisMemory)
+        .filter(
+            AnalysisMemory.id == memory_id,
+            AnalysisMemory.company_id == company_id,
+        )
+        .first()
+    )
+    if (
+        memory is None
+        or memory.status != "active"
+        or memory.revoked
+        or memory.embedding is not None
+    ):
+        return False
+    text_to_embed = memory_embedding_text(memory)
+    if not text_to_embed:
+        return False
+    provider = embedder or _default_embedder()
+    vector = provider.embed(text_to_embed)
+    if len(vector) != MEMORY_EMBEDDING_DIM:
+        raise ValueError(
+            f"expected {MEMORY_EMBEDDING_DIM}-d embedding, got {len(vector)}"
+        )
+    memory.embedding = [float(v) for v in vector]
+    db.flush()
+    return True
+
+
+def _enqueue_memory_embedding_backfill(memory_id: int, company_id: int) -> None:
+    """Dispatch async embedding backfill after commit without slowing publish."""
+    if runtime_settings().app_env == "test":
+        return
+    from app.modules.memory.tasks import backfill_memory_embedding
+
+    try:
+        cast(Any, backfill_memory_embedding).delay(memory_id, company_id)
+    except Exception as exc:  # noqa: BLE001 - keyword search works without embedding
+        logger.warning(
+            "Memory %s embedding backfill was not queued: %s",
+            memory_id,
+            type(exc).__name__,
+        )
+
+
+def _schedule_memory_embedding_backfill(
+    db: Session, *, memory_id: int, company_id: int
+) -> None:
+    pending = db.info.setdefault(_PENDING_EMBEDDING_BACKFILL_KEY, [])
+    pending.append((memory_id, company_id))
+
+
+@sa_event.listens_for(Session, "after_commit")
+def _dispatch_pending_memory_embedding_backfill(session: Session) -> None:
+    pending = session.info.pop(_PENDING_EMBEDDING_BACKFILL_KEY, None)
+    if not pending:
+        return
+    for memory_id, company_id in pending:
+        _enqueue_memory_embedding_backfill(memory_id, company_id)
+
+
+@sa_event.listens_for(Session, "after_rollback")
+def _clear_pending_memory_embedding_backfill(session: Session) -> None:
+    session.info.pop(_PENDING_EMBEDDING_BACKFILL_KEY, None)
 
 
 def _token_weight(token: str) -> int:
@@ -200,6 +334,32 @@ def _may_use_memories(db: Session, *, company_id: int, user_id: int) -> bool:
     return role is not None and may_analyze(role)
 
 
+def select_planner_core_memory(
+    db: Session, *, company_id: int | None, user_id: int
+) -> tuple[str, dict]:
+    """The user's confirmed core blocks as prompt text, plus a manifest without text.
+
+    Same live access check as archival memories (R4 M2): a deactivated account or
+    a downgraded role gets nothing.
+    """
+    manifest: dict = {"blocks": [], "tokens": 0}
+    if company_id is None or not _may_use_memories(
+        db, company_id=company_id, user_id=user_id
+    ):
+        return "", manifest
+    blocks = [
+        block
+        for block in list_core_memory_blocks(db, company_id=company_id, user_id=user_id)
+        if (block.content or "").strip()
+    ]
+    text = format_core_memory_blocks_for_prompt(blocks)
+    manifest["blocks"] = [
+        {"block_key": block.block_key, "version": block.version} for block in blocks
+    ]
+    manifest["tokens"] = count_tokens(text) if text else 0
+    return text, manifest
+
+
 def select_planner_memories(
     db: Session,
     *,
@@ -209,14 +369,17 @@ def select_planner_memories(
     limit: int = 8,
     max_tokens: int | None = None,
     record_use: bool = False,
+    embedder: EmbeddingProvider | None = None,
 ) -> tuple[list[dict], dict]:
+    settings = runtime_settings()
     if max_tokens is None:
-        max_tokens = runtime_settings().memory_planner_max_tokens
+        max_tokens = settings.memory_planner_max_tokens
     """Select whole authorized memories and return a redacted selection manifest.
 
-    Code decides what may be used: company, user, status and both kinds of expiry
-    are hard filters.  Only then does relevance rank what is left, and without a
-    question the newest come first.
+    Code decides what may be used: company, user, status, source visibility and
+    expiry/visibility windows are hard filters.  Only then does archival hybrid
+    retrieval (jieba keyword + pgvector semantic fused via shared RRF) rank what
+    is left; rows without embeddings fall back cleanly to keyword recall.
     """
     if limit <= 0:
         raise ValueError("limit must be greater than 0")
@@ -235,7 +398,8 @@ def select_planner_memories(
     if not _may_use_memories(db, company_id=company_id, user_id=user_id):
         return [], manifest
     now = datetime.now(timezone.utc)
-    query = db.query(AnalysisMemory).filter(
+    visible_since = now - timedelta(days=settings.memory_retrieval_visible_days)
+    base_query = db.query(AnalysisMemory).filter(
         # Deleting a source cascades to its memories, so a set id means the
         # source exists; no join (it misled the planner on fresh statistics).
         AnalysisMemory.memory_source_id.is_not(None),
@@ -243,6 +407,7 @@ def select_planner_memories(
         AnalysisMemory.user_id == user_id,
         AnalysisMemory.status == "active",
         AnalysisMemory.revoked.is_(False),
+        AnalysisMemory.created_at >= visible_since,
         or_(AnalysisMemory.expires_at.is_(None), AnalysisMemory.expires_at > now),
         or_(
             AnalysisMemory.business_valid_until.is_(None),
@@ -250,8 +415,18 @@ def select_planner_memories(
         ),
     )
     newest = AnalysisMemory.created_at.desc()
+    # Once psycopg prepares this statement, PostgreSQL may switch to a generic
+    # plan that cannot see the user or the words and ranks every match (27 ms
+    # -> 105 ms at 10,000 memories).  Plan for these values, for this transaction.
+    db.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
     if question is None:
-        query = query.order_by(newest)
+        candidates = memories_with_visible_sources(
+            db,
+            company_id=company_id,
+            user_id=user_id,
+            memories=base_query.order_by(newest).limit(MAX_CANDIDATES).all(),
+        )
+        rows = candidates[: limit + 1]
     else:
         # Words only (see search_tokens), so quoting them is safe.
         words = set(jieba_tokens(question))
@@ -267,8 +442,8 @@ def select_planner_memories(
         }
         wanted = func.to_tsquery("simple", " | ".join(f"'{w}'" for w in sorted(recall)))
         # shortcut: rows written before M4 have no search_vector and stay
-        # candidates until memory_ttl_days retires them; backfill if TTL grows.
-        query = query.filter(
+        # candidates until archival visibility retires them; backfill if needed.
+        keyword_query = base_query.filter(
             or_(
                 AnalysisMemory.search_vector.is_(None),
                 AnalysisMemory.search_vector.op("@@")(wanted),
@@ -277,21 +452,14 @@ def select_planner_memories(
             func.ts_rank(AnalysisMemory.search_vector, wanted).desc().nulls_last(),
             newest,
         )
-    # Once psycopg prepares this statement, PostgreSQL may switch to a generic
-    # plan that cannot see the user or the words and ranks every match (27 ms
-    # -> 105 ms at 10,000 memories).  Plan for these values, for this transaction.
-    db.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
-    candidates = memories_with_visible_sources(
-        db,
-        company_id=company_id,
-        user_id=user_id,
-        memories=query.limit(MAX_CANDIDATES).all(),
-    )
-    if question is None:
-        rows = candidates[: limit + 1]
-    else:
-        scored = []
-        for row in candidates:
+        keyword_candidates = memories_with_visible_sources(
+            db,
+            company_id=company_id,
+            user_id=user_id,
+            memories=keyword_query.limit(MAX_CANDIDATES).all(),
+        )
+        keyword_scored: list[tuple[float, AnalysisMemory]] = []
+        for row in keyword_candidates:
             relevance = _weighted_share(words, _memory_words(row))
             if relevance < MIN_RELEVANCE:
                 continue
@@ -301,9 +469,74 @@ def select_planner_memories(
                 * row.importance
                 * row.confidence
             )
-            scored.append((score, row))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        rows = [row for _, row in scored[: limit + 1]]
+            keyword_scored.append((score, row))
+        keyword_scored.sort(key=lambda item: item[0], reverse=True)
+
+        vector_scored: list[tuple[float, AnalysisMemory]] = []
+        has_embeddings = (
+            base_query.filter(AnalysisMemory.embedding.is_not(None))
+            .with_entities(AnalysisMemory.id)
+            .first()
+            is not None
+        )
+        if has_embeddings:
+            query_embedding = _embed_query_safely(question, embedder=embedder)
+            if query_embedding is not None:
+                # shortcut: HNSW filters user_id/status after graph scan (default ef_search=40);
+                # when a company exceeds ~50k memories, enable hnsw.iterative_scan or raise ef_search.
+                distance = AnalysisMemory.embedding.cosine_distance(query_embedding)
+                similarity = 1.0 - distance
+                vector_raw = (
+                    base_query.with_entities(
+                        AnalysisMemory, similarity.label("similarity")
+                    )
+                    .filter(
+                        AnalysisMemory.embedding.is_not(None),
+                        similarity >= MIN_VECTOR_SIMILARITY,
+                    )
+                    .order_by(distance.asc(), newest)
+                    .limit(min(ARCHIVAL_ROUTE_LIMIT, MAX_CANDIDATES))
+                    .all()
+                )
+                if vector_raw:
+                    visible_vector_ids = {
+                        row.id
+                        for row in memories_with_visible_sources(
+                            db,
+                            company_id=company_id,
+                            user_id=user_id,
+                            memories=[row for row, _sim in vector_raw],
+                        )
+                    }
+                    for row, sim in vector_raw:
+                        if row.id not in visible_vector_ids or sim is None:
+                            continue
+                        sim_val = float(sim)
+                        if math.isnan(sim_val) or sim_val < MIN_VECTOR_SIMILARITY:
+                            continue
+                        score = (
+                            sim_val
+                            * _recency(row.created_at, now)
+                            * row.importance
+                            * row.confidence
+                        )
+                        vector_scored.append((score, row))
+                    vector_scored.sort(key=lambda item: item[0], reverse=True)
+
+        if not vector_scored:
+            rows = [row for _, row in keyword_scored[: limit + 1]]
+        else:
+            routes: list[tuple[str, list[tuple[float, AnalysisMemory]]]] = []
+            if keyword_scored:
+                routes.append(("keyword", keyword_scored[:ARCHIVAL_ROUTE_LIMIT]))
+            routes.append(("vector", vector_scored[:ARCHIVAL_ROUTE_LIMIT]))
+            fused = fuse_rrf(
+                routes,
+                key_fn=lambda item: item[1].id,
+                score_fn=lambda item: item[0],
+                rrf_k=settings.rag_rrf_k,
+            )
+            rows = [entry.item[1] for entry in fused[: limit + 1]]
 
     selected: list[dict] = []
     for index, row in enumerate(rows):
@@ -556,7 +789,7 @@ def persist_report_memory(
     )
     valid_until = business_valid_until(task.question or "", business_today())
     expires_at = datetime.now(timezone.utc) + timedelta(
-        days=runtime_settings().memory_ttl_days
+        days=runtime_settings().memory_retrieval_visible_days
     )
     previous = (
         db.query(AnalysisMemory)
@@ -622,6 +855,9 @@ def persist_report_memory(
     )
     db.add(memory)
     db.flush()
+    _schedule_memory_embedding_backfill(
+        db, memory_id=memory.id, company_id=memory.company_id
+    )
     _audit(
         db,
         memory,

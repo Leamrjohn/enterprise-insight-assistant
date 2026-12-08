@@ -23,3 +23,18 @@ TOOL_LOOP = ContextPolicy(
     },
     on_over_budget="reject",
 )
+
+# P2a: cross-source action-observation loop consolidates planner + data + knowledge.
+# Cumulative loop tokens stay carved from the task budget (default 16000 / 20000).
+ACTION_LOOP = ContextPolicy(
+    node="action_loop",
+    version="action_loop/1",
+    budget_tokens=8000,
+    output_reserve_tokens=1024,
+    sections={
+        "history": SectionRule(),
+        "system": SectionRule(required=True),
+        "user": SectionRule(required=True),
+    },
+    on_over_budget="reject",
+)

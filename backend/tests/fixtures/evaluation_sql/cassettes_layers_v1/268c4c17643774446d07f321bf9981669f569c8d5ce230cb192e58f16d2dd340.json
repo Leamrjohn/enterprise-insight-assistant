@@ -1,0 +1,1 @@
+{"key": "268c4c17643774446d07f321bf9981669f569c8d5ce230cb192e58f16d2dd340", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，按 order_date 过滤），时间范围覆盖 2025-07 至 2025-12，按客户和月份聚合，并通过 LAG 计算环比下降，最终筛选出 6 个月均有销售额且连续 5 次环比下降的客户，完整回答了数据子问题。\",\"missing_requirements\":[]}"}

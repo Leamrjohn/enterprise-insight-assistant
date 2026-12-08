@@ -1,1 +1,0 @@
-{"key": "bbce40bfa5bb2cd81aedd4a715fb08cec42e491b2eebc3da5c1f50dddb6be92f", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按 service_tickets.category 分组统计 COUNT(id)，与已审定的 ticket_count/v1 指标口径一致，完整回答了“客诉主要集中在哪里”的数据子问题；计划未指定时间范围，因此无需额外时间筛选。\",\"missing_requirements\":[]}"}

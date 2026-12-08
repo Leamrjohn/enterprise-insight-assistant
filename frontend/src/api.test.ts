@@ -35,6 +35,22 @@ describe("ApiClient response and mutation contracts", () => {
     );
   });
 
+  it("sends the P0.5 display preference and company review policy", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify({ review_policy: "strict" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = new ApiClient("token");
+
+    await api.updateMe("张三", "answer");
+    await api.updateCompanySettings("strict");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/auth/me", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ name: "张三", default_output_mode: "answer" }),
+    }));
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/company/settings", expect.objectContaining({
+      method: "PATCH", body: JSON.stringify({ review_policy: "strict" }),
+    }));
+  });
+
   it("sends the bounded cancellation route and parses its task response", async () => {
     const payload = {
       id: 17,

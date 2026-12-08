@@ -48,9 +48,20 @@ class FakeExecution:
         self.attempt = FakeAttempt(record)
 
 
-def _save(db, record: FakeTaskRecord, workflow_result: dict, monkeypatch) -> None:
+def _save(
+    db,
+    record: FakeTaskRecord,
+    workflow_result: dict,
+    monkeypatch,
+    *,
+    output_settings: tuple[str, str] = ("auto", "auto"),
+) -> None:
     monkeypatch.setattr(
         analysis_tasks, "checkpoint_stage", lambda *args, **kwargs: True
+    )
+    # FakeDb has no users/companies; (default_output_mode, review_policy).
+    monkeypatch.setattr(
+        analysis_tasks, "_output_settings", lambda *_args: output_settings
     )
 
     def fake_finish(
@@ -145,6 +156,10 @@ def test_worker_saves_langgraph_terminal_result(monkeypatch) -> None:
             "loop_history": [],
             "scope_fingerprint": None,
         },
+        # P0.5: no report -> short answer, decided by code.
+        "render_mode": "answer",
+        "render_reason": "auto_default_answer",
+        "suspected_data_present": False,
     }
 
 
@@ -386,9 +401,14 @@ def test_deterministic_validation_keeps_missing_or_failed_checks_visible() -> No
     )
 
 
-def test_worker_holds_company_scoped_causal_report_for_human_review(
+def _save_company_report(
     monkeypatch,
-) -> None:
+    *,
+    limitations: list[dict],
+    output_settings: tuple[str, str] = ("auto", "auto"),
+) -> tuple:
+    """Save a company-scoped causal report; return (record, created review reasons)."""
+    monkeypatch.setattr(analysis_tasks, "persist_report_memory", lambda *_a, **_k: None)
     db = FakeDb()
     record = FakeTaskRecord()
     record.company_id = 3
@@ -396,7 +416,7 @@ def test_worker_holds_company_scoped_causal_report_for_human_review(
     monkeypatch.setattr(
         analysis_tasks,
         "create_review_request",
-        lambda _db, *, task: created.append(task.id),
+        lambda _db, *, task, reason_code: created.append((task.id, reason_code)),
     )
     report = {
         "status": "completed",
@@ -435,7 +455,7 @@ def test_worker_holds_company_scoped_causal_report_for_human_review(
             }
         ],
         "document_citations": [{"chunk_id": 8, "excerpt": "客户缩减采购计划。"}],
-        "limitations": [],
+        "limitations": limitations,
     }
 
     _save(
@@ -446,14 +466,49 @@ def test_worker_holds_company_scoped_causal_report_for_human_review(
             "review_result": {"review_status": "complete", "report": report},
         },
         monkeypatch,
+        output_settings=output_settings,
+    )
+
+    return record, created
+
+
+def test_worker_publishes_a_causal_report_under_the_auto_review_policy(
+    monkeypatch,
+) -> None:
+    # P0.5 (v3.1): a hypothesis alone no longer waits for review.
+    record, created = _save_company_report(monkeypatch, limitations=[])
+
+    assert record.status == "completed"
+    assert record.result_data["publication"]["decision"] == "published"
+    assert record.result_data["suspected_data_present"] is False
+    assert created == []
+
+
+def test_worker_holds_a_formal_report_built_on_suspected_data_for_review(
+    monkeypatch,
+) -> None:
+    record, created = _save_company_report(
+        monkeypatch,
+        limitations=[
+            {
+                "code": "suspected_data",
+                "message": "sales 表的值被标记为疑似错误，尚未确认。",
+                "next_step": "请数据负责人核实该值。",
+            }
+        ],
     )
 
     assert record.status == "awaiting_review"
     assert record.report is None
+    assert record.result_data["render_mode"] == "report"
+    assert record.result_data["render_reason"] == "auto_anomaly"
     assert record.result_data["report_draft"]["status"] == "completed"
-    assert record.result_data["review"]["status"] == "pending"
+    assert record.result_data["review"] == {
+        "status": "pending",
+        "reason_code": "suspected_data_formal_report",
+    }
     assert record.result_data["publication"]["decision"] == "awaiting_human_review"
-    assert created == [record.id]
+    assert created == [(record.id, "suspected_data_formal_report")]
 
 
 def test_worker_marks_retryable_planner_failure_as_failed(monkeypatch) -> None:
@@ -501,3 +556,19 @@ def test_worker_serializes_datetime_values_before_persisting_result_data(
     assert record.result_data["data_result"]["evidence"][0]["rows"][0][0] == (
         "2025-08-01T00:00:00+00:00"
     )
+
+
+def test_worker_applies_company_strict_policy_and_user_answer_preference(
+    monkeypatch,
+) -> None:
+    # P0.5: stored settings reach the decision; strict holds the hypothesis even
+    # though the user prefers short answers.
+    record, created = _save_company_report(
+        monkeypatch, limitations=[], output_settings=("answer", "strict")
+    )
+
+    assert record.status == "awaiting_review"
+    assert record.result_data["render_mode"] == "answer"
+    assert record.result_data["render_reason"] == "user_preference"
+    assert record.result_data["review"]["reason_code"] == "review_policy_strict"
+    assert created == [(record.id, "review_policy_strict")]

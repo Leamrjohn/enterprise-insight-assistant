@@ -14,6 +14,16 @@ class ToolConfig(ConfigDomain):
     # "off" records it and runs fixed; "allowlist" / "all" run it.
     model_tool_mode: Literal["off", "allowlist", "all"] = "off"
     model_tool_company_ids: list[int] = Field(default_factory=list)
+    # P2a: unified cross-source action-observation loop replacing static 3-way routing.
+    # "off" keeps the legacy planner->data/knowledge graph untouched; "allowlist"
+    # matches only the server-authenticated company_id on the task.
+    action_loop_mode: Literal["off", "allowlist", "all"] = "off"
+    action_loop_company_ids: list[int] = Field(default_factory=list)
+    action_loop_max_rounds: int = 6
+    action_loop_max_tool_calls: int = 10
+    action_loop_max_repairs: int = 3
+    action_loop_max_total_tokens: int = 16000
+    action_loop_max_seconds: float = 90.0
     # M2b: run tools registered with transport "mcp" on the agent-tools service.
     # Off runs them in the worker; on, an outage fails the call, never falls back.
     tool_service_enabled: bool = True
@@ -30,6 +40,9 @@ class ToolConfig(ConfigDomain):
     tool_loop_result_max_tokens: int = 2000
 
     @field_validator(
+        "action_loop_max_rounds",
+        "action_loop_max_tool_calls",
+        "action_loop_max_total_tokens",
         "tool_loop_max_rounds",
         "tool_loop_max_tool_calls",
         "tool_loop_result_max_tokens",
@@ -40,12 +53,20 @@ class ToolConfig(ConfigDomain):
     def tool_validate_positive_int(cls, value: int) -> int:
         return require_positive(value)
 
-    @field_validator("tool_loop_max_repairs", "tool_loop_model_retries")
+    @field_validator(
+        "action_loop_max_repairs",
+        "tool_loop_max_repairs",
+        "tool_loop_model_retries",
+    )
     @classmethod
     def tool_validate_non_negative_int(cls, value: int) -> int:
         return require_non_negative(value)
 
-    @field_validator("tool_loop_max_seconds", "tool_loop_backoff_seconds")
+    @field_validator(
+        "action_loop_max_seconds",
+        "tool_loop_max_seconds",
+        "tool_loop_backoff_seconds",
+    )
     @classmethod
     def tool_validate_seconds(cls, value: float) -> float:
         if value < 0:

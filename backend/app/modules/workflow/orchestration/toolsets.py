@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from functools import lru_cache
 
 from app.core.config.snapshot import runtime_settings
+from app.modules.analysis.action_loop import ACTION_LOOP_TOOLS
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_tool import SQLTool
 from app.modules.analysis.data.tool_agent import DATA_TOOLS
@@ -58,6 +59,22 @@ NODE_TOOLSETS: Mapping[str, tuple[str, ...]] = {
         "doc_reindex",
         "memory_write",
         "memory_forget",
+        "core_memory_edit",
+    ),
+    # P2a: cross-source action-observation loop (every call still passes ToolRuntime).
+    "action_loop": (
+        "sql_query",
+        "template_query",
+        "metric_lookup",
+        "dimension_list",
+        "data_freshness",
+        "data_flag_suspect",
+        "rag_search",
+        "doc_list",
+        "doc_read",
+        "doc_version_diff",
+        "memory_search",
+        "report_search",
     ),
 }
 
@@ -73,6 +90,18 @@ def model_tools_enabled(company_id: int | None) -> bool:
     return (
         settings.model_tool_mode == "allowlist"
         and company_id in settings.model_tool_company_ids
+    )
+
+
+def action_loop_enabled(company_id: int | None) -> bool:
+    """P2a rollout switch; allowlist checks ONLY the server-authenticated company_id."""
+    settings = runtime_settings()
+    if settings.action_loop_mode == "all":
+        return True
+    return (
+        settings.action_loop_mode == "allowlist"
+        and isinstance(company_id, int)
+        and company_id in settings.action_loop_company_ids
     )
 
 
@@ -179,6 +208,7 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
     "doc_reindex": _write_only("doc_reindex"),
     "memory_write": _write_only("memory_write"),
     "memory_forget": _write_only("memory_forget"),
+    "core_memory_edit": _write_only("core_memory_edit"),
     "data_flag_suspect": _write_only("data_flag_suspect"),
     "propose_data_fix": _write_only("propose_data_fix"),
 }
@@ -187,7 +217,15 @@ TOOL_FACTORIES: Mapping[str, ToolFactory] = {
 @lru_cache(maxsize=1)
 def tool_catalog() -> ToolRegistry:
     """Every declared tool, runtime and model-facing alike; a bad one fails here."""
-    return ToolRegistry((*catalog.TOOLS, *DATA_TOOLS, *KNOWLEDGE_TOOLS, *PLANNER_TOOLS))
+    return ToolRegistry(
+        (
+            *catalog.TOOLS,
+            *DATA_TOOLS,
+            *KNOWLEDGE_TOOLS,
+            *PLANNER_TOOLS,
+            *ACTION_LOOP_TOOLS,
+        )
+    )
 
 
 def build_toolset(node: str, state: WorkflowState) -> Toolset:

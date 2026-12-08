@@ -1,6 +1,7 @@
 """T1: the only place a tool is declared."""
 
 from app.modules.runtime.schemas import (
+    CoreMemoryEditInputSchema,
     DataFlagSuspectInputSchema,
     DataFreshnessInputSchema,
     DimensionListInputSchema,
@@ -393,6 +394,29 @@ TOOLS: tuple[ToolDefinition, ...] = (
             when_not_to_use="记忆只是过时时，新报告会自动替代旧记忆。",
             example={"memory_id": 7, "reason": "用户说这条结论已经不对"},
             common_errors=("使用 memory_search 没有返回的编号",),
+        ),
+    ),
+    ToolDefinition(
+        name="core_memory_edit",
+        contract_version="core_memory_edit/v1",
+        input_model=CoreMemoryEditInputSchema,
+        permission="memory:write",
+        data_class="business_internal",
+        side_effect="write",
+        risk="medium",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="提议修改当前用户的核心记忆块（user_preferences / standing_constraints / domain_notes），仅支持 append、replace、delete；须经用户本人确认后才生效。",
+            when_to_use="用户明确表达长期分析偏好、默认口径约束或要求删除某条核心记忆时。",
+            when_not_to_use="不要把未经核验的数字结论写进核心记忆，也不要用它修改展示模式或系统规则。",
+            example={
+                "op": "append",
+                "block_key": "standing_constraints",
+                "entry": "默认统计已交付订单，排除测试客户",
+                "reason": "用户明确指定长期默认口径",
+            },
+            common_errors=("写入硬编码经营数字", "replace/delete 的原文本不唯一"),
         ),
     ),
     # T14: the business database stays read-only; these only label or stage.

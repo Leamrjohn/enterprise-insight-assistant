@@ -5,6 +5,7 @@ from typing import Any
 
 from app.db.base import Base
 from app.modules.memory.sources import MemorySource
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -16,10 +17,17 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+CORE_MEMORY_BLOCK_KEYS = (
+    "user_preferences",
+    "standing_constraints",
+    "domain_notes",
+)
 
 
 class AnalysisMemory(Base):
@@ -89,6 +97,8 @@ class AnalysisMemory(Base):
     source_document_ids: Mapped[list[int] | None] = mapped_column(ARRAY(Integer))
     # The jieba words of the confirmed facts, for candidate recall (M4).
     search_vector: Mapped[str | None] = mapped_column(TSVECTOR)
+    # Optional 384-d semantic vector, backfilled asynchronously for RRF hybrid recall (P3).
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     # When the fact stops being true in the business, unlike expires_at, which is
     # how long we keep it.
     business_valid_until: Mapped[date | None] = mapped_column(Date)
@@ -136,4 +146,51 @@ class MemoryAuditEvent(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CoreMemoryBlock(Base):
+    """User-scoped Letta-style core memory block with forced tenant RLS (P3)."""
+
+    __tablename__ = "core_memory_blocks"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "user_id",
+            "block_key",
+            name="uq_core_memory_blocks_company_user_key",
+        ),
+        CheckConstraint(
+            "block_key IN ('user_preferences', 'standing_constraints', 'domain_notes')",
+            name="ck_core_memory_blocks_block_key",
+        ),
+        Index("ix_core_memory_blocks_company_user", "company_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    block_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=""
+    )
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    updated_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )

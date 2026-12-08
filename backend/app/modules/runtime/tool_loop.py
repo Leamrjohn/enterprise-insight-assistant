@@ -16,16 +16,22 @@ import json
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import PermanentModelError, RetryableModelError
-from app.core.gateway.base import ModelGateway, ToolCall
+from app.core.gateway.base import (
+    ModelGateway,
+    ToolCall,
+    ToolCallingUnsupportedError,
+)
+from app.modules.runtime.context.condenser import (
+    MIN_COMPACT_TOKENS,
+    condense_messages,
+)
 from app.modules.runtime.context.engine import (
-    ContextBuild,
     ContextPolicy,
-    build_context,
     count_tokens,
 )
 from app.modules.runtime.context.policies.tool_loop import TOOL_LOOP
@@ -39,6 +45,7 @@ from app.modules.runtime.tools.results import (
     READ_RESULT,
     ReadResultArgs,
     ToolResultStore,
+    extract_evidence_refs,
 )
 from pydantic import BaseModel, ValidationError
 
@@ -52,9 +59,12 @@ StopReason = Literal[
     "denied",  # Permission problem: never retried, never switched.
     "exhausted",  # A task budget ran out.
     "unavailable",  # A tool's infrastructure is down, retries already spent.
-    "limit_reached",  # Round, call or time ceiling.
+    "limit_reached",  # Round, call or wall-time ceiling.
+    "token_budget_exceeded",  # P2a: cumulative token ceiling hit before next call.
     "model_error",  # The model service failed after code-level retries.
-    "context_budget",  # T8: even with handles the next round would not fit.
+    "tool_calling_unsupported",  # P2a: gateway does not support native tool calling.
+    "context_budget",  # T8: even with handles/condensation the next round would not fit.
+    "cancelled",  # P2a: task was cancelled between rounds or tool calls.
 ]
 
 
@@ -137,6 +147,10 @@ class LoopLimits:
     result_max_tokens: int = field(
         default_factory=_setting("tool_loop_result_max_tokens")
     )
+    # P2a: cumulative token ceiling, optional task wall deadline, and duplicate guard.
+    max_total_tokens: int | None = None
+    deadline_monotonic: float | None = None
+    deduplicate_calls: bool = False
 
 
 @dataclass(frozen=True)
@@ -156,6 +170,9 @@ class LoopResult:
     # T8: the largest round measured, and how many results became handles.
     max_context_tokens: int = 0
     handles: int = 0
+    # P2a: cumulative tokens consumed across rounds and which ceiling stopped the loop.
+    total_tokens: int = 0
+    limit_detail: str | None = None
 
 
 Handler = Callable[[BaseModel], ToolReply]
@@ -196,19 +213,14 @@ def _call_model(
     limits: LoopLimits,
     sleep: Callable[[float], None],
 ):
-    for attempt in range(limits.model_retries + 1):
-        try:
-            return gateway.chat_with_tools(messages, tools)
-        except RetryableModelError:
-            if attempt == limits.model_retries:
-                raise
-            sleep(limits.backoff_seconds * (2**attempt))
-    raise AssertionError("unreachable")
+    # P1a / S08-F04: transient provider retries belong to the gateway.
+    del limits, sleep
+    return gateway.chat_with_tools(messages, tools)
 
 
 READ_RESULT_SPEC = ToolSpec.from_definition(READ_RESULT)
-# A result this small stays in the conversation: its handle would not be shorter.
-MIN_COMPACT_TOKENS = 100
+# Re-exported from condenser.py for callers/tests referencing MIN_COMPACT_TOKENS here.
+__all_compact_min__ = MIN_COMPACT_TOKENS
 
 
 def compact_oldest_results(
@@ -252,62 +264,38 @@ def compact_oldest_results(
     return changed
 
 
-def _measure(policy: ContextPolicy, messages: list[dict]) -> ContextBuild:
-    return build_context(
-        policy,
-        {
-            "system": messages[0]["content"],
-            "user": messages[1]["content"],
-            "history": messages[2:],
-        },
-    )
+def _format_existing_refs(refs: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if "evidence_id" in refs:
+        parts.append(str(refs["evidence_id"]))
+    elif "evidence_ids" in refs:
+        parts.extend(str(item) for item in refs["evidence_ids"])
+    if "result_id" in refs:
+        parts.append(str(refs["result_id"]))
+    elif "result_ids" in refs:
+        parts.extend(str(item) for item in refs["result_ids"])
+    if "chunk_ids" in refs:
+        parts.append("chunk_id=" + ",".join(str(cid) for cid in refs["chunk_ids"]))
+    if "fact_ids" in refs:
+        parts.append("fact_id=" + ",".join(str(fid) for fid in refs["fact_ids"]))
+    if "write_operation_id" in refs:
+        parts.append(f"write_operation_id={refs['write_operation_id']}")
+    return " / ".join(parts)
 
 
-def _fit(
-    policy: ContextPolicy,
-    messages: list[dict],
-    *,
-    store: ToolResultStore,
-    compacted: set[str],
-    tool_names: dict[str, str],
-    on_handle: Callable[[], None],
-) -> ContextBuild:
-    """Measure the next round; near the budget, earliest results become handles."""
-    threshold = policy.available_tokens * runtime_settings().context_compress_at
-    initial = _measure(policy, messages)
-    if initial.tokens < threshold:
-        return initial
-    history_before = count_tokens(messages[2:])
-
-    def to_handle(message: dict) -> dict | None:
-        if count_tokens(message["content"]) < MIN_COMPACT_TOKENS:
-            return None
-        name = tool_names.get(message["tool_call_id"], "unknown")
-        handle = store.put(name, json.loads(message["content"]))
-        on_handle()
-        return handle
-
-    changed = compact_oldest_results(
-        messages,
-        fits=lambda current: _measure(policy, current).tokens < threshold,
-        to_handle=to_handle,
-        compacted=compacted,
-    )
-    build = _measure(policy, messages)
-    if not changed:
-        return build
-    sections = tuple(
-        replace(
-            entry,
-            original_tokens=history_before,
-            action="compressed",
-            reason="near_budget",
+def _duplicate_call_reply(tool_name: str, existing_refs: dict[str, Any]) -> ToolReply:
+    ref_text = _format_existing_refs(existing_refs)
+    if ref_text:
+        message = (
+            f"相同参数的 {tool_name} 已执行过，结果已在 {ref_text}，"
+            "请直接复用已有结果或更换参数。"
         )
-        if entry.name == "history"
-        else entry
-        for entry in build.manifest.sections
-    )
-    return replace(build, manifest=replace(build.manifest, sections=sections))
+    else:
+        message = f"相同参数的 {tool_name} 已执行过，请直接复用已有结果或更换参数。"
+    payload: dict[str, Any] = {"error": message}
+    if existing_refs:
+        payload["existing_refs"] = existing_refs
+    return ToolReply(payload, "repairable", "tool_call_duplicate")
 
 
 def _call_handler(handler: Handler, parsed: BaseModel, name: str) -> ToolReply:
@@ -333,6 +321,7 @@ def run_tool_loop(
     policy: LoopPolicy | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    cancel_check: Callable[[], bool] | None = None,
 ) -> LoopResult:
     """Run until a handler finishes, the model stops, or a code-held limit is hit."""
     chosen_specs = policy.specs if policy is not None else tuple(specs)
@@ -346,9 +335,13 @@ def run_tool_loop(
     ]
     result = LoopResult(stop_reason="limit_reached")
     started = clock()
+    deadline = started + limits.max_seconds
+    if limits.deadline_monotonic is not None:
+        deadline = min(deadline, limits.deadline_monotonic)
     calls = 0
     repairs = 0
     seen_errors: set[tuple[str, str | None, str]] = set()
+    seen_calls: dict[tuple[str, str], dict[str, Any]] = {}
     store = ToolResultStore()
     compacted: set[str] = set()
     tool_names: dict[str, str] = {}
@@ -366,48 +359,83 @@ def run_tool_loop(
             tools.append(READ_RESULT_SPEC.to_openai())
 
     while result.rounds < limits.max_rounds:
-        if clock() - started > limits.max_seconds:
+        if cancel_check is not None and cancel_check():
+            result.stop_reason = "cancelled"
             return result
-        build = _fit(
-            limits.context,
+        if clock() > deadline:
+            result.limit_detail = "wall_time"
+            return result
+        condensed = condense_messages(
             messages,
+            policy=limits.context,
             store=store,
             compacted=compacted,
             tool_names=tool_names,
             on_handle=offer_read_result,
         )
-        result.max_context_tokens = max(result.max_context_tokens, build.tokens)
+        messages = list(condensed.messages)
+        result.max_context_tokens = max(result.max_context_tokens, condensed.tokens)
         result.handles = len(store)
-        if not build.fits:
+        if not condensed.fits:
             # Never sent: the caller sees why and takes its own fallback.
             logger.warning(
                 "Tool loop context over budget",
-                extra={"policy": limits.context.version, "tokens": build.tokens},
+                extra={"policy": limits.context.version, "tokens": condensed.tokens},
             )
             result.stop_reason = "context_budget"
             return result
+        if (
+            limits.max_total_tokens is not None
+            and result.total_tokens + condensed.tokens > limits.max_total_tokens
+        ):
+            logger.warning(
+                "Tool loop cumulative token budget exceeded",
+                extra={
+                    "total_tokens": result.total_tokens,
+                    "next_tokens": condensed.tokens,
+                    "max_total_tokens": limits.max_total_tokens,
+                },
+            )
+            result.stop_reason = "token_budget_exceeded"
+            result.limit_detail = "max_total_tokens"
+            return result
         result.rounds += 1
         try:
-            with model_context_scope(build.manifest):
+            with model_context_scope(condensed.manifest):
                 response = _call_model(gateway, messages, tools, limits, sleep)
+        except ToolCallingUnsupportedError:
+            logger.info("Gateway does not support tool calling; stopping loop")
+            result.stop_reason = "tool_calling_unsupported"
+            return result
         except (RetryableModelError, PermanentModelError) as error:
             logger.warning(
                 "Tool loop model call failed", extra={"error": type(error).__name__}
             )
             result.stop_reason = "model_error"
             return result
+        assistant_message = response.assistant_message()
+        result.total_tokens += condensed.tokens + count_tokens(assistant_message)
         if not response.tool_calls:
             result.stop_reason = "answered_in_text"
             result.text = response.text
             return result
-        messages.append(response.assistant_message())
+        messages.append(assistant_message)
         parallel_batch = len(response.tool_calls) > 1
         round_errors: set[tuple[str, str | None, str]] = set()
 
-        for call in response.tool_calls:
+        for index, call in enumerate(response.tool_calls):
+            if cancel_check is not None and cancel_check():
+                result.stop_reason = "cancelled"
+                return result
+            if (index > 0 or limits.deadline_monotonic is not None) and (
+                clock() > deadline
+            ):
+                result.limit_detail = "wall_time"
+                return result
             calls += 1
             tool_names[call.id] = call.name
             spec = by_name.get(call.name)
+            call_key: tuple[str, str] | None = None
             if spec is None:
                 reply = ToolReply(
                     {"error": "没有这个工具。", "available": sorted(by_name)},
@@ -415,6 +443,7 @@ def run_tool_loop(
                     "tool_unknown",
                 )
             elif calls > limits.max_tool_calls:
+                result.limit_detail = "max_tool_calls"
                 return result
             elif parallel_batch and spec.side_effect != "read":
                 reply = ToolReply(
@@ -424,11 +453,22 @@ def run_tool_loop(
                 )
             else:
                 parsed = _parse_arguments(call, spec)
-                reply = (
-                    parsed
-                    if isinstance(parsed, ToolReply)
-                    else _call_handler(handlers[call.name], parsed, call.name)
-                )
+                if isinstance(parsed, ToolReply):
+                    reply = parsed
+                else:
+                    if limits.deduplicate_calls and call.name != READ_RESULT_SPEC.name:
+                        call_key = (
+                            call.name,
+                            json.dumps(
+                                parsed.model_dump(mode="json"),
+                                ensure_ascii=False,
+                                sort_keys=True,
+                            ),
+                        )
+                    if call_key is not None and call_key in seen_calls:
+                        reply = _duplicate_call_reply(call.name, seen_calls[call_key])
+                    else:
+                        reply = _call_handler(handlers[call.name], parsed, call.name)
             result.trace.append(
                 {
                     "tool": call.name,
@@ -446,6 +486,12 @@ def run_tool_loop(
                 compacted.add(call.id)
                 result.handles = len(store)
                 offer_read_result()
+            if call_key is not None and reply.outcome == "ok":
+                refs = {
+                    **extract_evidence_refs(reply.content),
+                    **extract_evidence_refs(shown),
+                }
+                seen_calls[call_key] = refs
             messages.append(
                 {
                     "role": "tool",
@@ -469,4 +515,5 @@ def run_tool_loop(
                     return result
                 round_errors.add(fingerprint)
         seen_errors |= round_errors
+    result.limit_detail = "max_rounds"
     return result

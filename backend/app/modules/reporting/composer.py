@@ -19,8 +19,8 @@ from app.modules.reporting.schemas import (
     FinalAnalysisReport,
     Hypothesis,
     Limitation,
-    Recommendation,
 )
+from app.modules.reporting.semantic_review import EvidenceSemanticReview
 
 
 def render_evidence_purpose(purpose: object) -> str:
@@ -51,7 +51,10 @@ def compose_report(
     data_failed = data_result.get("status") == "failed"
     knowledge_failed = knowledge_result.get("status") == "failed"
 
-    hypotheses = _hypotheses(facts, citations, knowledge_answer)
+    # P0.5: base composition never auto-wraps knowledge text into unverified
+    # causal hypotheses or boilerplate recommendations. Hypotheses are attached
+    # deterministically only after semantic review (apply_reviewed_hypothesis).
+    hypotheses: list[Hypothesis] = []
     limitations = _limitations(
         facts=facts,
         citations=citations,
@@ -65,18 +68,94 @@ def compose_report(
     if not facts and not document_findings and data_failed and not citations:
         status = "failed"
 
-    recommendations = _recommendations(facts, hypotheses) if facts else []
     summary = _summary(status, facts, document_findings, hypotheses, limitations)
     return FinalAnalysisReport(
         status=status,
         executive_summary=summary,
         confirmed_facts=facts,
         hypotheses=hypotheses,
-        recommendations=recommendations,
+        recommendations=[],
         data_evidence=data_evidence,
         document_citations=citations,
         document_findings=document_findings,
         limitations=limitations,
+    )
+
+
+def apply_reviewed_hypothesis(
+    report: FinalAnalysisReport,
+    *,
+    semantic_review: EvidenceSemanticReview | None,
+    knowledge_answer: object,
+) -> FinalAnalysisReport:
+    """Attach or drop a causal hypothesis deterministically from semantic review.
+
+    When semantic review is absent (disabled or failed), no hypothesis is added.
+    Fact and citation IDs always come from the verified report, never model text.
+    """
+    if semantic_review is None:
+        return report
+    verdict = semantic_review.hypothesis_verdict
+    if verdict == "contradicted":
+        limitations = [
+            *report.limitations,
+            Limitation(
+                code="causal_hypothesis_contradicted",
+                message="文档原因说明与已确认经营数据存在冲突，未发布为因果假设。",
+                next_step="核验指标口径与文档时间/对象范围后重新分析。",
+            ),
+        ]
+        status = "failed" if report.status == "failed" else "partial"
+        summary = _summary(
+            status,
+            report.confirmed_facts,
+            [],
+            [],
+            limitations,
+        )
+        return report.model_copy(
+            update={
+                "status": status,
+                "executive_summary": summary,
+                "hypotheses": [],
+                # shortcut: 原因被推翻时，文档里不涉及因果的事实也一起丢弃；后续按句级引用保留非因果文档结论。
+                "document_findings": [],
+                "document_citations": [],
+                "limitations": limitations,
+            }
+        )
+    if (
+        (verdict != "supported" and verdict != "weak")
+        or report.status == "failed"
+        or not report.confirmed_facts
+        or not report.document_citations
+        or not isinstance(knowledge_answer, str)
+        or not knowledge_answer.strip()
+    ):
+        return report
+    hypothesis = Hypothesis(
+        hypothesis_id="hypothesis-1",
+        statement=f"可能原因（待核验）：{knowledge_answer.strip()}",
+        related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
+        citation_chunk_ids=[
+            citation.chunk_id for citation in report.document_citations
+        ],
+        support_level=semantic_review.hypothesis_support_level,
+        verdict=verdict,
+    )
+    hypotheses = [hypothesis]
+    summary = _summary(
+        report.status,
+        report.confirmed_facts,
+        report.document_findings,
+        hypotheses,
+        report.limitations,
+    )
+    return report.model_copy(
+        update={
+            "executive_summary": summary,
+            "hypotheses": hypotheses,
+        }
     )
 
 
@@ -101,24 +180,6 @@ def _document_citations(
             )
         )
     return citations
-
-
-def _hypotheses(
-    facts: list[ConfirmedFact],
-    citations: list[DocumentCitation],
-    knowledge_answer: object,
-) -> list[Hypothesis]:
-    if not facts or not citations or not isinstance(knowledge_answer, str):
-        return []
-    return [
-        Hypothesis(
-            hypothesis_id="hypothesis-1",
-            statement=f"可能原因（未证实）：{knowledge_answer}",
-            related_fact_ids=[fact.fact_id for fact in facts],
-            citation_chunk_ids=[citation.chunk_id for citation in citations],
-            support_level="low",
-        )
-    ]
 
 
 def _document_findings(
@@ -172,23 +233,6 @@ def _limitations(
             )
         )
     return limitations
-
-
-def _recommendations(
-    facts: list[ConfirmedFact], hypotheses: list[Hypothesis]
-) -> list[Recommendation]:
-    basis_hypothesis_ids = [hypothesis.hypothesis_id for hypothesis in hypotheses]
-    return [
-        Recommendation(
-            recommendation_id="recommendation-1",
-            priority="medium",
-            action="根据已确认指标建立下钻核验清单，并在下一周期复查变化。",
-            rationale="建议仅基于当前已确认数据和已标注的文档线索，不等同于确定归因。",
-            basis_fact_ids=[fact.fact_id for fact in facts],
-            basis_hypothesis_ids=basis_hypothesis_ids,
-            verification_metric="复查同一查询口径下的指标变化及相关文档证据。",
-        )
-    ]
 
 
 def _summary(

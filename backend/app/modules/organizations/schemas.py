@@ -1,6 +1,7 @@
 """HTTP contracts for tenant data-source setup."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -148,3 +149,11 @@ class MembershipApplicationOut(BaseModel):
 
 class MembershipApplicationRegistered(MembershipApplicationOut):
     pass
+
+
+class CompanySettingsUpdate(BaseModel):
+    review_policy: Literal["off", "auto", "strict"]
+
+
+class CompanySettingsOut(BaseModel):
+    review_policy: Literal["off", "auto", "strict"]

@@ -1,1 +1,0 @@
-{"key": "bbb3f2fb2a1e773649b18e69a62d69e5ad0090576f8965410c01f40e6054216a", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 invoices 与 payments 的关联，计算发票总金额、已回款金额、未回款金额及未结清发票数量，完整覆盖回款情况的数据子问题；未指定期间时全量汇总合理，未结清状态 'open' 有枚举定义支持。\",\"missing_requirements\":[]}"}

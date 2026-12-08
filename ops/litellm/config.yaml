@@ -1,0 +1,48 @@
+# Stateless LiteLLM Proxy config (P1b).
+# No LiteLLM DB / Virtual Keys: per-company monthly budgets stay in platform DB
+# (model_call_records) as the single source of truth.
+#
+# Timeout budget arithmetic (must stay strictly below client MAX_LLM_TIMEOUT_SECONDS = 60s):
+#   Primary (deepseek/deepseek-v4-flash): 20s x 2 (1 retry) + 1s retry_after = 41s worst case
+#   Fallback (openai/MiniMax-M3.1-Flash): 15s (single attempt on fallback)
+#   Total worst-case Proxy latency:       41s + 15s = 56s < 58s request_timeout < 60s client timeout
+
+model_list:
+  - model_name: analysis-default
+    litellm_params:
+      model: deepseek/deepseek-v4-flash
+      api_key: os.environ/DEEPSEEK_API_KEY
+      api_base: os.environ/DEEPSEEK_BASE_URL
+      timeout: 20
+      rpm: 60
+
+  - model_name: analysis-fallback
+    litellm_params:
+      model: openai/MiniMax-M3.1-Flash
+      api_key: os.environ/MINIMAX_API_KEY
+      api_base: os.environ/MINIMAX_BASE_URL
+      timeout: 15
+      rpm: 60
+      extra_body:
+        reasoning_split: true
+        reasoning_effort: low
+
+router_settings:
+  routing_strategy: simple-shuffle
+  num_retries: 1
+  retry_after: 1
+  allowed_fails: 3
+  cooldown_time: 60
+  timeout: 20
+  fallbacks:
+    - analysis-default:
+        - analysis-fallback
+
+litellm_settings:
+  request_timeout: 58
+  drop_params: true
+  telemetry: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  store_model_in_db: false

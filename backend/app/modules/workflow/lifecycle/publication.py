@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from app.modules.reporting.schemas import FinalAnalysisReport
-from app.modules.reviews.service import requires_human_review
+from app.modules.reviews.service import human_review_reason
 
 PublicationDecision = Literal[
     "published",
@@ -40,6 +40,9 @@ def decide_completion(
     report: FinalAnalysisReport | None,
     company_id: int | None,
     deterministic_validation: dict | None = None,
+    review_policy: str = "auto",
+    render_mode: str = "answer",
+    suspected_data_present: bool = False,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
     if terminal_outcome == "needs_clarification":
@@ -77,13 +80,23 @@ def decide_completion(
             "report" if report is not None else "none",
             "report_partial" if report is not None else "review_partial_without_report",
         )
-    if report is not None and company_id is not None and requires_human_review(report):
+    review_reason = (
+        human_review_reason(
+            report,
+            review_policy=review_policy,
+            render_mode=render_mode,
+            suspected_data_present=suspected_data_present,
+        )
+        if report is not None and company_id is not None
+        else None
+    )
+    if review_reason is not None:
         return CompletionDecision(
             "awaiting_review",
             "completed",
             "awaiting_human_review",
             "report_draft",
-            "causal_hypothesis_requires_human_review",
+            review_reason,
         )
     if report is not None:
         return CompletionDecision(

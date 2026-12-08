@@ -1,0 +1,1 @@
+{"key": "6587295ccbce54f2167de83c446426dd63a613317a2440cb7c779d3772f4a785", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 customers.region_code='NORTH' 正确表达华北区客户，用 NOT EXISTS 子查询筛选 2025-08 期间无 status='delivered' 订单的客户，时间范围与已交付状态均符合快照枚举和 delivered_order_count/v1 口径，聚合 COUNT(DISTINCT c.id) 直接回答客户家数，指标、范围、比较期完整。\",\"missing_requirements\":[]}"}

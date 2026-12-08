@@ -267,6 +267,23 @@ class ToolRuntime:
         self._db.commit()
         return ToolOutput(success=False, error=deny_message(code), error_code=code)
 
+    @staticmethod
+    def _requested_document_ids(tool_name: str, parameters: dict) -> list[int] | None:
+        """Document IDs explicitly targeted by a document-reading tool."""
+        if tool_name == "rag_search":
+            ids = parameters.get("document_ids")
+            return ids if isinstance(ids, list) else None
+        if tool_name == "doc_read":
+            doc_id = parameters.get("document_id")
+            return [doc_id] if isinstance(doc_id, int) else None
+        if tool_name == "doc_version_diff":
+            doc_id = parameters.get("document_id")
+            other_id = parameters.get("other_document_id")
+            if isinstance(doc_id, int) and isinstance(other_id, int):
+                return [doc_id, other_id]
+            return None
+        return None
+
     def _validate_scope(
         self, tool: Tool, input: ToolInput, policy: ToolPolicy
     ) -> ToolOutput | None:
@@ -283,6 +300,14 @@ class ToolRuntime:
                 not self._context.allowed_document_ids
                 or not isinstance(document_ids, list)
                 or not set(document_ids).issubset(self._context.allowed_document_ids)
+            ):
+                return self._deny(tool, "tool_document_scope_denied", {})
+        if tool.name in {"doc_read", "doc_version_diff"}:
+            requested = self._requested_document_ids(tool.name, input.parameters)
+            if policy.require_frozen_document_scope and (
+                not self._context.allowed_document_ids
+                or requested is None
+                or not set(requested).issubset(self._context.allowed_document_ids)
             ):
                 return self._deny(tool, "tool_document_scope_denied", {})
         if (
@@ -449,15 +474,18 @@ class ToolRuntime:
     def _validate_current_document_scope(
         self, tool: Tool, input: ToolInput
     ) -> ToolOutput | None:
-        """Require frozen RAG documents to remain visible to the initiator."""
-        if tool.name != "rag_search":
+        """Require frozen documents to remain visible to the initiator."""
+        if tool.name not in {"rag_search", "doc_read", "doc_version_diff"}:
+            return None
+        requested = self._requested_document_ids(tool.name, input.parameters)
+        if not requested:
             return None
         assert self._context.company_id is not None, "the scope stage requires it"
         if not documents_still_visible(
             self._db,
             company_id=self._context.company_id,
             user_id=self._task().user_id,
-            document_ids=input.parameters["document_ids"],
+            document_ids=requested,
         ):
             return self._deny(tool, "tool_document_current_authorization_denied", {})
         return None
