@@ -188,6 +188,17 @@ def assess_metric_query(
             definition=definition,
             lineage_columns=lineage_columns,
         )
+    aggregates = [node for node in aggregates if _reported_as_is(node)]
+    if not aggregates:
+        return MetricQueryAssessment(
+            status="insufficient",
+            reason=(
+                f"候选 SQL 改写了指标聚合（FILTER、运算或 CASE 包裹），不是指标定义的 "
+                f"{definition.aggregate_display}"
+            ),
+            definition=definition,
+            lineage_columns=lineage_columns,
+        )
     aggregate_table = definition.aggregate_source_column.split(".", 1)[0]
     safe = [
         node
@@ -264,6 +275,42 @@ def assess_metric_query(
     )
 
 
+# Wrappers that keep the aggregate's value: display rounding and type casts.
+_VALUE_PRESERVING = (exp.Alias, exp.Cast, exp.TryCast, exp.Round, exp.Paren)
+
+
+def _reported_as_is(aggregate: exp.Expression) -> bool:
+    """The aggregate reaches its SELECT unchanged, or as a ratio of aggregates.
+
+    FILTER, arithmetic with constants and CASE wrapping change the number.  A ratio
+    (SUM / COUNT, SUM / NULLIF(SUM, 0), optionally * 100) is a derived figure.
+    """
+    node, in_ratio = aggregate, False
+    while not isinstance(node.parent, exp.Select):
+        child, node = node, node.parent
+        if node is None:
+            return False
+        if isinstance(node, _VALUE_PRESERVING):
+            continue
+        if isinstance(node, exp.Nullif) and child is node.this:
+            continue
+        if isinstance(node, exp.Div) and all(
+            side.find(exp.AggFunc) is not None for side in (node.this, node.expression)
+        ):
+            in_ratio = True
+            continue
+        other = node.expression if child is node.this else node.this
+        if (
+            in_ratio
+            and isinstance(node, exp.Mul)
+            and isinstance(other, exp.Literal)
+            and other.this == "100"
+        ):
+            continue
+        return False
+    return node.arg_key == "expressions"
+
+
 def _comparison_scope_reason(
     statement: exp.Select,
     *,
@@ -308,7 +355,7 @@ def _comparison_scope_reason(
     if not metric_scopes:
         metric_scopes.append((statement, _select_table_aliases(statement) or aliases))
 
-    matching_wheres: list[exp.Where] = []
+    matching_wheres: list[tuple[exp.Where, dict[str, str]]] = []
     for select_node, select_aliases in metric_scopes:
         where = select_node.args.get("where")
         if where is None or not any(
@@ -320,12 +367,12 @@ def _comparison_scope_reason(
             return (
                 f"候选 SQL 的时间谓词缺少完整的上下界限定：{comparison} 与 {current}。"
             )
-        matching_wheres.append(where)
+        matching_wheres.append((where, select_aliases))
 
     inclusive_months: set[str] = set()
     exclusive_upper_months: set[str] = set()
-    for where in matching_wheres:
-        for item in where.find_all(exp.Literal):
+    for where, select_aliases in matching_wheres:
+        for item in _time_column_literals(where, select_aliases, time_col):
             if not item.is_string or not re.fullmatch(
                 r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this
             ):
@@ -344,6 +391,30 @@ def _comparison_scope_reason(
     ):
         return None
     return f"候选 SQL 的时间谓词未覆盖冻结的比较月份：{comparison} 与 {current}。"
+
+
+def _time_column_literals(
+    where: exp.Where, aliases: dict[str, str], time_col: str
+) -> list[exp.Literal]:
+    """Literals compared with the time column; a month on any other column is bait."""
+    literals: list[exp.Literal] = []
+    for predicate in where.find_all(exp.Binary, exp.Between):
+        if isinstance(predicate, exp.Between):
+            sides = [predicate.this]
+            values = [predicate.args.get("low"), predicate.args.get("high")]
+        elif isinstance(predicate, (exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE)):
+            sides = [predicate.left, predicate.right]
+            values = sides
+        else:
+            continue
+        if not any(
+            _expr_references_time_column(side, aliases, time_col) for side in sides
+        ):
+            continue
+        for value in values:
+            if value is not None:
+                literals.extend(value.find_all(exp.Literal))
+    return literals
 
 
 def _expr_references_time_column(
@@ -494,7 +565,7 @@ def _has_required_equality(
     """The filter must narrow every aggregated row: a top-level AND conjunct.
 
     It may sit in WHERE, or in the ON of a join that cannot keep unfiltered rows
-    of that table (an inner join, or the joined table itself).  Inside OR, NOT or
+    of that table (an inner join, or a LEFT-joined table itself).  Inside OR, NOT or
     CASE the literal can appear without restricting anything.
     """
     conditions = []
@@ -505,7 +576,10 @@ def _has_required_equality(
     for join in scope.args.get("joins") or []:
         on = join.args.get("on")
         joined = join.this.name if isinstance(join.this, exp.Table) else None
-        if on is not None and (not join.side or joined == filtered_table):
+        # RIGHT / FULL joins keep every row of the joined table whatever ON says.
+        if on is not None and (
+            not join.side or (joined == filtered_table and join.side.upper() == "LEFT")
+        ):
             conditions.append(on)
     conjuncts = [
         part.unnest()
