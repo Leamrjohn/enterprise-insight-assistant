@@ -50,6 +50,12 @@ EXAMPLE_VALUES = {
 }
 
 COMMENTS = {
+    "RAG_RETRIEVAL_POLICY": [
+        (
+            "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"
+            "否则检索会失败关闭：retrieval chunk strategy index is incomplete"
+        ),
+    ],
     "REVIEW_QUALIFICATION_MODE": [
         (
             "证据复核标出文档限定条件的方式：sentence_ref（默认）让模型只返回句子编号；"
