@@ -491,7 +491,7 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
             },
             "current_scope": "仅当前登录公司的已授权数据源和文档",
             "schema_snapshot": _catalog_payload(DEMO_CATALOG),
-            "registered_metrics": metric_contract_lines(DEMO_CATALOG),
+            "registered_metrics": metric_contract_lines(DEMO_CATALOG, brief=True),
             "filter_value_definitions": _filter_values(DEMO_CATALOG, None),
         },
     )

@@ -245,7 +245,8 @@ class SemanticReviewService:
             "proposed_plan": proposed_plan,
             "current_scope": "仅当前登录公司的已授权数据源和文档",
             "schema_snapshot": _catalog_payload(catalog, shown),
-            "registered_metrics": metric_contract_lines(catalog),
+            # Plan review only routes; SQL review still gets the full contracts.
+            "registered_metrics": metric_contract_lines(catalog, brief=True),
             "filter_value_definitions": _filter_values(catalog, shown),
         }
         reviewed_plan = self._review_plan_once(system_prompt, payload, proposed_plan)
