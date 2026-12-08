@@ -129,11 +129,18 @@ _DEFAULT_KEYS = {
 }
 
 
-def test_development_default_keys_log_a_warning(caplog) -> None:
-    with caplog.at_level("WARNING", logger="app.core.config.settings"):
-        Settings(app_env="development", **_DEFAULT_KEYS)
-    assert "development default" in caplog.text
-    assert "JWT_SECRET" in caplog.text
+def test_development_default_keys_log_a_warning(monkeypatch) -> None:
+    from app.core.config import settings as settings_module
+
+    # Record the call directly: other tests may reconfigure logging propagation.
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        settings_module.logger,
+        "warning",
+        lambda msg, *args: warnings.append(msg % args),
+    )
+    Settings(app_env="development", **_DEFAULT_KEYS)
+    assert any("development default" in w and "JWT_SECRET" in w for w in warnings)
 
 
 def test_production_rejects_the_development_jwt_secret() -> None:
@@ -145,7 +152,5 @@ def test_compose_lets_app_env_be_overridden() -> None:
     from pathlib import Path
 
     path = Path(__file__).parents[4] / "docker-compose.yml"
-    if not path.is_file():
-        pytest.skip("docker-compose.yml is outside this checkout")
     compose = path.read_text(encoding="utf-8")
     assert "  APP_ENV: ${APP_ENV:-development}\n" in compose.replace("\r\n", "\n")
