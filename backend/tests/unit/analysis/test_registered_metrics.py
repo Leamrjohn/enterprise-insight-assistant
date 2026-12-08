@@ -491,12 +491,12 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
             },
             "current_scope": "仅当前登录公司的已授权数据源和文档",
             "schema_snapshot": _catalog_payload(DEMO_CATALOG),
-            "registered_metrics": metric_contract_lines(DEMO_CATALOG),
+            "registered_metrics": metric_contract_lines(DEMO_CATALOG, brief=True),
             "filter_value_definitions": _filter_values(DEMO_CATALOG, None),
         },
     )
     assert plan_build.fits is True, (
-        f"review_plan/1 over budget: {plan_build.tokens} > {REVIEW_PLAN.available_tokens}"
+        f"review_plan/2 over budget: {plan_build.tokens} > {REVIEW_PLAN.available_tokens}"
     )
 
     review_sql_system = get_prompt_registry().render(
@@ -518,5 +518,5 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
         },
     )
     assert review_sql_build.fits is True, (
-        f"review_sql/1 over budget: {review_sql_build.tokens} > {REVIEW_SQL.available_tokens}"
+        f"review_sql/2 over budget: {review_sql_build.tokens} > {REVIEW_SQL.available_tokens}"
     )

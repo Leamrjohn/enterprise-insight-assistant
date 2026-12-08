@@ -50,6 +50,7 @@ from app.modules.input_artifacts.processing.processing_storage import (
     get_artifact_processing_storage,
 )
 from app.modules.knowledge.rag.validity import business_today
+from app.modules.memory.remote_rerank import planner_memory_reranker
 from app.modules.memory.service import (
     persist_report_memory,
     select_planner_core_memory,
@@ -886,6 +887,13 @@ def process_analysis_task(self, task_id: int):
                 question=record.question,
                 max_tokens=memory_budget,
                 record_use=True,
+                reranker=planner_memory_reranker(
+                    db,
+                    task_id=record.id,
+                    execution_id=getattr(execution.attempt, "execution_id", None),
+                    company_id=record.company_id,
+                    user_id=record.user_id,
+                ),
             )
         else:
             # Core blocks filled the whole budget: they take precedence.

@@ -22,6 +22,7 @@ from app.modules.documents.rrf import fuse_rrf
 from app.modules.documents.search_tokens import jieba_tokens
 from app.modules.identity.models import User
 from app.modules.knowledge.rag.embeddings import EmbeddingProvider
+from app.modules.knowledge.rag.reranker import Reranker
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.core_blocks import (
     format_core_memory_blocks_for_prompt,
@@ -49,6 +50,10 @@ MIN_RELEVANCE = 0.3
 MIN_VECTOR_SIMILARITY = 0.50
 # Memories the database hands to the scorer at most (R4 M4).
 MAX_CANDIDATES = 200
+# Cosine alone cannot tell "same phrasing" from "same topic" (v9 r1: unrelated
+# revenue memories scored 0.60-0.74); the cross-encoder separates them.
+RERANK_TOP_N = 8
+MIN_RERANK_SCORE = 0.45
 ARCHIVAL_ROUTE_LIMIT = 30
 MEMORY_EMBEDDING_DIM = 384
 RECENCY_HALF_LIFE_DAYS = 90
@@ -360,6 +365,37 @@ def select_planner_core_memory(
     return text, manifest
 
 
+def _rerank_vector_route(
+    reranker: Reranker,
+    question: str,
+    scored: list[tuple[float, AnalysisMemory]],
+) -> tuple[list[tuple[float, AnalysisMemory]], dict]:
+    """Keep the top vector hits the cross-encoder finds relevant; on failure drop the route."""
+    candidates = scored[:RERANK_TOP_N]
+    try:
+        scores = reranker.score(
+            question, [memory_embedding_text(row) for _, row in candidates]
+        )
+        if len(scores) != len(candidates):
+            raise ValueError("reranker returned a different number of scores")
+    except Exception as exc:  # noqa: BLE001 - keyword search still serves recall
+        logger.warning(
+            "Archival memory rerank degraded to keyword-only: %s", type(exc).__name__
+        )
+        return [], {"scored": 0, "kept": 0, "degraded": True}
+    # Rank by the cross-encoder, not the cosine order it just corrected.
+    kept = sorted(
+        (
+            (score, row)
+            for (_cosine, row), score in zip(candidates, scores, strict=True)
+            if score >= MIN_RERANK_SCORE
+        ),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    return kept, {"scored": len(candidates), "kept": len(kept)}
+
+
 def select_planner_memories(
     db: Session,
     *,
@@ -370,6 +406,7 @@ def select_planner_memories(
     max_tokens: int | None = None,
     record_use: bool = False,
     embedder: EmbeddingProvider | None = None,
+    reranker: Reranker | None = None,
 ) -> tuple[list[dict], dict]:
     settings = runtime_settings()
     if max_tokens is None:
@@ -522,6 +559,11 @@ def select_planner_memories(
                         )
                         vector_scored.append((score, row))
                     vector_scored.sort(key=lambda item: item[0], reverse=True)
+
+        if vector_scored and reranker is not None:
+            vector_scored, manifest["rerank"] = _rerank_vector_route(
+                reranker, question, vector_scored
+            )
 
         if not vector_scored:
             rows = [row for _, row in keyword_scored[: limit + 1]]
