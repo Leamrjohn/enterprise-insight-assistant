@@ -1,0 +1,1 @@
+{"key": "78ba98f3d57955b78f995f4d8ab86b2f3addbe477de45aae317308d25c431acc", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'，业务时间 order_date），按 regions.name 分组，时间范围覆盖 2025-07-01 至 2025-09-30，完整回答 2025 年第三季度各区域已交付订单销售额。关联路径与快照一致。\",\"missing_requirements\":[]}"}

@@ -1,1 +1,0 @@
-{"key": "07cfde93c8feabc5a1063d43676b797ae0ebca6b7a271ebbf4475908c9f850a5", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，按 order_date 过滤，status='delivered'），按区域对比 2024-08 与 2024-07 并计算环比变化率，完整覆盖了问题所需的指标、区域维度、时间范围和比较期。\",\"missing_requirements\":[]}"}

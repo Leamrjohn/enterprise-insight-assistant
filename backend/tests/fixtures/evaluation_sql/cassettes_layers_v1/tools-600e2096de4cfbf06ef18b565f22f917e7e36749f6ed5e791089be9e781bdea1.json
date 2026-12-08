@@ -1,0 +1,1 @@
+{"key": "tools-600e2096de4cfbf06ef18b565f22f917e7e36749f6ed5e791089be9e781bdea1", "text": null, "tool_calls": [{"id": "call_00_Pc2HdpqpvqprQlGC3QEe0555", "name": "describe_table", "arguments": "{\"tables\": [\"customers\"]}"}]}

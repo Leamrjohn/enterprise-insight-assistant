@@ -1,0 +1,1 @@
+{"key": "c8e2c0b15d43707113c17acdceac65426e04024b2b9e94a997af3d052bf91a59", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 expense_entries 表，按 expense_amount/v1 指标口径 SUM(amount)，时间列 expense_date 覆盖 2025-01-01 至 2025-04-01（不含），并筛选 category='销售差旅'（枚举含义已定义），完整回答 2025-Q1 销售差旅费用合计。\",\"missing_requirements\":[]}"}

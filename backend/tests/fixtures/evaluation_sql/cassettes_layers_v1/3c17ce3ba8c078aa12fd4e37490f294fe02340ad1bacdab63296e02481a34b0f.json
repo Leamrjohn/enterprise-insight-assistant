@@ -1,1 +1,0 @@
-{"key": "3c17ce3ba8c078aa12fd4e37490f294fe02340ad1bacdab63296e02481a34b0f", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 指标口径（SUM(sales_orders.total_amount)，时间列 sales_orders.order_date，固定筛选 status='delivered'），按 regions.name 分组，覆盖 2024-07 与 2024-08 两个比较期，并计算环比变化率，完整回答用户的数据子问题。\",\"missing_requirements\":[]}"}

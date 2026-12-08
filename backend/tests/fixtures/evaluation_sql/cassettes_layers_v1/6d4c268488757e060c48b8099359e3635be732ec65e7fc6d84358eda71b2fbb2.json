@@ -1,1 +1,0 @@
-{"key": "6d4c268488757e060c48b8099359e3635be732ec65e7fc6d84358eda71b2fbb2", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)，status='delivered'），按 order_date 覆盖 2025-11 与 2025-12 两个比较期，并通过 customers.region_code='WEST' 限定华西区（枚举定义 WEST=西部），输出月份与销售额，完整回答数据子问题。\",\"missing_requirements\":[]}"}

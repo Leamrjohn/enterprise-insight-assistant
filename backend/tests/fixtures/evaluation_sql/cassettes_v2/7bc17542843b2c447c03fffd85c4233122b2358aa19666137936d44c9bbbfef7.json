@@ -1,0 +1,1 @@
+{"key": "7bc17542843b2c447c03fffd85c4233122b2358aa19666137936d44c9bbbfef7", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 口径（SUM(sales_orders.total_amount)、order_date 时间列、status='delivered'），并通过 customers.tier='strategic' 表达战略客户、2025 年时间范围完整，聚合结果列与计划一致。\",\"missing_requirements\":[]}"}

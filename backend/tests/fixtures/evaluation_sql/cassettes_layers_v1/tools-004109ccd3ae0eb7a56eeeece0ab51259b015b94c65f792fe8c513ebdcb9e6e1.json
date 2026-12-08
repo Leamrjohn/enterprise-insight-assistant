@@ -1,0 +1,1 @@
+{"key": "tools-004109ccd3ae0eb7a56eeeece0ab51259b015b94c65f792fe8c513ebdcb9e6e1", "text": "我会先查看回款相关的指标口径和表结构。", "tool_calls": [{"id": "call_00_HN3lAGx5uI1VAgibMXGF4358", "name": "metric_lookup", "arguments": "{\"name\": \"回款金额\"}"}, {"id": "call_01_PI4Mc7gJlaSu55Lgr7IZ8486", "name": "describe_table", "arguments": "{\"tables\": [\"payments\", \"invoices\"]}"}]}

@@ -1,0 +1,1 @@
+{"key": "b73390d6fd06753aeb06ea349f15fba92898a06d934fda3374a694d85730409c", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue/v1 指标口径（SUM(sales_orders.total_amount)，status='delivered'，业务时间 order_date），按 customers.region_code='SOUTH' 限定华南，时间范围覆盖 2024-05 与 2024-06，并按月分组输出，完整回答数据子问题（5月与6月已交付销售额对比）。\",\"missing_requirements\":[]}"}

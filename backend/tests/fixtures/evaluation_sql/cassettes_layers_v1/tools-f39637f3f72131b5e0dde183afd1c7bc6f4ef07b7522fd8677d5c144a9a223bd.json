@@ -1,1 +1,0 @@
-{"key": "tools-f39637f3f72131b5e0dde183afd1c7bc6f4ef07b7522fd8677d5c144a9a223bd", "text": "我会先查看售后工单表的结构，了解客诉可以按哪些维度分析。", "tool_calls": [{"id": "call_00_DzDm9BDY8eBtcavW5mPt6533", "name": "describe_table", "arguments": "{\"tables\": [\"service_tickets\"]}"}]}

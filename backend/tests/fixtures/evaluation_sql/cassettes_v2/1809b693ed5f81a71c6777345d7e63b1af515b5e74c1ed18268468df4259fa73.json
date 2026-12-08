@@ -1,0 +1,1 @@
+{"key": "1809b693ed5f81a71c6777345d7e63b1af515b5e74c1ed18268468df4259fa73", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 revenue/v1 口径 SUM(sales_orders.total_amount)，固定筛选 status='delivered'，时间范围 2025-08-01 至 2025-09-01 覆盖 2025 年 8 月，按销售代表姓名分组并取销售额最高者，输出姓名和销售额，完整回答用户问题。\",\"missing_requirements\":[]}"}

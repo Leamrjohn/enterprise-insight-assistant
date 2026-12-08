@@ -259,13 +259,18 @@ def _build_snapshot_sql_generation_system_prompt(
     )
 
 
-def metric_contract_lines(catalog: SnapshotCatalog | None) -> list[str]:
+def metric_contract_lines(
+    catalog: SnapshotCatalog | None, *, brief: bool = False
+) -> list[str]:
     lines = []
     for definition in METRIC_DEFINITIONS.values():
         if catalog is not None and not all(
             _catalog_contains_column(catalog, column)
             for column in definition.source_columns
         ):
+            continue
+        if brief:
+            lines.append(f"- {definition.reference}: {definition.display_name}")
             continue
         mandatory_filters = "；".join(
             f"固定筛选 {column} = {value}"

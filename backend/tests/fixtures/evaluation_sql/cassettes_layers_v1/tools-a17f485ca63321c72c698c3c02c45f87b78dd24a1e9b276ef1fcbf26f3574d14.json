@@ -1,0 +1,1 @@
+{"key": "tools-a17f485ca63321c72c698c3c02c45f87b78dd24a1e9b276ef1fcbf26f3574d14", "text": "我先查一下销售额指标的口径，以及相关表的结构。", "tool_calls": [{"id": "call_00_IcfIIkJCExPOy9rkL2xU5875", "name": "metric_lookup", "arguments": "{\"name\": \"销售额\"}"}, {"id": "call_01_BeJ26W7NCDsvBJrI1bVK1460", "name": "describe_table", "arguments": "{\"tables\": [\"sales_orders\", \"customers\"]}"}]}

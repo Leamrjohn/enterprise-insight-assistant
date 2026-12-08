@@ -1,0 +1,1 @@
+{"key": "tools-42f3d0c44c765988347398b95d2892a1e8038a852052de77c9a27e1c3385eeb2", "text": "我会先查看相关表的结构和指标定义。", "tool_calls": [{"id": "call_00_yyyqgdxODHZqV5ktm2Lx8832", "name": "describe_table", "arguments": "{\"tables\": [\"invoices\", \"customers\", \"regions\"]}"}, {"id": "call_01_DA5ZxMC9LUPn8Dj3A2B57551", "name": "metric_lookup", "arguments": "{\"name\": \"回款金额\"}"}]}

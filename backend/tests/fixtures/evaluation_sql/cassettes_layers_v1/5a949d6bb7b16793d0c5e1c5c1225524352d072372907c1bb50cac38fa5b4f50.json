@@ -1,0 +1,1 @@
+{"key": "5a949d6bb7b16793d0c5e1c5c1225524352d072372907c1bb50cac38fa5b4f50", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 按区域汇总已交付订单销售额，使用 revenue/v1 口径（SUM(total_amount)、status='delivered'），关联路径与快照一致，并按销售额升序排列以识别表现最差区域；计划周期为 unspecified，无需额外时间过滤，数据子问题完整可验证。\",\"missing_requirements\":[]}"}

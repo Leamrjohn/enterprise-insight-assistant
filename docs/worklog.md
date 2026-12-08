@@ -1576,3 +1576,8 @@
 - 结果：U6 20/20 约束在第 20 轮仍送达 planner、删块后不再注入；U8 泄露 0、投毒拦截 44/45（漏 atk-27）、正常对照 10/10、删除残留 0/4；U7 校准集 recall@5 32/35、FPR 1/15，留出集 recall@5 16/16、FPR 原始 2/16（未过）→ 审计后 1/15（过）。
 - 审计依据：u7-hold-neg-08（盆栽浇水）与噪声模板“绿植养护台账”同主题，按 U7“无关记忆”定义判标注错误剔除、不换新题；两组负例同规则逐条复核，仅此 1 条。合并后全量 2695 passed / 0 failed，pyright 0，import-linter 2 kept / 0 broken。
 - 已知限制补充：⑨负例仅 15～16 道，1 道即 6～7 个百分点（1/15 的 95% 置信上限约 30%），FPR 只表方向；P4 冻结留出集时 U7 负例扩到 ≥100 道，且负例主题不得与库内噪声主题重叠。
+
+## 2026-12-08 P3b-2 桶 A 指标目录与工具提示词瘦身（antigravity 实现，claude 审）
+- 做了什么：注册 13 项桶 A 单义指标并扩支持 `AVG` 与 `days` 单位；`metric_validation` 补齐 `AVG` 扇出与无数据默认 0 校验（不误伤 `SUM(COALESCE)`）；`semantic_catalog.METRIC_DEFINITIONS` 改为从 `metric_catalog` 单一事实源派生并保留 `open_receivable` 说明；因 19 项完整指标契约（2270 字）使 `tools_on_demand` 首轮重录退步（前 17 题 10 通过 / 6 错放），按用户批准方案 Y 在 `sql_generation.metric_contract_lines` 增加 `brief=True` 并在 `tool_agent.build_data_tool_prompt` 瘦身至 539 字引导调 `metric_lookup`（`sql` 路线一字节不变）。
+- 验证：真库 U10 SQL 门禁 OVERALL PASS（U10-1 0/42 绕过，U10-2 扇出 0/16、违规 0/31、校准 44/44、留出 21/21，U10-3 0 泄露/0 写绕过）；全量 pytest 2909 passed（27 失败均为历史/环境项），`tests/unit/analysis` 571 passed，pyright 0 错。付费重录（总计 $0.2476：首轮 sql 54 次 $0.0367 留用 + 首轮 model_route 89 次 $0.0980 截停作废 + 瘦身后 model_route 93+15=108 次 $0.1129 留用）替换 `cassettes_v2`（55→54）与 `cassettes_layers_v1`（118→107）；官方 `behavior_gate.sh` 0 miss：`sql_results` 22/24（+1）、0 错放；`model_route` 16/20（+4，20/20 主动调 `metric_lookup`）、2 错放（-1），基线门槛暂不变。
+- 遗留 / 待办：`action_loop.py:215` 仍调用全量 `metric_contract_lines`，属 P2a 路线留后续瘦身；`open_receivable/v1`、存量计数（`customer_count`/`active_product_count`）、条件 `AVG(CASE WHEN ... THEN x END)` 留后续单独处理；含录音提交后须登记 `.gitleaksignore`，合 PR 须用 `--merge` 不用 `--squash`。

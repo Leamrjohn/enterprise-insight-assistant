@@ -1,1 +1,0 @@
-{"key": "tools-63a4c66cdb6d1baca875259e36d99d64f5054f563f73043a9c46012917953270", "text": "我会先查看相关表结构，确认有哪些数据可用于判断大客户流失迹象。", "tool_calls": [{"id": "call_00_idZpDpfEvQXzeJJZMUKU7755", "name": "describe_table", "arguments": "{\"tables\": [\"customers\", \"sales_orders\", \"service_tickets\", \"crm_notes\"]}"}]}

@@ -1,1 +1,0 @@
-{"key": "tools-11b7c18078971075f5de715b26d652b339dfe80b5bd8807fe977d103a9b0667d", "text": "我会先查看相关表的结构。", "tool_calls": [{"id": "call_00_fe3zUrjCdEs1cPIF1FRn7421", "name": "describe_table", "arguments": "{\"tables\": [\"invoices\", \"customers\", \"regions\", \"payments\"]}"}]}

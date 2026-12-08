@@ -1,0 +1,1 @@
+{"key": "7fc4bb8314506d95cfff80b32f2823f8fb284fc6163374921fcddcfddc22bc08", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定的 revenue_target/v1 指标口径（SUM(monthly_budgets.revenue_target)），时间范围限定为 2025-06，聚合结果列与预期一致，完整回答了收入目标合计问题。\",\"missing_requirements\":[]}"}
