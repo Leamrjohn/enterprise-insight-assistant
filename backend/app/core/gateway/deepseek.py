@@ -44,7 +44,6 @@ from app.modules.runtime.model_governance import (
     reserve_model_call,
 )
 
-
 _T = TypeVar("_T")
 
 

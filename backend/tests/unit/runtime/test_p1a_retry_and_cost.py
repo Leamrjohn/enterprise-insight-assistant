@@ -203,14 +203,16 @@ def test_retryable_error_classification_and_billing_settlement(
         )
         task = _ledger_task()
         db = _FakeLedgerDb(task)
-        with model_call_scope(
-            db,  # type: ignore[arg-type]
-            task=task,  # type: ignore[arg-type]
-            attempt=SimpleNamespace(id=1),  # type: ignore[arg-type]
-            node_name="planner",
+        with (
+            model_call_scope(
+                db,  # type: ignore[arg-type]
+                task=task,  # type: ignore[arg-type]
+                attempt=SimpleNamespace(id=1),  # type: ignore[arg-type]
+                node_name="planner",
+            ),
+            pytest.raises(RetryableModelError),
         ):
-            with pytest.raises(RetryableModelError):
-                gateway.chat("华东销售额")
+            gateway.chat("华东销售额")
 
         assert len(db.records) == 1
         rec = db.records[0]
@@ -250,14 +252,16 @@ def test_4xx_invalid_request_settles_at_zero_cost(
         )
         task = _ledger_task()
         db = _FakeLedgerDb(task)
-        with model_call_scope(
-            db,  # type: ignore[arg-type]
-            task=task,  # type: ignore[arg-type]
-            attempt=SimpleNamespace(id=1),  # type: ignore[arg-type]
-            node_name="planner",
+        with (
+            model_call_scope(
+                db,  # type: ignore[arg-type]
+                task=task,  # type: ignore[arg-type]
+                attempt=SimpleNamespace(id=1),  # type: ignore[arg-type]
+                node_name="planner",
+            ),
+            pytest.raises(PermanentModelError),
         ):
-            with pytest.raises(PermanentModelError):
-                gateway.chat("华东销售额")
+            gateway.chat("华东销售额")
 
         assert db.records[0].error_code == "provider_request_invalid"
         assert db.records[0].billing_status == "settled"

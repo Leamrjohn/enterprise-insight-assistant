@@ -126,7 +126,7 @@ def build_node_observation_details(
         "step_id": f"{completed_node}:{sequence}",
         "checkpoint_id": checkpoint_id,
         "state_patch_sha256": canonical_state_patch_sha256(workflow_state),
-        "keys": sorted(str(key) for key in workflow_state.keys()),
+        "keys": sorted(str(key) for key in workflow_state),
         "completed_node": completed_node,
         "next_node": next_node,
         "task_input_fingerprint": task_input_fingerprint,

@@ -277,12 +277,14 @@ class CoreMemoryEditInputSchema(BaseModel):
                 or any(value is not None for value in (self.entry, self.target_text))
             ):
                 raise ValueError("replace requires only old_text and new_text")
-        elif self.op == "delete":
-            if self.target_text is None or any(
+        elif self.op == "delete" and (
+            self.target_text is None
+            or any(
                 value is not None
                 for value in (self.entry, self.old_text, self.new_text)
-            ):
-                raise ValueError("delete requires only target_text")
+            )
+        ):
+            raise ValueError("delete requires only target_text")
         return self
 
 

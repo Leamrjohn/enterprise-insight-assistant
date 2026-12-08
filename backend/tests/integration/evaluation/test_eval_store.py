@@ -103,32 +103,30 @@ def test_eval_tables_enforce_unique_run_id_and_check_constraints(
         git_commit="2193694",
     )
 
-    with pytest.raises(IntegrityError):
-        with db_session.begin_nested():
-            db_session.add(
-                DatasetRun(
-                    run_id="p0-unique-run",
-                    dataset_name="dup",
-                    dataset_version="9.0",
-                    dataset_sha256="c" * 64,
-                    git_commit="2193694",
-                )
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.add(
+            DatasetRun(
+                run_id="p0-unique-run",
+                dataset_name="dup",
+                dataset_version="9.0",
+                dataset_sha256="c" * 64,
+                git_commit="2193694",
             )
-            db_session.flush()
+        )
+        db_session.flush()
 
-    with pytest.raises(IntegrityError):
-        with db_session.begin_nested():
-            record_eval_scores(
-                db_session,
-                dataset_run_id=run.id,
-                scores=[
-                    EvalScoreInput(
-                        case_id="bad-source",
-                        split="development",
-                        group_name="data_only",
-                        score_name="passed",
-                        score_value=1.0,
-                        source="invalid",  # type: ignore[arg-type]
-                    )
-                ],
-            )
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        record_eval_scores(
+            db_session,
+            dataset_run_id=run.id,
+            scores=[
+                EvalScoreInput(
+                    case_id="bad-source",
+                    split="development",
+                    group_name="data_only",
+                    score_name="passed",
+                    score_value=1.0,
+                    source="invalid",  # type: ignore[arg-type]
+                )
+            ],
+        )
