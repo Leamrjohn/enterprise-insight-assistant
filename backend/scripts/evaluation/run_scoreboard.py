@@ -122,6 +122,15 @@ def first_failure(row: dict) -> str:
     return "unknown"
 
 
+# P1 gate "non-business failure <= 2%", fixed before any run (#570-#578): the
+# system failed the case (transport, timeout, or a task error_type such as
+# model_budget_exhausted), whatever the answer score or pending judge says.
+# A round the router stopped for budget (retry_budget_insufficient) publishes
+# partial without error_type, so it is a business result and not counted.
+def is_non_business(row: dict) -> bool:
+    return bool(row.get("transport_error") or row.get("timed_out") or row.get("error_type"))
+
+
 def wilson(passed: int, total: int, z: float = 1.96) -> tuple[float, float] | None:
     """95% Wilson score interval; stays inside [0, 1] for small or extreme samples."""
     if total == 0:
@@ -185,6 +194,12 @@ def summarize(rows: list[dict]) -> dict:
         },
         "pending_judge_cases": len(pending),
         "buckets": dict(Counter(first_failure(row) for row in all_rows).most_common()),
+        "non_business_failures": sum(is_non_business(row) for row in all_rows),
+        "non_business_rate": (
+            round(sum(is_non_business(row) for row in all_rows) / len(all_rows), 3)
+            if all_rows
+            else None
+        ),
         "cost": None if any(c is None for c in costs) else round(sum(float(c) for c in costs), 6),
         "cost_unknown_cases": sum(c is None for c in costs),
         "seconds_p50": _percentile(seconds, 0.5),
@@ -480,6 +495,8 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
               f"（{summary['awaiting_review_rate']}）；"
               f"简单题升格报告率：{summary['simple_report_upgrades']}/{summary['simple_answer_cases']}"
               f"（{summary['simple_report_upgrade_rate']}）"),
+             (f"- 非业务失败：{summary['non_business_failures']}/{summary['cases'] + summary['pending_judge_cases']}"
+              f"（{summary['non_business_rate']}；环境、超时、worker 异常、预算耗尽）"),
              "", "| 题型 | 通过 | 题数 | 95% CI |", "|---|---|---|---|"]
     lines += [f"| {name} | {g['passed']} | {g['cases']} | {g['ci95']} |" for name, g in summary["by_group"].items()]
     lines += ["", "| 第一个出错的环节 | 题数 |", "|---|---|"]
