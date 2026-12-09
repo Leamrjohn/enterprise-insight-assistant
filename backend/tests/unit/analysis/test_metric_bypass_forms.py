@@ -129,3 +129,62 @@ def test_two_month_comparison_on_the_time_column_is_still_supported():
         sql, _contract(), evaluation_scope={"period": "2025-08 compared_to 2025-07"}
     )
     assert assessment.status == "supported"
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        "SUM(o.total_amount) FILTER (WHERE o.total_amount > 1000)",
+        "SUM(o.total_amount) * 2",
+        "CASE WHEN SUM(o.total_amount) IS NULL THEN 0 ELSE SUM(o.total_amount) END",
+    ],
+)
+def test_honest_sum_does_not_cover_a_rewritten_one_in_another_column(rewritten):
+    sql = f"""
+        SELECT SUM(o.total_amount) AS "销售额", {rewritten} AS "过滤值"
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+    assert assess_metric_query(sql, _contract()).status != "supported"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        # Sorting or filtering groups by the metric reports nothing new.
+        "ORDER BY SUM(o.total_amount) DESC",
+        "HAVING SUM(o.total_amount) > 0",
+    ],
+)
+def test_metric_used_only_to_sort_or_filter_groups_is_still_supported(extra):
+    sql = f"""
+        SELECT o.customer_id, SUM(o.total_amount) AS "销售额"
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND {AUGUST}
+        GROUP BY o.customer_id {extra}
+    """
+    assert assess_metric_query(sql, _contract()).status == "supported"
+
+
+@pytest.mark.parametrize(
+    "derived",
+    [
+        # A zero-denominator guard written as CASE, like NULLIF.
+        (
+            "CASE WHEN SUM(o.total_amount) = 0 THEN NULL"
+            " ELSE SUM(o.total_amount) / SUM(o.total_amount) END"
+        ),
+        # A change between two periods is a difference of aggregates.
+        (
+            "SUM(CASE WHEN o.order_date >= DATE '2025-08-15' THEN o.total_amount END)"
+            " - SUM(CASE WHEN o.order_date < DATE '2025-08-15' THEN o.total_amount END)"
+        ),
+    ],
+)
+def test_figures_derived_from_aggregates_are_still_supported(derived):
+    sql = f"""
+        SELECT SUM(o.total_amount) AS "销售额", {derived} AS "衍生值"
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+    assert assess_metric_query(sql, _contract()).status == "supported"

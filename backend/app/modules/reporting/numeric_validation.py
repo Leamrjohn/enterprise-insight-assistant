@@ -11,22 +11,39 @@ from app.modules.reporting.citation_patterns import CITATION_PATTERN
 # - a minus sign counts only when no letter or digit precedes it (2025-03-01 and
 #   SKU-123 give positive parts; 同比-3.2 stays negative);
 # - 1,234,567 is one number, never 1 / 234 / 567;
-# - a trailing % or 万 / 亿 belongs to the number.
+# - a trailing % or unit belongs to the number. The whole Chinese multiplier chain
+#   is read (百万亿, never 百万 + 亿); a chain or English word missing from
+#   _UNIT_SCALE (千, 兆, 百万亿, millions) is read but never matched, so it fails closed.
+#   A chain followed by 克/米/瓦/分 is a measure word (千克, 百分点), not a multiplier.
+#   shortcut: single letters (3M, 5K, 2B) are not read as units because "5 B 类客户"
+#   is common; such an answer is checked as the bare digits. Revisit if models write 3M.
 _NUMBER_PATTERN = re.compile(
     r"(?:(?<![A-Za-z0-9_])(?P<minus>-))?"
     r"(?<![\d.,])(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
     r"(?P<fraction>\.\d+)?"
     r"(?P<percent>%)?"
-    r"(?:\s*(?P<unit>[万亿]))?"
+    r"(?:\s*(?P<unit>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])"
+    r"|(?i:thousands?|millions?|billions?)(?![A-Za-z])))?"
 )
-_UNIT_SCALE = {"万": Decimal(10_000), "亿": Decimal(100_000_000)}
+_UNIT_SCALE = {
+    "万": Decimal(10) ** 4,
+    "十万": Decimal(10) ** 5,
+    "百万": Decimal(10) ** 6,
+    "千万": Decimal(10) ** 7,
+    "亿": Decimal(10) ** 8,
+    "十亿": Decimal(10) ** 9,
+    "百亿": Decimal(10) ** 10,
+    "千亿": Decimal(10) ** 11,
+    "万亿": Decimal(10) ** 12,
+}
 _PERCENT_COLUMN = re.compile(r"%|百分")
 
 
 class _Number(NamedTuple):
     shown: Decimal  # the digits as written, before any unit
-    scale: Decimal  # 1, 1e4 or 1e8
+    scale: Decimal | None  # None: a unit we cannot vouch for
     percent: bool
+    unit: str
 
 
 def _read_numbers(text: str) -> list[_Number]:
@@ -41,13 +58,9 @@ def _read_numbers(text: str) -> list[_Number]:
             shown = Decimal(raw)
         except InvalidOperation:
             continue
-        numbers.append(
-            _Number(
-                shown,
-                _UNIT_SCALE.get(match["unit"] or "", Decimal(1)),
-                bool(match["percent"]),
-            )
-        )
+        unit = match["unit"] or ""
+        scale = _UNIT_SCALE.get(unit, None) if unit else Decimal(1)
+        numbers.append(_Number(shown, scale, bool(match["percent"]), unit))
     return numbers
 
 
@@ -80,6 +93,7 @@ def _source_values(
     return [
         (number.shown * number.scale, percent_column or number.percent)
         for number in _read_numbers(str(value))
+        if number.scale is not None
     ]
 
 
@@ -107,7 +121,7 @@ def _display_matches_source(
 ) -> bool:
     """Exact values or the rounding implied by the displayed digits and unit."""
     exponent = number.shown.as_tuple().exponent
-    if not isinstance(exponent, int):
+    if number.scale is None or not isinstance(exponent, int):
         return False
     precision = Decimal(1).scaleb(exponent)
     candidates: list[Decimal] = []
@@ -182,7 +196,7 @@ def validate_numbers(
 
     mismatches = [
         f"答案提及 {number.shown}{'%' if number.percent else ''}"
-        f"{next((u for u, s in _UNIT_SCALE.items() if s == number.scale), '')}"
+        f"{number.unit}"
         "，但数据源中未找到精确或同精度舍入匹配值"
         for number in answer_numbers
         if not _display_matches_source(number, source_values)

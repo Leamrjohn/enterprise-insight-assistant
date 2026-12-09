@@ -106,3 +106,80 @@ def test_dict_rows_use_their_keys_as_column_names():
 def test_rows_without_column_names_are_treated_as_ratios():
     data = {"status": "ready", "evidence": [{"purpose": "查询", "rows": [[0.5]]}]}
     assert validate_numbers("毛利率 0.5%", data)[0] is False
+
+
+# ── compound and unsupported units ────────────────────────────────────────
+def test_wanyi_is_one_unit_not_wan():
+    assert (
+        validate_numbers("销售额为 1.2 万亿元", _data(["销售额"], [[12000]]))[0]
+        is False
+    )
+    assert (
+        validate_numbers(
+            "销售额为 1.2 万亿元", _data(["销售额"], [[1_200_000_000_000]])
+        )[0]
+        is True
+    )
+
+
+def test_million_style_chinese_units_scale_the_number():
+    assert validate_numbers("销售额 1 百万", _data(["销售额"], [[1]]))[0] is False
+    assert (
+        validate_numbers("销售额 1 百万", _data(["销售额"], [[1_000_000]]))[0] is True
+    )
+    assert (
+        validate_numbers("销售额 3 千万", _data(["销售额"], [[30_000_000]]))[0] is True
+    )
+    assert (
+        validate_numbers("销售额 2 十亿", _data(["销售额"], [[2_000_000_000]]))[0]
+        is True
+    )
+
+
+def test_ambiguous_units_fail_closed():
+    for answer, value in (
+        ("销售额 5 千元", 5000),
+        ("销售额 5 千元", 5),
+        ("销售额 2 兆", 2),
+        ("revenue 3 million", 3_000_000),
+        ("revenue 3 Billion", 3),
+    ):
+        valid, problems = validate_numbers(answer, _data(["销售额"], [[value]]))
+        assert valid is False, answer
+        assert problems
+
+
+def test_measure_words_after_qian_are_not_a_unit():
+    assert validate_numbers("重量 5 千克", _data(["重量"], [[5]]))[0] is True
+
+
+def test_source_text_with_an_unsupported_unit_backs_nothing():
+    evidence = [{"chunk_id": "c1", "content": "去年营收约 3 million"}]
+    assert validate_numbers("营收 3", None, knowledge_evidences=evidence)[0] is False
+
+
+def test_whole_multiplier_chain_is_read_never_a_prefix():
+    for answer, value in (
+        ("销售额 1 百亿元", 1),
+        ("销售额 1 十万亿元", 1),
+        ("销售额 1 百万亿元", 1_000_000),
+        ("销售额 1 千万亿元", 10_000_000),
+        ("revenue 3 millions", 3),
+    ):
+        assert validate_numbers(answer, _data(["销售额"], [[value]]))[0] is False, (
+            answer
+        )
+    assert validate_numbers("销售额 1 百亿元", _data(["销售额"], [[10**10]]))[0] is True
+    assert (
+        validate_numbers("销售额 2 十万元", _data(["销售额"], [[200_000]]))[0] is True
+    )
+
+
+def test_measure_words_and_tier_letters_are_not_multipliers():
+    assert validate_numbers("提升 3 百分点", _data(["提升"], [[3]]))[0] is True
+    assert validate_numbers("共 5 B 类客户", _data(["客户数"], [[5]]))[0] is True
+
+
+def test_single_letter_suffix_is_a_known_unread_unit():
+    # Known limit (see numeric_validation): 3M is checked as the bare digits 3.
+    assert validate_numbers("营收 3M", _data(["营收"], [[3]]))[0] is True

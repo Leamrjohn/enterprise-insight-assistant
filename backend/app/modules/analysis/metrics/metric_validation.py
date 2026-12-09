@@ -188,8 +188,10 @@ def assess_metric_query(
             definition=definition,
             lineage_columns=lineage_columns,
         )
-    aggregates = [node for node in aggregates if _reported_as_is(node)]
-    if not aggregates:
+    # Every reported metric aggregate must be shown as computed: one honest SUM must
+    # not carry a rewritten one (FILTER, * 2, CASE) in another column.
+    aggregates = [node for node in aggregates if _is_reported(node)]
+    if not aggregates or not all(_reported_as_is(node) for node in aggregates):
         return MetricQueryAssessment(
             status="insufficient",
             reason=(
@@ -279,11 +281,22 @@ def assess_metric_query(
 _VALUE_PRESERVING = (exp.Alias, exp.Cast, exp.TryCast, exp.Round, exp.Paren)
 
 
+def _is_reported(aggregate: exp.Expression) -> bool:
+    """The aggregate feeds a SELECT column, not ORDER BY, HAVING or a CASE test."""
+    node = aggregate
+    while node.parent is not None and not isinstance(node.parent, exp.Select):
+        child, node = node, node.parent
+        if isinstance(node, exp.If) and child is node.this:
+            return False
+    return node.arg_key == "expressions"
+
+
 def _reported_as_is(aggregate: exp.Expression) -> bool:
-    """The aggregate reaches its SELECT unchanged, or as a ratio of aggregates.
+    """The aggregate reaches its SELECT unchanged, or as a figure derived from aggregates.
 
     FILTER, arithmetic with constants and CASE wrapping change the number.  A ratio
-    (SUM / COUNT, SUM / NULLIF(SUM, 0), optionally * 100) is a derived figure.
+    (SUM / COUNT, SUM / NULLIF(SUM, 0) or a CASE that returns NULL for a zero
+    denominator, optionally * 100) and a difference of aggregates are derived figures.
     """
     node, in_ratio = aggregate, False
     while not isinstance(node.parent, exp.Select):
@@ -293,6 +306,14 @@ def _reported_as_is(aggregate: exp.Expression) -> bool:
         if isinstance(node, _VALUE_PRESERVING):
             continue
         if isinstance(node, exp.Nullif) and child is node.this:
+            continue
+        if isinstance(node, exp.Sub) and all(
+            side.find(exp.AggFunc) is not None for side in (node.this, node.expression)
+        ):
+            continue
+        if isinstance(node, exp.If) and child is node.args.get("true"):
+            continue
+        if in_ratio and isinstance(node, exp.Case) and _null_guard(node, child):
             continue
         if isinstance(node, exp.Div) and all(
             side.find(exp.AggFunc) is not None for side in (node.this, node.expression)
@@ -309,6 +330,17 @@ def _reported_as_is(aggregate: exp.Expression) -> bool:
             continue
         return False
     return node.arg_key == "expressions"
+
+
+def _null_guard(case: exp.Case, branch: exp.Expression) -> bool:
+    """Every branch of the CASE except the one carrying the ratio returns NULL."""
+    values = [item.args.get("true") for item in case.args.get("ifs") or []]
+    values.append(case.args.get("default"))
+    return all(
+        value is None or isinstance(value, exp.Null)
+        for value in values
+        if value is not branch and value is not branch.args.get("true")
+    )
 
 
 def _comparison_scope_reason(
