@@ -189,3 +189,20 @@ def test_failed_deterministic_validation_is_never_published_as_completed() -> No
 
     assert decision.publication != "published"
     assert decision.task_status == "partial"
+
+
+def test_a_round_stopped_for_retry_budget_is_never_completed() -> None:
+    # Even with a validated, completed-looking report the stop stays partial.
+    decision = decide_completion(
+        final_answer="销售额为 100。",
+        terminal_outcome="insufficient_evidence",
+        terminal_reason="retry_budget_insufficient",
+        review_status="completed",
+        report=_report(),
+        company_id=1,
+        deterministic_validation={"status": "passed"},
+    )
+
+    assert decision.task_status == "partial"
+    assert decision.publication == "published_partial"
+    assert decision.reason_code == "retry_budget_insufficient"

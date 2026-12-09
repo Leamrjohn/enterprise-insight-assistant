@@ -1,5 +1,6 @@
 """智能路由节点。"""
 
+from app.modules.runtime.model_governance import retry_round_fits
 from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.router import (
@@ -9,14 +10,73 @@ from app.modules.workflow.orchestration.router import (
 )
 from app.modules.workflow.orchestration.state import WorkflowState
 
+RETRY_BUDGET_INSUFFICIENT = "retry_budget_insufficient"
+RETRY_COUNT_EXHAUSTED = "external_retry_budget_exhausted"
+# A round the router wanted to retry but could not: it was rejected, so it
+# must never publish as completed (decide_completion reads these reasons).
+BLOCKED_RETRY_REASONS = frozenset({RETRY_BUDGET_INSUFFICIENT, RETRY_COUNT_EXHAUSTED})
+# shortcut: one round's cost per node, measured on p3b-default-v9-r1: calls per
+# round (data 2, knowledge 2, planner/reviewer 1) and p90 tokens per call
+# (model_call_records, task 5050-5440); recount if a node's repair loop changes.
+_ROUND_CALLS = {"planner": 1, "data": 2, "knowledge": 2, "reviewer": 1}
+_TOKENS_PER_CALL = {
+    "planner": 2800,
+    "semantic_review": 3000,
+    "data": 2900,
+    "knowledge": 2400,
+    "reviewer": 3200,
+}
+_DATA_ROUTES = frozenset({"data_only", "hybrid"})
+_KNOWLEDGE_ROUTES = frozenset({"knowledge_only", "hybrid"})
+
+
+def _round_calls(action: str, state: WorkflowState) -> dict[str, int]:
+    """The answer calls the retry this action starts needs, per node."""
+    route = (state.get("plan") or {}).get("route")
+    if action == "retry_reviewer":
+        nodes = ["reviewer"]
+    elif action == "retry_data":
+        # Recovery from data_node drops knowledge_result; hybrid reruns it.
+        nodes = ["data", *(["knowledge"] if route == "hybrid" else []), "reviewer"]
+    elif action == "retry_knowledge":
+        nodes = ["knowledge", "reviewer"]
+    else:  # replan reruns planning and every source the plan's route uses
+        nodes = [
+            "planner",
+            *(["data"] if route in _DATA_ROUTES else []),
+            *(["knowledge"] if route in _KNOWLEDGE_ROUTES else []),
+            "reviewer",
+        ]
+    return {node: _ROUND_CALLS[node] for node in nodes}
+
+
+# Nodes whose round may run one semantic review (plan, SQL, evidence review):
+# those tokens share the task ceiling even though the calls have an allowance.
+_REVIEWED_NODES = frozenset({"planner", "data", "reviewer"})
+
+
+def _round_tokens(calls: dict[str, int]) -> int:
+    """Conservative tokens for the round, including its semantic reviews."""
+    reviews = sum(1 for node in calls if node in _REVIEWED_NODES)
+    return reviews * _TOKENS_PER_CALL["semantic_review"] + sum(
+        _TOKENS_PER_CALL[node] * n for node, n in calls.items()
+    )
+
 
 def _smart_router_node(state: WorkflowState) -> NodeStep:
     """Bounded policy engine: choose a node from typed execution state only."""
     action, reason = choose_next_action(state)
     retries = state.get("external_retry_count", 0)
     maximum = state.get("max_external_retries", MAX_EXTERNAL_RETRIES)
+    rejected_by = reason
     if action != "stop" and retries >= maximum:
-        action, reason = "stop", "external_retry_budget_exhausted"
+        action, reason = "stop", RETRY_COUNT_EXHAUSTED
+    # P1: a retry the model budget cannot finish only fails later and loses
+    # this round's result, so stop now instead.
+    if action != "stop":
+        calls = _round_calls(action, state)
+        if not retry_round_fits(calls, _round_tokens(calls)):
+            action, reason = "stop", RETRY_BUDGET_INSUFFICIENT
 
     history = [
         *(state.get("loop_history") or []),
@@ -30,6 +90,17 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
     ]
     if action == "stop":
         existing_terminal = state.get("terminal_result") or {}
+        if reason in BLOCKED_RETRY_REASONS:
+            # This round was rejected; never let it publish as completed.
+            # Data that asked for a repair is insufficient evidence; a failed
+            # validation keeps its outcome and decide_completion makes it partial.
+            existing_terminal = {
+                **existing_terminal,
+                "reason": reason,
+                "rejected_by": rejected_by,
+            }
+            if rejected_by.startswith("data"):
+                existing_terminal["outcome"] = "insufficient_evidence"
         outcome = existing_terminal.get("outcome") or (
             "insufficient_evidence"
             if reason

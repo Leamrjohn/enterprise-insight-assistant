@@ -473,3 +473,82 @@ def test_tool_calling_unsupported_falls_back_to_static_planner_node(monkeypatch)
         == "planner_node"
     )
     assert ACTION_LOOP_NODE_NAME == "action_loop"
+
+
+# --- P2a: brief metric list in the loop prompt, details via metric_lookup -------
+
+
+def _loop_prompt(catalog):
+    from app.modules.analysis.action_loop import _build_system_prompt
+
+    return _build_system_prompt(
+        catalog=catalog, seeded_tables=set(), has_documents=True
+    )
+
+
+def test_loop_prompt_lists_metrics_briefly_and_points_to_metric_lookup():
+    prompt = _loop_prompt(CATALOG)
+
+    assert "- revenue/v1: 销售额" in prompt
+    assert "metric_lookup" in prompt
+    # The full contract (unit, aggregate, time column, filters) is looked up, not sent.
+    for detail in (
+        "单位 CNY",
+        "聚合 SUM(sales_orders.total_amount)",
+        "业务时间列 sales_orders.order_date",
+        "固定筛选 sales_orders.status = delivered",
+    ):
+        assert detail not in prompt
+
+
+def test_loop_prompt_without_verifiable_metrics_keeps_the_no_data_line():
+    bare = SnapshotCatalog(
+        tables={"customers": frozenset({"id", "region_code"})}, joins=frozenset()
+    )
+    assert "无；快照没有已登记的可验证指标" in _loop_prompt(bare)
+    assert "当前任务没有可用经营数据源" in _loop_prompt(None)
+
+
+def test_metric_lookup_is_offered_to_the_loop_model():
+    assert "metric_lookup" in toolsets.NODE_TOOLSETS["action_loop"]
+    lookup_tool = _FakeTool(
+        "metric_lookup", lambda _p: ToolOutput(success=True, data={})
+    )
+    gateway = _ScriptedGateway(
+        [
+            ToolChatResponse(
+                None,
+                (
+                    ToolCall(
+                        "c1",
+                        "finish_direct",
+                        json.dumps(
+                            {
+                                "action": "needs_clarification",
+                                "reason": "缺少时间范围",
+                                "clarification_question": "请问查看哪个月份？",
+                                "missing_slots": ["time_range"],
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ),
+            )
+        ]
+    )
+    agent = ActionLoopAgent(
+        tools=Toolset.of(lookup_tool),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    )
+    agent.run(
+        question="销售额怎么样",
+        user_id=7,
+        company_id=3,
+        document_ids=[],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+
+    assert "metric_lookup" in gateway.offered_tools[0]

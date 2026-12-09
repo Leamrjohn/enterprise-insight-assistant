@@ -8,6 +8,12 @@ Raise the version whenever a section, field or number here changes.
 
 from app.modules.runtime.context.engine import ContextPolicy, SectionRule
 
+# P1: plan/SQL semantic review gets calls of its own, so one review round no
+# longer pushes a normal hybrid path (10 answer calls) over max_calls.  Its
+# tokens and cost still count against the task's one token and cost ceiling.
+SEMANTIC_REVIEW_NODE = "semantic_review"
+SEMANTIC_REVIEW_MAX_CALLS = 4
+
 REVIEW_PLAN = ContextPolicy(
     node="review_plan",
     version="review_plan/2",
