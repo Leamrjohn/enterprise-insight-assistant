@@ -100,6 +100,34 @@ def remaining_model_budget() -> tuple[int, int] | None:
     )
 
 
+def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
+    """Whether the active task can still pay for a round: calls per node and tokens.
+
+    Checks the task total, each node's own cap (a retry round usually hits
+    max_calls_per_node first) and the token ceiling.  Outside a governed task: True.
+    """
+    scope = _scope.get()
+    if scope is None:
+        return True
+    task = scope.db.get(AnalysisTask, scope.task.id, populate_existing=True)
+    if task is None:
+        return True
+    budget = task.model_budget_snapshot or {}
+    usage = task.model_budget_usage or {}
+    calls_by_node = usage.get("calls_by_node") or {}
+    if _answer_calls(budget, usage) + sum(needed.values()) > int(
+        budget.get("max_calls", 0)
+    ):
+        return False
+    if int(usage.get("tokens", 0)) + tokens > int(budget.get("max_total_tokens", 0)):
+        return False
+    node_cap = int(budget.get("max_calls_per_node", 0))
+    return all(
+        int(calls_by_node.get(node, 0)) + count <= node_cap
+        for node, count in needed.items()
+    )
+
+
 def compute_action_loop_budget(
     *, max_rounds: int, max_total_tokens: int
 ) -> tuple[int, int]:

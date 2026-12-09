@@ -20,6 +20,7 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_node_scope,
     reserve_model_call,
+    retry_round_fits,
 )
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.repository import create_task
@@ -165,12 +166,18 @@ def test_extraction_spends_its_own_allowance_not_the_answer_calls(
         _delete_created_records(db, task_id, user_id)
 
 
-def _run_reservations(monkeypatch, budget: dict, nodes: list[str]) -> list[str]:
+def _run_reservations(
+    monkeypatch, budget: dict, nodes: list[str | tuple[dict[str, int], int]]
+) -> list[str]:
     outcomes: list = []
 
     def run_analysis(*args, **kwargs):
         for node in nodes:
-            _reserve(node, outcomes)
+            if isinstance(node, tuple):  # a budget check, not a reservation
+                calls, tokens = node
+                outcomes.append(("fit", f"fits={retry_round_fits(calls, tokens)}"))
+            else:
+                _reserve(node, outcomes)
         raise RetryableModelError("stop after the reservations")
 
     monkeypatch.setattr(analysis_tasks, "run_analysis", run_analysis)
@@ -241,3 +248,46 @@ def test_review_tokens_still_count_against_the_task_ceiling(monkeypatch) -> None
         [SEMANTIC_REVIEW_NODE, SEMANTIC_REVIEW_NODE, "planner"],
     )
     assert outcomes == ["ok", "ok", "model token budget exhausted"]
+
+
+def test_retry_fit_checks_each_node_cap_and_the_task_total(monkeypatch) -> None:
+    budget = {**BASE, "max_calls": 4, "max_calls_per_node": 2}
+    outcomes = _run_reservations(
+        monkeypatch,
+        budget,
+        [
+            ({"data": 2, "reviewer": 1}, 0),  # fresh task: fits
+            "data",
+            ({"data": 2}, 0),  # data would reach 3 > its cap of 2
+            ({"data": 1, "reviewer": 1}, 0),  # 1 + 2 = 3 answer calls <= 4
+            "reviewer",
+            ({"planner": 1, "reviewer": 1}, 0),  # 2 + 2 = 4 <= 4, reviewer 2 <= 2
+            ({"planner": 1, "data": 1, "reviewer": 1}, 0),  # 2 + 3 = 5 > 4
+        ],
+    )
+    assert outcomes == [
+        "fits=True",
+        "ok",
+        "fits=False",
+        "fits=True",
+        "ok",
+        "fits=True",
+        "fits=False",
+    ]
+
+
+def test_retry_fit_refuses_a_round_the_tokens_cannot_pay(monkeypatch) -> None:
+    # Calls are plentiful; only the token ceiling (10000) decides.  Each
+    # reservation books 2 tokens.
+    budget = {**BASE, "max_calls": 10, "max_calls_per_node": 10}
+    outcomes = _run_reservations(
+        monkeypatch,
+        budget,
+        [
+            ({"planner": 1}, 10000),  # 0 + 10000 <= 10000
+            "planner",
+            ({"planner": 1}, 9998),  # 2 + 9998 <= 10000
+            ({"planner": 1}, 9999),  # calls fit, tokens do not
+        ],
+    )
+    assert outcomes == ["fits=True", "ok", "fits=True", "fits=False"]
