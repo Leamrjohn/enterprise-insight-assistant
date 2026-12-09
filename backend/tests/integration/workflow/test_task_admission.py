@@ -50,6 +50,7 @@ def test_task_freezes_server_owned_model_budget(
         "max_repairs": 0,
         "max_total_tokens": 4096,
         "max_cost": "0.11",
+        "semantic_review_max_calls": 4,
     }
 
 
@@ -77,6 +78,7 @@ def test_direct_orm_task_default_is_also_server_owned(
         "max_repairs": 0,
         "max_total_tokens": 2048,
         "max_cost": "0.09",
+        "semantic_review_max_calls": 4,
     }
 
 

@@ -10,6 +10,10 @@ from app.core.settings import get_settings
 from app.db.session import SessionLocal
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.identity.models import User
+from app.modules.runtime.context.policies.review import (
+    SEMANTIC_REVIEW_MAX_CALLS,
+    SEMANTIC_REVIEW_NODE,
+)
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import (
@@ -29,6 +33,8 @@ BASE = {
     "max_total_tokens": 10000,
     "max_cost": "0.11",
 }
+# Every new task freezes the semantic review allowance (P1).
+NEW_TASK = {**BASE, "semantic_review_max_calls": SEMANTIC_REVIEW_MAX_CALLS}
 
 
 def test_only_a_task_with_a_frozen_state_gets_the_allowance(
@@ -53,9 +59,9 @@ def test_only_a_task_with_a_frozen_state_gets_the_allowance(
         context_snapshot={STATE_SNAPSHOT_KEY: {"state": {}, "version": 0}},
     )
 
-    assert plain.model_budget_snapshot == BASE
+    assert plain.model_budget_snapshot == NEW_TASK
     assert frozen.model_budget_snapshot == {
-        **BASE,
+        **NEW_TASK,
         "state_extract_max_calls": 1,
         "max_total_tokens": 10000
         + STATE_EXTRACT.budget_tokens
@@ -69,9 +75,9 @@ def test_only_a_task_with_a_frozen_state_gets_the_allowance(
         db_session, user_id=test_user.id, question="有会话", context_snapshot={}
     )
 
-    assert plain.model_budget_snapshot == BASE
+    assert plain.model_budget_snapshot == NEW_TASK
     assert conversation.model_budget_snapshot == {
-        **BASE,
+        **NEW_TASK,
         "summary_max_calls": 1,
         "max_total_tokens": 10000
         + SUMMARY.budget_tokens
@@ -157,3 +163,81 @@ def test_extraction_spends_its_own_allowance_not_the_answer_calls(
         ]
     finally:
         _delete_created_records(db, task_id, user_id)
+
+
+def _run_reservations(monkeypatch, budget: dict, nodes: list[str]) -> list[str]:
+    outcomes: list = []
+
+    def run_analysis(*args, **kwargs):
+        for node in nodes:
+            _reserve(node, outcomes)
+        raise RetryableModelError("stop after the reservations")
+
+    monkeypatch.setattr(analysis_tasks, "run_analysis", run_analysis)
+    db = SessionLocal()
+    task_id: int | None = None
+    user_id: int | None = None
+    try:
+        suffix = uuid4().hex
+        user = User(name=f"review-user-{suffix}", api_key=f"review-key-{suffix}")
+        db.add(user)
+        db.commit()
+        user_id = user.id
+        task = AnalysisTask(
+            user_id=user_id,
+            question="复核额度",
+            status="queued",
+            stage="queued",
+            model_budget_snapshot=budget,
+        )
+        db.add(task)
+        db.commit()
+        task_id = task.id
+        with pytest.raises(analysis_tasks.RetryableAnalysisTaskError):
+            process_analysis_task.run(task_id=task_id)
+        return [result for _, result in outcomes]
+    finally:
+        _delete_created_records(db, task_id, user_id)
+
+
+@pytest.mark.parametrize(
+    "budget, expected",
+    [
+        # P1: reviews spend their own allowance; the answer path keeps both calls.
+        (
+            {**BASE, "semantic_review_max_calls": 1},
+            ["ok", "semantic review budget exhausted", "ok", "ok"],
+        ),
+        # A task frozen before the allowance: reviews still count in max_calls.
+        (BASE, ["ok", "ok"] + ["model call budget exhausted"] * 2),
+    ],
+)
+def test_semantic_review_spends_its_own_allowance(
+    monkeypatch, budget, expected
+) -> None:
+    outcomes = _run_reservations(
+        monkeypatch,
+        budget,
+        [SEMANTIC_REVIEW_NODE, SEMANTIC_REVIEW_NODE, "planner", "data"],
+    )
+    assert outcomes == expected
+
+
+def test_spent_review_allowance_refuses_rather_than_skips(monkeypatch) -> None:
+    # Once spent, a review is refused (fail closed); it is never waved through.
+    outcomes = _run_reservations(
+        monkeypatch,
+        {**BASE, "semantic_review_max_calls": 1},
+        [SEMANTIC_REVIEW_NODE, SEMANTIC_REVIEW_NODE],
+    )
+    assert outcomes == ["ok", "semantic review budget exhausted"]
+
+
+def test_review_tokens_still_count_against_the_task_ceiling(monkeypatch) -> None:
+    # Own calls, shared tokens: _reserve asks for 2 tokens per call.
+    outcomes = _run_reservations(
+        monkeypatch,
+        {**BASE, "max_total_tokens": 4, "semantic_review_max_calls": 3},
+        [SEMANTIC_REVIEW_NODE, SEMANTIC_REVIEW_NODE, "planner"],
+    )
+    assert outcomes == ["ok", "ok", "model token budget exhausted"]
