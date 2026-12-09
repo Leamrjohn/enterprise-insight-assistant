@@ -188,3 +188,41 @@ def test_figures_derived_from_aggregates_are_still_supported(derived):
         WHERE o.status = 'delivered' AND {AUGUST}
     """
     assert assess_metric_query(sql, _contract()).status == "supported"
+
+
+def test_filter_on_the_time_column_splits_periods_and_is_supported():
+    sql = """
+        SELECT
+            SUM(o.total_amount) FILTER (
+                WHERE o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-08-16'
+            ) AS "上半月销售额",
+            SUM(o.total_amount) FILTER (
+                WHERE o.order_date BETWEEN '2025-08-16' AND '2025-08-31'
+            ) AS "下半月销售额"
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-08-01'
+            AND o.order_date < DATE '2025-09-01'
+    """
+    assert assess_metric_query(sql, _contract()).status == "supported"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "o.total_amount > 1000",
+        "o.order_date >= DATE '2025-08-16' AND o.total_amount > 1000",
+        "o.customer_id = 7",
+        "o.order_date >= DATE '2025-08-01' OR TRUE",
+        "o.order_date >= DATE '2025-08-01' AND RANDOM() < 0.5",
+        "o.order_date IS NULL",
+        "o.order_date >= o.order_date",
+    ],
+)
+def test_filter_on_any_other_column_is_still_a_rewrite(condition):
+    sql = f"""
+        SELECT SUM(o.total_amount) AS "销售额",
+            SUM(o.total_amount) FILTER (WHERE {condition}) AS "过滤值"
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+    assert assess_metric_query(sql, _contract()).status != "supported"

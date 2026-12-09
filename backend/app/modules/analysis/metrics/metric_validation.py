@@ -191,7 +191,9 @@ def assess_metric_query(
     # Every reported metric aggregate must be shown as computed: one honest SUM must
     # not carry a rewritten one (FILTER, * 2, CASE) in another column.
     aggregates = [node for node in aggregates if _is_reported(node)]
-    if not aggregates or not all(_reported_as_is(node) for node in aggregates):
+    if not aggregates or not all(
+        _reported_as_is(node, aliases, definition.time_column) for node in aggregates
+    ):
         return MetricQueryAssessment(
             status="insufficient",
             reason=(
@@ -291,12 +293,16 @@ def _is_reported(aggregate: exp.Expression) -> bool:
     return node.arg_key == "expressions"
 
 
-def _reported_as_is(aggregate: exp.Expression) -> bool:
+def _reported_as_is(
+    aggregate: exp.Expression, aliases: dict[str, str], time_column: str
+) -> bool:
     """The aggregate reaches its SELECT unchanged, or as a figure derived from aggregates.
 
     FILTER, arithmetic with constants and CASE wrapping change the number.  A ratio
     (SUM / COUNT, SUM / NULLIF(SUM, 0) or a CASE that returns NULL for a zero
     denominator, optionally * 100) and a difference of aggregates are derived figures.
+    A FILTER on the business time column alone splits periods (August vs July), the
+    same as SUM(CASE WHEN order_date ... THEN amount END).
     """
     node, in_ratio = aggregate, False
     while not isinstance(node.parent, exp.Select):
@@ -306,6 +312,12 @@ def _reported_as_is(aggregate: exp.Expression) -> bool:
         if isinstance(node, _VALUE_PRESERVING):
             continue
         if isinstance(node, exp.Nullif) and child is node.this:
+            continue
+        if (
+            isinstance(node, exp.Filter)
+            and child is node.this
+            and _only_time_column(node.expression, aliases, time_column)
+        ):
             continue
         if isinstance(node, exp.Sub) and all(
             side.find(exp.AggFunc) is not None for side in (node.this, node.expression)
@@ -330,6 +342,38 @@ def _reported_as_is(aggregate: exp.Expression) -> bool:
             continue
         return False
     return node.arg_key == "expressions"
+
+
+def _only_time_column(
+    condition: exp.Expression, aliases: dict[str, str], time_column: str
+) -> bool:
+    """AND of bounds on the time column alone (>=, <, BETWEEN dates): a period split."""
+    if isinstance(condition, (exp.Where, exp.Paren)):
+        return _only_time_column(condition.this, aliases, time_column)
+    if isinstance(condition, exp.And):
+        return all(
+            _only_time_column(side, aliases, time_column)
+            for side in (condition.this, condition.expression)
+        )
+    if isinstance(condition, exp.Between):
+        sides = [condition.args.get("low"), condition.args.get("high")]
+    elif isinstance(condition, (exp.GTE, exp.GT, exp.LT, exp.LTE, exp.EQ)):
+        sides = [condition.expression]
+    else:  # OR, IS NULL, functions: not a bound
+        return False
+    column = condition.this
+    return (
+        isinstance(column, exp.Column)
+        and _canonical_column(column, aliases) == time_column
+        and all(_is_constant_date(side) for side in sides)
+    )
+
+
+def _is_constant_date(node: exp.Expression | None) -> bool:
+    """A literal, optionally cast (DATE '2025-08-01', '2025-08-01'::date)."""
+    while isinstance(node, exp.Cast):
+        node = node.this
+    return isinstance(node, exp.Literal)
 
 
 def _null_guard(case: exp.Case, branch: exp.Expression) -> bool:
