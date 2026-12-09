@@ -15,13 +15,6 @@ CITATION_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# What is left after parsed citations are removed but still looks like one
-# (第100段, 100-102, a typo'd bracket): refused rather than silently ignored.
-_UNPARSED_CITATION = re.compile(
-    rf"{_OPEN}[^\]】)）］〕]{{0,20}}?(?:来源|引用|source|chunk)(?:_id)?[\s：:=#第]*\d",
-    re.IGNORECASE,
-)
-
 
 def citation_ids(text: str) -> list[int]:
     """Every cited chunk id, in order of first appearance."""
@@ -33,20 +26,16 @@ def citation_ids(text: str) -> list[int]:
     return list(dict.fromkeys(ids))
 
 
-def has_unparsed_citation(text: str) -> bool:
-    remainder = CITATION_PATTERN.sub("", _ZERO_WIDTH.sub("", text))
-    return _UNPARSED_CITATION.search(remainder) is not None
-
-
 # Answers without document evidence should carry no source marker at all, so this
 # wider net (more brackets and words, up to 10 characters between word and number) only
 # rejects. 参考 is left out: data answers legitimately say （参考：去年同期 100）.
 _WIDE_OPEN = r"[\[【(（［〔{<「《〈｛〖]"
 _WIDE_CLOSE = r"[\]】)）］〕}>」》〉｝〗]"
-# ASCII words stand alone, so docker / reference / prefer are not markers.
+# ASCII words stand alone, so docker / reference / prefer are not markers, and a
+# document code (DOC-SE-0015, operations/DOC-IV-0003) is a title, not a chunk id.
 _WIDE_WORDS = (
     r"(?:来源|來源|引用|出处|出處|文档|文檔|资料|資料"
-    r"|(?<![a-z])(?:ref|docs?|chunks?|sources?)(?![a-z]))"
+    r"|(?<![a-z])(?:ref|docs?|chunks?|sources?)(?![a-z])(?!-[a-z]))"
 )
 _LOOSE_CITATION = re.compile(
     rf"{_WIDE_OPEN}[^\]】)）］〕}}>」》〉｝〗]{{0,30}}?{_WIDE_WORDS}"
@@ -58,3 +47,22 @@ _LOOSE_CITATION = re.compile(
 
 def has_loose_citation(text: str) -> bool:
     return _LOOSE_CITATION.search(_ZERO_WIDTH.sub("", text)) is not None
+
+
+# What is left after parsed citations are removed but still looks like one
+# (第100段, 100-102, a typo'd bracket, {来源：100}, [来源](100)): refused rather than
+# silently ignored. Brackets are wide, words stay narrow so 资料来源 prose passes.
+_UNPARSED_CITATION = re.compile(
+    rf"{_WIDE_OPEN}[^\]】)）］〕}}>」》〉｝〗]{{0,20}}?(?:来源|引用|source|chunk)(?:_id)?"
+    r"[\s：:=#第]*\d"
+    rf"|{_WIDE_OPEN}\s*(?:来源|引用|source|chunk(?:_id)?)\s*{_WIDE_CLOSE}\s*{_WIDE_OPEN}\s*#?\d",
+    re.IGNORECASE,
+)
+
+
+def has_unparsed_citation(text: str) -> bool:
+    remainder = CITATION_PATTERN.sub("", _ZERO_WIDTH.sub("", text))
+    # The loose net too: words between marker and number ({来源：文档100}, [doc100]).
+    return bool(
+        _UNPARSED_CITATION.search(remainder) or _LOOSE_CITATION.search(remainder)
+    )

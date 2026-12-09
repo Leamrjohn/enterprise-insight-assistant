@@ -124,3 +124,55 @@ def test_ordinary_data_answers_are_not_refused_as_citations(answer):
         citation_validator=None,
     )
     assert details["citations_valid"] is True
+
+
+# A real citation must not let a disguised one in another bracket through.
+@pytest.mark.parametrize(
+    "fake",
+    [
+        "{来源：100}",
+        "<来源：100>",
+        "「来源：100」",
+        "《来源：100》",
+        "〈来源：100〉",
+        "｛来源：100｝",
+        "〖来源：100〗",
+        "[来源](100)",
+        "{来源：文档100}",
+        "[doc100]",
+        "[ref: 100]",
+        "[来源：资料#100]",
+    ],
+)
+def test_disguised_citation_next_to_a_valid_one_blocks_publication(fake):
+    valid, details = _validate_final_answer(
+        answer=f"销售额100[来源: 1]，另见{fake}",
+        question="销售额是多少？",
+        user_id=1,
+        data_result=DATA,
+        knowledge_evidences=[{"chunk_id": 1, "content": "销售额 100"}],
+        citation_validator=lambda *_args, **_kwargs: (True, [1]),
+    )
+    assert details["citations_valid"] is False
+    assert valid is False
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "销售额100[来源: 1]（资料来源：公司年报）",
+        # Document codes seen in real published answers.
+        "销售额100[来源: 1]，《供应商年度评估报告》（DOC-SE-0015，报告日期2025年7月）",
+        "销售额100[来源: 1]，《库存物流简报》（operations/DOC-IV-0003，2025年8月5日发布）",
+    ],
+)
+def test_document_titles_and_codes_next_to_a_valid_citation_are_not_refused(answer):
+    _, details = _validate_final_answer(
+        answer=answer,
+        question="销售额是多少？",
+        user_id=1,
+        data_result=DATA,
+        knowledge_evidences=[{"chunk_id": 1, "content": "销售额 100"}],
+        citation_validator=lambda *_args, **_kwargs: (True, [1]),
+    )
+    assert details["citations_valid"] is True
