@@ -15,6 +15,9 @@ class SnapshotCatalog:
     # P0-d2: (table, column) pairs that hold one value per row.  Snapshots taken
     # before this field existed have none, so every join is judged as one-to-many.
     unique_columns: frozenset[tuple[str, str]] = frozenset()
+    # ("table.column", value) pairs read at discovery; snapshots without them
+    # simply ground no entities.
+    entity_values: tuple[tuple[str, str], ...] = ()
 
     @classmethod
     def from_snapshot(cls, snapshot: dict[str, Any]) -> SnapshotCatalog:
@@ -78,10 +81,25 @@ class SnapshotCatalog:
                 )
             unique_columns.add((table, column))
 
+        entity_values: list[tuple[str, str]] = []
+        raw_values = snapshot.get("entity_values", {})
+        if not isinstance(raw_values, dict):
+            raise ValueError("Schema snapshot contains invalid entity values")  # noqa: TRY004
+        for qualified, values in raw_values.items():
+            table, _, column = str(qualified).partition(".")
+            if column not in tables.get(table, ()) or not isinstance(values, list):
+                raise ValueError(
+                    "Schema snapshot entity values reference an unknown column"
+                )
+            entity_values.extend(
+                (qualified, value) for value in values if isinstance(value, str)
+            )
+
         return cls(
             tables=tables,
             joins=frozenset(joins),
             unique_columns=frozenset(unique_columns),
+            entity_values=tuple(entity_values),
         )
 
     def has_table(self, table_name: str) -> bool:

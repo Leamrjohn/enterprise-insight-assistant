@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 
 import psycopg
+from app.modules.analysis.catalog.semantic_catalog import ENTITY_VALUE_COLUMNS
 from app.modules.organizations.connections import resolve_connection
 from app.modules.organizations.models import BusinessDataSource
+from psycopg import sql
+
+logger = logging.getLogger(__name__)
+ENTITY_VALUE_LIMIT = 5000  # per column; matching only needs the names, not every row
 
 
 def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
@@ -87,11 +93,16 @@ def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
             (schema,),
         )
         unique_rows = cursor.fetchall()
-    tables: dict[str, list[dict]] = {}
-    for table_name, column_name, data_type, is_nullable in rows:
-        tables.setdefault(table_name, []).append(
-            {"name": column_name, "type": data_type, "nullable": is_nullable == "YES"}
-        )
+        tables: dict[str, list[dict]] = {}
+        for table_name, column_name, data_type, is_nullable in rows:
+            tables.setdefault(table_name, []).append(
+                {
+                    "name": column_name,
+                    "type": data_type,
+                    "nullable": is_nullable == "YES",
+                }
+            )
+        entity_values = _read_entity_values(connection, cursor, schema, tables)
     catalog = {
         "dialect": "postgresql",
         "schema": schema,
@@ -110,4 +121,50 @@ def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
         ],
     }
     encoded = json.dumps(catalog, ensure_ascii=False, sort_keys=True).encode()
-    return catalog, hashlib.sha256(encoded).hexdigest()
+    fingerprint = hashlib.sha256(encoded).hexdigest()
+    # Values are data, not structure: added after the fingerprint so a new customer
+    # does not read as a schema change.
+    if entity_values:
+        catalog["entity_values"] = entity_values
+    return catalog, fingerprint
+
+
+def _read_entity_values(
+    connection, cursor, schema: str, tables: dict[str, list[dict]]
+) -> dict[str, list[str]]:
+    """Distinct values of the declared entity columns this source actually has.
+
+    Runs on the discovery connection, so it stays read-only and tenant-scoped.
+    shortcut: values refresh only when an admin re-runs discovery; add a scheduled
+    refresh if entities change between discoveries.
+    """
+    columns = [
+        qualified
+        for qualified in ENTITY_VALUE_COLUMNS
+        if qualified.split(".", 1)[1]
+        in {column["name"] for column in tables.get(qualified.split(".", 1)[0], [])}
+    ]
+    if not columns:
+        return {}
+    cursor.execute("SET statement_timeout = 3000")
+    values: dict[str, list[str]] = {}
+    for qualified in columns:
+        table, column = qualified.split(".", 1)
+        query = sql.SQL(
+            "SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL "
+            "ORDER BY 1 LIMIT {limit}"
+        ).format(
+            column=sql.Identifier(column),
+            table=sql.Identifier(schema, table),
+            limit=sql.Literal(ENTITY_VALUE_LIMIT),
+        )
+        try:
+            with connection.transaction():
+                cursor.execute(query)
+                found = [str(row[0]) for row in cursor.fetchall()]
+        except psycopg.Error:
+            logger.warning("entity value discovery skipped column %s", qualified)
+            continue
+        if found:
+            values[qualified] = found
+    return values

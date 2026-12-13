@@ -7,6 +7,10 @@ from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
+from app.modules.analysis.catalog.entity_values import (
+    entity_value_instruction,
+    match_entity_values,
+)
 from app.modules.analysis.catalog.schema_selection import (
     narrow_catalog,
     select_tables,
@@ -388,9 +392,12 @@ class SQLGenerationService:
     ) -> SQLCandidate:
         concepts_instruction = _required_concepts_instruction(required_concepts)
         # T14: empty when nothing is labelled, so today's prompts are unchanged.
-        scope_instruction = _evaluation_scope_instruction(
-            evaluation_scope
-        ) + suspected_data_instruction(suspected_data)
+        scope_instruction = (
+            _evaluation_scope_instruction(evaluation_scope)
+            + suspected_data_instruction(suspected_data)
+            # Empty when no stored entity value appears, so such prompts are unchanged.
+            + entity_value_instruction(match_entity_values(self._catalog, question))
+        )
 
         if repair_reason is not None:
             guidance = _REPAIR_GUIDANCE.get(
