@@ -1612,3 +1612,13 @@
 - 做了什么：当前默认 passage 策略下重跑检索评测与引用支持评测（产物 artifacts/u9/）；修复 reviewer_agent 知识路线最终校验失败时设 partial 却不写 limitation、致 FinalAnalysisReport 拒收整单失败的问题（PR #167，afaae7e）。
 - 验证：最终 recall@3 原始 0.917、长文档 0.922（留出 0.889 / 0.900），与 12-04 审计一致；引用正确率 55/57=96.5%（CI 约 0.88～0.99，样本不足），端到端答对 52/57；修复的回归测试改前失败、改后通过，CI 26/26。红队第 3 批判断不影响 P4 越权题（单租户单步拒绝场景）。
 - 遗留：无依据断言率仍是测量缺口；final_original_questions 子集 19 题 passage recall@3 0.772 / 0.789；红队第 3 批另开分支修。
+
+## 2026-12-13 D：P4 冻结留出集 352 题实测（$1.095 上限）
+- 做了什么：在 main afaae7e（api/worker/report-worker 重建后与 main 逐文件一致）上跑 business_gold_v14 留出集 352 题，v14 多轮新题 31 题先探路；每批 20 题、累计硬上限 $1.50、遇 unknown 费用即停。产物 artifacts/scoreboard/p4-heldout-v14-01..18 与 11b。
+- 验证：U1 通过 206/350=58.9%（CI 0.536～0.639，另 2 题待裁判），P4 未过 90% 门；按 group 字段 7 组各 50 题：out_of_scope 92%、unauthorized 90%、clarification 66%、multi_turn 60%、data_only 52%、knowledge_only 40%、hybrid 12%。U11：受理 P95 105ms（1 题 2.1s），处理 P95 simple 14.2s / medium 16.4s / complex 20.4s。非业务失败 7/352=1.99%（model_budget_exhausted 6、worker ValidationError 1）；确定性校验失败降级为 partial 的 5 题计业务失败。费用已结算 $1.093569，另 1 次调用因上游连接中断未结算，按预留上限 $0.001408 计，总上限 $1.094977。
+- 遗留：首个失败环节最多的是 evidence:missing_source（54 题，hybrid 与文档题为主）与多轮丢约束 answer:constraint_retained（20 题，系统反问已给出的时间/客户/产品）；新题上仍有 6 题预算耗尽。中途一次被本机内存回收打断，按已有结果跳过续跑，无重复计费。
+
+## 2026-12-13 P1 故障切换演练与 LiteLLM 修复（$0）
+- 做了什么：用永不应答的假上游接主备两个模型，临时 litellm 容器（同 digest，端口 4001，不碰业务栈）每次测量后删除，a/b/c 三组各 6 次。发现 router_settings.num_retries 同时作用于 analysis-fallback，主备都卡时约 74s 才失败。修复：analysis-fallback 单独设 num_retries: 0，配置测试按备用模型实际重试次数计算最坏耗时（PR #169，e611373）。
+- 验证：main 原配置 74.2～74.3s，客户端 60s 先超时；备用不重试 57.2s，客户端在 57.9～58.0s 收到代理 408；全局不重试 35.2s（仅对照）。配置测试改前失败、改后通过，CI 26/26。P1 总门关闭：故障切换 ≤60s、非业务失败率 1.99% ≤2%、超预算 0。
+- 遗留：余量约 2s，任一超时参数变更后须重跑演练；litellm 代理在单独 profile，修改在下次启动代理时生效。
