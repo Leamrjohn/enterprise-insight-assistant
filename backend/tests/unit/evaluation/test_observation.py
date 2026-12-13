@@ -911,4 +911,25 @@ def test_case_limits_leave_out_state_extraction_and_summary_calls() -> None:
         ModelCallRecord(node_name="planner", charge_kind="provider_model"),
         ModelCallRecord(node_name="summary", charge_kind="provider_model"),
     ]
-    assert [call.node_name for call in _answer_path(calls)] == ["planner"]
+    task = AnalysisTask(
+        model_budget_snapshot={"state_extract_max_calls": 1, "summary_max_calls": 1}
+    )
+    assert [call.node_name for call in _answer_path(calls, task)] == ["planner"]
+
+
+@pytest.mark.parametrize(
+    "budget, expected",
+    [
+        # P1: a task frozen with the review allowance counts reviews outside max_calls.
+        ({"max_calls": 10, "semantic_review_max_calls": 3}, ["planner"]),
+        # A task frozen before it: the runtime counted reviews in max_calls, so here too.
+        ({"max_calls": 10}, ["semantic_review", "planner"]),
+    ],
+)
+def test_case_limits_follow_the_task_frozen_review_allowance(budget, expected) -> None:
+    calls = [
+        ModelCallRecord(node_name="semantic_review", charge_kind="provider_model"),
+        ModelCallRecord(node_name="planner", charge_kind="provider_model"),
+    ]
+    task = AnalysisTask(model_budget_snapshot=budget)
+    assert [call.node_name for call in _answer_path(calls, task)] == expected

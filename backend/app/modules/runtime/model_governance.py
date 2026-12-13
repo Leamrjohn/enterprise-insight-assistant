@@ -12,6 +12,7 @@ from uuid import uuid4
 from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.runtime.context.manifest import ContextManifest
+from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.context_measurement import (
@@ -33,7 +34,30 @@ _MONTHLY_BUDGET_LOCK_NAMESPACE = 0x4D42  # "MB"
 OWN_ALLOWANCES = {
     STATE_EXTRACT.node: ("state_extract_max_calls", "state extraction budget"),
     SUMMARY.node: ("summary_max_calls", "summary budget"),
+    SEMANTIC_REVIEW_NODE: ("semantic_review_max_calls", "semantic review budget"),
 }
+
+
+def _own_allowance(budget: Mapping[str, Any], node: str) -> tuple[str, str] | None:
+    entry = OWN_ALLOWANCES.get(node)
+    # Semantic review predates its allowance: a snapshot frozen without the key
+    # keeps counting those calls in max_calls instead of refusing every review.
+    if entry is None or (node == SEMANTIC_REVIEW_NODE and entry[0] not in budget):
+        return None
+    return entry
+
+
+def own_allowance_nodes(budget: Mapping[str, Any]) -> set[str]:
+    """Nodes whose calls this task's frozen budget keeps out of max_calls."""
+    return {node for node in OWN_ALLOWANCES if _own_allowance(budget, node)}
+
+
+def _answer_calls(budget: Mapping[str, Any], usage: Mapping[str, Any]) -> int:
+    calls_by_node = usage.get("calls_by_node") or {}
+    return int(usage.get("calls", 0)) - sum(
+        int(calls_by_node.get(node, 0)) for node in own_allowance_nodes(budget)
+    )
+
 
 # P2a: action_loop consolidates planner + data + knowledge into one node without
 # raising the task's total max_calls/max_total_tokens/max_cost.  Downstream
@@ -68,13 +92,39 @@ def remaining_model_budget() -> tuple[int, int] | None:
         return None
     budget = task.model_budget_snapshot or {}
     usage = task.model_budget_usage or {}
-    calls_by_node = usage.get("calls_by_node") or {}
-    calls = int(usage.get("calls", 0))
-    answer_calls = calls - sum(int(calls_by_node.get(n, 0)) for n in OWN_ALLOWANCES)
+    answer_calls = _answer_calls(budget, usage)
     tokens = int(usage.get("tokens", 0))
     return (
         int(budget.get("max_calls", 0)) - answer_calls,
         int(budget.get("max_total_tokens", 0)) - tokens,
+    )
+
+
+def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
+    """Whether the active task can still pay for a round: calls per node and tokens.
+
+    Checks the task total, each node's own cap (a retry round usually hits
+    max_calls_per_node first) and the token ceiling.  Outside a governed task: True.
+    """
+    scope = _scope.get()
+    if scope is None:
+        return True
+    task = scope.db.get(AnalysisTask, scope.task.id, populate_existing=True)
+    if task is None:
+        return True
+    budget = task.model_budget_snapshot or {}
+    usage = task.model_budget_usage or {}
+    calls_by_node = usage.get("calls_by_node") or {}
+    if _answer_calls(budget, usage) + sum(needed.values()) > int(
+        budget.get("max_calls", 0)
+    ):
+        return False
+    if int(usage.get("tokens", 0)) + tokens > int(budget.get("max_total_tokens", 0)):
+        return False
+    node_cap = int(budget.get("max_calls_per_node", 0))
+    return all(
+        int(calls_by_node.get(node, 0)) + count <= node_cap
+        for node, count in needed.items()
     )
 
 
@@ -531,8 +581,8 @@ def reserve_model_call(
     repairs = int(usage.get("repairs", 0))
     current_cost = Decimal(str(usage.get("cost", "0")))
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))
-    own_allowance = OWN_ALLOWANCES.get(scope.node_name)
-    answer_calls = calls - sum(int(calls_by_node.get(n, 0)) for n in OWN_ALLOWANCES)
+    own_allowance = _own_allowance(budget, scope.node_name)
+    answer_calls = _answer_calls(budget, usage)
     if own_allowance is not None:
         key, name = own_allowance
         if node_calls >= int(budget.get(key, 0)):

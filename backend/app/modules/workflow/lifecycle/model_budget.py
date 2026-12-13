@@ -3,6 +3,7 @@
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_MAX_CALLS
 from app.modules.runtime.context.policies.state_extract import (
     STATE_EXTRACT,
     STATE_EXTRACT_MAX_CALLS,
@@ -29,6 +30,7 @@ def configured_model_budget(
         "max_repairs": settings.analysis_task_model_max_repairs,
         "max_total_tokens": settings.analysis_task_model_max_total_tokens,
         "max_cost": format(maximum_cost, "f"),
+        "semantic_review_max_calls": SEMANTIC_REVIEW_MAX_CALLS,
     }
     if state_extract:
         # M7c: a task that froze a conversation state gets one extraction call

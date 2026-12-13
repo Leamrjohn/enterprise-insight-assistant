@@ -132,3 +132,20 @@ def test_rejects_out_of_scope_table_inside_a_cte() -> None:
             SELECT * FROM hidden
             """
         )
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "repeat(c.name, 100000000)",
+        "lpad(c.name, 100000000, 'x')",
+        "rpad(c.name, 100000000, 'x')",
+        "REPEAT('x', 100000000)",
+    ],
+)
+def test_string_blow_up_functions_are_rejected(expression):
+    # One row can grow to gigabytes in memory before any timeout fires.
+    with pytest.raises(ValueError, match="不允许"):
+        validate_sql(
+            f"SELECT {expression} FROM customers AS c", allowed_tables=ALLOWED_TABLES
+        )

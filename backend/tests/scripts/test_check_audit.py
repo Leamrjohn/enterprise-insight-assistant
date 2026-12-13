@@ -135,7 +135,7 @@ def test_main_exits_2_on_an_unreadable_report(tmp_path):
 
 
 def test_the_checked_in_exceptions_are_well_formed_and_dated():
+    # An empty list is valid: every advisory is fixed, none is waived.
     exceptions = load_exceptions(DEFAULT_EXCEPTIONS)
 
-    assert exceptions
     assert all(date.fromisoformat(e["expires"]) for e in exceptions)

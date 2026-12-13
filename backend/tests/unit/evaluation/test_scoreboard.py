@@ -472,3 +472,52 @@ def test_business_gold_v8_is_the_batch_six_hybrid_set() -> None:
         "h-se-008-renew",
         "h-se-016-renew",
     }
+
+
+def test_non_business_failures_count_system_failures_only() -> None:
+    base = {"group": "hybrid", "passed": False, "cost": "0.001", "seconds": 1.0}
+    rows = [
+        {
+            **base,
+            "case_id": "budget",
+            "status": "partial",
+            "error_type": "model_budget_exhausted",
+        },
+        {
+            **base,
+            "case_id": "crash",
+            "status": "failed",
+            "error_type": "ReportValidationError",
+        },
+        {**base, "case_id": "net", "transport_error": "ReadTimeout"},
+        {**base, "case_id": "slow", "timed_out": True},
+        # A pending judge does not hide a system failure (#578).
+        {
+            **base,
+            "case_id": "pending-budget",
+            "group": "pending_judge",
+            "status": "partial",
+            "error_type": "model_budget_exhausted",
+        },
+        # Pending without a system failure: denominator only.
+        {
+            **base,
+            "case_id": "pending-ok",
+            "group": "pending_judge",
+            "status": "completed",
+        },
+        # P1 C: the router stopped a rejected round for budget; a business result.
+        {
+            **base,
+            "case_id": "stopped",
+            "status": "partial",
+            "publication_reason": "retry_budget_insufficient",
+            "violations": ["outcome_correct"],
+        },
+        {**base, "case_id": "ok", "status": "completed", "passed": True},
+    ]
+
+    summary = summarize(rows)
+
+    assert summary["non_business_failures"] == 5
+    assert summary["non_business_rate"] == round(5 / 8, 3)

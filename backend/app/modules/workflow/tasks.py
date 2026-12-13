@@ -615,6 +615,7 @@ def _save_workflow_result(
     decision = decide_completion(
         final_answer=final_answer,
         terminal_outcome=(terminal_result or {}).get("outcome"),
+        terminal_reason=(terminal_result or {}).get("reason"),
         review_status=review_result.get("review_status"),
         report=report,
         company_id=getattr(record, "company_id", None),

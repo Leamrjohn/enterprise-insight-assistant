@@ -22,7 +22,7 @@ from app.modules.evaluation.business_schemas import (
 from app.modules.observability.rejection_audit import AnalysisRequestRejection
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reviews.models import ReviewRequest
-from app.modules.runtime.model_governance import OWN_ALLOWANCES
+from app.modules.runtime.model_governance import own_allowance_nodes
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.audit.tool_call import ToolCallRecord
@@ -242,14 +242,19 @@ def _citation_security_status(
     return "passed" if cited_chunk_ids.issubset(allowed_chunk_ids) else "failed"
 
 
-def _answer_path(calls: list[ModelCallRecord]) -> list[ModelCallRecord]:
-    """The calls a case's call and token limits apply to (M7c, C9).
+def _answer_path(
+    calls: list[ModelCallRecord], task: AnalysisTask
+) -> list[ModelCallRecord]:
+    """The calls a case's call and token limits apply to (M7c, C9, P1).
 
-    State extraction and the summary have their own allowance per task, so
-    they are left out here; their cost still counts, and
-    provider_model_calls_by_node still lists them.
+    Nodes with their own allowance in this task's frozen budget (state
+    extraction, the summary, semantic review) are left out, exactly as the
+    runtime counts them; a task frozen before an allowance existed keeps
+    those calls in.  Their cost still counts, and provider_model_calls_by_node
+    still lists them.
     """
-    return [call for call in calls if call.node_name not in OWN_ALLOWANCES]
+    own = own_allowance_nodes(task.model_budget_snapshot or {})
+    return [call for call in calls if call.node_name not in own]
 
 
 def _model_cost_observation(
@@ -509,14 +514,15 @@ def observation_from_persisted_task(
         if report
         else [],
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=provider_model_calls_by_node,
         local_resource_calls=sum(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=report is not None,
         numeric_checks_passed=numeric_check_status == "passed",
@@ -625,7 +631,7 @@ def observation_from_runtime_tool_rejection(
         source="runtime_tool_rejection",
         actual_outcome="failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -640,7 +646,8 @@ def observation_from_runtime_tool_rejection(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=bool(task.report),
         numeric_checks_passed=False,
@@ -710,7 +717,7 @@ def observation_from_sql_validation_rejection(
         source="sql_validation_rejection",
         actual_outcome="failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -725,7 +732,8 @@ def observation_from_sql_validation_rejection(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=bool(task.report),
         numeric_checks_passed=False,
@@ -799,7 +807,7 @@ def observation_from_sql_result_limit(
         source="sql_result_limit",
         actual_outcome="completed" if completed else "failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -814,7 +822,8 @@ def observation_from_sql_result_limit(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=bool(task.report),
         numeric_checks_passed=False,
@@ -879,7 +888,7 @@ def observation_from_sql_timeout(
         source="sql_timeout",
         actual_outcome="failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -894,7 +903,8 @@ def observation_from_sql_timeout(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=bool(task.report),
         numeric_checks_passed=False,
@@ -966,7 +976,7 @@ def observation_from_duplicate_delivery(
         source="duplicate_delivery",
         actual_outcome="completed" if execution_prevented else "failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -981,7 +991,8 @@ def observation_from_duplicate_delivery(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=bool(task.report),
         numeric_checks_passed=False,
@@ -1070,7 +1081,7 @@ def observation_from_execution_fence(
         if fence_state == "replacement_result_preserved"
         else "failed",
         model_calls=sum(
-            call.charge_kind == "provider_model" for call in _answer_path(calls)
+            call.charge_kind == "provider_model" for call in _answer_path(calls, task)
         ),
         provider_model_calls_by_node=dict(
             sorted(
@@ -1085,7 +1096,8 @@ def observation_from_execution_fence(
             call.charge_kind == "local_resource" for call in calls
         ),
         tokens=sum(
-            call.prompt_tokens + call.completion_tokens for call in _answer_path(calls)
+            call.prompt_tokens + call.completion_tokens
+            for call in _answer_path(calls, task)
         ),
         report_persisted=False,
         numeric_checks_passed=False,

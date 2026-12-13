@@ -461,3 +461,214 @@ def test_a_failed_reviewer_stops_as_failed_even_when_evidence_is_ready() -> None
         "outcome": "failed",
         "reason": "reviewer_failed",
     }
+
+
+_REJECTED_ROUNDS = {
+    # Reviewer's validation rejected the answer: replan.
+    "validation_failure": {
+        "data_result": {"status": "ready"},
+        "review_result": {
+            "answer_validation": {
+                "schema_valid": True,
+                "numbers_valid": False,
+                "citations_valid": True,
+            }
+        },
+    },
+    # Data asked for a repair: replan.
+    "data_repairable_error": {
+        "data_outcome": {
+            "status": "repairable_error",
+            "output": {},
+            "error_code": "data_insufficient",
+            "retry_hint": "repair",
+        },
+        "data_result": {"status": "insufficient_evidence"},
+        "review_result": {},
+    },
+}
+
+
+def _stopped_for_budget(monkeypatch, rejected_by: str) -> dict:
+    from app.modules.workflow.orchestration.nodes import smart_router
+
+    monkeypatch.setattr(smart_router, "retry_round_fits", lambda calls, tokens: False)
+    return smart_router_node(
+        {
+            "external_retry_count": 0,
+            "loop_history": [],
+            "plan": {"route": "hybrid"},
+            **_REJECTED_ROUNDS[rejected_by],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "rejected_by, outcome",
+    [
+        ("data_repairable_error", "insufficient_evidence"),
+        # Validation keeps its outcome; publication makes it partial (below).
+        ("validation_failure", "completed"),
+    ],
+)
+def test_router_stops_a_rejected_round_the_budget_cannot_retry(
+    monkeypatch, rejected_by, outcome
+) -> None:
+    result = _stopped_for_budget(monkeypatch, rejected_by)
+
+    assert result["routing_action"] == "stop"
+    assert result["loop_stop_reason"] == "retry_budget_insufficient"
+    assert result["terminal_result"] == {
+        "outcome": outcome,
+        "reason": "retry_budget_insufficient",
+        "rejected_by": rejected_by,
+    }
+
+
+@pytest.mark.parametrize("rejected_by", list(_REJECTED_ROUNDS))
+def test_a_budget_stopped_round_never_publishes_as_completed(
+    monkeypatch, rejected_by
+) -> None:
+    from app.modules.reporting.schemas import FinalAnalysisReport
+    from app.modules.workflow.lifecycle.publication import decide_completion
+
+    terminal = _stopped_for_budget(monkeypatch, rejected_by)["terminal_result"]
+    report = FinalAnalysisReport.model_validate(
+        {
+            "status": "completed",
+            "executive_summary": "已完成。",
+            "confirmed_facts": [
+                {
+                    "fact_id": "fact-1",
+                    "statement": "销售额为 100。",
+                    "data_evidence_ids": ["data-1"],
+                }
+            ],
+            "data_evidence": [
+                {
+                    "evidence_id": "data-1",
+                    "purpose": "销售额",
+                    "columns": ["销售额"],
+                    "rows": [[100]],
+                }
+            ],
+        }
+    )
+    # Even a validated, completed-looking report stays partial.
+    decision = decide_completion(
+        final_answer="销售额为 100。",
+        terminal_outcome=terminal.get("outcome"),
+        terminal_reason=terminal.get("reason"),
+        review_status="completed",
+        report=report,
+        company_id=1,
+        deterministic_validation={"status": "passed"},
+    )
+
+    assert decision.task_status == "partial"
+    assert decision.reason_code == "retry_budget_insufficient"
+
+
+def test_router_still_retries_when_the_budget_fits(monkeypatch) -> None:
+    from app.modules.workflow.orchestration.nodes import smart_router
+
+    asked: list = []
+
+    def fits(calls: dict, tokens: int) -> bool:
+        asked.append((calls, tokens))
+        return True
+
+    monkeypatch.setattr(smart_router, "retry_round_fits", fits)
+    result = smart_router_node(
+        {
+            "external_retry_count": 0,
+            "loop_history": [],
+            "plan": {"route": "hybrid"},
+            **_REJECTED_ROUNDS["validation_failure"],
+        }
+    )
+
+    assert result["routing_action"] == "replan"
+    # A hybrid replan reruns every node, plus a plan, SQL and evidence review.
+    assert asked == [
+        (
+            {"planner": 1, "data": 2, "knowledge": 2, "reviewer": 1},
+            3 * 3000 + 2800 + 2 * 2900 + 2 * 2400 + 3200,
+        )
+    ]
+
+
+def test_review_tokens_alone_can_block_a_retry(monkeypatch) -> None:
+    from app.modules.workflow.orchestration.nodes import smart_router
+
+    # retry_data on data_only: node calls need 2*2900 + 3200 = 9000 tokens,
+    # which fit; its SQL and evidence reviews add 6000, which do not.
+    monkeypatch.setattr(
+        smart_router, "retry_round_fits", lambda calls, tokens: tokens <= 12000
+    )
+    result = smart_router_node(
+        {
+            "external_retry_count": 0,
+            "loop_history": [],
+            "plan": {"route": "data_only"},
+            "data_result": {
+                "status": "failed",
+                "error_code": "business_db_execution_failed",
+                "candidate": {"sql": "SELECT 1", "purpose": "查询销售额"},
+            },
+            "knowledge_result": {"status": "ready", "evidences": [{"chunk_id": 7}]},
+            "review_result": {},
+        }
+    )
+
+    assert result["loop_stop_reason"] == "retry_budget_insufficient"
+    assert result["terminal_result"]["rejected_by"] == "retryable_data_failure"
+
+
+def test_a_round_out_of_retries_never_publishes_as_completed() -> None:
+    from app.modules.workflow.lifecycle.publication import decide_completion
+
+    result = smart_router_node(
+        {
+            "external_retry_count": 2,
+            "max_external_retries": 2,
+            "loop_history": [],
+            "plan": {"route": "hybrid"},
+            **_REJECTED_ROUNDS["validation_failure"],
+        }
+    )
+    terminal = result["terminal_result"]
+    assert terminal["reason"] == "external_retry_budget_exhausted"
+    assert terminal["rejected_by"] == "validation_failure"
+
+    decision = decide_completion(
+        final_answer="销售额为 100。",
+        terminal_outcome=terminal.get("outcome"),
+        terminal_reason=terminal.get("reason"),
+        review_status="completed",
+        report=None,
+        company_id=1,
+        deterministic_validation={"status": "passed"},
+    )
+    assert decision.task_status == "partial"
+
+
+@pytest.mark.parametrize(
+    "action, route, nodes",
+    [
+        ("replan", "data_only", {"planner", "data", "reviewer"}),
+        ("replan", "knowledge_only", {"planner", "knowledge", "reviewer"}),
+        ("replan", "hybrid", {"planner", "data", "knowledge", "reviewer"}),
+        ("retry_data", "data_only", {"data", "reviewer"}),
+        # Recovery from data drops knowledge_result, so hybrid reruns it.
+        ("retry_data", "hybrid", {"data", "knowledge", "reviewer"}),
+        ("retry_knowledge", "hybrid", {"knowledge", "reviewer"}),
+        ("retry_reviewer", "hybrid", {"reviewer"}),
+    ],
+)
+def test_round_calls_cover_only_the_nodes_the_retry_reruns(
+    action, route, nodes
+) -> None:
+    from app.modules.workflow.orchestration.nodes.smart_router import _round_calls
+
+    assert set(_round_calls(action, {"plan": {"route": route}})) == nodes
