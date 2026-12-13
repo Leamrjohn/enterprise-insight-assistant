@@ -743,6 +743,14 @@ class ReviewerAgent(Agent):
                         "hypotheses": [],
                         "document_findings": [],
                         "document_citations": [],
+                        "limitations": [
+                            *report.limitations,
+                            Limitation(
+                                code="final_answer_validation_failed",
+                                message="文档回答未通过数值、引用或格式校验。",
+                                next_step="核对引用资料后重试。",
+                            ),
+                        ],
                     }
                 )
                 answer = _safe_validation_failure_answer(None)

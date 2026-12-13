@@ -505,3 +505,37 @@ def test_global_references_continue_across_chunks() -> None:
         "S3": (1413, "丙。"),
         "S4": (7, "丁"),
     }
+
+
+def test_knowledge_only_failed_validation_publishes_a_valid_partial() -> None:
+    # Task 5520: a knowledge answer that fails final validation became partial with
+    # no limitation, which FinalAnalysisReport rejects and fails the whole task.
+    from app.modules.reporting.schemas import FinalAnalysisReport
+
+    result = ReviewerAgent(
+        citation_validator=lambda *args, **kwargs: (False, [42]),
+    ).run(
+        AgentInput(
+            question="差旅报销的历史标准是多少？",
+            user_id=7,
+            context={
+                "semantic_review_enabled": False,
+                "plan": {"route": "knowledge_only"},
+                "data_result": {"status": "not_run", "evidence": []},
+                "knowledge_result": {
+                    "status": "ready",
+                    "answer": "差旅报销标准为每天 300 元。",
+                    "evidences": [
+                        {"chunk_id": 42, "content": "差旅报销标准为每天 300 元。"}
+                    ],
+                },
+            },
+        )
+    )
+
+    report = result.evidence[0]["report"]
+    assert report["status"] == "partial"
+    assert "final_answer_validation_failed" in [
+        item["code"] for item in report["limitations"]
+    ]
+    FinalAnalysisReport.model_validate(report)
