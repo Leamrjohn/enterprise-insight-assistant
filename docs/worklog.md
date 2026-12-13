@@ -1597,3 +1597,18 @@
 - 做了什么：日志脱敏补全与邮箱正则限长 f85b382；compose 可覆盖 APP_ENV、开发默认密钥告警 7db2996；登录失败按来源计数（处理前占位、非 401 退回）、API Key 存 sha256、两表各限 1 万键 a649977；数据源主机拒绝主机列表、socket、旧式 IPv4、映射 IPv6、本机与元数据名 cce47ff；CI 修复（gitleaks 误报登记、测试与日志配置解耦）f0cff5f。PR #158 --merge 合入 main 23a4687。
 - 验证：每项反例测试改前失败、改后通过；本地相关套件 971 通过；CI 26/26。
 - 遗留：域名解析到内网需“先解析再 hostaddr 连接”，与私网开关同一后续单（.env.example 由 user 手动改）；限流计数按进程；compose 写死 DATABASE_PASSWORD 另开单。
+
+## 2026-12-13 A 收口：orjson 豁免、v14 封板、worklog 补记（claude 执行，antigravity 审）
+- 做了什么：orjson 3.13.0 新增 PYSEC-2026-4403～4406，上游无修复版、仅经 langgraph 间接依赖，于 audit_exceptions.json 登记锁版本 3.13.0、2026-12-27 到期的豁免（PR #166，b274597）；v14 留出集 352 题封板（PR #164，debe0ed）；12-08 worklog 补记（PR #159，d3ce2cd）。
+- 验证：豁免在 3.13.0 放行、3.13.1 拦截；三个 PR 均 CI 26/26 后 --match-head-commit 合并。
+- 遗留：2026-12-27 前复查 orjson 修复版，有则升级并删豁免。
+
+## 2026-12-13 B：P1 预算耗尽 18 题复测（$0.093）
+- 做了什么：在 main 代码（容器与 main 逐文件一致）上逐题复跑 p3b-default-v9-r1 中 model_budget_exhausted 的 18 题，单题独立 run-id，累计费用守卫 $0.15。产物 artifacts/scoreboard/p1-retest-v9-18-01..18。
+- 验证：model_budget_exhausted 18/18 → 0/18；unknown 费用 0；通过 5/18；3 题按 #160 的 retry_budget_insufficient 停为 partial（根因 sql_semantic_unsupported，计业务失败）；非业务失败 1/18（trap-travel-history 的 ReportValidationError）。
+- 遗留：P1 总门未宣称全过：全量非业务失败率约 2/366 为推算；故障切换演练待空闲内存 ≥4GB。
+
+## 2026-12-13 C：U9 复测与 partial 缺 limitations 修复（$0.026）
+- 做了什么：当前默认 passage 策略下重跑检索评测与引用支持评测（产物 artifacts/u9/）；修复 reviewer_agent 知识路线最终校验失败时设 partial 却不写 limitation、致 FinalAnalysisReport 拒收整单失败的问题（PR #167，afaae7e）。
+- 验证：最终 recall@3 原始 0.917、长文档 0.922（留出 0.889 / 0.900），与 12-04 审计一致；引用正确率 55/57=96.5%（CI 约 0.88～0.99，样本不足），端到端答对 52/57；修复的回归测试改前失败、改后通过，CI 26/26。红队第 3 批判断不影响 P4 越权题（单租户单步拒绝场景）。
+- 遗留：无依据断言率仍是测量缺口；final_original_questions 子集 19 题 passage recall@3 0.772 / 0.789；红队第 3 批另开分支修。
