@@ -22,6 +22,8 @@ model_list:
       api_key: os.environ/MINIMAX_API_KEY
       api_base: os.environ/MINIMAX_BASE_URL
       timeout: 15
+      # router num_retries applies here too unless overridden (drill: 74s > 60s).
+      num_retries: 0
       rpm: 60
       extra_body:
         reasoning_split: true

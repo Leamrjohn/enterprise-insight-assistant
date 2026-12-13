@@ -138,10 +138,14 @@ def test_litellm_config_yaml_defines_stateless_fallback_and_60s_cap() -> None:
     router = config["router_settings"]
     assert router["allowed_fails"] >= 1
     assert router["cooldown_time"] >= 30
+    fallback = by_name["analysis-fallback"]
+    # router num_retries also applies to the fallback unless it sets its own (drill: 74s).
+    fallback_retries = fallback.get("num_retries", router["num_retries"])
+    assert fallback_retries == 0
     worst_case_seconds = (
         by_name["analysis-default"]["timeout"] * (1 + router["num_retries"])
         + router["retry_after"]
-        + by_name["analysis-fallback"]["timeout"]
+        + fallback["timeout"] * (1 + fallback_retries)
     )
     assert worst_case_seconds < config["litellm_settings"]["request_timeout"] < 60
     assert config["general_settings"]["store_model_in_db"] is False
