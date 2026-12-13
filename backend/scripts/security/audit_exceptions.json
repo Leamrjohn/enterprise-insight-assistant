@@ -1,3 +1,12 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "ecosystem": "pypi",
+      "package": "orjson",
+      "version": "3.13.0",
+      "ids": ["PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"],
+      "reason": "No fixed orjson release upstream (3.13.0 is latest, all four last_affected 3.13.0). Transitive only, via langsmith and langgraph-sdk from langgraph; backend/app never imports orjson, langsmith or langgraph_sdk, and LangSmith tracing is not configured. Indirect calls by library internals not verified at runtime. Upgrade and drop this entry once a fix ships.",
+      "expires": "2026-12-27"
+    }
+  ]
 }
