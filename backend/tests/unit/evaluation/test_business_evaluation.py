@@ -185,6 +185,29 @@ def test_data_revenue_semantic_projection_fixture_has_an_executable_contract() -
     assert result.passed
 
 
+@pytest.mark.parametrize(
+    ("expected_period", "actual_period", "actual_entities", "status"),
+    [
+        ("not_specified", None, ["华东", "CUST-0001"], "passed"),
+        ("2025-08", None, ["华东", "CUST-0001"], "unknown"),
+        ("not_specified", "2025", ["华东", "CUST-0001"], "failed"),
+        ("not_specified", None, ["华南"], "failed"),
+        ("not_specified", None, None, "unknown"),
+    ],
+)
+def test_an_empty_period_means_not_specified_only_where_the_case_says_so(
+    expected_period, actual_period, actual_entities, status
+) -> None:
+    result = evaluate_case(
+        _case(expected_period=expected_period),
+        _observation(actual_period=actual_period, actual_entities=actual_entities),
+    )
+
+    assert result.passed is (status == "passed")
+    assert ("entity_scope_correct" in result.unknown_checks) is (status == "unknown")
+    assert ("entity_scope_correct" in result.violations) is (status == "failed")
+
+
 def test_hybrid_document_terms_are_evaluated_against_frozen_document_evidence() -> None:
     case = _case(
         expected_supported_claims=[],
