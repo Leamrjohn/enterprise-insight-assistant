@@ -2,6 +2,7 @@
 
 from typing import Literal
 
+from app.modules.analysis.metrics.metric_catalog import MetricUnit
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -57,7 +58,7 @@ class MetricAssessment(BaseModel):
     status: Literal["supported", "insufficient", "irrelevant"]
     reason: str = Field(min_length=1)
     metric_definition_ref: str | None = None
-    unit: Literal["CNY", "count"] | None = None
+    unit: MetricUnit | None = None
     time_column: str | None = None
     time_semantics: Literal["business_calendar_date"] | None = None
     lineage_columns: list[str] = Field(default_factory=list)
