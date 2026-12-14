@@ -1,7 +1,9 @@
+import pytest
 from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
 )
+from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 
 
 def test_fact_builder_derives_bounded_fact_from_controlled_row() -> None:
@@ -53,3 +55,29 @@ def test_fact_builder_does_not_promote_refuted_claim_to_confirmed_fact() -> None
     )
 
     assert build_confirmed_facts(evidence) == []
+
+
+@pytest.mark.parametrize(
+    "definition", METRIC_DEFINITIONS.values(), ids=METRIC_DEFINITIONS
+)
+def test_every_registered_metric_unit_is_accepted_as_evidence(definition) -> None:
+    evidence = build_data_evidence(
+        {
+            "evidence": [
+                {
+                    "columns": [definition.display_name],
+                    "rows": [[3]],
+                    "metric_assessment": {
+                        "status": "supported",
+                        "reason": "ok",
+                        "metric_definition_ref": definition.reference,
+                        "unit": definition.unit,
+                    },
+                }
+            ]
+        }
+    )
+
+    assert evidence[0].metric_assessment is not None
+    assert evidence[0].metric_assessment.unit == definition.unit
+    assert len(build_confirmed_facts(evidence)) == 1
