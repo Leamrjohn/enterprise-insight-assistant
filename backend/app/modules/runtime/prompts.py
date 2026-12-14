@@ -14,12 +14,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from string import Template
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
+
+
+def inside_tag(tag: str, text: str) -> str:
+    """Text for <tag>...</tag> that cannot close the tag itself.
+
+    Only that closing tag changes (``</tag>`` becomes ``<\\/tag>``, still valid
+    JSON), so ordinary text reaches the model exactly as written.
+    """
+    return re.sub(
+        rf"<(\s*)(/\s*{re.escape(tag)}\b)", r"<\1\\\2", text, flags=re.IGNORECASE
+    )
 
 
 class PromptRegistryError(RuntimeError):

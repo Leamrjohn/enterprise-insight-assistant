@@ -4,20 +4,24 @@ from typing import Annotated
 from pydantic import BaseModel, Field, StringConstraints
 
 NonBlankStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+# The widths of the documents table; the content limit is far above real use.
+DocumentName = Annotated[str, Field(max_length=255)]
+DocumentSource = Annotated[str, Field(max_length=500)]
+DocumentContent = Annotated[NonBlankStr, Field(max_length=500_000)]
 DocumentMinViewRole = Annotated[str, Field(pattern="^(any|admin|owner)$")]
 
 
 class DocumentCreate(BaseModel):
-    name: str
-    content: NonBlankStr
-    source: str
+    name: DocumentName
+    content: DocumentContent
+    source: DocumentSource
     min_view_role: DocumentMinViewRole = "any"
 
 
 class DocumentUpdate(BaseModel):
-    name: str
-    content: NonBlankStr
-    source: str
+    name: DocumentName
+    content: DocumentContent
+    source: DocumentSource
     min_view_role: DocumentMinViewRole = "any"
 
 

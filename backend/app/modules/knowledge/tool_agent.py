@@ -21,7 +21,7 @@ from app.modules.knowledge.agent import (
     KnowledgeAgent,
 )
 from app.modules.knowledge.analysis_result import AnalysisCitation
-from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
     LoopLimits,
@@ -235,15 +235,18 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
         self, input: AgentInput, session: _KnowledgeToolSession, first: ToolOutput
     ) -> str:
         prompt = (
-            f"<question>\n{input.question}\n</question>\n"
+            f"<question>\n{inside_tag('question', input.question)}\n</question>\n"
             "系统已按问题检索一次，结果如下：\n"
-            f"<search_result>\n{json.dumps(session.render(first), ensure_ascii=False)}\n"
+            f"<search_result>\n{inside_tag('search_result', json.dumps(session.render(first), ensure_ascii=False))}\n"
             "</search_result>\n"
         )
         if session.brief.confirmed_fact_statements:
             prompt += (
                 "<confirmed_data_facts>\n- "
-                + "\n- ".join(session.brief.confirmed_fact_statements)
+                + inside_tag(
+                    "confirmed_data_facts",
+                    "\n- ".join(session.brief.confirmed_fact_statements),
+                )
                 + f"\n</confirmed_data_facts>\n{CONFIRMED_FACTS_DATA_NOTE}"
             )
         return prompt

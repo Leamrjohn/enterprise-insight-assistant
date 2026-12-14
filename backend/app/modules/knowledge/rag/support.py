@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import dataclass, replace
 from datetime import date
+from html import escape
 from typing import Literal
 
 from app.core.config.snapshot import runtime_settings
@@ -22,7 +23,7 @@ from app.modules.runtime.context.engine import build_context, require_fit
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.support import SUPPORT
 from app.modules.runtime.model_governance import model_context_scope
-from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 _SENTENCE_END = re.compile(r"(?<=[。！？!?；;\n])")
@@ -114,8 +115,8 @@ def _render_material(evidences: list[dict]) -> str:
             if e.get("effective_from")
             else ""
         )
-        + (f' applies_to="{e["applies_to"]}"' if e.get("applies_to") else "")
-        + f">\n{e['content']}\n</evidence>"
+        + (f' applies_to="{escape(e["applies_to"])}"' if e.get("applies_to") else "")
+        + f">\n{inside_tag('evidence', e['content'])}\n</evidence>"
         for e in evidences
     )
     return material

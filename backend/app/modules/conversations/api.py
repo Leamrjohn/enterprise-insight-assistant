@@ -132,7 +132,10 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         assistant_message_id=assistant_message.id if assistant_message else None,
         assistant_content=assistant_message.content if assistant_message else None,
         report=task.report,
-        report_draft=result_data.get("report_draft"),
+        # A rejected draft stays with the reviewers; the asker gets the reason.
+        report_draft=None
+        if review is not None and review.status == "rejected"
+        else result_data.get("report_draft"),
         render_mode=result_data.get("render_mode")
         if result_data.get("render_mode") in ("answer", "report")
         else None,

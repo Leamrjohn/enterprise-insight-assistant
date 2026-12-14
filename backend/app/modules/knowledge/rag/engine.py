@@ -4,9 +4,10 @@
 """
 
 from dataclasses import dataclass, replace
+from html import escape
 
 from app.modules.runtime.context.compressors import excerpt
-from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 
 
 @dataclass
@@ -47,7 +48,7 @@ def _validity_attributes(evidence: EvidenceRef) -> str:
         attributes += f' valid_from="{evidence.effective_from}"'
         attributes += f' valid_to="{evidence.effective_to or "至今"}"'
     if evidence.applies_to:
-        attributes += f' applies_to="{evidence.applies_to}"'
+        attributes += f' applies_to="{escape(evidence.applies_to)}"'
     return attributes
 
 
@@ -102,12 +103,12 @@ def build_prompt(
     context = "\n\n".join(
         (
             f'<evidence chunk_id="{evidence.chunk_id}" '
-            f'document="{evidence.document_name or "unknown"}" '
+            f'document="{escape(evidence.document_name or "unknown")}" '
             f'type="{evidence.document_type or "unknown"}" '
             f'page="{evidence.page_number or "unknown"}" '
             f'paragraphs="{evidence.paragraph_start or "unknown"}-{evidence.paragraph_end or "unknown"}"'
             f"{_validity_attributes(evidence)}>\n"
-            f"{evidence.content}\n</evidence>"
+            f"{inside_tag('evidence', evidence.content)}\n</evidence>"
         )
         for evidence in selected
     )

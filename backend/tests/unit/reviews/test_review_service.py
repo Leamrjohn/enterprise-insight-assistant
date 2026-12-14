@@ -267,3 +267,36 @@ def test_rejection_keeps_draft_unpublished_with_explicit_publication_state(
         "report_location": "report_draft",
         "reason_code": "human_review_rejected",
     }
+
+
+def test_reject_refuses_a_task_of_another_company(db_session, test_user) -> None:
+    company = Company(name="review-reject-own")
+    other = Company(name="review-reject-other")
+    db_session.add_all([company, other])
+    db_session.flush()
+    set_tenant_scope(db_session, other.id)
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=other.id,
+        question="华东销售为何下降",
+        status="awaiting_review",
+        stage="awaiting_review",
+        result_data={"report_draft": {}},
+    )
+    db_session.add(task)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    request = ReviewRequest(
+        task_id=task.id, company_id=company.id, reason_code="review_policy_strict"
+    )
+    db_session.add(request)
+    db_session.commit()
+
+    with pytest.raises(ValueError):
+        reject_review_request(
+            db_session,
+            request_id=request.id,
+            company_id=company.id,
+            reviewer=test_user,
+            note=None,
+        )

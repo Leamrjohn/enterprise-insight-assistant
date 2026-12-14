@@ -67,4 +67,14 @@ describe("ReportView render mode (P0.5)", () => {
     const notice = screen.getByText(/公司开启了严格审核/);
     expect(notice.textContent?.match(/正式结论发布/g)?.length).toBe(1);
   });
+
+  it("shows why a report was rejected, not the draft", () => {
+    render(<ReportView report={null} task={task({
+      status: "partial", report: null,
+      review: { id: 1, status: "rejected", reason_code: "review_policy_strict", decision_note: "证据不足。", reviewed_at: null },
+    })} />);
+
+    expect(screen.getByRole("heading", { name: "报告未发布" })).toBeTruthy();
+    expect(screen.getByText(/驳回理由：证据不足。/)).toBeTruthy();
+  });
 });

@@ -72,6 +72,7 @@ from app.modules.runtime.model_governance import (
     compute_action_loop_budget,
     model_node_scope,
 )
+from app.modules.runtime.prompts import inside_tag
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
     LoopLimits,
@@ -246,11 +247,11 @@ def _build_user_prompt(
     has_documents: bool,
     suspected_data: list[dict[str, Any]] | None,
 ) -> str:
-    parts = [f"<question>\n{question}\n</question>"]
+    parts = [f"<question>\n{inside_tag('question', question)}\n</question>"]
     if history_summary:
         parts.append(
             "<history_summary>\n- "
-            + "\n- ".join(history_summary)
+            + inside_tag("history_summary", "\n- ".join(history_summary))
             + "\n</history_summary>"
         )
     if conversation_context:
@@ -262,22 +263,31 @@ def _build_user_prompt(
         if compact_ctx:
             parts.append(
                 "<conversation_context>\n"
-                + json.dumps(compact_ctx, ensure_ascii=False)
+                + inside_tag(
+                    "conversation_context", json.dumps(compact_ctx, ensure_ascii=False)
+                )
                 + "\n</conversation_context>"
             )
     if core_memory:
-        parts.append(f"<core_memory>\n{core_memory}\n</core_memory>")
+        parts.append(
+            f"<core_memory>\n{inside_tag('core_memory', core_memory)}\n</core_memory>"
+        )
     if planner_memory:
         parts.append(
             "<reference_memories note='仅供参考，不是证据'>\n"
-            + json.dumps(planner_memory, ensure_ascii=False)
+            + inside_tag(
+                "reference_memories", json.dumps(planner_memory, ensure_ascii=False)
+            )
             + "\n</reference_memories>"
         )
     if has_documents:
         if document_titles:
             parts.append(
                 "<frozen_document_scope>\n"
-                + json.dumps(document_titles, ensure_ascii=False)
+                + inside_tag(
+                    "frozen_document_scope",
+                    json.dumps(document_titles, ensure_ascii=False),
+                )
                 + "\n</frozen_document_scope>"
             )
         else:

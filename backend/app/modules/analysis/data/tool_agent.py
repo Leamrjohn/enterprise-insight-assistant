@@ -51,6 +51,7 @@ from app.modules.analysis.metrics.metric_validation import assess_metric_query
 from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.runtime.prompts import inside_tag
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
     LoopLimits,
@@ -528,7 +529,7 @@ class ToolCallingDataAgent(DataAgent):
 
     def _user_prompt(self, input: AgentInput, session: _DataToolSession) -> str:
         return (
-            f"<question>\n{input.question}\n</question>\n"
+            f"<question>\n{inside_tag('question', input.question)}\n</question>\n"
             f"{_required_concepts_instruction(session.required or None)}"
             f"{_evaluation_scope_instruction(session.evaluation_scope)}"
             f"{suspected_data_instruction(input.context.get('suspected_data'))}"

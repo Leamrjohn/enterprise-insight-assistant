@@ -20,7 +20,7 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_context_scope,
 )
-from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 
 # The messages shown before the current one.
 RECENT_MESSAGES = 8
@@ -48,14 +48,15 @@ def render_prompt(payload: dict[str, Any]) -> str:
     """The user prompt, from what the policy let through."""
     messages = (payload.get("history") or {}).get("messages", [])
 
-    def dumps(value: Any) -> str:
-        return json.dumps(value, ensure_ascii=False)
+    def block(tag: str, value: Any) -> str:
+        text = json.dumps(value, ensure_ascii=False)
+        return f"<{tag}>{inside_tag(tag, text)}</{tag}>"
 
     return "\n".join(
         [
-            f"<current_state>{dumps(payload['current_state'])}</current_state>",
-            f"<messages>{dumps(messages)}</messages>",
-            f"<current_message>{dumps(payload['current_message'])}</current_message>",
+            block("current_state", payload["current_state"]),
+            block("messages", messages),
+            block("current_message", payload["current_message"]),
         ]
     )
 
