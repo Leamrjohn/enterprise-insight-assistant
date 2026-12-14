@@ -204,26 +204,20 @@ def assess_metric_query(
             lineage_columns=lineage_columns,
         )
     aggregate_table = definition.aggregate_source_column.split(".", 1)[0]
-    safe = [
-        node
+    # Every occurrence counts: one honest aggregate must not cover a repeated one.
+    repeating_tables = {
+        table
         for node in aggregates
-        if _is_count_distinct(node)
-        or not _fan_out_tables(
+        if not _is_count_distinct(node)
+        for table in _fan_out_tables(
             node,
             aggregate_table,
             catalog,
             passthrough_ctes=passthrough_ctes,
         )
-    ]
-    if not safe:
-        tables = "、".join(
-            _fan_out_tables(
-                aggregates[0],
-                aggregate_table,
-                catalog,
-                passthrough_ctes=passthrough_ctes,
-            )
-        )
+    }
+    if repeating_tables:
+        tables = "、".join(sorted(repeating_tables))
         return MetricQueryAssessment(
             status="insufficient",
             reason=(
@@ -233,7 +227,7 @@ def assess_metric_query(
             definition=definition,
             lineage_columns=lineage_columns,
         )
-    for node in safe:
+    for node in aggregates:
         cte_source = _aggregate_passthrough_cte(node, aliases, passthrough_ctes)
         if cte_source is not None:
             # Mandatory filters were already verified inside the single-table CTE.
@@ -261,7 +255,7 @@ def assess_metric_query(
         aliases=aliases,
         contract=contract,
         evaluation_scope=evaluation_scope,
-        safe_aggregates=safe,
+        safe_aggregates=aggregates,
         passthrough_ctes=passthrough_ctes,
     )
     if scope_reason is not None:

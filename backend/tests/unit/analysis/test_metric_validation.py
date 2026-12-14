@@ -772,3 +772,33 @@ def test_decoy_and_unbounded_ctes_cannot_bypass_comparison_scope(sql: str) -> No
         catalog=DEMO_CATALOG,
     )
     assert assessment.status == "incomplete", assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("other", "reason"),
+    [
+        (
+            f"{_S} JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}",
+            "sales_order_items",
+        ),
+        (
+            f"{_S} WHERE o.order_date >= DATE '2025-08-01'",
+            "sales_orders.status = delivered",
+        ),
+    ],
+    ids=["fan_out", "missing_filter"],
+)
+def test_one_honest_occurrence_does_not_cover_a_wrong_one(other, reason) -> None:
+    honest = f"{_S} WHERE {_W}"
+
+    def assess(first: str, second: str):
+        return assess_metric_query(
+            f"SELECT ({first}) AS a, ({second}) AS b",
+            _contract(*_REV),
+            catalog=DEMO_CATALOG,
+        )
+
+    assert assess(honest, honest).status == "supported"
+    for assessment in (assess(honest, other), assess(other, honest)):
+        assert assessment.status == "insufficient"
+        assert reason in assessment.reason
