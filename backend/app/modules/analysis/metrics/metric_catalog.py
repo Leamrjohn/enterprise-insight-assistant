@@ -31,6 +31,13 @@ class MetricDefinition:
     # Explicit status-scope statement when the source table has a status column
     # and this version intentionally includes all statuses (no mandatory filter).
     status_scope_note: str = ""
+    # Columns that would turn the figure into one this version does not define.
+    forbidden_columns: frozenset[str] = frozenset()
+    # A condition on time_column needs a start: "up to a day" is another figure.
+    requires_start_date: bool = False
+    # Shown only for a question that asks for it: listed elsewhere, it draws the
+    # model into figures nobody asked for.  Looking it up by name always works.
+    on_request: bool = False
 
     @property
     def aggregate_display(self) -> str:
@@ -188,27 +195,6 @@ METRIC_DEFINITIONS = {
         time_semantics="business_calendar_date",
         status_scope_note="不按状态筛，含全部状态",
     ),
-    "open_receivable/v1": MetricDefinition(
-        reference="open_receivable/v1",
-        display_name="应收未收余额（未回款余额）",
-        unit="CNY",
-        source_columns=frozenset(
-            {
-                "invoices.id",
-                "invoices.invoice_amount",
-                "invoices.invoice_date",
-                "payments.amount",
-                "payments.invoice_id",
-            }
-        ),
-        aggregate_source_column="invoices.invoice_amount",
-        aggregate_function="SUM",
-        time_column="invoices.invoice_date",
-        time_semantics="business_calendar_date",
-        rounding_scale=2,
-        aggregate_expressions=(f"invoices.invoice_amount - {_PAID_ON_INVOICE}",),
-        status_scope_note="不按状态筛，含全部状态",
-    ),
     "discount_amount/v1": MetricDefinition(
         reference="discount_amount/v1",
         display_name="已交付订单折扣金额",
@@ -352,6 +338,34 @@ METRIC_DEFINITIONS = {
         time_column="shipments.shipped_date",
         time_semantics="business_calendar_date",
         status_scope_note="不按状态筛，含全部状态",
+    ),
+    # Last: it is listed for balance questions only, after the shared prompt prefix.
+    "open_receivable/v1": MetricDefinition(
+        reference="open_receivable/v1",
+        display_name="应收未收余额（未回款余额）",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "invoices.id",
+                "invoices.invoice_amount",
+                "invoices.invoice_date",
+                "payments.amount",
+                "payments.invoice_id",
+            }
+        ),
+        aggregate_source_column="invoices.invoice_amount",
+        aggregate_function="SUM",
+        time_column="invoices.invoice_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        aggregate_expressions=(f"invoices.invoice_amount - {_PAID_ON_INVOICE}",),
+        status_scope_note=(
+            "不按状态筛，含全部状态；只算当前未收，不能用于逾期余额或截至某日的余额"
+        ),
+        # All payments are subtracted, so it is only right as of now.
+        forbidden_columns=frozenset({"invoices.due_date", "payments.payment_date"}),
+        requires_start_date=True,
+        on_request=True,
     ),
 }
 

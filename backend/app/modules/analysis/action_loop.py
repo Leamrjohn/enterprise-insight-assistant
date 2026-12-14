@@ -187,6 +187,7 @@ def _build_system_prompt(
     catalog: SnapshotCatalog | None,
     seeded_tables: set[str],
     has_documents: bool,
+    question: str | None = None,
 ) -> str:
     lines = [
         "你是企业经营洞察分析助手，通过受限工具收集证据后提交结论。",
@@ -212,7 +213,7 @@ def _build_system_prompt(
                 SQL_NO_WRITE_RULE,
                 "",
                 "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
-                *metric_contract_lines(catalog, brief=True),
+                *metric_contract_lines(catalog, brief=True, question=question),
                 metric_ref_rule(),
                 SQL_NUMERIC_ASSERTION_RULE,
                 SQL_DATE_RULE,
@@ -703,6 +704,7 @@ class ActionLoopAgent:
                 catalog=self._catalog,
                 seeded_tables=seeded,
                 has_documents=has_documents,
+                question=question,
             ),
             user_prompt=_build_user_prompt(
                 question=question,

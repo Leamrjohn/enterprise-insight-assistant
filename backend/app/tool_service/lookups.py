@@ -43,7 +43,7 @@ def _chosen(
     metrics: list[MetricDefinition], name: str | None
 ) -> list[MetricDefinition]:
     if name is None:
-        return metrics
+        return [definition for definition in metrics if not definition.on_request]
     return [
         definition
         for definition in metrics

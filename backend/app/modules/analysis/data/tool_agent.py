@@ -197,7 +197,9 @@ def summarize_rows(
     return summary
 
 
-def build_data_tool_prompt(catalog, *, seeded: set[str] | None = None) -> str:
+def build_data_tool_prompt(
+    catalog, *, seeded: set[str] | None = None, question: str | None = None
+) -> str:
     table_lines = [
         f"- {name}: {getattr(BUSINESS_TABLES.get(name), 'description', '')}".rstrip()
         for name in sorted(catalog.tables)
@@ -214,7 +216,7 @@ def build_data_tool_prompt(catalog, *, seeded: set[str] | None = None) -> str:
             SQL_NO_WRITE_RULE,
             "",
             "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
-            *metric_contract_lines(catalog, brief=True),
+            *metric_contract_lines(catalog, brief=True, question=question),
             metric_ref_rule(),
             SQL_NUMERIC_ASSERTION_RULE,
             SQL_DATE_RULE,
@@ -552,7 +554,9 @@ class ToolCallingDataAgent(DataAgent):
         loop = run_tool_loop(
             self._gateway or get_model_gateway(),
             system_prompt=build_data_tool_prompt(
-                self._snapshot_catalog, seeded=self._seeded_tables(input, session)
+                self._snapshot_catalog,
+                seeded=self._seeded_tables(input, session),
+                question=input.question,
             ),
             user_prompt=self._user_prompt(input, session),
             policy=LoopPolicy(
