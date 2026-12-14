@@ -1,6 +1,8 @@
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
 import app.modules.workflow.tasks as analysis_tasks
+import pytest
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.schemas import TaskOut
 
@@ -14,6 +16,9 @@ class FakeDb:
 
     def refresh(self, record) -> None:
         return None
+
+    def begin_nested(self):
+        return nullcontext()
 
 
 class FakeTaskRecord:
@@ -72,8 +77,10 @@ def _save(
         result_summary,
         result_data,
         error_message,
+        commit,
         **kwargs,
     ):
+        assert commit is False  # published with the message, in one commit
         task = attempt.record
         task.status = task_status
         task.stage = "completed"
@@ -572,3 +579,14 @@ def test_worker_applies_company_strict_policy_and_user_answer_preference(
     assert record.result_data["render_reason"] == "user_preference"
     assert record.result_data["review"]["reason_code"] == "review_policy_strict"
     assert created == [(record.id, "review_policy_strict")]
+
+
+def test_nothing_is_committed_when_the_message_cannot_be_saved(monkeypatch) -> None:
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("message write failed")
+
+    monkeypatch.setattr(analysis_tasks, "_sync_assistant_message", broken)
+    db = FakeDb()
+    with pytest.raises(RuntimeError):
+        _save(db, FakeTaskRecord(), {"final_answer": "回答。"}, monkeypatch)
+    assert db.commits == 0

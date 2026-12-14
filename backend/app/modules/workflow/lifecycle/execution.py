@@ -838,8 +838,13 @@ def finish_execution(
     result_summary: str | None,
     result_data: dict,
     error_message: str | None,
+    commit: bool = True,
 ) -> bool:
-    """Persist a terminal result or review hold only while ownership is current."""
+    """Persist a terminal result or review hold only while ownership is current.
+
+    ``commit=False`` leaves an accepted result uncommitted, so the caller can
+    commit it together with what the user sees.  A refusal is always recorded.
+    """
     require_task_transition("running", task_status)
     now = database_now(db)
     updated = (
@@ -919,7 +924,8 @@ def finish_execution(
         status=task_status,
         details={"attempt_status": attempt.status},
     )
-    db.commit()
+    if commit:
+        db.commit()
     return True
 
 

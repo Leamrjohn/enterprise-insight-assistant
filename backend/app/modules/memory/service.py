@@ -194,6 +194,9 @@ def _schedule_memory_embedding_backfill(
 
 @sa_event.listens_for(Session, "after_commit")
 def _dispatch_pending_memory_embedding_backfill(session: Session) -> None:
+    # Releasing a savepoint fires this too, before other sessions see the row.
+    if session.in_nested_transaction():
+        return
     pending = session.info.pop(_PENDING_EMBEDDING_BACKFILL_KEY, None)
     if not pending:
         return

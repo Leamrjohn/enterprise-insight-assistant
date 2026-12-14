@@ -601,3 +601,34 @@ def test_reranker_order_replaces_cosine_order(db_session, test_user):
         reranker=_Prefers(),
     )
     assert [m["memory_id"] for m in selected] == [better.id, closer.id]
+
+
+def test_backfill_waits_for_the_outer_commit_after_a_savepoint(
+    db_session, test_user, monkeypatch
+) -> None:
+    company = _setup_company(db_session, test_user, "p3-backfill-savepoint")
+    queued: list[int] = []
+    monkeypatch.setattr(
+        memory_service,
+        "_enqueue_memory_embedding_backfill",
+        lambda memory_id, company_id: queued.append(memory_id),
+    )
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="华东区销售额复盘",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add(task)
+    db_session.flush()
+
+    with db_session.begin_nested():
+        memory = persist_report_memory(
+            db_session, task=task, report=_sample_report("华东区销售额同比增长12%。")
+        )
+    assert memory is not None
+    assert queued == []
+
+    db_session.commit()
+    assert queued == [memory.id]
