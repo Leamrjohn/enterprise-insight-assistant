@@ -36,7 +36,6 @@ from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
     SQL_ALIAS_RULE,
     SQL_DATE_RULE,
-    SQL_METRIC_REF_RULE,
     SQL_NO_WRITE_RULE,
     SQL_NUMERIC_ASSERTION_RULE,
     SQL_PURPOSE_RULE,
@@ -44,6 +43,7 @@ from app.modules.analysis.data.sql_generation import (
     _evaluation_scope_instruction,
     _required_concepts_instruction,
     metric_contract_lines,
+    metric_ref_rule,
     suspected_data_instruction,
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
@@ -215,7 +215,7 @@ def build_data_tool_prompt(catalog, *, seeded: set[str] | None = None) -> str:
             "",
             "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
             *metric_contract_lines(catalog, brief=True),
-            SQL_METRIC_REF_RULE,
+            metric_ref_rule(),
             SQL_NUMERIC_ASSERTION_RULE,
             SQL_DATE_RULE,
             "",

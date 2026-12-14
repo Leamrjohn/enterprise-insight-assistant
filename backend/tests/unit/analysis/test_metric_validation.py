@@ -1,6 +1,16 @@
+from itertools import combinations
+from types import SimpleNamespace
+
 import pytest
+from app.core.config.flags import FeatureFlags
+from app.core.settings import get_settings
+from app.modules.analysis.action_loop import _build_system_prompt
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.query_contract import QueryContract
+from app.modules.analysis.data.sql_generation import build_sql_generation_system_prompt
+from app.modules.analysis.data.tool_agent import build_data_tool_prompt
+from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.analysis.metrics.metric_validation import (
     assess_metric_query,
     rows_kept_once,
@@ -925,3 +935,190 @@ def test_a_long_undeclared_aggregate_keeps_the_advice_readable() -> None:
     assert assessment.status == "insufficient"
     assert len(assessment.reason) < 300
     assert assessment.reason.endswith("请先汇总再关联。")
+
+
+# One query may declare up to three registered metrics sharing a time column.
+_PURCHASES = "purchase_order_count/v1,purchase_order_amount/v1"
+_PO_DATE = "purchase_orders.order_date"
+_PO_SQL = (
+    "SELECT COUNT(p.id) AS a, SUM(p.total_cost) AS b FROM purchase_orders p"
+    " WHERE p.order_date >= DATE '2025-01-01'"
+)
+_ORDER_TRIO = "delivered_order_count/v1,revenue/v1,avg_order_amount/v1"
+_SO_DATE = "sales_orders.order_date"
+_SO_WHERE = "WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01'"
+
+
+def _assess_declared(reference: str, time_column: str, sql: str):
+    contract = QueryContract(
+        required_concepts=["指标"],
+        expected_columns=["a"],
+        result_kind="aggregate",
+        metric_definition_ref=reference,
+        time_scope_column=time_column,
+    )
+    return assess_metric_query(sql, contract, catalog=DEMO_CATALOG)
+
+
+def _recorded(assessment) -> dict:
+    other = SimpleNamespace(status="supported", reason="ok", model_dump=dict)
+    return DataAgent._build_evidence(
+        sql="SELECT 1",
+        purpose="p",
+        contract=None,
+        columns=[],
+        rows=[],
+        assessment=other,
+        claim_assessment=other,
+        metric_assessment=assessment,
+    )["metric_assessment"]
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        _PURCHASES,
+        "purchase_order_amount/v1, purchase_order_count/v1",
+        "purchase_order_amount/v1、purchase_order_count/v1",
+    ],
+)
+def test_two_metrics_are_recorded_in_one_spelling(reference) -> None:
+    assessment = _assess_declared(reference, _PO_DATE, _PO_SQL)
+
+    assert assessment.status == "supported", assessment.reason
+    assert assessment.definition is None
+    recorded = _recorded(assessment)
+    assert recorded["metric_definition_ref"] == (
+        "purchase_order_amount/v1,purchase_order_count/v1"
+    )
+    # An amount and a count share no unit.
+    assert recorded["unit"] is None
+    assert recorded["time_column"] == _PO_DATE
+    assert recorded["time_semantics"] == "business_calendar_date"
+
+
+def test_metrics_with_one_unit_keep_it() -> None:
+    assessment = _assess_declared(
+        "revenue/v1,avg_order_amount/v1",
+        _SO_DATE,
+        "SELECT SUM(o.total_amount) AS a, AVG(o.total_amount) AS b"
+        f" FROM sales_orders o {_SO_WHERE}",
+    )
+
+    assert assessment.status == "supported", assessment.reason
+    assert _recorded(assessment)["unit"] == "CNY"
+
+
+def test_three_metrics_are_supported() -> None:
+    assessment = _assess_declared(
+        _ORDER_TRIO,
+        _SO_DATE,
+        "SELECT COUNT(o.id) AS a, SUM(o.total_amount) AS b, AVG(o.total_amount) AS c"
+        f" FROM sales_orders o {_SO_WHERE}",
+    )
+
+    assert assessment.status == "supported", assessment.reason
+    assert len(assessment.definitions) == 3
+
+
+@pytest.mark.parametrize("reference", ["revenue/v1", "revenue/v1,revenue/v1"])
+def test_one_metric_is_recorded_as_before(reference) -> None:
+    assessment = _assess_declared(
+        reference,
+        _SO_DATE,
+        f"SELECT SUM(o.total_amount) AS a FROM sales_orders o {_SO_WHERE}",
+    )
+
+    assert assessment.definition is METRIC_DEFINITIONS["revenue/v1"]
+    assert assessment.definitions == ()
+    recorded = _recorded(assessment)
+    assert recorded["metric_definition_ref"] == "revenue/v1"
+    assert recorded["unit"] == "CNY"
+    assert recorded["time_column"] == _SO_DATE
+
+
+@pytest.mark.parametrize(
+    ("reference", "time_column", "sql", "reason"),
+    [
+        # The second metric is missing, rewritten, repeated or unfiltered.
+        (_PURCHASES, _PO_DATE, _PO_SQL.replace("SUM(", "MAX("), "未按指标定义聚合"),
+        (_PURCHASES, _PO_DATE, _PO_SQL.replace("cost)", "cost) * 2"), "改写"),
+        (
+            "gross_profit/v1,revenue/v1",
+            _SO_DATE,
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) AS a,"
+                " SUM(o.total_amount) AS b FROM sales_orders o"
+                f" JOIN sales_order_items i ON i.order_id = o.id {_SO_WHERE}"
+            ),
+            "重复计算",
+        ),
+        (
+            _ORDER_TRIO,
+            _SO_DATE,
+            (
+                "SELECT COUNT(o.id) AS a, SUM(o.total_amount) AS b,"
+                " AVG(o.total_amount) AS c FROM sales_orders o"
+                " WHERE o.order_date >= DATE '2025-01-01'"
+            ),
+            "缺少指标定义要求的筛选",
+        ),
+        # Both must use the contract's time column.
+        (
+            "invoice_amount/v1,payment_amount/v1",
+            "invoices.invoice_date",
+            (
+                "SELECT SUM(v.invoice_amount) AS a, (SELECT SUM(p.amount) FROM payments p) AS b"
+                " FROM invoices v WHERE v.invoice_date >= DATE '2025-01-01'"
+            ),
+            "时间列",
+        ),
+        (f"{_PURCHASES},unknown/v1", _PO_DATE, _PO_SQL, "未注册"),
+        ("purchase_order_count/v1 与 采购金额", _PO_DATE, _PO_SQL, "未注册"),
+        ("purchase_order_count/v1,", _PO_DATE, _PO_SQL, "逗号"),
+        (",purchase_order_count/v1", _PO_DATE, _PO_SQL, "逗号"),
+        # The limit counts repeats.
+        ("revenue/v1," * 3 + "revenue/v1", _SO_DATE, _PO_SQL, "逗号"),
+    ],
+)
+def test_several_metrics_pass_only_when_each_one_does(
+    reference, time_column, sql, reason
+) -> None:
+    assessment = _assess_declared(reference, time_column, sql)
+
+    assert assessment.status in ("insufficient", "irrelevant")
+    assert reason in assessment.reason
+
+
+def test_any_three_combinable_references_fit_the_contract() -> None:
+    limit = next(
+        item.max_length
+        for item in QueryContract.model_fields["metric_definition_ref"].metadata
+        if hasattr(item, "max_length")
+    )
+    for trio in combinations(METRIC_DEFINITIONS.values(), 3):
+        if len({metric.time_column for metric in trio}) == 1:
+            assert len(", ".join(metric.reference for metric in trio)) <= limit
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: build_sql_generation_system_prompt(DEMO_CATALOG),
+        lambda: build_data_tool_prompt(DEMO_CATALOG),
+        lambda: _build_system_prompt(
+            catalog=DEMO_CATALOG, seeded_tables=set(), has_documents=False
+        ),
+    ],
+)
+def test_prompts_mention_several_metrics_only_when_enabled(monkeypatch, build) -> None:
+    hint = "需要多个指标时用英文逗号分隔，最多 3 个，且业务时间列必须相同。"
+    assert FeatureFlags.model_fields["sql_multi_metric_enabled"].default is False
+    monkeypatch.setattr(get_settings(), "sql_multi_metric_enabled", False)
+    off = build()
+    monkeypatch.setattr(get_settings(), "sql_multi_metric_enabled", True)
+    on = build()
+
+    assert hint not in off
+    assert on.replace(hint, "") == off
+    assert on != off

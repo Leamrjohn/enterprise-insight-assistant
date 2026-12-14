@@ -129,6 +129,21 @@ def test_any_wording_that_queries_the_same_region_is_one_subject() -> None:
     assert structured_subject_key(1, first) == structured_subject_key(1, second)
 
 
+def test_metrics_from_one_query_or_two_are_one_subject() -> None:
+    together = _metric_report("avg_order_amount/v1,revenue/v1")
+    apart = _metric_report("revenue/v1", "avg_order_amount/v1")
+    overlapping = _metric_report("avg_order_amount/v1,revenue/v1", "revenue/v1")
+
+    subjects = [
+        memory_subject("2025年8月华东销售额", {}, report, TODAY)
+        for report in (together, apart, overlapping)
+    ]
+
+    assert subjects[0] is not None
+    assert subjects[0].metric == "avg_order_amount/v1,revenue/v1"
+    assert subjects[0] == subjects[1] == subjects[2]
+
+
 def test_another_region_or_company_is_another_subject() -> None:
     east = memory_subject(
         "2025年8月华东销售额", {}, _metric_report("revenue/v1"), TODAY

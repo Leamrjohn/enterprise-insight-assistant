@@ -59,6 +59,9 @@ SQL_ALIAS_RULE = (
 SQL_PURPOSE_RULE = "purpose 也必须是面向业务用户的简短中文说明，不得包含表名、字段名、SQL 或其他技术实现细节。"
 SQL_NO_WRITE_RULE = "禁止多条 SQL、Schema 或数据库前缀，以及任何写入或修改操作。"
 SQL_METRIC_REF_RULE = "metric_definition_ref 必须是与问题口径一致的那个指标；没有一致的指标时不得借用其他指标。"
+SQL_MULTI_METRIC_RULE = (
+    "需要多个指标时用英文逗号分隔，最多 3 个，且业务时间列必须相同。"
+)
 SQL_NUMERIC_ASSERTION_RULE = (
     "只有列在上面的受控指标可以生成可确认事实；业务日期不是时区时间戳。"
     "numeric_assertion 只用于用户问题已给出数值阈值或等值结论的情形。"
@@ -67,6 +70,13 @@ SQL_DATE_RULE = (
     "业务时间列是 DATE 类型，按月存储的列存放当月 1 日；比较时写完整日期，"
     "例如 month = DATE '2025-08-01'，不要写 '2025-08'。"
 )
+
+
+def metric_ref_rule() -> str:
+    # Off by default: the extra sentence changes prompts, so recorded replays would miss.
+    if runtime_settings().sql_multi_metric_enabled:
+        return SQL_METRIC_REF_RULE + SQL_MULTI_METRIC_RULE
+    return SQL_METRIC_REF_RULE
 
 
 def _required_concepts_instruction(required_concepts: list[str] | None) -> str:
@@ -247,7 +257,7 @@ def _build_snapshot_sql_generation_system_prompt(
             "",
             "可验证指标契约：",
             *contract_lines,
-            SQL_METRIC_REF_RULE,
+            metric_ref_rule(),
             SQL_NUMERIC_ASSERTION_RULE,
             SQL_DATE_RULE,
             "",

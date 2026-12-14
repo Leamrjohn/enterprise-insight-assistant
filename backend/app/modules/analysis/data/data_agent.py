@@ -455,7 +455,6 @@ class DataAgent(Agent):
         claim_assessment,
         metric_assessment,
     ) -> dict:
-        metric_definition = metric_assessment.definition
         return {
             "sql": sql,
             "purpose": purpose,
@@ -470,16 +469,10 @@ class DataAgent(Agent):
             "metric_assessment": {
                 "status": metric_assessment.status,
                 "reason": metric_assessment.reason,
-                "metric_definition_ref": (
-                    metric_definition.reference if metric_definition else None
-                ),
-                "unit": metric_definition.unit if metric_definition else None,
-                "time_column": (
-                    metric_definition.time_column if metric_definition else None
-                ),
-                "time_semantics": (
-                    metric_definition.time_semantics if metric_definition else None
-                ),
+                "metric_definition_ref": metric_assessment.reference,
+                "unit": metric_assessment.unit,
+                "time_column": metric_assessment.time_column,
+                "time_semantics": metric_assessment.time_semantics,
                 "lineage_columns": list(metric_assessment.lineage_columns),
             },
         }

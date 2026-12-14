@@ -1,7 +1,7 @@
 """Deterministic metric, time, unit, and SQL-lineage validation."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 import sqlglot
@@ -11,6 +11,7 @@ from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
     METRIC_DEFINITIONS,
     MetricDefinition,
+    MetricUnit,
     get_metric_definition,
 )
 from sqlglot import exp
@@ -23,6 +24,30 @@ class MetricQueryAssessment:
     reason: str
     definition: MetricDefinition | None
     lineage_columns: tuple[str, ...]
+    # Set only when several declared metrics all passed; definition is then None.
+    definitions: tuple[MetricDefinition, ...] = ()
+
+    @property
+    def _metrics(self) -> tuple[MetricDefinition, ...]:
+        return self.definitions or ((self.definition,) if self.definition else ())
+
+    @property
+    def reference(self) -> str | None:
+        return ",".join(metric.reference for metric in self._metrics) or None
+
+    @property
+    def unit(self) -> MetricUnit | None:
+        """The unit all metrics share, if they share one."""
+        units: set[MetricUnit] = {metric.unit for metric in self._metrics}
+        return units.pop() if len(units) == 1 else None
+
+    @property
+    def time_column(self) -> str | None:
+        return self._metrics[0].time_column if self._metrics else None
+
+    @property
+    def time_semantics(self) -> str | None:
+        return self._metrics[0].time_semantics if self._metrics else None
 
 
 @dataclass(frozen=True)
@@ -109,6 +134,51 @@ def _cte_pk_passthrough_sources(
 
 
 def assess_metric_query(
+    sql: str,
+    contract: QueryContract | None,
+    *,
+    evaluation_scope: dict[str, object] | None = None,
+    catalog: SnapshotCatalog | None = None,
+) -> MetricQueryAssessment:
+    """Accept up to three comma-separated metrics, each passing the full check."""
+    declared = contract.metric_definition_ref if contract is not None else None
+    references = [part.strip() for part in re.split("[,，、]", declared or "")]
+    if contract is None or len(references) == 1:
+        return _assess_one_metric(
+            sql, contract, evaluation_scope=evaluation_scope, catalog=catalog
+        )
+    if len(references) > 3 or "" in references:
+        return MetricQueryAssessment(
+            status="irrelevant",
+            reason="指标引用最多写 3 个，用逗号分隔，且不能留空。",
+            definition=None,
+            lineage_columns=(),
+        )
+    assessments = []
+    for reference in sorted(set(references)):
+        assessment = _assess_one_metric(
+            sql,
+            contract.model_copy(update={"metric_definition_ref": reference}),
+            evaluation_scope=evaluation_scope,
+            catalog=catalog,
+        )
+        if assessment.status != "supported":
+            return assessment
+        assessments.append(assessment)
+    if len(assessments) == 1:
+        return assessments[0]
+    return replace(
+        assessments[0],
+        definition=None,
+        definitions=tuple(
+            assessment.definition
+            for assessment in assessments
+            if assessment.definition is not None
+        ),
+    )
+
+
+def _assess_one_metric(
     sql: str,
     contract: QueryContract | None,
     *,
