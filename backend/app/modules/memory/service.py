@@ -695,10 +695,12 @@ def memory_subject(
     """
     metrics = sorted(
         {
-            evidence.metric_assessment.metric_definition_ref
+            reference
             for evidence in report.data_evidence
             if evidence.metric_assessment is not None
             and evidence.metric_assessment.metric_definition_ref
+            # One query may carry several metrics, joined by commas.
+            for reference in evidence.metric_assessment.metric_definition_ref.split(",")
         }
     )
     if not metrics:

@@ -74,6 +74,10 @@ COMMENTS = {
         "SQL 没通过指标检查而重试时，是否把被拒的具体原因告诉模型；默认关",
         "打开前：重录 SQL 回放，否则回放会找不到录音",
     ],
+    "SQL_MULTI_METRIC_ENABLED": [
+        "是否在提示词里告诉模型一条 SQL 可以声明多个登记指标（最多 3 个）；默认关",
+        "打开前：重录 SQL 回放，否则回放会找不到录音",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

@@ -15,3 +15,5 @@ class FeatureFlags(ConfigDomain):
     sql_entity_grounding_enabled: bool = False
     # Whether a retry after a failed metric check is told what exactly was wrong.
     sql_repair_detail_enabled: bool = False
+    # Whether SQL prompts say one query may declare several registered metrics.
+    sql_multi_metric_enabled: bool = False

@@ -38,11 +38,11 @@ from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
     SQL_ALIAS_RULE,
     SQL_DATE_RULE,
-    SQL_METRIC_REF_RULE,
     SQL_NO_WRITE_RULE,
     SQL_NUMERIC_ASSERTION_RULE,
     SQL_PURPOSE_RULE,
     metric_contract_lines,
+    metric_ref_rule,
     suspected_data_instruction,
 )
 from app.modules.analysis.data.tool_agent import (
@@ -213,7 +213,7 @@ def _build_system_prompt(
                 "",
                 "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
                 *metric_contract_lines(catalog, brief=True),
-                SQL_METRIC_REF_RULE,
+                metric_ref_rule(),
                 SQL_NUMERIC_ASSERTION_RULE,
                 SQL_DATE_RULE,
                 "",
