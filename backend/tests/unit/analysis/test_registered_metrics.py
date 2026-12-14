@@ -452,6 +452,7 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
     )
     from app.modules.reporting.semantic_review_service import (
         _OTHER_TABLES_NOTE,
+        _REVIEW_DOCUMENT_NOTE,
         _catalog_payload,
         _filter_values,
     )
@@ -477,6 +478,7 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
     plan_system = get_prompt_registry().render(
         "review.plan_system",
         clarification_slots="|".join(get_args(ClarificationSlot)),
+        document_note=_REVIEW_DOCUMENT_NOTE,  # the longest form
         other_tables_note=_OTHER_TABLES_NOTE,
     )
     plan_build = build_context(

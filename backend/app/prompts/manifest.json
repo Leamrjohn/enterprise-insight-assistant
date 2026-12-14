@@ -32,13 +32,14 @@
     "sha256": "cc28c937b11f876f6df897caa1d7f02e042d606a8481c42601ce5b3bf4adada1"
   },
   "review.plan_system": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "review/plan_system.md",
     "variables": [
       "clarification_slots",
+      "document_note",
       "other_tables_note"
     ],
-    "sha256": "53d17648f3f4f85f79a4afa0d5a0f978b9017bac2d737ef107dc32ac4d2da299"
+    "sha256": "4df916f23758b6cfebec858861351f7405714dee4f163cd8e0841b8dabdecbe7"
   },
   "review.sql_system": {
     "version": "1.0.0",
