@@ -180,3 +180,21 @@ def test_builds_snapshot_prompt_with_registered_values_for_present_columns() -> 
 
     assert "customers.region_code: EAST = 华东" in prompt
     assert "sales_orders.status: delivered = 已交付订单" in prompt
+
+
+def test_repair_prompt_carries_the_rejection_detail_on_one_short_line() -> None:
+    def prompt(**detail: str) -> str:
+        gateway = FakeGateway('{"sql":"SELECT 1","purpose":"查询销售额"}')
+        SQLGenerationService(gateway=gateway).generate(
+            "销售额是多少？",
+            repair_reason="metric_contract_insufficient",
+            previous_sql="SELECT 2",
+            **detail,
+        )
+        return gateway.prompt or ""
+
+    line = "上一次 SQL 被拒的具体原因：先汇总 再关联" + "x" * 293 + "\n"
+    detailed = prompt(repair_detail="先汇总\n再关联" + "x" * 900)
+
+    assert line in detailed
+    assert detailed.replace(line, "") == prompt()

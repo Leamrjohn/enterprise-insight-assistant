@@ -13,3 +13,5 @@ class FeatureFlags(ConfigDomain):
     review_qualification_mode: Literal["text", "sentence_ref"] = "sentence_ref"
     # Whether SQL generation sees the stored entity values a question names.
     sql_entity_grounding_enabled: bool = False
+    # Whether a retry after a failed metric check is told what exactly was wrong.
+    sql_repair_detail_enabled: bool = False

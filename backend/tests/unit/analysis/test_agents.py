@@ -4,11 +4,14 @@ import json
 from datetime import date
 from decimal import Decimal
 
+import pytest
+from app.core.config.flags import FeatureFlags
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
     StructuredOutputError,
 )
+from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.sql_candidate import SQLCandidate
@@ -42,6 +45,7 @@ class FakeSQLGenerator:
         previous_sql: str | None = None,
         required_concepts: list[str] | None = None,
         evaluation_scope: dict[str, object] | None = None,
+        repair_detail: str | None = None,
     ) -> SQLCandidate:
         self.questions.append(question)
         call: dict[str, object] = {
@@ -53,6 +57,8 @@ class FakeSQLGenerator:
             call["required_concepts"] = required_concepts
         if evaluation_scope is not None:
             call["evaluation_scope"] = evaluation_scope
+        if repair_detail is not None:
+            call["repair_detail"] = repair_detail
         self.calls.append(call)
         outcome = self.outcomes[len(self.calls) - 1]
         if isinstance(outcome, Exception):
@@ -814,6 +820,59 @@ def test_data_agent_repairs_insufficient_metric_contract_before_querying() -> No
     assert generator.calls[1]["repair_reason"] == "metric_contract_insufficient"
     assert len(tool.inputs) == 1
     assert tool.inputs[0].parameters == {"sql": second_candidate.sql}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_metric_rejection_detail_reaches_only_the_next_retry(
+    monkeypatch, enabled
+) -> None:
+    assert FeatureFlags.model_fields["sql_repair_detail_enabled"].default is False
+    monkeypatch.setattr(get_settings(), "sql_repair_detail_enabled", enabled)
+    monkeypatch.setattr(get_settings(), "data_max_attempts", 3)
+    candidate = SQLCandidate(
+        sql='SELECT COUNT(*) AS "销售额" FROM sales_orders AS o',
+        purpose="查询销售额",
+        query_contract={
+            "required_concepts": ["销售额"],
+            "expected_columns": ["销售额"],
+            "result_kind": "aggregate",
+            "metric_definition_ref": "revenue/v1",
+            "time_scope_column": "sales_orders.order_date",
+        },
+    )
+    # Rejected by the metric check, then unreadable output, then a third attempt.
+    generator = FakeSQLGenerator(
+        outcomes=[candidate, StructuredOutputError("bad json"), candidate]
+    )
+
+    DataAgent(
+        sql_generator=generator,
+        sql_tool=FakeSQLTool(ToolOutput(success=True, data={})),
+        semantic_reviewer=FakeSemanticReviewer(
+            sql_review=SQLSemanticReview(
+                decision="execute", reason="满足查询契约。", missing_requirements=[]
+            )
+        ),
+    ).run(
+        AgentInput(
+            question="销售额是多少？",
+            user_id=1,
+            context={"semantic_review_enabled": True},
+        )
+    )
+
+    details = [call.get("repair_detail") for call in generator.calls]
+    assert [call["repair_reason"] for call in generator.calls] == [
+        None,
+        "metric_contract_insufficient",
+        "sql_generation_invalid_output",
+    ]
+    assert details[0] is None
+    assert details[2] is None
+    if enabled:
+        assert "候选 SQL 未按指标定义聚合" in str(details[1])
+    else:
+        assert details[1] is None
 
 
 def test_data_agent_repairs_missing_frozen_comparison_month_before_querying() -> None:

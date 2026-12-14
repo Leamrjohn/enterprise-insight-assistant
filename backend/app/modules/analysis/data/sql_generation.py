@@ -389,6 +389,7 @@ class SQLGenerationService:
         required_concepts: list[str] | None = None,
         evaluation_scope: dict[str, object] | None = None,
         suspected_data: list[dict] | None = None,
+        repair_detail: str | None = None,
     ) -> SQLCandidate:
         concepts_instruction = _required_concepts_instruction(required_concepts)
         scope_instruction = _evaluation_scope_instruction(evaluation_scope)
@@ -399,6 +400,10 @@ class SQLGenerationService:
             scope_instruction += entity_value_instruction(
                 match_entity_values(self._catalog, question)
             )
+
+        if repair_detail:
+            one_line = " ".join(repair_detail.split())[:300]
+            scope_instruction += f"上一次 SQL 被拒的具体原因：{one_line}\n"
 
         if repair_reason is not None:
             guidance = _REPAIR_GUIDANCE.get(

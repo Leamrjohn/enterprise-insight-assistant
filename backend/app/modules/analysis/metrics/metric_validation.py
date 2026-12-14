@@ -312,9 +312,13 @@ def _undeclared_aggregate_reason(
         scope = node.find_ancestor(exp.Select) or statement
         scope_aliases = _select_table_aliases(scope) or aliases
         columns = _value_columns(node, scope_aliases)
+        # Kept short: the advice at the end must survive a length limit.
+        figure = node.sql(dialect="postgres")
+        if len(figure) > 80:
+            figure = figure[:80] + "…"
         if _rewrites_metric_column(node, columns, scope_aliases):
             return (
-                f"候选 SQL 中未声明的聚合 {node.sql(dialect='postgres')} 改写了登记"
+                f"候选 SQL 中未声明的聚合 {figure} 改写了登记"
                 "指标的列（运算、FILTER、COALESCE 或 ELSE 默认值），请按原样聚合。"
             )
         if _is_count_distinct(node):
@@ -332,7 +336,7 @@ def _undeclared_aggregate_reason(
         repeated = [_fan_out_tables(node, table, catalog) for table in sorted(tables)]
         if all(repeated):
             return (
-                f"候选 SQL 中未声明的聚合 {node.sql(dialect='postgres')} 因关联 "
+                f"候选 SQL 中未声明的聚合 {figure} 因关联 "
                 f"{'、'.join(repeated[0])} 而重复计算；请先汇总再关联。"
             )
     return None
