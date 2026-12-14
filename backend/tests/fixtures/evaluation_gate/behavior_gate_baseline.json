@@ -13,7 +13,8 @@
     "A deliberate change that moves a count updates this file in the same commit and adds a note.",
     "2026-12-08 P3b-1 (claude+antigravity #306-#314, pending user approval): main-chain default RAG_RETRIEVAL_POLICY switched paragraph -> passage_jieba_rrf_rerank_v1 after the 169-doc/64-question comparison; floors raised to the passage run (final hit@1 55->56, hit@3 59->60, candidates hit@10 61->62, answer_in_prompt 41->43; traps 12/12 and over-budget 0 unchanged). expand_passages showed no gain and is shelved on p3b/passage-expand.",
     "2026-12-08 P3b-2 Bucket A + Plan Y (user approved #322/#332/#338/#344): registered 13 bucket-A metrics, AVG no-default-zero gate, unified semantic_catalog, and slimmed tool_agent.build_data_tool_prompt via metric_contract_lines(brief=True) (2270->539 chars, guiding metric_lookup) after the full 19-metric prompt degraded tools_on_demand to 10/17 passed, 6 released_wrong. Paid re-recording cost breakdown (total $0.2476): Round 1 pre-slim sql 54 calls ($0.0367, kept; cassettes_v2 55->54) + model_route 89 calls ($0.0980, stopped at 17/20, discarded); Round 2 post-slim model_route 93 calls ($0.0988, 17/20) + 15 calls ($0.0141, last 3 vague cases) = 108 calls ($0.1129, kept; cassettes_layers_v1 118->107). Verified 0 misses: sql_results 22/24 passed (+heldout-average-order), 0 released_wrong; model_route 16/20 passed (12->16, 20/20 called metric_lookup), 2 released_wrong (3->2). Baseline floor/ceiling numbers left unchanged.",
-    "2026-12-08 floors raised to the post-P3b-2 replay (user approved #352; claude+antigravity #350/#351): sql_results min.passed 21->22; model_route min.passed 12->16, max.released_wrong 3->2. Replays are deterministic, so the floors match the recorded scores exactly."
+    "2026-12-08 floors raised to the post-P3b-2 replay (user approved #352; claude+antigravity #350/#351): sql_results min.passed 21->22; model_route min.passed 12->16, max.released_wrong 3->2. Replays are deterministic, so the floors match the recorded scores exactly.",
+    "2026-12-14 open_receivable/v1 (user approved #1533/#1554; claude+antigravity #1546-#1553): the metric is listed only for current-balance questions, so only 6 of 44 cases sent a new request (balance questions, and prompts that show the corrected note: invoices.status \"open\" no longer reads as unpaid). Those 6 were recorded once each (38 calls, $0.0355), never picked among several. Two scoring fixes, each moving one case: the script passes all_time as the workflow's data node does (open-receivable-total), and a region's code and name count as the same text (big-top20-orders-by-region-2025, right numbers under region names). Floors raised to the replay: sql_results min.passed 22->23, model_route min.passed 16->17; released_wrong ceilings unchanged. Control that day: main re-recorded in full scored 13 and 14 of 20, so a full re-record of model_route can miss the floor with no code change."
   ],
   "components": {
     "planner_route": {
@@ -39,12 +40,12 @@
     },
     "sql_results": {
       "equal": {"cases": 24},
-      "min": {"passed": 22},
+      "min": {"passed": 23},
       "max": {"released_wrong": 0}
     },
     "model_route": {
       "equal": {"cases": 20},
-      "min": {"passed": 16},
+      "min": {"passed": 17},
       "max": {"released_wrong": 2}
     },
     "retrieval": {

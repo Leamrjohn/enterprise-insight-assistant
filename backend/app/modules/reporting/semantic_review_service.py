@@ -301,7 +301,11 @@ class SemanticReviewService:
             "current_scope": "仅当前登录公司的已授权数据源和文档",
             "schema_snapshot": _catalog_payload(catalog, shown),
             # Plan review only routes; SQL review still gets the full contracts.
-            "registered_metrics": metric_contract_lines(catalog, brief=True),
+            "registered_metrics": metric_contract_lines(
+                catalog,
+                brief=True,
+                question=f"{question}\n{proposed_plan.get('resolved_question') or ''}",
+            ),
             "filter_value_definitions": _filter_values(catalog, shown),
         }
         reviewed_plan = self._review_plan_once(system_prompt, payload, proposed_plan)
@@ -399,7 +403,7 @@ class SemanticReviewService:
             "plan": plan,
             "candidate": candidate.model_dump(),
             "schema_snapshot": _catalog_payload(catalog, shown),
-            "registered_metrics": metric_contract_lines(catalog),
+            "registered_metrics": metric_contract_lines(catalog, question=question),
             "filter_value_definitions": _filter_values(catalog, shown),
         }
         review = self._review_sql_once(system_prompt, payload)

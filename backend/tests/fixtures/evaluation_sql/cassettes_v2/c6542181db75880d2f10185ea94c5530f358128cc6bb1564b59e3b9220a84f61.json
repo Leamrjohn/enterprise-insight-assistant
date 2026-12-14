@@ -1,0 +1,1 @@
+{"key": "c6542181db75880d2f10185ea94c5530f358128cc6bb1564b59e3b9220a84f61", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用 customers.region_code='NORTH' 对应华北区，sales_orders.status='delivered' 对应已交付订单，并以 order_date 限定 2025-08-01 至 2025-09-01，符合已审定的 delivered_order_count/v1 口径与计划的时间范围；NOT EXISTS 正确统计当月无已交付订单的华北区客户数。\",\"missing_requirements\":[]}"}

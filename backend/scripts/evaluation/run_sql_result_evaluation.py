@@ -228,6 +228,11 @@ def evaluate_case(
         )
     )
     context: dict = {"semantic_review_enabled": True, "plan": plan}
+    # As the workflow's data node does: a question about the whole history has no date.
+    from app.modules.workflow.orchestration.nodes.data import _asks_all_time
+
+    if _asks_all_time({"question": case["question"], "plan": plan}):
+        context["all_time"] = True
     if effective == "template":
         # T9b: whoever dispatches hands the template match to DataAgent.
         if routed_decision is not None:

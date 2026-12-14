@@ -26,6 +26,7 @@ from app.modules.analysis.catalog.semantic_catalog import (
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
+from app.modules.analysis.planner.facts import asks_current_balance
 from app.modules.runtime.context.engine import build_context, require_fit
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.sql import SQL
@@ -124,9 +125,12 @@ def build_sql_generation_system_prompt(
     catalog: SnapshotCatalog | None = None,
     *,
     shown_tables: set[str] | None = None,
+    question: str | None = None,
 ) -> str:
     if catalog is not None:
-        return _build_snapshot_sql_generation_system_prompt(catalog, shown_tables)
+        return _build_snapshot_sql_generation_system_prompt(
+            catalog, shown_tables, question
+        )
 
     table_lines = [
         (
@@ -208,11 +212,14 @@ def build_sql_generation_system_prompt(
 
 
 def _build_snapshot_sql_generation_system_prompt(
-    catalog: SnapshotCatalog, shown_tables: set[str] | None = None
+    catalog: SnapshotCatalog,
+    shown_tables: set[str] | None = None,
+    question: str | None = None,
 ) -> str:
     # Metric contracts always come from the full catalog so that they, and the
-    # rules above them, stay one identical prompt prefix for every question.
-    contract_lines = metric_contract_lines(catalog)
+    # rules above them, stay one identical prompt prefix for every question;
+    # only a balance question gets one more line at their end.
+    contract_lines = metric_contract_lines(catalog, question=question)
     hidden_tables = hidden_table_names(catalog, shown_tables or set())
     visible = narrow_catalog(catalog, shown_tables or set()) or catalog
     table_lines = [
@@ -285,10 +292,23 @@ def _build_snapshot_sql_generation_system_prompt(
 
 
 def metric_contract_lines(
-    catalog: SnapshotCatalog | None, *, brief: bool = False
+    catalog: SnapshotCatalog | None,
+    *,
+    brief: bool = False,
+    question: str | None = None,
 ) -> list[str]:
+    """question: lists an on_request metric (the balance) only when it asks for it.
+
+    None lists every metric; whoever answers a question must pass it.
+    """
     lines = []
     for definition in METRIC_DEFINITIONS.values():
+        if (
+            definition.on_request
+            and question is not None
+            and not asks_current_balance(question)
+        ):
+            continue
         if catalog is not None and not all(
             _catalog_contains_column(catalog, column)
             for column in definition.source_columns
@@ -448,7 +468,9 @@ class SQLGenerationService:
                 '"metric_definition_ref":"...","time_scope_column":"..."}}。'
             )
             # A failed attempt may have failed for lack of a table: show them all.
-            system_prompt = build_sql_generation_system_prompt(self._catalog)
+            system_prompt = build_sql_generation_system_prompt(
+                self._catalog, question=question
+            )
         else:
             prompt = (
                 "请针对以下用户问题生成候选 SQL。\n"
@@ -465,6 +487,7 @@ class SQLGenerationService:
                 shown_tables=self._tables_for(
                     question, required_concepts, evaluation_scope
                 ),
+                question=question,
             )
         # Raises ContextBudgetExceeded under enforce, before anything is reserved.
         manifest = sql_context_manifest(

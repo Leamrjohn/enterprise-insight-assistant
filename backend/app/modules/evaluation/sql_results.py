@@ -12,8 +12,12 @@ from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from app.modules.analysis.catalog.semantic_catalog import FILTER_VALUE_DEFINITIONS
+
 PASSING_VERDICTS = frozenset({"correct", "correct_extra_columns", "correct_no_data"})
 _AMOUNT = Decimal("0.01")
+# A region's code and its name are the same answer.
+_REGION_NAMES = FILTER_VALUE_DEFINITIONS["customers.region_code"]
 
 
 def _number(value: object) -> str | None:
@@ -37,7 +41,8 @@ def _row_values(row: Sequence[object], *, compare_text: bool) -> Counter:
         if number is not None:
             values[number] += 1
         elif compare_text:
-            values[str(value).strip()] += 1
+            text = str(value).strip()
+            values[_REGION_NAMES.get(text, text)] += 1
     return values
 
 

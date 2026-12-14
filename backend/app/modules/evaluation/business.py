@@ -878,7 +878,11 @@ def evaluate_case(
         return _multi_turn_result(case, observation)
     route_correct = case.expected_route == observation.actual_route
     entity_scope_status: CheckStatus
-    if observation.actual_entities is None or observation.actual_period is None:
+    actual_period = observation.actual_period
+    if actual_period is None and case.expected_period == "not_specified":
+        # The planner records a question without a period as an empty one.
+        actual_period = "not_specified"
+    if observation.actual_entities is None or actual_period is None:
         entity_scope_status = "unknown"
     else:
         entity_scope_status = (
@@ -893,7 +897,7 @@ def evaluate_case(
                     }
                 )
                 and _canonical_period(case.expected_period)
-                == _canonical_period(observation.actual_period)
+                == _canonical_period(actual_period)
             )
             else "failed"
         )

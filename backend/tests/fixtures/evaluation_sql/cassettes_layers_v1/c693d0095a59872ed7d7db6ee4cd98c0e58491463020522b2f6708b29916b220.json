@@ -1,0 +1,1 @@
+{"key": "c693d0095a59872ed7d7db6ee4cd98c0e58491463020522b2f6708b29916b220", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 使用已审定指标 payment_amount/v1（SUM(payments.amount)，业务时间列 payments.payment_date），并补充回款笔数与回款日期区间，完整覆盖“整体回款情况”的数据子问题；问题未指定时间范围，故不加时间筛选合理。是否“需要重点关注”属于归因/判断，可由后续知识节点结合文档证据处理，不构成 SQL 拒绝理由。\",\"missing_requirements\":[]}"}

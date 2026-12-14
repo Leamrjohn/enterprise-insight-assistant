@@ -1,0 +1,1 @@
+{"key": "b3bf23bedc8bd3ced0b1f4f022fd670ddc8f74e35fec318b638915498d605364", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选 SQL 与已审定指标 open_receivable/v1 的口径完全一致：SUM(invoices.invoice_amount - COALESCE(该发票回款合计,0))，不按状态筛选，覆盖全部发票，且问题未限定期间，符合 evaluation_scope。所需表 invoices、payments 及关联 payments.invoice_id = invoices.id 均在快照中。\",\"missing_requirements\":[]}"}

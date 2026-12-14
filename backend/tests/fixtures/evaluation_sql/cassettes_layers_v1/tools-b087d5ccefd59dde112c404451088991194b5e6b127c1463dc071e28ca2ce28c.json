@@ -1,0 +1,1 @@
+{"key": "tools-b087d5ccefd59dde112c404451088991194b5e6b127c1463dc071e28ca2ce28c", "text": null, "tool_calls": [{"id": "call_00_SnwO6AdWnQDu4i60ZKF31974", "name": "data_freshness", "arguments": "{\"metric\": \"回款金额\"}"}, {"id": "call_01_pF3exxAHpOyVd510JEBq3369", "name": "dimension_list", "arguments": "{\"field\": \"invoices.status\"}"}]}

@@ -252,6 +252,14 @@ def _assess_one_metric(
             }
         )
     )
+    limit_reason = _current_only_reason(statement, definition)
+    if limit_reason is not None:
+        return MetricQueryAssessment(
+            status="insufficient",
+            reason=limit_reason,
+            definition=definition,
+            lineage_columns=lineage_columns,
+        )
     if _has_disallowed_no_data_default(statement, aliases, definition):
         return MetricQueryAssessment(
             status="insufficient",
@@ -368,6 +376,47 @@ def _assess_one_metric(
     )
 
 
+def _current_only_reason(
+    statement: exp.Select, definition: MetricDefinition
+) -> str | None:
+    """Why the SQL asks a current-only metric for an overdue or past balance."""
+    # By bare name: an unqualified column in a join has no table to compare.
+    used = {column.name.lower() for column in statement.find_all(exp.Column)}
+    banned = {name.split(".", 1)[1] for name in definition.forbidden_columns}
+    if used & banned:
+        return (
+            f"{definition.display_name}只算当前未收，不能按 "
+            f"{'、'.join(sorted(used & banned))} 计算；逾期余额和截至某日的余额尚未定义。"
+        )
+    if not definition.requires_start_date:
+        return None
+    time_table, time_name = definition.time_column.split(".", 1)
+
+    def is_time(node: exp.Expression) -> bool:
+        return isinstance(node, exp.Column) and node.name.lower() == time_name
+
+    def qualify(node: exp.Expression) -> exp.Expression:
+        return exp.column(time_name, table=time_table) if is_time(node) else node
+
+    conditions = [
+        node.this for node in statement.find_all(exp.Where, exp.Having, exp.If)
+    ] + [
+        join.args["on"] for join in statement.find_all(exp.Join) if join.args.get("on")
+    ]
+    for condition in conditions:
+        if not any(map(is_time, condition.find_all(exp.Column))):
+            continue
+        has_start, _ = _time_bound_flags(
+            condition.copy().transform(qualify), {}, definition.time_column
+        )
+        if not has_start:
+            return (
+                f"{definition.display_name}按全部回款扣减，{time_name} 只有截止日期时"
+                "算不出截至那天的余额；请写明开始日期，或去掉该条件查当前余额。"
+            )
+    return None
+
+
 def _undeclared_aggregate_reason(
     statement: exp.Select,
     aliases: dict[str, str],
@@ -389,6 +438,8 @@ def _undeclared_aggregate_reason(
     for node in statement.find_all(exp.Sum, exp.Avg, exp.Count):
         if (
             id(node) in declared_ids
+            # A part of a declared formula: the formula was matched as a whole.
+            or id(node.find_ancestor(exp.AggFunc)) in declared_ids
             or not _is_reported(node)
             or node.find_ancestor(exp.Where, exp.Having) is not None
         ):
@@ -824,13 +875,30 @@ def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
 
 
 def _canonical_expression(argument: exp.Expression, aliases: dict[str, str]) -> str:
+    """One spelling per formula: real table names, and either order around "="."""
+
     def qualify(node: exp.Expression) -> exp.Expression:
         if isinstance(node, exp.Column):
-            table, name = _canonical_column(node, aliases).split(".", 1)
+            # As PostgreSQL resolves names: the subquery's own tables come first.
+            inner = node.find_ancestor(exp.Select)
+            own = _select_table_aliases(inner) if inner is not None else {}
+            scope = {**aliases, **own} if node.table or not own else own
+            table, name = _canonical_column(node, scope).split(".", 1)
             return exp.column(name, table=table)
         return node
 
-    return argument.unnest().copy().transform(qualify).sql(dialect="postgres")
+    tree = argument.unnest().copy()
+    tree.parent = None
+    tree = tree.transform(qualify)
+    for table in tree.find_all(exp.Table):
+        table.set("alias", None)
+    for equality in tree.find_all(exp.EQ):
+        left, right = sorted(
+            (equality.this, equality.expression), key=lambda side: side.sql()
+        )
+        equality.set("this", left)
+        equality.set("expression", right)
+    return tree.sql(dialect="postgres")
 
 
 def _has_required_equality(

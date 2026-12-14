@@ -251,6 +251,6 @@ def test_plan_review_gets_brief_metric_lines_only():
         catalog=catalog,
     )
     sent = json.loads(gateway.calls[0]["prompt"])["registered_metrics"]
-    assert sent == metric_contract_lines(catalog, brief=True)
+    assert sent == metric_contract_lines(catalog, brief=True, question="华东区销售额")
     assert len(sent) > 1
     assert sent != metric_contract_lines(catalog)
