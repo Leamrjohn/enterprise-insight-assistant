@@ -672,3 +672,22 @@ def test_round_calls_cover_only_the_nodes_the_retry_reruns(
     from app.modules.workflow.orchestration.nodes.smart_router import _round_calls
 
     assert set(_round_calls(action, {"plan": {"route": route}})) == nodes
+
+
+def test_failed_data_is_partial_only_when_reviewed_documents_remain() -> None:
+    def outcome(route: str, findings: list[dict]) -> str:
+        state = {
+            "plan": {"route": route},
+            "data_outcome": {"status": "failed"},
+            "data_result": {"status": "failed"},
+            "knowledge_result": {"status": "ready"},
+            "review_result": {
+                "report": {"status": "partial", "document_findings": findings}
+            },
+        }
+        return smart_router_node(state)["terminal_result"]["outcome"]
+
+    kept = [{"statement": "续约一年。"}]
+    assert outcome("hybrid", kept) == "insufficient_evidence"
+    assert outcome("hybrid", []) == "failed"
+    assert outcome("data_only", kept) == "failed"

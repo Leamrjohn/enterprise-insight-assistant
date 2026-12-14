@@ -15,14 +15,15 @@ from app.modules.reporting.citation_patterns import CITATION_PATTERN
 #   is read (百万亿, never 百万 + 亿); a chain or English word missing from
 #   _UNIT_SCALE (千, 兆, 百万亿, millions) is read but never matched, so it fails closed.
 #   A chain followed by 克/米/瓦/分 is a measure word (千克, 百分点), not a multiplier.
-#   shortcut: single letters (3M, 5K, 2B) are not read as units because "5 B 类客户"
-#   is common; such an answer is checked as the bare digits. Revisit if models write 3M.
+# - K, M and B are units only when glued to the digits (3M); "5 B 类客户" and
+#   "5B类客户" name a customer tier.
 _NUMBER_PATTERN = re.compile(
     r"(?:(?<![A-Za-z0-9_])(?P<minus>-))?"
     r"(?<![\d.,])(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
     r"(?P<fraction>\.\d+)?"
     r"(?P<percent>%)?"
-    r"(?:\s*(?P<unit>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])"
+    r"(?:(?P<letter>[KkMmBb])(?![A-Za-z0-9类级])"
+    r"|\s*(?P<unit>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])"
     r"|(?i:thousands?|millions?|billions?)(?![A-Za-z])))?"
 )
 _UNIT_SCALE = {
@@ -35,8 +36,12 @@ _UNIT_SCALE = {
     "百亿": Decimal(10) ** 10,
     "千亿": Decimal(10) ** 11,
     "万亿": Decimal(10) ** 12,
+    "K": Decimal(10) ** 3,
+    "M": Decimal(10) ** 6,
+    "B": Decimal(10) ** 9,
 }
 _PERCENT_COLUMN = re.compile(r"%|百分")
+_RATE_COLUMN = re.compile(r"率|占比|比例")
 
 
 class _Number(NamedTuple):
@@ -58,42 +63,43 @@ def _read_numbers(text: str) -> list[_Number]:
             shown = Decimal(raw)
         except InvalidOperation:
             continue
-        unit = match["unit"] or ""
+        unit = match["unit"] or (match["letter"] or "").upper()
         scale = _UNIT_SCALE.get(unit, None) if unit else Decimal(1)
         numbers.append(_Number(shown, scale, bool(match["percent"]), unit))
     return numbers
 
 
-def _source_values(
-    value: object, *, percent_column: bool
-) -> list[tuple[Decimal, bool]]:
+def _in_percent_units(value: Decimal, column: str) -> bool:
+    """A rate column may hold 0.35 or 35; only the second is already a percent."""
+    return bool(
+        _PERCENT_COLUMN.search(column)
+        or (_RATE_COLUMN.search(column) and abs(value) > 1)
+    )
+
+
+def _source_values(value: object, *, column: str = "") -> list[tuple[Decimal, bool]]:
     """(value, is_percent) for every number in a cell, row or document text."""
     if isinstance(value, dict):
         return [
             item
             for key, cell in value.items()
-            for item in _source_values(
-                cell,
-                percent_column=percent_column or bool(_PERCENT_COLUMN.search(str(key))),
-            )
+            for item in _source_values(cell, column=f"{column} {key}")
         ]
     if isinstance(value, (list, tuple)):
-        return [
-            item
-            for cell in value
-            for item in _source_values(cell, percent_column=percent_column)
-        ]
+        return [item for cell in value for item in _source_values(cell, column=column)]
     if value is None or isinstance(value, bool):
         return []
     if isinstance(value, (int, float, Decimal)):
         try:
-            return [(Decimal(str(value)), percent_column)]
+            number = Decimal(str(value))
         except InvalidOperation:
             return []
+        return [(number, _in_percent_units(number, column))]
     return [
-        (number.shown * number.scale, percent_column or number.percent)
+        (amount, number.percent or _in_percent_units(amount, column))
         for number in _read_numbers(str(value))
         if number.scale is not None
+        for amount in [number.shown * number.scale]
     ]
 
 
@@ -105,13 +111,9 @@ def _row_values(evidence: dict) -> list[tuple[Decimal, bool]]:
         if isinstance(row, (list, tuple)) and columns:
             for index, cell in enumerate(row):
                 name = str(columns[index]) if index < len(columns) else ""
-                values.extend(
-                    _source_values(
-                        cell, percent_column=bool(_PERCENT_COLUMN.search(name))
-                    )
-                )
+                values.extend(_source_values(cell, column=name))
         else:
-            values.extend(_source_values(row, percent_column=False))
+            values.extend(_source_values(row))
     return values
 
 
@@ -129,12 +131,12 @@ def _display_matches_source(
         if not number.percent:
             candidates.append(value)
             continue
-        # A ratio (0.5) is shown as 50%, never as 0.5%; a value already in percent
-        # units, or one above 1, may be shown as it is.
-        if not is_percent and Decimal(-1) <= value <= 1:
-            candidates.append(value * 100)
-        if is_percent or abs(value) > 1:
+        # A value in percent units is shown as it is and a ratio (0.5) as 50%, never
+        # as 0.5%. Anything else is a count or an amount: 50 orders are not 50%.
+        if is_percent:
             candidates.append(value)
+        elif abs(value) <= 1:
+            candidates.append(value * 100)
     for candidate in candidates:
         in_display_units = candidate / number.scale
         if in_display_units == number.shown:
@@ -164,6 +166,15 @@ def _without_trusted_evidence_labels(answer: str, data_result: dict | None) -> s
     return sanitized
 
 
+def numbers_backed_by(text: str, sources: list[str]) -> bool:
+    """Whether every number in the text appears in one of the source texts."""
+    values = [value for source in sources for value in _source_values(source)]
+    return all(
+        _display_matches_source(number, values)
+        for number in _read_numbers(CITATION_PATTERN.sub("", text))
+    )
+
+
 def validate_numbers(
     answer: str,
     data_result: dict | None,
@@ -189,7 +200,7 @@ def validate_numbers(
         value
         for evidence in knowledge_evidences or []
         if isinstance(evidence, dict)
-        for value in _source_values(evidence.get("content"), percent_column=False)
+        for value in _source_values(evidence.get("content"))
     )
     if not source_values:
         return False, ["数据源中没有数值，无法校验答案中的数字"]

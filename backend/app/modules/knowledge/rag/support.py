@@ -2,7 +2,8 @@
 
 The model judges meaning, because code cannot.  Code then has the last word on
 what it can verify: a citation must come from what was retrieved and the cited
-document must be valid in the period asked about.  Anything not positively
+document must be valid in the period asked about.  A sentence that cites nothing
+must read as a limit, or repeat confirmed figures.  Anything not positively
 confirmed is removed.
 """
 
@@ -16,6 +17,7 @@ from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.modules.knowledge.rag.validity import ValidityWindow
+from app.modules.reporting.numeric_validation import numbers_backed_by
 from app.modules.runtime.context.engine import build_context, require_fit
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.support import SUPPORT
@@ -24,6 +26,15 @@ from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 _SENTENCE_END = re.compile(r"(?<=[。！？!?；;\n])")
+# "2. 资料未说明" and "3）…" number a list; the digit states nothing.
+_LIST_MARK = re.compile(r"^\s*[（(]?\d{1,2}(?:[）)、]|[.．](?!\d))")
+# What a sentence about missing material says.
+# shortcut: words, not meaning; a denied fact ("公司没有裁员") still reads as a limit.
+# Upgrade to a cited verdict if such sentences show up in published answers.
+_LIMIT = re.compile(
+    r"未(?!来)|没有|无法|不能|不足|不够|不代表|不适用|不涉及|不包含|仅|缺少|缺乏"
+    r"|无相关|无记录|暂无|尚无|并无|无从|需(?:要)?(?:另行|进一步|补充|核实|结合)"
+)
 
 
 def _system_prompt(has_confirmed_facts: bool) -> str:
@@ -136,15 +147,38 @@ def _parse(raw_output: str) -> dict[int, SentenceVerdict]:
     return {verdict.index: verdict for verdict in parsed.verdicts}
 
 
+def _overrule_uncited(
+    verdict: str, text: str, question: str, chunks: list[str], facts: list[str]
+) -> str | None:
+    """Why a sentence without a citation may not stay, or None when it may."""
+    stated = _LIST_MARK.sub("", text)
+    if verdict == "data_fact":
+        if not facts:
+            return "no confirmed facts exist"
+        # The year or customer number comes from the question; the figure must not.
+        if numbers_backed_by(stated, [question]) or not numbers_backed_by(
+            stated, [question, *facts]
+        ):
+            return "not a confirmed figure"
+        return None
+    if not _LIMIT.search(stated):
+        return "states no limit"
+    if not numbers_backed_by(stated, [question, *chunks, *facts]):
+        return "number found in no source"
+    return None
+
+
 def apply_code_checks(
     sentences: list[str],
     verdicts: dict[int, SentenceVerdict],
     evidences: list[dict],
     window: ValidityWindow,
     *,
-    has_confirmed_facts: bool,
+    question: str,
+    confirmed_facts: list[str],
 ) -> SupportOutcome:
     by_chunk = {evidence["chunk_id"]: evidence for evidence in evidences}
+    chunks = [evidence["content"] for evidence in evidences]
     checked = []
     for index, text in enumerate(sentences):
         verdict = verdicts.get(index)
@@ -152,17 +186,12 @@ def apply_code_checks(
             checked.append(
                 CheckedSentence(text, "missing", (), False, "model gave no verdict")
             )
-        elif verdict.verdict == "boundary":
-            checked.append(CheckedSentence(text, "boundary", (), True))
-        elif verdict.verdict == "data_fact":
+        elif verdict.verdict in ("boundary", "data_fact"):
+            overruled = _overrule_uncited(
+                verdict.verdict, text, question, chunks, confirmed_facts
+            )
             checked.append(
-                CheckedSentence(
-                    text,
-                    "data_fact",
-                    (),
-                    has_confirmed_facts,
-                    None if has_confirmed_facts else "no confirmed facts exist",
-                )
+                CheckedSentence(text, verdict.verdict, (), overruled is None, overruled)
             )
         elif verdict.verdict != "supported":
             checked.append(CheckedSentence(text, verdict.verdict, (), False))
@@ -238,5 +267,6 @@ def check_support(
         _parse(raw_output),
         evidences,
         window,
-        has_confirmed_facts=bool(confirmed_facts),
+        question=question,
+        confirmed_facts=confirmed_facts or [],
     )

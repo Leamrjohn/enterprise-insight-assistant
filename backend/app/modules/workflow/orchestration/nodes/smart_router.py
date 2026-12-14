@@ -63,6 +63,16 @@ def _round_tokens(calls: dict[str, int]) -> int:
     )
 
 
+def _keeps_documents(state: WorkflowState) -> bool:
+    """A mixed question whose data failed still has reviewed document findings."""
+    report = (state.get("review_result") or {}).get("report") or {}
+    return (
+        (state.get("plan") or {}).get("route") == "hybrid"
+        and report.get("status") == "partial"
+        and bool(report.get("document_findings"))
+    )
+
+
 def _smart_router_node(state: WorkflowState) -> NodeStep:
     """Bounded policy engine: choose a node from typed execution state only."""
     action, reason = choose_next_action(state)
@@ -110,6 +120,7 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
                 "data_insufficient",
                 "no_matching_records",
             }
+            or (reason == "data_failed" and _keeps_documents(state))
             else "failed"
             if reason == "non_retryable_or_unknown_failure"
             or reason.endswith(("_denied", "_failed"))

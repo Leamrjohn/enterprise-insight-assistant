@@ -539,3 +539,78 @@ def test_knowledge_only_failed_validation_publishes_a_valid_partial() -> None:
         item["code"] for item in report["limitations"]
     ]
     FinalAnalysisReport.model_validate(report)
+
+
+def _mixed_question_without_data(answer="续约一年。", evidences=None, **review):
+    class Reviewer:
+        def review_evidence(self, **kwargs: object) -> EvidenceSemanticReview:
+            return EvidenceSemanticReview(
+                **{
+                    "verdict": "partial",
+                    "reason": "缺少采购金额。",
+                    "limitations": [],
+                    "supported_document_chunk_ids": [42],
+                    **review,
+                }
+            )
+
+    return ReviewerAgent(
+        semantic_reviewer=Reviewer(),
+        citation_validator=lambda *args, **kwargs: (True, []),
+    ).run(
+        AgentInput(
+            question="采购金额是多少？续约建议是什么？",
+            user_id=7,
+            context={
+                "semantic_review_enabled": True,
+                "plan": {"route": "hybrid", "intent": {"kind": "business_metric"}},
+                "data_result": {
+                    "status": "failed",
+                    "error_code": "metric_contract_insufficient",
+                },
+                "knowledge_result": {
+                    "status": "ready",
+                    "answer": answer,
+                    "evidences": evidences
+                    or [{"chunk_id": 42, "document_id": 1, "content": "续约一年。"}],
+                },
+            },
+        )
+    )
+
+
+def test_mixed_question_keeps_confirmed_documents_when_data_is_missing() -> None:
+    result = _mixed_question_without_data()
+    assert "续约一年" in (result.answer or "")
+    report = result.evidence[0]["report"]
+    assert report["status"] == "partial"
+    assert report["document_findings"]
+    assert "data_unavailable" in [item["code"] for item in report["limitations"]]
+
+
+@pytest.mark.parametrize(
+    "review",
+    [
+        {"verdict": "unsupported"},
+        {"hypothesis_verdict": "weak"},
+        {"hypothesis_verdict": "contradicted"},
+        {"supported_document_chunk_ids": []},
+        {"supported_document_chunk_ids": [99]},
+        {
+            "evidences": [
+                {"chunk_id": 42, "document_id": 1, "content": "续约一年。"},
+                {"chunk_id": 43, "document_id": 2, "content": "其他。"},
+            ]
+        },
+    ],
+)
+def test_mixed_question_drops_documents_the_review_did_not_confirm(review) -> None:
+    result = _mixed_question_without_data(**review)
+    assert "续约一年" not in (result.answer or "")
+    assert not result.evidence[0]["report"]["document_findings"]
+
+
+def test_kept_documents_still_pass_the_final_number_check() -> None:
+    result = _mixed_question_without_data(answer="续约 3 年。")
+    assert "续约 3 年" not in (result.answer or "")
+    assert result.evidence[0]["answer_validation"]["numbers_valid"] is False

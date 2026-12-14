@@ -180,6 +180,28 @@ def test_measure_words_and_tier_letters_are_not_multipliers():
     assert validate_numbers("共 5 B 类客户", _data(["客户数"], [[5]]))[0] is True
 
 
-def test_single_letter_suffix_is_a_known_unread_unit():
-    # Known limit (see numeric_validation): 3M is checked as the bare digits 3.
-    assert validate_numbers("营收 3M", _data(["营收"], [[3]]))[0] is True
+def test_a_glued_letter_is_a_unit():
+    for answer, digits, amount in (
+        ("营收 3M", 3, 3_000_000),
+        ("营收 5k", 5, 5_000),
+        ("营收 2B", 2, 2_000_000_000),
+    ):
+        assert validate_numbers(answer, _data(["营收"], [[digits]]))[0] is False, answer
+        assert validate_numbers(answer, _data(["营收"], [[amount]]))[0] is True, answer
+
+
+def test_a_glued_tier_letter_is_not_a_unit():
+    assert validate_numbers("共 5B类客户", _data(["客户数"], [[5]]))[0] is True
+
+
+# ── a count is not a percentage ───────────────────────────────────────────
+def test_a_count_does_not_back_a_percentage():
+    data = _data(["订单数"], [[50]])
+    assert validate_numbers("占全部订单的 50%", data)[0] is False
+    assert validate_numbers("共 50 笔订单", data)[0] is True
+
+
+def test_a_rate_column_backs_a_percentage_in_either_form():
+    for column in ("毛利率", "退款金额占比", "退款金额占销售额比例"):
+        assert validate_numbers("为 35%", _data([column], [[0.35]]))[0] is True
+        assert validate_numbers("为 35.2%", _data([column], [[35.2]]))[0] is True
