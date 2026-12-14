@@ -226,6 +226,24 @@ FILTER_VALUE_DEFINITIONS = {
 }
 
 
+# Columns whose stored values name a business entity.  Schema discovery reads
+# their distinct values so a question's "华东医疗器械客户009" reaches the SQL
+# prompt as the literal the database holds.  Never people, notes or free text.
+ENTITY_VALUE_COLUMNS = (
+    "cost_centers.department",
+    "cost_centers.name",
+    "customers.customer_code",
+    "customers.industry",
+    "customers.name",
+    "product_categories.name",
+    "products.name",
+    "regions.name",
+    "suppliers.category",
+    "suppliers.name",
+    "suppliers.supplier_code",
+)
+
+
 def is_allowed_table(table: str) -> bool:
     return table in BUSINESS_TABLES
 
