@@ -21,6 +21,7 @@ def validate_sql(
     """
     statement = _parse_single_select(sql)
     _validate_no_side_effects(statement)
+    _validate_cte_names(statement, allowed_tables, catalog)
     _validate_tables(statement, allowed_tables, catalog)
 
 
@@ -132,19 +133,52 @@ def _validate_no_side_effects(statement: exp.Select) -> None:
                 raise ValueError(f"函数 {denied} 不允许在业务查询中使用")
 
 
+def _folded(identifier: exp.Expression | None) -> str:
+    """The name PostgreSQL resolves: unquoted identifiers are lower case."""
+    if not isinstance(identifier, exp.Identifier):
+        return ""
+    return identifier.name if identifier.args.get("quoted") else identifier.name.lower()
+
+
+def _cte_name(cte: exp.Expression) -> str:
+    return _folded(cte.args["alias"].this)
+
+
 def _visible_cte_names(table: exp.Table) -> set[str]:
     """CTE names this table can refer to: only those of the queries around it.
 
-    A CTE inside a subquery must not hide a real table of the same name outside it.
+    A CTE inside a subquery must not hide a real table of the same name outside
+    it, and inside a WITH only the CTEs written earlier exist: PostgreSQL reads a
+    CTE's own name, or a later one, as the real table.
     """
     names: set[str] = set()
+    child: exp.Expression = table
     node = table.parent
     while node is not None:
+        if isinstance(node, exp.With):
+            names.update(_cte_name(cte) for cte in node.expressions[: child.index])
         with_ = node.args.get("with_")
-        if isinstance(with_, exp.With):
-            names.update(cte.alias_or_name for cte in with_.expressions)
-        node = node.parent
+        if isinstance(with_, exp.With) and with_ is not child:
+            names.update(_cte_name(cte) for cte in with_.expressions)
+        child, node = node, node.parent
     return names
+
+
+def _validate_cte_names(
+    statement: exp.Select, allowed_tables: set[str], catalog: SnapshotCatalog | None
+) -> None:
+    """A CTE may not pass itself off as a business or system table."""
+    for with_ in statement.find_all(exp.With):
+        if with_.args.get("recursive"):
+            raise ValueError("不允许使用递归查询（WITH RECURSIVE）")
+        for cte in with_.expressions:
+            name = cte.alias_or_name.lower()
+            if (
+                name.startswith("pg_")
+                or name in allowed_tables
+                or (catalog is not None and catalog.has_table(name))
+            ):
+                raise ValueError(f"临时结果名 {name!r} 不能与数据表或系统表同名")
 
 
 def _validate_tables(
@@ -160,7 +194,7 @@ def _validate_tables(
             raise ValueError("不允许指定数据库或Schema")
 
         table_name = table_node.name
-        if table_name in _visible_cte_names(table_node):
+        if _folded(table_node.this) in _visible_cte_names(table_node):
             continue
 
         physical_table_count += 1

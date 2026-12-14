@@ -38,7 +38,7 @@ def _apply_row_limit(sql: str, max_rows: int) -> str:
 def _mask_sensitive_rows(rows):
     """对两个只读执行路径使用同一套展示脱敏规则。"""
     sensitive_patterns = {
-        "mobile": (re.compile(r"1[3-9]\d{9}"), lambda m: m[:3] + "****" + m[7:]),
+        "mobile": (re.compile(r"1[3-9]\d{9}"), lambda m: m[0][:3] + "****" + m[0][7:]),
     }
 
     masked_rows = []

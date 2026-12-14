@@ -98,3 +98,61 @@ def test_parallel_failed_logins_cannot_slip_past_the_limit():
         sum(r.status_code == 429 for r in responses)
         >= 50 - middleware.LOGIN_MAX_FAILURES
     )
+
+
+def _bearer(user_id: int) -> dict[str, str]:
+    from types import SimpleNamespace
+
+    from app.modules.identity.authentication import create_access_token
+
+    token, _ = create_access_token(user=SimpleNamespace(id=user_id, auth_version=1))
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _allowed(http, headers=lambda i: {}, path="/ping", tries=400) -> int:
+    return sum(
+        http.get(path, headers=headers(i)).status_code != 429 for i in range(tries)
+    )
+
+
+def test_signed_in_users_have_their_own_larger_allowance(client):
+    http, _ = client
+    one, two = _bearer(1), _bearer(2)
+
+    assert _allowed(http, lambda i: one) == 300
+    assert http.get("/ping", headers=two).status_code == 200
+    assert http.get("/ping").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        lambda i: {},
+        lambda i: {"X-API-Key": f"fake-{i}"},
+        lambda i: {"Authorization": f"Bearer fake-{i}"},
+    ],
+)
+def test_made_up_credentials_share_the_hosts_allowance(client, headers):
+    http, _ = client
+    assert _allowed(http, headers, tries=150) == 100
+
+
+def test_health_checks_are_never_limited(client):
+    http, _ = client
+    assert _allowed(http, path="/health/live", tries=150) == 150
+    assert _allowed(http, path="/healthy", tries=150) == 100
+
+
+def test_reapplying_shares_the_password_guess_limit(client):
+    http, _ = client
+    path = "/auth/membership-applications/reapply"
+
+    @http.app.post(path)
+    def reapply():
+        raise HTTPException(status_code=409)
+
+    for _ in range(middleware.LOGIN_MAX_FAILURES):
+        assert http.post(path, json={}).status_code == 409
+
+    assert http.post(path, json={}).status_code == 429
+    assert http.post("/auth/login", json={"password": "right"}).status_code == 429
