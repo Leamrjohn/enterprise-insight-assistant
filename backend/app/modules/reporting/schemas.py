@@ -201,10 +201,11 @@ class FinalAnalysisReport(BaseModel):
         # T9c: a stated assumption is a premise, not a gap in the evidence.
         # P0.5: so is a suspected-data label (T14); the review policy, not the
         # report status, decides whether such a report waits for a person.
+        # "all_time" only states that the user asked for the whole history.
         gaps = [
             item
             for item in self.limitations
-            if item.code not in {"assumption", "suspected_data"}
+            if item.code not in {"assumption", "suspected_data", "all_time"}
         ]
         if self.status == "completed":
             if not self.confirmed_facts and not self.document_findings:

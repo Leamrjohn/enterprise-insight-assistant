@@ -14,6 +14,7 @@ from app.modules.analysis.planner.assumptions import all_time_limitations
 from app.modules.analysis.planner.facts import asks_all_time
 from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.memory.service import business_valid_until
+from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.orchestration import nodes
 
 QUESTION = "历史累计销售额是多少？"
@@ -167,6 +168,30 @@ def test_a_replayed_all_time_query_passes_again_and_the_report_says_so(all_time)
     assert output.success is all_time
     notes = all_time_limitations({"evidence": output.evidence})
     assert [note["code"] for note in notes] == (["all_time"] if all_time else [])
+
+
+def test_the_all_time_note_is_not_a_gap_in_the_report():
+    metric = {"status": "supported", "time_column": "sales_orders.order_date"}
+    report = {
+        "status": "completed",
+        "executive_summary": "历史累计销售额 100 元",
+        "confirmed_facts": [
+            {
+                "fact_id": "f1",
+                "statement": "历史累计销售额 100 元",
+                "data_evidence_ids": ["e1"],
+            }
+        ],
+        "data_evidence": [{"evidence_id": "e1", "purpose": "销售额"}],
+        "limitations": all_time_limitations(
+            {"evidence": [{"metric_assessment": metric}]}
+        ),
+    }
+
+    assert FinalAnalysisReport.model_validate(report).limitations[0].code == "all_time"
+    # Nor can it alone explain why a report is partial.
+    with pytest.raises(ValueError, match="partial"):
+        FinalAnalysisReport.model_validate({**report, "status": "partial"})
 
 
 def test_no_note_when_the_time_column_was_used_or_nothing_was_confirmed():
