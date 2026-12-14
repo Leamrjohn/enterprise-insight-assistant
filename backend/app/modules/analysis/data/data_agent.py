@@ -15,6 +15,7 @@ from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.data.query_validation import assess_query_result
+from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import SQLGenerationService
 from app.modules.analysis.data.template_matching import (
     execute_template_route,
@@ -31,6 +32,24 @@ from pydantic import ValidationError
 
 def _max_data_attempts() -> int:
     return get_settings().data_max_attempts
+
+
+def _record_rejection(
+    attempts: dict[str, Any], candidate: SQLCandidate, code: str, reason: str
+) -> None:
+    """Keep every refused SQL, not only the last, to see whether a retry helps.
+
+    data_node moves these out of attempts, which the evidence review model reads.
+    """
+    contract = candidate.query_contract
+    attempts.setdefault("rejections", []).append(
+        {
+            "code": code,
+            "reason": reason,
+            "metric_ref": contract.metric_definition_ref if contract else None,
+            "sql": candidate.sql,
+        }
+    )
 
 
 def _concept_key(value: object) -> str:
@@ -146,7 +165,7 @@ class DataAgent(Agent):
         data_required_capabilities = [
             item for item in required_capabilities if item != "document_evidence"
         ]
-        attempts = {
+        attempts: dict[str, Any] = {
             "model_attempts": 0,
             "sql_attempts": 0,
         }
@@ -301,6 +320,12 @@ class DataAgent(Agent):
                         ],
                     )
                 if semantic_review.decision == "repair":
+                    _record_rejection(
+                        attempts,
+                        candidate,
+                        "sql_semantic_error",
+                        semantic_review.reason,
+                    )
                     if attempt_index < _max_data_attempts() - 1:
                         repair_reason = "sql_semantic_error"
                         previous_sql = candidate.sql
@@ -330,6 +355,12 @@ class DataAgent(Agent):
                 input.context.get("semantic_review_enabled")
                 and metric_assessment.status != "supported"
             ):
+                _record_rejection(
+                    attempts,
+                    candidate,
+                    "metric_contract_" + metric_assessment.status,
+                    metric_assessment.reason,
+                )
                 if attempt_index < _max_data_attempts() - 1:
                     repair_reason = "metric_contract_" + metric_assessment.status
                     # Off by default: it changes prompts, so recorded replays would miss.

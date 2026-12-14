@@ -175,6 +175,36 @@ def test_off_records_model_chosen_but_runs_fixed(monkeypatch):
     }
 
 
+@pytest.mark.parametrize(
+    ("success", "error_code"),
+    [
+        (True, None),
+        (False, "no_matching_records"),
+        (False, "sql_semantic_unsupported"),
+        (False, "metric_contract_insufficient"),
+    ],
+)
+def test_rejected_sql_is_stored_but_never_reaches_a_prompt(
+    monkeypatch, success, error_code
+):
+    """data_result goes to the evidence review model; checkpoint_patch does not."""
+    _set_mode(monkeypatch, "off")
+    rejected = [{"code": "c", "reason": "r", "metric_ref": None, "sql": "SELECT 1"}]
+    output = _ok()
+    output.success, output.error_code = success, error_code
+    output.attempts["rejections"] = rejected
+    _fake_agents(monkeypatch, output)
+
+    res = nodes.data_node(_state(*PLAIN))
+
+    assert "rejections" not in res["data_result"]["attempts"]
+    assert "rejections" not in res["data_outcome"]["output"]["attempts"]
+    assert res["data_outcome"]["checkpoint_patch"] == {
+        "stage": "querying_data",
+        "sql_rejections": rejected,
+    }
+
+
 def test_enforce_runs_model_chosen_directly_without_a_fixed_pass(monkeypatch):
     _set_mode(monkeypatch, "all")
     calls = _fake_agents(monkeypatch, _ok())
