@@ -1,3 +1,4 @@
+import app.modules.workflow.tasks as analysis_tasks
 import pytest
 from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
@@ -12,6 +13,7 @@ from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution import claim_execution
 from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
 from app.modules.workflow.tasks import _publish_approved_draft
+from sqlalchemy import text
 
 
 def _completed_draft(*, chunk_id: int) -> dict:
@@ -300,3 +302,73 @@ def test_reject_refuses_a_task_of_another_company(db_session, test_user) -> None
             reviewer=test_user,
             note=None,
         )
+
+
+def _claimed_publication(db_session, test_user, name: str):
+    """An approved draft whose publishing execution is claimed, with its message."""
+    company = Company(name=name)
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    draft = {
+        **_completed_draft(chunk_id=1),
+        "hypotheses": [],
+        "recommendations": [],
+        "document_citations": [],
+    }
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="华东销售额是多少",
+        status="queued",
+        stage="queued",
+        result_data={
+            "report_draft": draft,
+            "answer": "结论。",
+            "review_publish_only": True,
+        },
+    )
+    db_session.add(task)
+    db_session.commit()
+    execution = claim_execution(
+        db_session, task_id=task.id, celery_task_id=name, worker_id="test"
+    )
+    assert execution is not None
+    return task, execution
+
+
+def test_a_failed_message_write_leaves_the_task_unpublished(
+    db_session, test_user, monkeypatch
+) -> None:
+    task, execution = _claimed_publication(db_session, test_user, "atomic-message")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("message write failed")
+
+    monkeypatch.setattr(analysis_tasks, "_sync_assistant_message", broken)
+    with pytest.raises(RuntimeError):
+        _publish_approved_draft(db_session, execution.task, execution)
+    db_session.rollback()
+    db_session.expire_all()
+
+    stored = db_session.get(AnalysisTask, task.id)
+    assert stored.status == "running"
+    assert "report_draft" in stored.result_data
+
+
+def test_a_failed_memory_write_does_not_stop_publication(
+    db_session, test_user, monkeypatch
+) -> None:
+    task, execution = _claimed_publication(db_session, test_user, "atomic-memory")
+
+    def broken(db, **_kwargs):
+        db.execute(text("SELECT 1 FROM no_such_table"))
+
+    monkeypatch.setattr(analysis_tasks, "persist_report_memory", broken)
+    _publish_approved_draft(db_session, execution.task, execution)
+    db_session.rollback()
+    db_session.expire_all()
+
+    stored = db_session.get(AnalysisTask, task.id)
+    assert stored.status == "completed"
+    assert stored.report is not None

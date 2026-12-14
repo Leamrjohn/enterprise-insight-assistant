@@ -64,6 +64,7 @@ from app.modules.organizations.models import (
     Company,
     SchemaSnapshot,
 )
+from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
@@ -488,6 +489,15 @@ def _save_conversation_state(
         )
 
 
+def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> None:
+    """Optional: a memory that cannot be saved must not undo the publication."""
+    try:
+        with db.begin_nested():
+            persist_report_memory(db, task=record, report=report)
+    except Exception:
+        logger.exception("Task %s published without its report memory", record.id)
+
+
 def _queue_summary(record: AnalysisTask) -> None:
     """C9: summarize once the publish is committed.
 
@@ -654,12 +664,14 @@ def _save_workflow_result(
         result_summary=final_answer,
         result_data=result_data,
         error_message=error_message,
+        # Committed below with the assistant message: both are saved or neither.
+        commit=False,
     ):
         logger.info("Task %s execution lost ownership before final publish", record.id)
         return
     db.refresh(record)
     if report is not None and task_status in {"completed", "partial"}:
-        persist_report_memory(db, task=record, report=report)
+        _remember_report(db, record, report)
     if task_status != "failed":
         _save_conversation_state(db, record, workflow_result.get("conversation_state"))
     if task_status == "needs_clarification":
@@ -710,13 +722,14 @@ def _publish_approved_draft(
         result_summary=summary,
         result_data=result_data,
         error_message=None,
+        commit=False,
     ):
         logger.info(
             "Task %s execution lost ownership before approved publish", record.id
         )
         return
     db.refresh(record)
-    persist_report_memory(db, task=record, report=report)
+    _remember_report(db, record, report)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(db, record, status="completed", content=summary)
     db.commit()
