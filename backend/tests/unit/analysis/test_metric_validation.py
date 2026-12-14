@@ -802,3 +802,116 @@ def test_one_honest_occurrence_does_not_cover_a_wrong_one(other, reason) -> None
     for assessment in (assess(honest, other), assess(other, honest)):
         assert assessment.status == "insufficient"
         assert reason in assessment.reason
+
+
+# (declared metric, its aggregate, FROM and WHERE) for queries showing a second figure.
+_GROSS = (
+    ("gross_profit/v1", "sales_orders.order_date"),
+    "SUM(i.line_amount - i.unit_cost * i.quantity)",
+    f"sales_orders o JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}",
+)
+_SALES = (
+    _REV,
+    "SUM(o.total_amount)",
+    f"sales_orders o JOIN customers c ON c.id = o.customer_id WHERE {_W}",
+)
+_ORDERS = (
+    ("purchase_order_count/v1", "purchase_orders.order_date"),
+    "COUNT(p.id)",
+    "purchase_orders p WHERE p.order_date >= DATE '2025-01-01'",
+)
+
+
+def _assess_with(query: tuple, figure: str):
+    metric, aggregate, source = query
+    return assess_metric_query(
+        f"SELECT {aggregate} AS a, {figure} AS b FROM {source}",
+        _contract(*metric),
+        catalog=DEMO_CATALOG,
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "figure"),
+    [
+        # Tasks 1778 and 5137: order totals summed once per order line.
+        (_GROSS, "SUM(o.total_amount)"),
+        (_GROSS, "SUM(i.line_amount) / NULLIF(SUM(o.total_amount), 0)"),
+        (_GROSS, "COUNT(o.id)"),
+        (_ORDERS, "SUM(p.total_cost) * 2"),
+        (_ORDERS, "SUM(p.total_cost * 2)"),
+        (_ORDERS, "SUM(p.total_cost) FILTER (WHERE p.status = 'x')"),
+        (_ORDERS, "COALESCE(SUM(p.total_cost), 0)"),
+        (_ORDERS, "SUM(CASE WHEN p.status = 'x' THEN p.total_cost ELSE 0 END)"),
+        (_SALES, "COUNT(CASE WHEN c.region_code = 'EAST' THEN o.id END) * 2"),
+        (_SALES, "COALESCE(COUNT(CASE WHEN c.region_code = 'EAST' THEN o.id END), 0)"),
+        # Scaling by 100 is only a percentage when it divides by another aggregate.
+        (_ORDERS, "SUM(p.total_cost) * 100"),
+        (_ORDERS, "SUM(p.total_cost) * 100.0 / 7"),
+        (_ORDERS, "COUNT(p.id) / (SUM(p.total_cost) * 100)"),
+        # A period split must use the figure's own business date.
+        (
+            _SALES,
+            "(SELECT SUM(r.refund_amount) FILTER (WHERE r.id > 5) FROM returns r)",
+        ),
+    ],
+)
+def test_undeclared_aggregate_with_a_wrong_number_is_rejected(query, figure) -> None:
+    assessment = _assess_with(query, figure)
+
+    assert assessment.status == "insufficient"
+    assert "未声明" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("query", "figure"),
+    [
+        (_ORDERS, "SUM(p.total_cost)"),
+        (_ORDERS, "AVG(p.total_cost)"),
+        (_ORDERS, "SUM(p.total_cost) FILTER (WHERE p.order_date >= DATE '2025-06-01')"),
+        (
+            _SALES,
+            (
+                "(SELECT SUM(r.refund_amount) FILTER"
+                " (WHERE r.return_date >= DATE '2025-08-01') FROM returns r)"
+            ),
+        ),
+        (_SALES, "SUM(o.total_amount) / NULLIF(COUNT(o.id), 0)"),
+        (_GROSS, "COUNT(DISTINCT o.id)"),
+        # A conditional count is its own figure, not a rewritten metric.
+        (_SALES, "COUNT(CASE WHEN c.region_code = 'EAST' THEN o.id END)"),
+        (_SALES, "COUNT(o.id) FILTER (WHERE c.region_code = 'EAST')"),
+        (
+            _SALES,
+            (
+                "ROUND(COUNT(CASE WHEN c.region_code = 'EAST' THEN o.id END) * 100.0"
+                " / NULLIF(COUNT(o.id), 0), 2)"
+            ),
+        ),
+        (_SALES, "COUNT(CASE WHEN c.region_code = 'EAST' THEN 1 END)"),
+        # More than one column: cost is a different figure.
+        (_GROSS, "SUM(i.unit_cost * i.quantity)"),
+        # COUNT(*) counts order lines here; a label calling them orders is not caught.
+        (_GROSS, "COUNT(*)"),
+        (_SALES, "COUNT(*)"),
+        (
+            _ORDERS,
+            (
+                "(SELECT COUNT(*) FROM customers c"
+                " JOIN sales_orders o ON o.customer_id = c.id)"
+            ),
+        ),
+        # A threshold in WHERE is never shown to the user.
+        (
+            _SALES,
+            (
+                "(SELECT MAX(p.id) FROM purchase_orders p WHERE p.total_cost >"
+                " (SELECT AVG(q.total_cost) * 2 FROM purchase_orders q))"
+            ),
+        ),
+    ],
+)
+def test_undeclared_aggregate_with_a_right_number_is_kept(query, figure) -> None:
+    assessment = _assess_with(query, figure)
+
+    assert assessment.status == "supported", assessment.reason
