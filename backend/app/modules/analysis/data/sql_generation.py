@@ -62,6 +62,13 @@ SQL_METRIC_REF_RULE = "metric_definition_ref 必须是与问题口径一致的�
 SQL_MULTI_METRIC_RULE = (
     "需要多个指标时用英文逗号分隔，最多 3 个，且业务时间列必须相同。"
 )
+SQL_JOIN_RULE = (
+    "关联一对多的明细表会让主表的一行重复出现，"
+    "此时直接对主表的列做 SUM、AVG 或 COUNT 会重复计算："
+    "应各自在单独的子查询或 CTE 里汇总到最终粒度，外层只关联取数，不再聚合；"
+    "只为筛选时用 IN 或 EXISTS 子查询。"
+    "登记指标的列要原样聚合，不要乘系数、套 COALESCE 或写 ELSE 0。"
+)
 SQL_NUMERIC_ASSERTION_RULE = (
     "只有列在上面的受控指标可以生成可确认事实；业务日期不是时区时间戳。"
     "numeric_assertion 只用于用户问题已给出数值阈值或等值结论的情形。"
@@ -73,10 +80,14 @@ SQL_DATE_RULE = (
 
 
 def metric_ref_rule() -> str:
-    # Off by default: the extra sentence changes prompts, so recorded replays would miss.
-    if runtime_settings().sql_multi_metric_enabled:
-        return SQL_METRIC_REF_RULE + SQL_MULTI_METRIC_RULE
-    return SQL_METRIC_REF_RULE
+    # Off by default: extra sentences change prompts, so recorded replays would miss.
+    settings = runtime_settings()
+    rule = SQL_METRIC_REF_RULE
+    if settings.sql_multi_metric_enabled:
+        rule += SQL_MULTI_METRIC_RULE
+    if settings.sql_join_rules_enabled:
+        rule += SQL_JOIN_RULE
+    return rule
 
 
 def _required_concepts_instruction(required_concepts: list[str] | None) -> str:
