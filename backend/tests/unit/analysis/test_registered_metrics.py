@@ -496,7 +496,7 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
         },
     )
     assert plan_build.fits is True, (
-        f"review_plan/2 over budget: {plan_build.tokens} > {REVIEW_PLAN.available_tokens}"
+        f"review_plan/3 over budget: {plan_build.tokens} > {REVIEW_PLAN.available_tokens}"
     )
 
     review_sql_system = get_prompt_registry().render(
