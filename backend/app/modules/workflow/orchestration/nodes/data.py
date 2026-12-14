@@ -10,6 +10,7 @@ from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
 )
+from app.modules.analysis.planner.facts import asks_all_time, mentions_time
 from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.dispatch import (
@@ -60,6 +61,29 @@ def _run_layer(
     return agent.run(agent_input), "fixed"
 
 
+def _asks_all_time(state: WorkflowState) -> bool:
+    """The user's own words ask for the whole history and nothing limits the time.
+
+    The plan and the conversation may carry a period the question leaves out.
+    """
+    plan = state.get("plan") or {}
+    context = state.get("conversation_context") or {}
+    conversation_state = (
+        state.get("conversation_state") or context.get("conversation_state") or {}
+    )
+    return (
+        asks_all_time(state["question"])
+        and not mentions_time(plan.get("resolved_question") or "")
+        and not (plan.get("evaluation_scope") or {}).get("period")
+        and "period" not in (conversation_state.get("constraints") or {})
+        and not any(
+            # "以后只看华东" says when the rule starts, not which data to read.
+            mentions_time(item["content"].replace("以后", "").replace("今后", ""))
+            for item in context.get("standing_constraints") or []
+        )
+    )
+
+
 def _data_node(state: WorkflowState) -> NodeStep:
     """
     Data 节点：执行 SQL 查询。
@@ -82,6 +106,8 @@ def _data_node(state: WorkflowState) -> NodeStep:
         data_context["feedback"] = state["routing_feedback"]
     if state.get("retry_context") is not None:
         data_context["retry_context"] = state["retry_context"]
+    if _asks_all_time(state):
+        data_context["all_time"] = True
     if state.get("suspected_data"):
         data_context["suspected_data"] = state["suspected_data"]
     if state.get("semantic_review_enabled"):

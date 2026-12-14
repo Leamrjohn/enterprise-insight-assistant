@@ -139,13 +139,22 @@ def assess_metric_query(
     *,
     evaluation_scope: dict[str, object] | None = None,
     catalog: SnapshotCatalog | None = None,
+    all_time: bool = False,
 ) -> MetricQueryAssessment:
-    """Accept up to three comma-separated metrics, each passing the full check."""
+    """Accept up to three comma-separated metrics, each passing the full check.
+
+    all_time: the user asked for the whole history, so the SQL may leave out the
+    metric's time column.  Nothing else is relaxed.
+    """
     declared = contract.metric_definition_ref if contract is not None else None
     references = [part.strip() for part in re.split("[,，、]", declared or "")]
     if contract is None or len(references) == 1:
         return _assess_one_metric(
-            sql, contract, evaluation_scope=evaluation_scope, catalog=catalog
+            sql,
+            contract,
+            evaluation_scope=evaluation_scope,
+            catalog=catalog,
+            all_time=all_time,
         )
     if len(references) > 3 or "" in references:
         return MetricQueryAssessment(
@@ -161,6 +170,7 @@ def assess_metric_query(
             contract.model_copy(update={"metric_definition_ref": reference}),
             evaluation_scope=evaluation_scope,
             catalog=catalog,
+            all_time=all_time,
         )
         if assessment.status != "supported":
             return assessment
@@ -184,6 +194,7 @@ def _assess_one_metric(
     *,
     evaluation_scope: dict[str, object] | None = None,
     catalog: SnapshotCatalog | None = None,
+    all_time: bool = False,
 ) -> MetricQueryAssessment:
     """Accept only a declared metric whose technical lineage is visible in SQL.
 
@@ -323,7 +334,10 @@ def _assess_one_metric(
                     definition=definition,
                     lineage_columns=lineage_columns,
                 )
-    missing_columns = sorted(definition.source_columns - set(lineage_columns))
+    required_columns = definition.source_columns
+    if all_time:
+        required_columns = required_columns - {definition.time_column}
+    missing_columns = sorted(required_columns - set(lineage_columns))
     if missing_columns:
         return MetricQueryAssessment(
             status="insufficient",
