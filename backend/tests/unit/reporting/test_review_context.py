@@ -84,7 +84,7 @@ def test_both_reviews_send_the_same_text_in_every_mode(mode, monkeypatch):
 
 def test_shadow_and_enforce_name_their_manifests(monkeypatch):
     assert _review_plan(monkeypatch, "shadow")[0]["manifest"].policy == (
-        "review_plan/2:shadow"
+        "review_plan/3:shadow"
     )
     manifest = _review_sql(monkeypatch, "enforce")[0]["manifest"]
     assert manifest.policy == "review_sql/2"
