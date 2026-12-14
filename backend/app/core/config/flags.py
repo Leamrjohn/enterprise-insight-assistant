@@ -11,3 +11,5 @@ class FeatureFlags(ConfigDomain):
     knowledge_support_check_enabled: bool = True
     # How evidence review marks document boundaries: copied text or sentence numbers.
     review_qualification_mode: Literal["text", "sentence_ref"] = "sentence_ref"
+    # Whether SQL generation sees the stored entity values a question names.
+    sql_entity_grounding_enabled: bool = False

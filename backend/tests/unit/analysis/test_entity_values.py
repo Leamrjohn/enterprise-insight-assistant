@@ -6,6 +6,8 @@ from typing import Self
 
 import psycopg
 import pytest
+from app.core.config.flags import FeatureFlags
+from app.core.settings import get_settings
 from app.modules.analysis.catalog import schema_discovery
 from app.modules.analysis.catalog.entity_values import (
     entity_value_instruction,
@@ -109,7 +111,8 @@ def test_snapshots_without_values_ground_nothing_and_bad_columns_are_rejected() 
         _catalog({"customers.missing": ["x"]})
 
 
-def test_sql_prompt_carries_grounded_values_only_when_one_matches() -> None:
+def test_sql_prompt_carries_grounded_values_only_when_one_matches(monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "sql_entity_grounding_enabled", True)
     response = '{"sql":"SELECT 1","purpose":"查询客户销售额"}'
     catalog = _catalog({"customers.name": ["华东医疗器械客户009"]})
     gateway = FakeGateway(response)
@@ -121,6 +124,27 @@ def test_sql_prompt_carries_grounded_values_only_when_one_matches() -> None:
 
     SQLGenerationService(gateway=gateway, catalog=catalog).generate("总销售额是多少？")
     assert "<entity_values>" not in (gateway.prompt or "")
+
+
+@pytest.mark.parametrize("repair_reason", [None, "sql_semantic_error"])
+def test_grounding_is_off_by_default_and_leaves_prompts_identical(
+    monkeypatch, repair_reason
+) -> None:
+    question = "华东医疗器械客户009的销售额是多少？"
+
+    def prompts(values: dict[str, list[str]]) -> tuple[str | None, str | None]:
+        gateway = FakeGateway('{"sql":"SELECT 1","purpose":"查询客户销售额"}')
+        SQLGenerationService(gateway=gateway, catalog=_catalog(values)).generate(
+            question, repair_reason=repair_reason
+        )
+        return gateway.prompt, gateway.system_prompt
+
+    values = {"customers.name": ["华东医疗器械客户009"]}
+    assert FeatureFlags.model_fields["sql_entity_grounding_enabled"].default is False
+    monkeypatch.setattr(get_settings(), "sql_entity_grounding_enabled", False)
+    assert prompts(values) == prompts({})
+    monkeypatch.setattr(get_settings(), "sql_entity_grounding_enabled", True)
+    assert prompts(values) != prompts({})
 
 
 class _Cursor:

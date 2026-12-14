@@ -66,6 +66,10 @@ COMMENTS = {
             "（如 run_memory_flag_evaluation）在 sentence_ref 下会找不到录音"
         ),
     ],
+    "SQL_ENTITY_GROUNDING_ENABLED": [
+        "生成 SQL 时是否给出问题里提到的库中真实名称（如客户名、供应商名）；默认关",
+        "打开前：重新发现已有数据源的结构，并重录 SQL 回放，否则回放会找不到录音",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "
