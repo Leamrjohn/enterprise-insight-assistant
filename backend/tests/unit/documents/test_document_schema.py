@@ -1,4 +1,10 @@
-from app.modules.documents.schemas import DocumentOut
+import pytest
+from app.modules.documents.schemas import (
+    DocumentCreate,
+    DocumentOut,
+    DocumentUpdate,
+)
+from pydantic import ValidationError
 
 
 def test_document_out_allows_none_content():
@@ -14,3 +20,14 @@ def test_document_out_allows_none_content():
     )
     assert document_out.content is None
     assert document_out.error_message == "无法解析文档"
+
+
+@pytest.mark.parametrize("model", [DocumentCreate, DocumentUpdate])
+@pytest.mark.parametrize(
+    ("field", "limit"), [("name", 255), ("source", 500), ("content", 500_000)]
+)
+def test_document_input_has_a_length_limit(model, field, limit):
+    values = {"name": "制度", "content": "正文", "source": "upload"}
+    model(**{**values, field: "字" * limit})
+    with pytest.raises(ValidationError):
+        model(**{**values, field: "字" * (limit + 1)})

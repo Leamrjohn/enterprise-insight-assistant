@@ -20,7 +20,7 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_context_scope,
 )
-from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 
 # Why nothing was proposed; the same codes as the state extractor.
 OVER_BUDGET = "context_over_budget"
@@ -43,13 +43,14 @@ def render_prompt(payload: dict[str, Any]) -> str:
     """The user prompt, from what the policy let through."""
     messages = payload["history"]["messages"]
 
-    def dumps(value: Any) -> str:
-        return json.dumps(value, ensure_ascii=False)
+    def block(tag: str, value: Any) -> str:
+        text = json.dumps(value, ensure_ascii=False)
+        return f"<{tag}>{inside_tag(tag, text)}</{tag}>"
 
     return "\n".join(
         [
-            f"<current_summary>{dumps(payload['current_summary'])}</current_summary>",
-            f"<messages>{dumps(messages)}</messages>",
+            block("current_summary", payload["current_summary"]),
+            block("messages", messages),
         ]
     )
 

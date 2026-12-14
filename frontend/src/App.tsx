@@ -98,6 +98,7 @@ export function ReportView({ report, task }: { report: Report | null; task: Task
   if (!task) return <section className="report-placeholder"><p className="kicker">结构化输出</p><h3>结果将在这里呈现</h3><p>每次分析会分开呈现确认事实、可能原因、建议行动和证据限制。</p></section>;
   if (!terminal.has(task.status)) return <section className="report-placeholder"><span className="loading-line" /><p className="kicker">{statusLabel(task.status)}</p><h3>正在整理证据</h3><p>系统正依照当前数据源、契约快照和文档范围执行分析。</p></section>;
   if ((task.status === "failed" || task.status === "cancelled") && !report) return <section className="report-placeholder error-state"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.error_message || "本次分析没有生成报告"}</h3><p>请检查数据源快照、文档范围或稍后重新发起分析。</p></section>;
+  if (task.review?.status === "rejected") return <section className="report-placeholder"><p className="kicker">审核未通过</p><h3>报告未发布</h3><p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p></section>;
   if (!report) return <section className="report-placeholder"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.result_summary || "分析已结束"}</h3><p>后端尚未返回可展示的结构化报告。</p></section>;
   const reasonLabel = task.render_reason ? renderReasonLabels[task.render_reason] : undefined;
   // P0.5: the backend decides answer vs report; the full report stays one click away.

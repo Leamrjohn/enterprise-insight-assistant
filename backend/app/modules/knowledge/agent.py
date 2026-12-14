@@ -25,6 +25,7 @@ from app.modules.runtime.context.engine import (
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.knowledge import KNOWLEDGE_ANSWER
 from app.modules.runtime.model_governance import model_context_scope
+from app.modules.runtime.prompts import inside_tag
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,10 @@ class KnowledgeAgent(Agent):
             system_prompt += CONFIRMED_FACTS_RULES
             user_prompt += (
                 "\n<confirmed_data_facts>\n- "
-                + "\n- ".join(brief.confirmed_fact_statements)
+                + inside_tag(
+                    "confirmed_data_facts",
+                    "\n- ".join(brief.confirmed_fact_statements),
+                )
                 + "\n</confirmed_data_facts>\n"
                 + CONFIRMED_FACTS_DATA_NOTE
             )

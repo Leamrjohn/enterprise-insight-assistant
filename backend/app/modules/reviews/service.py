@@ -126,7 +126,12 @@ def reject_review_request(
     if request is None:
         return None
     task = db.get(AnalysisTask, request.task_id)
-    if task is None or request.status != "pending" or task.status != "awaiting_review":
+    if (
+        task is None
+        or request.status != "pending"
+        or task.status != "awaiting_review"
+        or task.company_id != company_id
+    ):
         raise ValueError("review request is not awaiting rejection")
 
     now = datetime.now(timezone.utc)
@@ -140,7 +145,7 @@ def reject_review_request(
     task.completed_at = now
     task.error_type = "human_review_rejected"
     task.error_message = "报告草稿未获人工批准，未发布正式结论。"
-    task.result_summary = "人工审核未批准，本次仅保留草稿和审核意见。"
+    task.result_summary = "人工审核未通过，报告未发布。"
     task.result_data = {
         **(task.result_data or {}),
         "review_publish_only": False,
