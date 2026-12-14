@@ -139,6 +139,11 @@ def _data_node(state: WorkflowState) -> NodeStep:
             # The default fixed path is implied; record only a rule hit or a misroute.
             if decision.rule != "default_fixed" or "suspected_misroute" in record:
                 result.attempts = {**(result.attempts or {}), "dispatch": record}
+    # Stored with the checkpoint only: attempts reach the evidence review prompt.
+    rejections = (result.attempts or {}).pop("rejections", None)
+    checkpoint_patch: dict[str, Any] = {"stage": "querying_data"}
+    if rejections:
+        checkpoint_patch["sql_rejections"] = rejections
     if result.success:
         update: dict[str, Any] = {
             "data_result": {
@@ -156,7 +161,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
         update["data_outcome"] = NodeOutcome(
             status="succeeded",
             output=update["data_result"],
-            checkpoint_patch={"stage": "querying_data"},
+            checkpoint_patch=checkpoint_patch,
         ).model_dump()
         return NodeStep(
             next_node=(
@@ -180,7 +185,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
                 status="no_matching_records",
                 output=data_result,
                 error_code=result.error_code,
-                checkpoint_patch={"stage": "querying_data"},
+                checkpoint_patch=checkpoint_patch,
             ).model_dump(),
         }
         return NodeStep(
@@ -223,7 +228,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
                     in {"sql_semantic_unsupported", "query_contract_incomplete"}
                     else "stop"
                 ),
-                checkpoint_patch={"stage": "querying_data"},
+                checkpoint_patch=checkpoint_patch,
             ).model_dump(),
         }
         return NodeStep(
@@ -251,7 +256,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
             output=data_result,
             error_code=error_code,
             retry_hint="retry" if retryable else "stop",
-            checkpoint_patch={"stage": "querying_data"},
+            checkpoint_patch=checkpoint_patch,
         ).model_dump(),
         "error": result.error,
     }
