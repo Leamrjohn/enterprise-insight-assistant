@@ -937,7 +937,7 @@ def test_a_long_undeclared_aggregate_keeps_the_advice_readable() -> None:
 
     assert assessment.status == "insufficient"
     assert len(assessment.reason) < 300
-    assert assessment.reason.endswith("外层只关联取数，不再聚合。")
+    assert assessment.reason.endswith("请先汇总再关联。")
 
 
 # One query may declare up to three registered metrics sharing a time column.
