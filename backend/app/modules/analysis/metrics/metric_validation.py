@@ -133,6 +133,11 @@ def _cte_pk_passthrough_sources(
     return result
 
 
+# "Aggregate, then join" is not enough: a CTE's grain is unknown, so an outer SUM over
+# one is still rejected.
+_AGGREGATE_APART = "各自在单独的子查询或 CTE 里汇总到最终粒度，外层只关联取数，不再聚合"
+
+
 def assess_metric_query(
     sql: str,
     contract: QueryContract | None,
@@ -293,7 +298,7 @@ def _assess_one_metric(
             status="insufficient",
             reason=(
                 f"候选 SQL 在聚合的同一层关联了 {tables}，{aggregate_table} 的一行会被"
-                "重复计算；请改用 IN/EXISTS 子查询筛选，或先汇总再关联。"
+                f"重复计算；请改用 IN/EXISTS 子查询筛选，或{_AGGREGATE_APART}。"
             ),
             definition=definition,
             lineage_columns=lineage_columns,
@@ -407,7 +412,7 @@ def _undeclared_aggregate_reason(
         if all(repeated):
             return (
                 f"候选 SQL 中未声明的聚合 {figure} 因关联 "
-                f"{'、'.join(repeated[0])} 而重复计算；请先汇总再关联。"
+                f"{'、'.join(repeated[0])} 而重复计算；请{_AGGREGATE_APART}。"
             )
     return None
 

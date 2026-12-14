@@ -845,7 +845,7 @@ def test_metric_rejection_detail_reaches_only_the_next_retry(
         outcomes=[candidate, StructuredOutputError("bad json"), candidate]
     )
 
-    DataAgent(
+    output = DataAgent(
         sql_generator=generator,
         sql_tool=FakeSQLTool(ToolOutput(success=True, data={})),
         semantic_reviewer=FakeSemanticReviewer(
@@ -873,6 +873,50 @@ def test_metric_rejection_detail_reaches_only_the_next_retry(
         assert "候选 SQL 未按指标定义聚合" in str(details[1])
     else:
         assert details[1] is None
+    # Both refusals are kept, not only the last one.
+    assert [item["code"] for item in output.attempts["rejections"]] == [
+        "metric_contract_insufficient"
+    ] * 2
+    assert output.attempts["rejections"][0] == {
+        "code": "metric_contract_insufficient",
+        "reason": output.error,
+        "metric_ref": "revenue/v1",
+        "sql": candidate.sql,
+    }
+
+
+def test_semantic_review_repair_is_recorded_as_a_rejection() -> None:
+    candidate = SQLCandidate(
+        sql="SELECT 1",
+        purpose="查询销售额",
+        query_contract={
+            "required_concepts": ["销售额"],
+            "expected_columns": ["销售额"],
+            "result_kind": "aggregate",
+        },
+    )
+
+    output = DataAgent(
+        sql_generator=FakeSQLGenerator(outcomes=[candidate, candidate]),
+        sql_tool=FakeSQLTool(ToolOutput(success=True, data={})),
+        semantic_reviewer=FakeSemanticReviewer(
+            sql_review=SQLSemanticReview(
+                decision="repair", reason="缺少期间。", missing_requirements=[]
+            )
+        ),
+    ).run(
+        AgentInput(
+            question="销售额是多少？",
+            user_id=1,
+            context={"semantic_review_enabled": True},
+        )
+    )
+
+    assert output.error_code == "sql_semantic_unsupported"
+    assert [
+        (item["code"], item["reason"], item["metric_ref"])
+        for item in output.attempts["rejections"]
+    ] == [("sql_semantic_error", "缺少期间。", None)] * 2
 
 
 def test_data_agent_repairs_missing_frozen_comparison_month_before_querying() -> None:
