@@ -78,6 +78,10 @@ COMMENTS = {
         "是否在提示词里告诉模型一条 SQL 可以声明多个登记指标（最多 3 个）；默认关",
         "打开前：重录 SQL 回放，否则回放会找不到录音",
     ],
+    "SQL_JOIN_RULES_ENABLED": [
+        "是否在提示词里提前说明关联后重复计算、改写登记指标会被拒；默认关",
+        "打开前：重录 SQL 回放，否则回放会找不到录音",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

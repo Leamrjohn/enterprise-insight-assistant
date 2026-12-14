@@ -17,3 +17,5 @@ class FeatureFlags(ConfigDomain):
     sql_repair_detail_enabled: bool = False
     # Whether SQL prompts say one query may declare several registered metrics.
     sql_multi_metric_enabled: bool = False
+    # Whether SQL prompts state up front the join rules the metric check enforces.
+    sql_join_rules_enabled: bool = False

@@ -8,7 +8,10 @@ from app.modules.analysis.action_loop import _build_system_prompt
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.query_contract import QueryContract
-from app.modules.analysis.data.sql_generation import build_sql_generation_system_prompt
+from app.modules.analysis.data.sql_generation import (
+    SQL_JOIN_RULE,
+    build_sql_generation_system_prompt,
+)
 from app.modules.analysis.data.tool_agent import build_data_tool_prompt
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.analysis.metrics.metric_validation import (
@@ -1102,6 +1105,16 @@ def test_any_three_combinable_references_fit_the_contract() -> None:
 
 
 @pytest.mark.parametrize(
+    ("flag", "hint"),
+    [
+        (
+            "sql_multi_metric_enabled",
+            "需要多个指标时用英文逗号分隔，最多 3 个，且业务时间列必须相同。",
+        ),
+        ("sql_join_rules_enabled", SQL_JOIN_RULE),
+    ],
+)
+@pytest.mark.parametrize(
     "build",
     [
         lambda: build_sql_generation_system_prompt(DEMO_CATALOG),
@@ -1111,14 +1124,45 @@ def test_any_three_combinable_references_fit_the_contract() -> None:
         ),
     ],
 )
-def test_prompts_mention_several_metrics_only_when_enabled(monkeypatch, build) -> None:
-    hint = "需要多个指标时用英文逗号分隔，最多 3 个，且业务时间列必须相同。"
-    assert FeatureFlags.model_fields["sql_multi_metric_enabled"].default is False
-    monkeypatch.setattr(get_settings(), "sql_multi_metric_enabled", False)
+def test_prompts_carry_a_rule_only_when_enabled(monkeypatch, build, flag, hint) -> None:
+    assert FeatureFlags.model_fields[flag].default is False
+    monkeypatch.setattr(get_settings(), flag, False)
     off = build()
-    monkeypatch.setattr(get_settings(), "sql_multi_metric_enabled", True)
+    monkeypatch.setattr(get_settings(), flag, True)
     on = build()
 
     assert hint not in off
     assert on.replace(hint, "") == off
     assert on != off
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Each figure summed on its own table.
+        (
+            f"SELECT (SELECT {_GROSS[1]} FROM {_GROSS[2]}) AS a,"
+            f" (SELECT SUM(o.total_amount) FROM sales_orders o WHERE {_W}) AS b"
+        ),
+        # Grouped, each figure in its own CTE, joined without aggregating again.
+        (
+            f"WITH g AS (SELECT o.customer_id, {_GROSS[1]} AS v FROM {_GROSS[2]}"
+            " GROUP BY o.customer_id), r AS (SELECT o.customer_id,"
+            f" SUM(o.total_amount) AS v FROM sales_orders o WHERE {_W}"
+            " GROUP BY o.customer_id) SELECT g.v / NULLIF(r.v, 0) AS a"
+            " FROM g JOIN r ON r.customer_id = g.customer_id"
+        ),
+        # The detail table only filters.
+        (
+            "SELECT SUM(o.total_amount) AS a FROM sales_orders o"
+            f" WHERE {_W} AND EXISTS"
+            " (SELECT 1 FROM sales_order_items i WHERE i.order_id = o.id)"
+        ),
+    ],
+)
+def test_sql_written_as_the_join_rule_advises_passes(sql) -> None:
+    metric = _GROSS[0] if "line_amount" in sql else _REV
+
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
