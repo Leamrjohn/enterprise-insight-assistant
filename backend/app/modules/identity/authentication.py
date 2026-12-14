@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from app.core.security import hash_api_key
+from app.core.security import decode_access_token, hash_api_key
 from app.core.settings import get_settings
 from app.db.session import get_db
 from app.modules.identity.models import User
@@ -33,19 +33,10 @@ def _get_bearer_user(authorization: str | None, db: Session) -> User | None:
     scheme, _, token = authorization.partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status_code=401, detail="登录令牌格式无效")
-    settings = get_settings()
-    try:
-        payload = jwt.decode(
-            token,
-            settings.jwt_secret.get_secret_value(),
-            algorithms=[settings.jwt_algorithm],
-        )
-        if payload.get("type") != "access":
-            raise ValueError("unexpected token type")
-        user_id = int(payload["sub"])
-        auth_version = int(payload["ver"])
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+    claims = decode_access_token(token)
+    if claims is None:
         raise HTTPException(status_code=401, detail="登录令牌无效或已过期")
+    user_id, auth_version = claims
     user = db.get(User, user_id)
     if user is None or user.auth_version != auth_version:
         raise HTTPException(status_code=401, detail="登录令牌无效或已过期")

@@ -16,7 +16,7 @@ SEMANTIC_REVIEW_MAX_CALLS = 4
 
 REVIEW_PLAN = ContextPolicy(
     node="review_plan",
-    version="review_plan/2",
+    version="review_plan/3",
     budget_tokens=4000,
     output_reserve_tokens=256,
     sections={
@@ -24,6 +24,7 @@ REVIEW_PLAN = ContextPolicy(
         "filter_value_definitions": SectionRule(),
         "registered_metrics": SectionRule(),
         "current_scope": SectionRule(),
+        "conversation_history": SectionRule(),
         "proposed_plan": SectionRule(required=True),
         "system": SectionRule(required=True),
         "question": SectionRule(required=True),
