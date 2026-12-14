@@ -915,3 +915,13 @@ def test_undeclared_aggregate_with_a_right_number_is_kept(query, figure) -> None
     assessment = _assess_with(query, figure)
 
     assert assessment.status == "supported", assessment.reason
+
+
+def test_a_long_undeclared_aggregate_keeps_the_advice_readable() -> None:
+    long_case = " ".join(f"WHEN o.id = {n} THEN o.total_amount" for n in range(50))
+
+    assessment = _assess_with(_GROSS, f"AVG(CASE {long_case} END + o.discount_amount)")
+
+    assert assessment.status == "insufficient"
+    assert len(assessment.reason) < 300
+    assert assessment.reason.endswith("请先汇总再关联。")

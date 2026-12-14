@@ -2,7 +2,9 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
+from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -110,6 +112,7 @@ class DataAgent(Agent):
             self._sql_generator = SQLGenerationService(catalog=self._snapshot_catalog)
 
         repair_reason = None
+        repair_detail = None
         previous_sql = None
         plan = input.context.get("plan")
         evaluation_scope = _validated_evaluation_scope(plan)
@@ -148,6 +151,14 @@ class DataAgent(Agent):
         }
 
         for attempt_index in range(_max_data_attempts()):
+            # Taken once, so a later retry for another reason never repeats it.
+            detail, repair_detail = repair_detail, None
+            # Only what applies, so other calls stay as before (T14 for the labels).
+            extra_kwargs: dict[str, Any] = {}
+            if input.context.get("suspected_data"):
+                extra_kwargs["suspected_data"] = input.context["suspected_data"]
+            if detail:
+                extra_kwargs["repair_detail"] = detail
             try:
                 attempts["model_attempts"] += 1
                 candidate = self._sql_generator.generate(
@@ -156,12 +167,7 @@ class DataAgent(Agent):
                     previous_sql=previous_sql,
                     required_concepts=data_required_capabilities or None,
                     evaluation_scope=evaluation_scope,
-                    # T14: only when something is labelled, so calls stay as before.
-                    **(
-                        {"suspected_data": input.context["suspected_data"]}
-                        if input.context.get("suspected_data")
-                        else {}
-                    ),
+                    **extra_kwargs,
                 )
             except ContextBudgetExceeded:
                 attempts["model_attempts"] -= 1
@@ -324,6 +330,9 @@ class DataAgent(Agent):
             ):
                 if attempt_index < _max_data_attempts() - 1:
                     repair_reason = "metric_contract_" + metric_assessment.status
+                    # Off by default: it changes prompts, so recorded replays would miss.
+                    if runtime_settings().sql_repair_detail_enabled:
+                        repair_detail = metric_assessment.reason
                     previous_sql = candidate.sql
                     continue
                 return AgentOutput(
