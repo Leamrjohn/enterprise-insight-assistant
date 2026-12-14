@@ -9,6 +9,7 @@ from app.modules.analysis.catalog.semantic_catalog import BUSINESS_JOINS
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
+    METRIC_DEFINITIONS,
     MetricDefinition,
     get_metric_definition,
 )
@@ -227,6 +228,16 @@ def assess_metric_query(
             definition=definition,
             lineage_columns=lineage_columns,
         )
+    undeclared_reason = _undeclared_aggregate_reason(
+        statement, aliases, definition, declared=aggregates, catalog=catalog
+    )
+    if undeclared_reason is not None:
+        return MetricQueryAssessment(
+            status="insufficient",
+            reason=undeclared_reason,
+            definition=definition,
+            lineage_columns=lineage_columns,
+        )
     for node in aggregates:
         cte_source = _aggregate_passthrough_cte(node, aliases, passthrough_ctes)
         if cte_source is not None:
@@ -270,6 +281,114 @@ def assess_metric_query(
         reason="指标定义、业务时间列和 SQL 技术血缘一致。",
         definition=definition,
         lineage_columns=lineage_columns,
+    )
+
+
+def _undeclared_aggregate_reason(
+    statement: exp.Select,
+    aliases: dict[str, str],
+    definition: MetricDefinition,
+    *,
+    declared: list[exp.Expression],
+    catalog: SnapshotCatalog | None,
+) -> str | None:
+    """Why a shown aggregate the contract does not declare has a wrong number.
+
+    It need not be a registered metric.  It may not sum or count a row twice, nor
+    rewrite a registered metric's column.
+    shortcut: judges aggregates only; a figure changed in an outer SELECT or a
+    literal column needs column-level lineage.
+    """
+    declared_ids = {id(node) for node in declared}
+    declared_table = definition.aggregate_source_column.split(".", 1)[0]
+    cte_names = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
+    for node in statement.find_all(exp.Sum, exp.Avg, exp.Count):
+        if (
+            id(node) in declared_ids
+            or not _is_reported(node)
+            or node.find_ancestor(exp.Where, exp.Having) is not None
+        ):
+            continue
+        scope = node.find_ancestor(exp.Select) or statement
+        scope_aliases = _select_table_aliases(scope) or aliases
+        columns = _value_columns(node, scope_aliases)
+        if _rewrites_metric_column(node, columns, scope_aliases):
+            return (
+                f"候选 SQL 中未声明的聚合 {node.sql(dialect='postgres')} 改写了登记"
+                "指标的列（运算、FILTER、COALESCE 或 ELSE 默认值），请按原样聚合。"
+            )
+        if _is_count_distinct(node):
+            continue
+        tables = {column.split(".", 1)[0] for column in columns}
+        if not tables:
+            # COUNT(*) or THEN 1 names no table: it must count the declared metric's rows, or
+            # else some table's.  Whether its label fits those rows is not checked.
+            tables = set(scope_aliases.values())
+            if declared_table in tables:
+                tables = {declared_table}
+        # A CTE's grain is unknown; a formula over tables follows the finest one.
+        if not tables or tables & cte_names:
+            continue
+        repeated = [_fan_out_tables(node, table, catalog) for table in sorted(tables)]
+        if all(repeated):
+            return (
+                f"候选 SQL 中未声明的聚合 {node.sql(dialect='postgres')} 因关联 "
+                f"{'、'.join(repeated[0])} 而重复计算；请先汇总再关联。"
+            )
+    return None
+
+
+def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[str]:
+    """Columns whose value is aggregated; a CASE condition only picks rows."""
+    picking = {
+        id(column)
+        for branch in aggregate.find_all(exp.If)
+        for column in branch.this.find_all(exp.Column)
+    }
+    return {
+        _canonical_column(column, aliases)
+        for column in aggregate.find_all(exp.Column)
+        if id(column) not in picking
+    }
+
+
+def _rewrites_metric_column(
+    aggregate: exp.Expression, columns: set[str], aliases: dict[str, str]
+) -> bool:
+    """The aggregate changes the number of the one registered column it reads."""
+    metrics = [
+        metric
+        for metric in METRIC_DEFINITIONS.values()
+        if columns == {metric.aggregate_source_column}
+        and not metric.aggregate_expressions
+    ]
+    if not metrics:
+        return False
+    node = aggregate
+    if isinstance(aggregate, exp.Count):
+        # A conditional count (CASE, FILTER) is its own figure.
+        if isinstance(aggregate.parent, exp.Filter):
+            node = aggregate.parent
+    elif not any(
+        _matches_metric_argument(aggregate.this, aliases, metric)
+        or _is_valid_conditional_sum_case(aggregate.this, aliases, metric)
+        for metric in metrics
+    ):
+        return True
+    # A percentage may scale before dividing: x * 100.0 / y.
+    scaled = node.parent
+    if (
+        isinstance(scaled, exp.Mul)
+        and isinstance(scaled.parent, exp.Div)
+        and scaled.arg_key == "this"
+        and any(
+            isinstance(side, exp.Literal) and side.this in ("100", "100.0")
+            for side in (scaled.this, scaled.expression)
+        )
+    ):
+        node = scaled
+    return not any(
+        _reported_as_is(node, aliases, metric.time_column) for metric in metrics
     )
 
 
