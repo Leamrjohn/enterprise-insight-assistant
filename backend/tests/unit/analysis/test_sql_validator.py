@@ -149,3 +149,39 @@ def test_string_blow_up_functions_are_rejected(expression):
         validate_sql(
             f"SELECT {expression} FROM customers AS c", allowed_tables=ALLOWED_TABLES
         )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Inside a WITH, a later CTE's name and a CTE's own name are the real table.
+        "WITH a AS (SELECT * FROM secret), secret AS (SELECT id FROM customers) SELECT * FROM a",
+        "WITH secret AS (SELECT * FROM secret) SELECT * FROM secret, customers",
+        # Unquoted SECRET is secret, which the quoted CTE does not cover.
+        'WITH "SECRET" AS (SELECT id FROM customers) SELECT * FROM SECRET',
+    ],
+)
+def test_a_cte_cannot_hide_the_real_table_postgres_would_read(sql: str) -> None:
+    with pytest.raises(ValueError, match="不在业务目录"):
+        validate(sql)
+
+
+@pytest.mark.parametrize("name", ["pg_user", '"PG_USER"', "sales_orders"])
+def test_a_cte_may_not_take_a_real_tables_name(name: str) -> None:
+    with pytest.raises(ValueError, match="同名"):
+        validate(f"WITH {name} AS (SELECT id FROM customers) SELECT * FROM {name}")
+
+
+def test_rejects_recursive_cte() -> None:
+    with pytest.raises(ValueError, match="递归"):
+        validate(
+            "WITH RECURSIVE a AS (SELECT * FROM b), b AS (SELECT id FROM customers) "
+            "SELECT * FROM a"
+        )
+
+
+def test_unquoted_cte_names_ignore_case() -> None:
+    validate(
+        "WITH Recent AS (SELECT id FROM sales_orders), r2 AS (SELECT id FROM RECENT) "
+        "SELECT * FROM R2"
+    )

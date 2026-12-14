@@ -184,3 +184,13 @@ def test_schema_name_is_quoted_as_one_identifier(monkeypatch):
     assert _search_path_before_query(statements, "SELECT amount") == (
         'SET LOCAL search_path TO "x""; SET ROLE postgres; --"'
     )
+
+
+def test_mobile_numbers_in_results_are_masked():
+    from app.modules.analysis.data.sql_executor import _mask_sensitive_rows
+
+    rows = [("王女士 13812345678，备用 15987654321", 13812345678, None)]
+
+    assert _mask_sensitive_rows(rows) == [
+        ("王女士 138****5678，备用 159****4321", 13812345678, None)
+    ]
