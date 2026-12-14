@@ -17,6 +17,7 @@ from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import PlannerDecision
+from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.reporting.reviewer_agent import ReviewerAgent
@@ -1303,6 +1304,37 @@ def test_planner_returns_failure_when_llm_output_is_invalid():
     assert result.error_code == "planner_invalid_output"
     assert result.retryable is False
     assert result.attempts == {"model_attempts": 1}
+
+
+def test_planner_failure_names_the_invalid_fields_without_their_values():
+    class Gateway:
+        def __init__(self, output: str) -> None:
+            self.output = output
+
+        def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
+            return self.output
+
+    def invalid_fields(**changes) -> list[str]:
+        output = dict.fromkeys(
+            (
+                "route",
+                "clarification_question",
+                "response_message",
+                "resolved_question",
+            )
+        )
+        output |= {"action": "analyze", "reason": "x"} | changes
+        service = PlanningService(gateway=Gateway(json.dumps(output)))
+        result = PlannerAgent(planning_service=service).run(
+            AgentInput(question="2025 年总结一下", user_id=1)
+        )
+        assert result.error_code == "planner_invalid_output"
+        return result.attempts["invalid_fields"]
+
+    wrong_value = invalid_fields(action="客户机密")
+    assert [field.split(":")[0] for field in wrong_value] == ["action"]
+    assert "客户机密" not in str(wrong_value)
+    assert invalid_fields() == ["decision: Value error, analyze action requires route"]
 
 
 def test_planner_marks_transient_model_errors_as_retryable():

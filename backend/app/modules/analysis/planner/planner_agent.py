@@ -12,8 +12,20 @@ from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.runtime.model_governance import ModelBudgetExceeded
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
+
+
+def _invalid_fields(error: StructuredOutputError) -> list[str]:
+    """Where and why the model's last output broke the contract, never its values."""
+    cause = error.__cause__
+    if not isinstance(cause, ValidationError):
+        return []
+    return [
+        f"{'.'.join(map(str, item['loc'])) or 'decision'}: {item['msg']}"[:200]
+        for item in cause.errors(include_input=False, include_context=False)[:10]
+    ]
 
 
 def planning_kwargs(input: AgentInput) -> dict:
@@ -80,10 +92,17 @@ class PlannerAgent(Agent):
                 error_code="planner_model_permanent_error",
             )
         except StructuredOutputError as error:
-            logger.error("Planner structured-output validation failure")
+            invalid_fields = _invalid_fields(error)
+            logger.error(
+                "Planner structured-output validation failure",
+                extra={"invalid_fields": invalid_fields},
+            )
             return AgentOutput(
                 success=False,
-                attempts={"model_attempts": self._planning_service.model_attempts},
+                attempts={
+                    "model_attempts": self._planning_service.model_attempts,
+                    **({"invalid_fields": invalid_fields} if invalid_fields else {}),
+                },
                 error=f"无法生成 Planner 决策: {error}",
                 error_code="planner_invalid_output",
             )

@@ -62,6 +62,7 @@ class JsonFormatter(logging.Formatter):
             "is_graph_repair",
             "error_code",
             # Counts and names only, never prompt, answer or evidence text.
+            "invalid_fields",
             "model",
             "prompt_tokens",
             "completion_tokens",
