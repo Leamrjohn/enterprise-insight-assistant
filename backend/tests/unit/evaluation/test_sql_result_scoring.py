@@ -111,3 +111,29 @@ def test_summary_counts_passes_by_split():
     assert summary["accuracy"] == pytest.approx(2 / 3)
     assert summary["by_split"] == {"development": 0.5, "heldout": 1.0}
     assert summary["not_passed"] == ["b"]
+
+
+_BY_REGION = [("EAST", 7), ("NORTH", 5), ("SOUTH", 4), ("WEST", 4)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "verdict"),
+    [
+        (_BY_REGION, "correct"),
+        ([("华东", 7), ("华北", 5), ("华南", 4), ("西部", 4)], "correct"),
+        ([("华东", 5), ("华北", 7), ("华南", 4), ("西部", 4)], "wrong_values"),
+        ([("华东", 7), ("华北", 5), ("华南", 4), ("华西", 4)], "wrong_values"),
+        ([("华东", 7), ("华北", 5), ("华南", 4), ("华南", 4)], "wrong_values"),
+    ],
+)
+def test_a_region_code_and_its_name_are_the_same_text(answer, verdict):
+    assert (
+        score_result(
+            expect="rows",
+            agent_success=True,
+            actual_rows=answer,
+            reference_rows=_BY_REGION,
+            compare_text=True,
+        )
+        == verdict
+    )

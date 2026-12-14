@@ -1,0 +1,1 @@
+{"key": "44151d8fffa35c399604a8b7f69ae9c17d2d616ce5ebfb6ab8f9d4c4fd69065e", "json_mode": true, "response": "{\"decision\":\"execute\",\"reason\":\"候选SQL完整覆盖了用户问题与计划范围：以 invoices.due_date < 2026-01-01 界定截至2025年底的逾期发票，按客户汇总发票金额减回款得到逾期未回款金额，并通过 customers.region_code 关联 regions 得到区域，按金额降序取前10。所需表、字段与关联均在快照中，指标口径（发票金额减回款）与已登记口径一致，无关键条件遗漏。\",\"missing_requirements\":[]}"}
