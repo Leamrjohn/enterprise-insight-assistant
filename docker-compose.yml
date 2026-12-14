@@ -6,7 +6,8 @@ x-backend-environment: &backend-environment
   DATABASE_NAME: agent_platform
   DATABASE_USER: agent_app
   DATABASE_PASSWORD: changeme_in_production
-  REDIS_URL: redis://redis:6379/0
+  # Set REDIS_PASSWORD in the root .env; letters and digits only (it sits in a URL).
+  REDIS_URL: redis://:${REDIS_PASSWORD:-local-redis-development-only}@redis:6379/0
   # O1: traces go to the collector (observability profile, started by
   # scripts/ops/up.ps1).  If it is down, the exporter only logs a warning;
   # tasks never wait on it.  Set to empty to keep tracing in-process.
@@ -45,7 +46,7 @@ services:
       # host libc-version drift for future local platform databases.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/scripts/db/bootstrap_postgres.sql:/docker-entrypoint-initdb.d/bootstrap.sql
@@ -96,10 +97,13 @@ services:
     image: redis:7.4.9@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
     container_name: agent-platform-redis
     logging: *default-logging
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-local-redis-development-only}"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-local-redis-development-only}
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -142,7 +146,7 @@ services:
       AWS_ACCESS_KEY_ID: local-artifacts
       AWS_SECRET_ACCESS_KEY: local-artifacts-development-only
     ports:
-      - "4566:4566"
+      - "127.0.0.1:4566:4566"
     volumes:
       - localstack_data:/var/lib/localstack
     restart: unless-stopped
@@ -185,7 +189,7 @@ services:
       - ./backend/.env
     environment: *backend-environment
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend/logs:/app/logs
       - ./backend/storage:/app/storage
@@ -292,7 +296,7 @@ services:
     environment:
       VITE_PROXY_TARGET: http://api:8000
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
@@ -454,7 +458,7 @@ services:
       POSTGRES_PASSWORD: business_password
       POSTGRES_DB: business_data
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - business_data:/var/lib/postgresql/data
     healthcheck:
@@ -470,7 +474,7 @@ services:
       POSTGRES_PASSWORD: acme_owner_password
       POSTGRES_DB: acme_business
     ports:
-      - "5435:5432"
+      - "127.0.0.1:5435:5432"
     volumes:
       - demo_acme_business_data:/var/lib/postgresql/data
     healthcheck:
@@ -486,7 +490,7 @@ services:
       POSTGRES_PASSWORD: beta_owner_password
       POSTGRES_DB: beta_business
     ports:
-      - "5436:5432"
+      - "127.0.0.1:5436:5432"
     volumes:
       - demo_beta_business_data:/var/lib/postgresql/data
     healthcheck:
@@ -682,7 +686,7 @@ services:
       CLICKHOUSE_URL: http://clickhouse:8123
       CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
       CLICKHOUSE_CLUSTER_ENABLED: "false"
-      REDIS_CONNECTION_STRING: redis://redis:6379/1
+      REDIS_CONNECTION_STRING: redis://:${REDIS_PASSWORD:-local-redis-development-only}@redis:6379/1
       LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
       LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
       LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://localstack:4566

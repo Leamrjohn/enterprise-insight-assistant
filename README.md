@@ -76,7 +76,8 @@ Redis ── Celery Worker ── LangGraph
 
 ```powershell
 Copy-Item backend/.env.example backend/.env
-# 编辑 backend/.env：至少设置模型 Provider/API Key，并更换生产环境密码与 JWT_SECRET。
+# 编辑 backend/.env：至少设置模型 Provider/API Key，并更换生产环境密码、JWT_SECRET 与 TOOL_CONTEXT_SIGNING_KEY。
+# 在根目录 .env 设置 REDIS_PASSWORD（只用字母和数字）；不设置则使用公开的开发默认值。
 
 docker compose up -d --build
 docker compose ps
@@ -88,7 +89,7 @@ document embedding and reranking require PyTorch. A GPU embedding service is
 not enabled by default; it requires a separately versioned internal call
 contract and is not substituted by `gpus: all`.
 
-服务入口：
+服务入口（端口只监听本机，其他电脑无法访问）：
 
 - 前端：http://localhost:5173
 - API：http://localhost:8000
