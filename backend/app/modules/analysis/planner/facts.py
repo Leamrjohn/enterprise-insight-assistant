@@ -95,6 +95,9 @@ _FOLLOWING_MONTH = re.compile(
 )
 
 _ALL_TIME = re.compile("有史以来|历史|累计|所有时间")
+# What is still owed adds up every invoice unless the user names a period.
+_BALANCE = re.compile("未收(?!货)|未回款|欠款|应收[^，。？,?]{0,4}余额")
+_NOW = re.compile("目前|当前|现在")
 # Wider than the period parser, which misses "截至6月底" and "年初至今": a word too many
 # only keeps today's check, a missing one would drop a limit the user asked for.
 _TIME_HINT = re.compile(
@@ -108,9 +111,16 @@ def mentions_time(text: str) -> bool:
     return _TIME_HINT.search(_ALL_TIME.sub("", text)) is not None
 
 
+def limits_time(text: str) -> bool:
+    """mentions_time, except that "目前" does not limit what a balance covers."""
+    return mentions_time(_NOW.sub("", text) if _BALANCE.search(text) else text)
+
+
 def asks_all_time(question: str) -> bool:
-    """The user asks for the whole history and hints at no period at all."""
-    return _ALL_TIME.search(question) is not None and not mentions_time(question)
+    """The user asks for the whole history, or for a balance, and hints at no period."""
+    return (
+        _ALL_TIME.search(question) is not None or _BALANCE.search(question) is not None
+    ) and not limits_time(question)
 
 
 @dataclass(frozen=True)

@@ -162,19 +162,10 @@ def _format_semantic_metric(definition: MetricDefinition) -> str:
     return "，".join(clauses) + "。"
 
 
-# Prompt-only metric descriptions not yet registered for deterministic validation.
-_DESCRIPTION_ONLY_METRICS = {
-    "open_receivable": "未回款余额 = 发票金额减去该发票已关联的回款金额。",
-}
-
-# Single source of truth: derived directly from metric_catalog.METRIC_DEFINITIONS,
-# merged with prompt-only descriptions kept for non-registered concepts.
+# Single source of truth: derived directly from metric_catalog.METRIC_DEFINITIONS.
 METRIC_DEFINITIONS = {
-    **_DESCRIPTION_ONLY_METRICS,
-    **{
-        reference.split("/", 1)[0]: _format_semantic_metric(definition)
-        for reference, definition in REGISTERED_METRIC_DEFINITIONS.items()
-    },
+    reference.split("/", 1)[0]: _format_semantic_metric(definition)
+    for reference, definition in REGISTERED_METRIC_DEFINITIONS.items()
 }
 FILTER_VALUE_DEFINITIONS = {
     "customers.region_code": {
@@ -208,7 +199,7 @@ FILTER_VALUE_DEFINITIONS = {
         "medium": "中严重度",
     },
     "invoices.status": {
-        "open": "未结清发票。",
+        "open": "已开出的发票，不代表没收齐；是否收齐要看发票金额减去回款。",
     },
     "payments.method": {
         "bank_acceptance": "银行承兑汇票",

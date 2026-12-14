@@ -10,7 +10,11 @@ from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
 )
-from app.modules.analysis.planner.facts import asks_all_time, mentions_time
+from app.modules.analysis.planner.facts import (
+    asks_all_time,
+    limits_time,
+    mentions_time,
+)
 from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.dispatch import (
@@ -73,7 +77,7 @@ def _asks_all_time(state: WorkflowState) -> bool:
     )
     return (
         asks_all_time(state["question"])
-        and not mentions_time(plan.get("resolved_question") or "")
+        and not limits_time(plan.get("resolved_question") or "")
         and not (plan.get("evaluation_scope") or {}).get("period")
         and "period" not in (conversation_state.get("constraints") or {})
         and not any(

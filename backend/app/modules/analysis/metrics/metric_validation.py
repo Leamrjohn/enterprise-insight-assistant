@@ -389,6 +389,8 @@ def _undeclared_aggregate_reason(
     for node in statement.find_all(exp.Sum, exp.Avg, exp.Count):
         if (
             id(node) in declared_ids
+            # A part of a declared formula: the formula was matched as a whole.
+            or id(node.find_ancestor(exp.AggFunc)) in declared_ids
             or not _is_reported(node)
             or node.find_ancestor(exp.Where, exp.Having) is not None
         ):
@@ -824,13 +826,30 @@ def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
 
 
 def _canonical_expression(argument: exp.Expression, aliases: dict[str, str]) -> str:
+    """One spelling per formula: real table names, and either order around "="."""
+
     def qualify(node: exp.Expression) -> exp.Expression:
         if isinstance(node, exp.Column):
-            table, name = _canonical_column(node, aliases).split(".", 1)
+            # As PostgreSQL resolves names: the subquery's own tables come first.
+            inner = node.find_ancestor(exp.Select)
+            own = _select_table_aliases(inner) if inner is not None else {}
+            scope = {**aliases, **own} if node.table or not own else own
+            table, name = _canonical_column(node, scope).split(".", 1)
             return exp.column(name, table=table)
         return node
 
-    return argument.unnest().copy().transform(qualify).sql(dialect="postgres")
+    tree = argument.unnest().copy()
+    tree.parent = None
+    tree = tree.transform(qualify)
+    for table in tree.find_all(exp.Table):
+        table.set("alias", None)
+    for equality in tree.find_all(exp.EQ):
+        left, right = sorted(
+            (equality.this, equality.expression), key=lambda side: side.sql()
+        )
+        equality.set("this", left)
+        equality.set("expression", right)
+    return tree.sql(dialect="postgres")
 
 
 def _has_required_equality(

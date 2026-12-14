@@ -45,6 +45,11 @@ class MetricDefinition:
 _LINE_AMOUNT = "sales_order_items.line_amount"
 _UNIT_COST = "sales_order_items.unit_cost"
 _QUANTITY = "sales_order_items.quantity"
+# Summed per invoice in a subquery: joining payments would repeat an invoice.
+_PAID_ON_INVOICE = (
+    "COALESCE((SELECT SUM(payments.amount) "
+    "FROM payments WHERE invoices.id = payments.invoice_id), 0)"
+)
 
 METRIC_DEFINITIONS = {
     "revenue/v1": MetricDefinition(
@@ -181,6 +186,27 @@ METRIC_DEFINITIONS = {
         aggregate_function="COUNT",
         time_column="invoices.invoice_date",
         time_semantics="business_calendar_date",
+        status_scope_note="不按状态筛，含全部状态",
+    ),
+    "open_receivable/v1": MetricDefinition(
+        reference="open_receivable/v1",
+        display_name="应收未收余额（未回款余额）",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "invoices.id",
+                "invoices.invoice_amount",
+                "invoices.invoice_date",
+                "payments.amount",
+                "payments.invoice_id",
+            }
+        ),
+        aggregate_source_column="invoices.invoice_amount",
+        aggregate_function="SUM",
+        time_column="invoices.invoice_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        aggregate_expressions=(f"invoices.invoice_amount - {_PAID_ON_INVOICE}",),
         status_scope_note="不按状态筛，含全部状态",
     ),
     "discount_amount/v1": MetricDefinition(
