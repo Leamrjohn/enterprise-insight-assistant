@@ -240,3 +240,44 @@ def test_data_fact_is_offered_when_confirmed_facts_exist():
 def test_a_data_fact_verdict_without_facts_is_still_removed():
     outcome = _check("营收100元。", _verdicts(("data_fact", [])))
     assert outcome.answer == ""
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("公司决定明年裁员。", False),
+        ("未来公司将裁员。", False),
+        ("资料未说明9999元的来源。", False),
+        ("资料未说明520元的来源。", True),
+        ("2. 资料未说明原因。", True),
+        ("资料未说明营收234.57万元下降的原因。", True),
+    ],
+)
+def test_a_boundary_must_state_a_limit_with_known_numbers(sentence, kept):
+    outcome = _check(
+        sentence, _verdicts(("boundary", [])), facts=["营收2,345,678.90元"]
+    )
+    assert bool(outcome.answer) is kept
+
+
+@pytest.mark.parametrize(
+    ("sentence", "kept"),
+    [
+        ("营收为234.57万元。", True),
+        ("营收为300万元。", False),
+        ("营收大幅下降。", False),
+        ("客户CUST-0046在2025年营收为234.57万元。", True),
+        ("客户CUST-0046在2025年营收大幅下降。", False),
+        ("客户CUST-0047在2025年营收为234.57万元。", False),
+    ],
+)
+def test_a_data_fact_must_repeat_confirmed_figures(sentence, kept):
+    outcome = check_support(
+        _Gateway(_verdicts(("data_fact", []))),
+        question="客户CUST-0046在2025年的营收是多少？",
+        answer=sentence,
+        evidences=[CURRENT],
+        window=WINDOW,
+        confirmed_facts=["营收2,345,678.90元"],
+    )
+    assert bool(outcome.answer) is kept

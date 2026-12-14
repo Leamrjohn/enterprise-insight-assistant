@@ -195,13 +195,21 @@ def _supported_document_chunks(
     plan: dict,
     semantic_review: EvidenceSemanticReview | None,
     retrieved_chunk_ids: set[int],
+    has_data: bool,
 ) -> set[int] | None:
-    intent = plan.get("intent")
-    if not isinstance(intent, dict) or intent.get("kind") != "document_question":
-        return None
     if semantic_review is None:
         return None
     supported = set(semantic_review.supported_document_chunk_ids)
+    # A mixed question whose data is missing keeps its document half when the
+    # review confirmed every cited chunk and no cause is being inferred.
+    if not _is_document_question(plan) and (
+        has_data
+        or plan.get("route") != "hybrid"
+        or semantic_review.verdict != "partial"
+        or semantic_review.hypothesis_verdict != "none"
+        or supported != retrieved_chunk_ids
+    ):
+        return None
     if not supported or not supported.issubset(retrieved_chunk_ids):
         return None
     return supported
@@ -384,6 +392,7 @@ class ReviewerAgent(Agent):
             plan=plan,
             semantic_review=semantic_review,
             retrieved_chunk_ids=set(citation_chunk_ids),
+            has_data=bool(data_summary),
         )
         if supported_document_chunk_ids is not None:
             document_qualifications = _verbatim_document_qualifications(
