@@ -80,3 +80,26 @@ def assumption_limitations(assumptions: list[dict] | None) -> list[dict]:
         {"code": "assumption", "message": a["message"], "next_step": a["next_step"]}
         for a in assumptions or []
     ]
+
+
+def all_time_limitations(data_result: dict | None) -> list[dict]:
+    """Says so when a confirmed metric was computed without any time limit.
+
+    Read from the stored evidence: only an all-time question may pass the metric
+    check without the metric's time column.
+    """
+    for evidence in (data_result or {}).get("evidence") or []:
+        metric = evidence.get("metric_assessment") or {}
+        if (
+            metric.get("status") == "supported"
+            and metric.get("time_column")
+            and metric["time_column"] not in (metric.get("lineage_columns") or [])
+        ):
+            return [
+                {
+                    "code": "all_time",
+                    "message": "按全部历史数据统计，未限定时间。",
+                    "next_step": "如需某个时间范围，请在问题中说明。",
+                }
+            ]
+    return []

@@ -14,7 +14,7 @@ from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.modules.analysis.data.data_request import region_code, region_names
 from app.modules.analysis.metrics.metric_validation import equality_filters
-from app.modules.analysis.planner.facts import extract_question_facts
+from app.modules.analysis.planner.facts import asks_all_time, extract_question_facts
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import visible_document_ids
@@ -770,13 +770,16 @@ def business_valid_until(question: str, today: date) -> date | None:
     else is retired by events (a newer report on the subject, M5; a source
     document replaced or retired, M6) and by the retention TTL.
 
-    Today is returned for a period containing today, and for relative wording
-    ("本月", "上个月"): it carries no dates and means something else tomorrow.
+    Today is returned for a period containing today, for an all-time total, and for
+    relative wording ("本月", "上个月"): it carries no dates and means something else
+    tomorrow.
     Readers keep a memory while business_valid_until >= today.
     """
     facts = extract_question_facts(question, today)
-    if facts.period_is_relative or any(
-        start <= today <= end for start, end in facts.periods
+    if (
+        facts.period_is_relative
+        or asks_all_time(question)
+        or any(start <= today <= end for start, end in facts.periods)
     ):
         return today
     return None

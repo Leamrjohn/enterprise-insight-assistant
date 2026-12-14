@@ -102,12 +102,13 @@ class DataAgent(Agent):
 
     def run(self, input: AgentInput) -> AgentOutput:
         feedback = input.context.get("feedback") or {}
+        all_time = bool(input.context.get("all_time"))
         if (
             feedback.get("target") == "data"
             and feedback.get("mode") == "replay_validated_sql"
             and isinstance(feedback.get("previous_sql"), str)
         ):
-            return self._replay_validated_sql(feedback)
+            return self._replay_validated_sql(feedback, all_time=all_time)
         if self._sql_generator is None:
             self._sql_generator = SQLGenerationService(catalog=self._snapshot_catalog)
 
@@ -323,6 +324,7 @@ class DataAgent(Agent):
                 candidate.query_contract,
                 evaluation_scope=evaluation_scope,
                 catalog=self._snapshot_catalog,
+                all_time=all_time,
             )
             if (
                 input.context.get("semantic_review_enabled")
@@ -477,7 +479,9 @@ class DataAgent(Agent):
             },
         }
 
-    def _replay_validated_sql(self, feedback: dict) -> AgentOutput:
+    def _replay_validated_sql(
+        self, feedback: dict, *, all_time: bool = False
+    ) -> AgentOutput:
         """Retry only a SQL statement that previously passed the SQL Tool boundary."""
         sql = feedback["previous_sql"]
         attempts = {"model_attempts": 0, "sql_attempts": 1, "replayed_sql": 1}
@@ -489,7 +493,7 @@ class DataAgent(Agent):
             else None
         )
         metric_assessment = assess_metric_query(
-            sql, contract, catalog=self._snapshot_catalog
+            sql, contract, catalog=self._snapshot_catalog, all_time=all_time
         )
         if (
             contract is not None

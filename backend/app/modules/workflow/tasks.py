@@ -22,7 +22,10 @@ from app.core.settings import get_settings
 from app.db.clock import database_now
 from app.db.errors import is_transient_database_error
 from app.db.session import SessionLocal, set_tenant_scope
-from app.modules.analysis.planner.assumptions import assumption_limitations
+from app.modules.analysis.planner.assumptions import (
+    all_time_limitations,
+    assumption_limitations,
+)
 from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.analysis.planner.rules import rule_question, shadow_details
 from app.modules.conversations.models import (  # noqa: F401
@@ -542,6 +545,7 @@ def _save_workflow_result(
         raw_report["limitations"] = [
             # T9c: code states every assumption it made instead of asking back.
             *assumption_limitations(workflow_result.get("assumptions")),
+            *all_time_limitations(workflow_result.get("data_result")),
             *(raw_report.get("limitations") or []),
             *suspected_limitations(
                 workflow_result.get("suspected_data") or [],

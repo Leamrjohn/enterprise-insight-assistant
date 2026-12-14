@@ -94,6 +94,24 @@ _FOLLOWING_MONTH = re.compile(
     r"(20\d{2})年(\d{1,2})月(?:与|和|及|以及|、|至|到|-)(\d{1,2})月"
 )
 
+_ALL_TIME = re.compile("有史以来|历史|累计|所有时间")
+# Wider than the period parser, which misses "截至6月底" and "年初至今": a word too many
+# only keeps today's check, a missing one would drop a limit the user asked for.
+_TIME_HINT = re.compile(
+    r"[年月日季周天今昨期近前后初末节]|[Qq][1-4]|截至|截止|以来|至今|上半|下半"
+    r"|(?<![\d-])20\d{2}(?!\d)"
+)
+
+
+def mentions_time(text: str) -> bool:
+    """Any sign of a time limit once the all-time words themselves are removed."""
+    return _TIME_HINT.search(_ALL_TIME.sub("", text)) is not None
+
+
+def asks_all_time(question: str) -> bool:
+    """The user asks for the whole history and hints at no period at all."""
+    return _ALL_TIME.search(question) is not None and not mentions_time(question)
+
 
 @dataclass(frozen=True)
 class QuestionFacts:
