@@ -25,6 +25,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
     )
+    is_platform_admin: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     # P0.5: answer | report | auto; the user's own display preference.
     default_output_mode: Mapped[str] = mapped_column(
         String(10), nullable=False, default="auto", server_default="auto"

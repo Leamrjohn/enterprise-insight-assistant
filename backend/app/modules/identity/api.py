@@ -89,6 +89,7 @@ def read_current_user(
         # The CHECK constraints keep the stored values inside these literals.
         default_output_mode=cast(OutputMode, context.user.default_output_mode),
         company_review_policy=cast(ReviewPolicy, context.company.review_policy),
+        is_platform_admin=bool(context.user.is_platform_admin),
     )
 
 

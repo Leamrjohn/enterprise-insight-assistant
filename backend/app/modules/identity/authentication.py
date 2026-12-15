@@ -68,3 +68,20 @@ async def get_current_user(
     if not user.is_active:
         raise HTTPException(status_code=401, detail="account is inactive")
     return user
+
+
+async def require_platform_admin(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> User:
+    """Re-read is_active and is_platform_admin from the database on every request."""
+    row = (
+        db.query(User.is_active, User.is_platform_admin)
+        .filter(User.id == current_user.id)
+        .one_or_none()
+    )
+    if row is None or not row.is_active or not row.is_platform_admin:
+        raise HTTPException(
+            status_code=403, detail="platform administrator permission required"
+        )
+    return current_user
