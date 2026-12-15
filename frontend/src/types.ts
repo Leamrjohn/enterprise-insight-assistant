@@ -172,7 +172,239 @@ export interface ReviewRequest {
   draft_error: "missing" | "invalid" | null;
   created_at: string;
 }
-export interface TaskMetrics { total_tasks: number; terminal_tasks: number; completed_tasks: number; partial_tasks: number; failed_tasks: number; cancelled_tasks: number; completion_rate: number; partial_rate: number; retry_count: number; duration_p50_ms: number | null; duration_p95_ms: number | null; model_calls: number; model_tokens: number; model_cost: string; rag_sufficient_rate: number | null; citation_failure_rate: number | null; }
+export interface DailyTaskMetric {
+  date: string;
+  total_tasks: number;
+  completed_tasks: number;
+  partial_tasks: number;
+  failed_tasks: number;
+  cancelled_tasks: number;
+  completion_rate: number;
+}
+
+export interface FailureReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface TaskMetrics {
+  total_tasks: number;
+  terminal_tasks: number;
+  completed_tasks: number;
+  partial_tasks: number;
+  failed_tasks: number;
+  cancelled_tasks: number;
+  completion_rate: number;
+  partial_rate: number;
+  retry_count: number;
+  duration_p50_ms: number | null;
+  duration_p95_ms: number | null;
+  model_calls: number;
+  model_tokens: number;
+  model_cost: string;
+  rag_sufficient_rate: number | null;
+  citation_failure_rate: number | null;
+  daily?: DailyTaskMetric[];
+  failure_reasons?: FailureReasonCount[];
+}
+
+export interface ObservabilityTaskItem {
+  id: number;
+  conversation_id: number | null;
+  data_source_id: number | null;
+  data_source_name: string | null;
+  status: string;
+  stage: string;
+  error_type: string | null;
+  attempt_count: number;
+  duration_ms: number | null;
+  model_calls: number;
+  model_tokens: number;
+  model_cost: string;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface ObservabilityTaskList {
+  items: ObservabilityTaskItem[];
+  next_cursor: number | null;
+  has_more: boolean;
+}
+
+export interface TaskTraceEvent {
+  id: number;
+  execution_attempt_id: number;
+  sequence: number;
+  event_type: string;
+  node_name: string | null;
+  tool_name: string | null;
+  status: string | null;
+  error_code: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface TaskTraceModelCall {
+  id: number;
+  execution_attempt_id: number | null;
+  node_name: string;
+  provider: string;
+  model_name: string;
+  prompt_version: string | null;
+  billing_status: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost: string | null;
+  duration_ms: number;
+  result_category: string;
+  error_code: string | null;
+  created_at: string;
+}
+
+export interface TaskTraceToolCall {
+  id: number;
+  execution_attempt_id: number | null;
+  tool_name: string;
+  tool_contract_version: string;
+  status: string;
+  error_code: string | null;
+  error_class: string | null;
+  attempt_no: number;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface TaskTrace {
+  task: ObservabilityTaskItem;
+  events: TaskTraceEvent[];
+  model_calls: TaskTraceModelCall[];
+  tool_calls: TaskTraceToolCall[];
+  truncated: boolean;
+}
+
+export type LangfuseHealthStatus = "not_configured" | "unreachable" | "auth_error" | "ok";
+
+export interface HeartbeatStatus {
+  process: string;
+  age_seconds: number | null;
+  status: "ok" | "unavailable";
+}
+
+export interface PlatformOverview {
+  heartbeats: HeartbeatStatus[];
+  tasks_inflight: Record<string, number>;
+  outbox_unclaimed: Record<string, number>;
+  outbox_oldest_age_seconds: number;
+  leases_expired: number;
+  tasks_stranded: number;
+  billing_records: Record<string, number>;
+  reserved_billing_stale: number;
+}
+
+export interface PlatformCompanyMetric {
+  company_id: number;
+  company_name: string;
+  total_tasks: number;
+  completed_tasks: number;
+  partial_tasks: number;
+  failed_tasks: number;
+  cancelled_tasks: number;
+  completion_rate: number;
+  duration_p95_ms: number | null;
+  model_cost: string;
+}
+
+export interface PlatformCompanies {
+  days: number | null;
+  items: PlatformCompanyMetric[];
+}
+
+export interface EvalGroupSummary {
+  group_name: string;
+  split: string;
+  total_scores: number;
+  passed_scores: number;
+  pass_rate: number;
+}
+
+export interface EvalSplitSummary {
+  split: string;
+  total_scores: number;
+  passed_scores: number;
+  pass_rate: number;
+}
+
+export interface PlatformEvalRun {
+  run_id: string;
+  dataset_name: string;
+  dataset_version: string;
+  git_commit: string;
+  git_dirty: boolean;
+  status: string;
+  total_cases: number;
+  passed_cases: number;
+  pass_rate: number;
+  total_cost: string | null;
+  started_at: string;
+  finished_at: string | null;
+  by_group: EvalGroupSummary[];
+  by_split: EvalSplitSummary[];
+}
+
+export interface PlatformEvals {
+  items: PlatformEvalRun[];
+}
+
+export interface LangfuseStatus {
+  status: LangfuseHealthStatus;
+  ui_url: string | null;
+}
+
+export interface LangfuseTraceSummary {
+  id: string;
+  name: string | null;
+  timestamp: string | null;
+  latency_ms: number | null;
+  total_cost: number | null;
+  total_tokens: number | null;
+  level: string | null;
+  ui_url: string | null;
+}
+
+export interface LangfuseTraceList {
+  items: LangfuseTraceSummary[];
+  page: number;
+  limit: number;
+  total_items: number | null;
+  total_pages: number | null;
+}
+
+export interface LangfuseObservation {
+  id: string;
+  parent_observation_id: string | null;
+  type: string | null;
+  name: string | null;
+  model: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  latency_ms: number | null;
+  total_tokens: number | null;
+  total_cost: number | null;
+  level: string | null;
+}
+
+export interface LangfuseTraceDetail {
+  id: string;
+  name: string | null;
+  timestamp: string | null;
+  latency_ms: number | null;
+  total_cost: number | null;
+  total_tokens: number | null;
+  level: string | null;
+  ui_url: string | null;
+  observations: LangfuseObservation[];
+}
 
 export type CoreMemoryBlockKey = "user_preferences" | "standing_constraints" | "domain_notes";
 
