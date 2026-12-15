@@ -26,6 +26,7 @@ class CurrentUserOut(UserOut):
     membership_status: str
     default_output_mode: OutputMode = "auto"
     company_review_policy: ReviewPolicy = "auto"
+    is_platform_admin: bool = False
 
 
 class LoginRequest(BaseModel):

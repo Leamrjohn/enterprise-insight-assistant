@@ -35,6 +35,12 @@ class InfraConfig(ConfigDomain):
     # M1: the agent-tools service; 5 s so an outage fails clearly (R3 T6 target).
     tool_server_url: str = "http://tools:8090/mcp"
     tool_server_timeout_seconds: float = 5.0
+    # Optional Langfuse backend proxy settings (never exposed to browser clients).
+    langfuse_host: str = ""
+    langfuse_public_url: str = ""
+    langfuse_public_key: str = ""
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_project_id: str = ""
 
     @field_validator("tool_server_timeout_seconds")
     @classmethod
