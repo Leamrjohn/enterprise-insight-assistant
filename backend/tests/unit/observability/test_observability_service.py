@@ -1,6 +1,13 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app.modules.observability import service as obs_service
 from app.modules.observability.service import get_company_task_metrics
 from app.modules.organizations.models import Company, CompanyMember
+from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.audit.tool_call import ToolCallRecord
+from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
 
 
@@ -103,3 +110,355 @@ def test_company_task_metrics_are_scoped_and_aggregate_persisted_values(
     assert metrics.model_cost == "0.010000"
     assert metrics.rag_sufficient_rate == 0.5
     assert metrics.citation_failure_rate == 0.5
+
+
+def test_metrics_jsonb_edges_days_window_and_failure_reasons(
+    db_session, test_user
+) -> None:
+    now = datetime.now(UTC)
+    company = Company(name="edge-metrics-co")
+    db_session.add(company)
+    db_session.flush()
+    rows = [
+        # Outside 7-day window; included when days is None.
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="old",
+            status="completed",
+            stage="completed",
+            duration_ms=500,
+            created_at=now - timedelta(days=10),
+        ),
+        # result_data is None / non-object / missing keys / null / string bool edges
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="none",
+            status="completed",
+            stage="completed",
+            duration_ms=100,
+            result_data=None,
+            created_at=now - timedelta(days=1),
+        ),
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="list",
+            status="failed",
+            stage="completed",
+            error_type="PlannerOutputError",
+            result_data=["not-an-object"],  # type: ignore[arg-type]
+            created_at=now - timedelta(days=1),
+        ),
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="null-and-str",
+            status="failed",
+            stage="completed",
+            error_type=None,
+            result_data={
+                "knowledge_result": {"status": None},
+                "review_result": {"validation": {"citations_valid": "false"}},
+            },
+            created_at=now,
+        ),
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="null-citation",
+            status="completed",
+            stage="completed",
+            duration_ms=300,
+            result_data={
+                "knowledge_result": {"status": "succeeded"},
+                "review_result": {"validation": {"citations_valid": None}},
+            },
+            created_at=now,
+        ),
+        AnalysisTask(
+            user_id=test_user.id,
+            company_id=company.id,
+            question="bool-false",
+            status="partial",
+            stage="completed",
+            result_data={
+                "knowledge_result": {"status": "failed"},
+                "review_result": {"validation": {"citations_valid": False}},
+            },
+            created_at=now,
+        ),
+    ]
+    db_session.add_all(rows)
+    db_session.commit()
+
+    full = get_company_task_metrics(db_session, company_id=company.id)
+    assert full.total_tasks == 6
+    assert full.daily == []
+    assert full.rag_sufficient_rate == 0.5  # 1 succeeded / 2 non-null statuses
+    assert full.citation_failure_rate == pytest.approx(1 / 3)  # only bool False
+    assert [(r.reason, r.count) for r in full.failure_reasons] == [
+        ("PlannerOutputError", 1),
+        ("unknown", 1),
+    ]
+
+    win = get_company_task_metrics(db_session, company_id=company.id, days=7)
+    assert win.total_tasks == 5  # 10-day-old task excluded
+    assert len(win.daily) == 7
+    assert sum(d.total_tasks for d in win.daily) == 5
+    assert sum(1 for d in win.daily if d.total_tasks == 0) == 5
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [("owner", 200), ("admin", 200), ("analyst", 403), ("viewer", 403)],
+)
+def test_observability_endpoints_enforce_role_permissions(
+    client, db_session, test_user, role: str, expected_status: int
+) -> None:
+    company = Company(name=f"role-co-{role}")
+    db_session.add(company)
+    db_session.flush()
+    db_session.add(
+        CompanyMember(
+            user_id=test_user.id, company_id=company.id, role=role, status="approved"
+        )
+    )
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="secret question",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add(task)
+    db_session.commit()
+
+    assert client.get("/observability/task-metrics").status_code == expected_status
+    assert client.get("/observability/tasks").status_code == expected_status
+    assert (
+        client.get(f"/observability/tasks/{task.id}/trace").status_code
+        == expected_status
+    )
+
+
+def test_tasks_list_trace_whitelist_isolation_validation_and_truncation(
+    client, db_session, test_user, monkeypatch
+) -> None:
+    now = datetime.now(UTC)
+    co_a = Company(name="co-a")
+    co_b = Company(name="co-b")
+    db_session.add_all([co_a, co_b])
+    db_session.flush()
+    db_session.add(
+        CompanyMember(
+            user_id=test_user.id, company_id=co_a.id, role="admin", status="approved"
+        )
+    )
+    t1 = AnalysisTask(
+        user_id=test_user.id,
+        company_id=co_a.id,
+        question="secret-q1",
+        status="failed",
+        stage="completed",
+        error_type="TimeoutError",
+        error_message="raw vendor traceback",
+        trace_context="00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+        created_at=now - timedelta(hours=2),
+    )
+    t2 = AnalysisTask(
+        user_id=test_user.id,
+        company_id=co_a.id,
+        question="secret-q2",
+        status="completed",
+        stage="completed",
+        duration_ms=250,
+        created_at=now - timedelta(hours=1),
+    )
+    t_other = AnalysisTask(
+        user_id=test_user.id,
+        company_id=co_b.id,
+        question="other-co-secret",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add_all([t1, t2, t_other])
+    db_session.flush()
+    att = TaskExecutionAttempt(
+        task_id=t1.id,
+        execution_id="exec-trace-1",
+        status="failed",
+        lease_expires_at=now + timedelta(minutes=5),
+    )
+    db_session.add(att)
+    db_session.flush()
+    db_session.add_all(
+        [
+            WorkflowEvent(
+                task_id=t1.id,
+                execution_attempt_id=att.id,
+                company_id=co_a.id,
+                sequence=2,
+                event_type="node_finished",
+                node_name="planner",
+                status="failed",
+                details={"secret_prompt": "do-not-expose"},
+            ),
+            WorkflowEvent(
+                task_id=t1.id,
+                execution_attempt_id=att.id,
+                company_id=co_a.id,
+                sequence=1,
+                event_type="node_started",
+                node_name="planner",
+                status="running",
+                details={"raw_sql": "SELECT *"},
+            ),
+            WorkflowEvent(
+                task_id=t1.id,
+                execution_attempt_id=att.id,
+                company_id=co_a.id,
+                sequence=3,
+                event_type="task_failed",
+                node_name="planner",
+                status="failed",
+            ),
+            ModelCallRecord(
+                task_id=t1.id,
+                execution_attempt_id=att.id,
+                node_name="planner",
+                provider="deepseek",
+                model_name="deepseek-chat",
+                prompt_tokens=10,
+                completion_tokens=5,
+                cost=0.001,
+                duration_ms=40,
+                context_manifest={"messages": ["secret"]},
+                result_category="success",
+            ),
+            ToolCallRecord(
+                task_id=t1.id,
+                execution_attempt_id=att.id,
+                tool_name="sql_query",
+                status="succeeded",
+                duration_ms=12,
+                metadata_json={"rows": [{"secret": 1}]},
+            ),
+        ]
+    )
+    db_session.commit()
+
+    # HTTP days=7 / 30 succeed and return daily buckets; invalid values return 422
+    m7 = client.get("/observability/task-metrics", params={"days": 7})
+    assert m7.status_code == 200
+    assert len(m7.json()["daily"]) == 7
+    m30 = client.get("/observability/task-metrics", params={"days": 30})
+    assert m30.status_code == 200
+    assert len(m30.json()["daily"]) == 30
+    assert (
+        client.get("/observability/task-metrics", params={"days": 14}).status_code
+        == 422
+    )
+    assert (
+        client.get(
+            "/observability/tasks",
+            params={"since": now.isoformat(), "until": now.isoformat()},
+        ).status_code
+        == 422
+    )
+    assert client.get("/observability/tasks", params={"limit": 101}).status_code == 422
+
+    # Cursor pagination + tenant isolation
+    p1 = client.get("/observability/tasks", params={"limit": 1})
+    assert p1.status_code == 200
+    body1 = p1.json()
+    assert body1["has_more"] is True
+    assert [it["id"] for it in body1["items"]] == [t2.id]
+    p2 = client.get(
+        "/observability/tasks", params={"limit": 1, "cursor": body1["next_cursor"]}
+    )
+    assert p2.status_code == 200
+    body2 = p2.json()
+    assert body2["has_more"] is False
+    assert [it["id"] for it in body2["items"]] == [t1.id]
+
+    # Exact whitelist keys on task item (no question / error_message / trace_context)
+    expected_task_keys = {
+        "id",
+        "conversation_id",
+        "data_source_id",
+        "data_source_name",
+        "status",
+        "stage",
+        "error_type",
+        "attempt_count",
+        "duration_ms",
+        "model_calls",
+        "model_tokens",
+        "model_cost",
+        "created_at",
+        "started_at",
+        "completed_at",
+    }
+    assert set(body2["items"][0].keys()) == expected_task_keys
+    assert body2["items"][0]["model_cost"] == "0.001000"
+
+    # Cross-tenant trace returns 404
+    assert client.get(f"/observability/tasks/{t_other.id}/trace").status_code == 404
+
+    # Trace ordering, exact whitelist keys, and truncation flag
+    monkeypatch.setattr(obs_service, "TRACE_RECORD_LIMIT", 2)
+    tr = client.get(f"/observability/tasks/{t1.id}/trace")
+    assert tr.status_code == 200
+    tbody = tr.json()
+    assert set(tbody.keys()) == {
+        "task",
+        "events",
+        "model_calls",
+        "tool_calls",
+        "truncated",
+    }
+    assert tbody["truncated"] is True
+    assert [e["sequence"] for e in tbody["events"]] == [1, 2]
+    assert set(tbody["task"].keys()) == expected_task_keys
+    assert set(tbody["events"][0].keys()) == {
+        "id",
+        "execution_attempt_id",
+        "sequence",
+        "event_type",
+        "node_name",
+        "tool_name",
+        "status",
+        "error_code",
+        "duration_ms",
+        "created_at",
+    }
+    assert set(tbody["model_calls"][0].keys()) == {
+        "id",
+        "execution_attempt_id",
+        "node_name",
+        "provider",
+        "model_name",
+        "prompt_version",
+        "billing_status",
+        "prompt_tokens",
+        "completion_tokens",
+        "cost",
+        "duration_ms",
+        "result_category",
+        "error_code",
+        "created_at",
+    }
+    assert set(tbody["tool_calls"][0].keys()) == {
+        "id",
+        "execution_attempt_id",
+        "tool_name",
+        "tool_contract_version",
+        "status",
+        "error_code",
+        "error_class",
+        "attempt_no",
+        "duration_ms",
+        "created_at",
+    }

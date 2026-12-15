@@ -49,8 +49,6 @@ ignore_imports =
     app.modules.input_artifacts.attachment_context -> app.modules.workflow.models
     app.modules.memory.service -> app.modules.workflow.models
     app.modules.observability.repository -> app.modules.workflow.lifecycle.capacity
-    app.modules.observability.service -> app.modules.workflow.audit.model_call
-    app.modules.observability.service -> app.modules.workflow.models
     app.modules.organizations.service -> app.modules.analysis.catalog.schema_discovery
     app.modules.reviews.api -> app.modules.workflow.delivery.outbox
     app.modules.reviews.models -> app.modules.workflow.models
