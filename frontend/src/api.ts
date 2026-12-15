@@ -110,11 +110,11 @@ export class ApiClient {
     await this.uploadAttachmentToQuarantine(session.upload, file);
     return this.completeConversationAttachmentUpload(conversationId, session.upload_session_id);
   }
-  conversations = () => this.request<Conversation[]>("/conversations");
+  conversations = (signal?: AbortSignal) => this.request<Conversation[]>("/conversations", signal ? { signal } : {});
   createConversation = (data_source_id: number, title?: string) => this.request<Conversation>("/conversations", { method: "POST", body: JSON.stringify({ data_source_id, title }) });
-  messages = (conversationId: number) => this.request<ConversationMessage[]>(`/conversations/${conversationId}/messages`);
+  messages = (conversationId: number, signal?: AbortSignal) => this.request<ConversationMessage[]>(`/conversations/${conversationId}/messages`, signal ? { signal } : {});
   sendMessage = (conversationId: number, content: string, document_ids: number[]) => this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage }>(`/conversations/${conversationId}/messages`, { method: "POST", body: JSON.stringify({ content, document_ids }) });
-  task = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}`);
+  task = (conversationId: number, taskId: number, signal?: AbortSignal) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}`, signal ? { signal } : {});
   cancelTask = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/cancel`, { method: "POST" });
   retryTask = (conversationId: number, taskId: number) => this.request<{ task_id: number }>(`/conversations/${conversationId}/tasks/${taskId}/retry`, { method: "POST" });
   reviewRequests = () => this.request<ReviewRequest[]>("/review-requests");

@@ -1,0 +1,374 @@
+/** Structured report & evidence panel with icon+text status badges and strict draft isolation. */
+
+import { useState } from "react";
+import type { Report, Task, TaskStatus } from "../types";
+
+export interface TaskStatusMeta {
+  icon: string;
+  label: string;
+  tone: "neutral" | "info" | "success" | "warning" | "danger";
+}
+
+export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
+  queued: { icon: "○", label: "等待执行", tone: "neutral" },
+  running: { icon: "◔", label: "正在分析", tone: "info" },
+  retrying: { icon: "↻", label: "正在重试", tone: "warning" },
+  awaiting_review: { icon: "◐", label: "等待人工审核", tone: "warning" },
+  completed: { icon: "✓", label: "已完成", tone: "success" },
+  partial: { icon: "△", label: "部分完成", tone: "warning" },
+  needs_clarification: { icon: "?", label: "请补充信息", tone: "info" },
+  failed: { icon: "✕", label: "处理失败", tone: "danger" },
+  cancelled: { icon: "⊘", label: "已取消", tone: "neutral" },
+};
+
+export const TERMINAL_STATUSES = new Set<TaskStatus>([
+  "completed",
+  "partial",
+  "failed",
+  "cancelled",
+  "needs_clarification",
+  "awaiting_review",
+]);
+
+export function TaskStatusBadge({ status }: { status: TaskStatus }) {
+  const meta = TASK_STATUS_META[status] ?? {
+    icon: "•",
+    label: status,
+    tone: "neutral" as const,
+  };
+  return (
+    <span className={`v3-status-badge v3-tone-${meta.tone}`}>
+      <span aria-hidden="true">{meta.icon}</span>
+      <span>{meta.label}</span>
+    </span>
+  );
+}
+
+const renderReasonLabels: Record<string, string> = {
+  explicit_request: "按你本次的要求",
+  user_preference: "按你的默认展示偏好",
+  auto_anomaly: "涉及被标记为疑似错误的数据",
+  auto_diagnostic: "这是诊断类问题",
+  auto_evidence_volume: "证据较多",
+  auto_default_answer: "简单问题默认简答",
+};
+
+const reviewReasonNotices: Record<string, string> = {
+  review_policy_strict:
+    "公司开启了严格审核，报告尚未作为正式结论发布。管理员可在“审批中心”处理。",
+  suspected_data_formal_report:
+    "报告用到了被标记为疑似错误的数据，尚未作为正式结论发布。管理员可在“审批中心”处理。",
+};
+
+const defaultReviewNotice =
+  "草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“审批中心”处理。";
+
+export function ReportView({
+  report,
+  task,
+}: {
+  report: Report | null;
+  task: Task | null;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (!task) {
+    return (
+      <section className="v3-report-card v3-report-empty">
+        <p className="v3-eyebrow-dark">结构化输出</p>
+        <h3>结果将在这里呈现</h3>
+        <p>每次分析会分开呈现已确认事实、可能原因、建议行动和资料限制。</p>
+      </section>
+    );
+  }
+
+  const meta = TASK_STATUS_META[task.status];
+
+  if (!TERMINAL_STATUSES.has(task.status)) {
+    return (
+      <section className="v3-report-card v3-report-empty" aria-busy="true">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">{meta.label}</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>正在整理证据</h3>
+        <p>系统正依照当前数据源、契约快照和文档范围执行分析。</p>
+      </section>
+    );
+  }
+
+  if (task.review?.status === "rejected") {
+    return (
+      <section className="v3-report-card v3-report-rejected" role="status">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">审核未通过</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>报告未发布</h3>
+        <p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p>
+      </section>
+    );
+  }
+
+  if (task.status === "needs_clarification") {
+    return (
+      <section className="v3-report-card v3-report-clarify" role="status">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">{meta.label}</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>需要补充信息后继续分析</h3>
+        <p>{task.assistant_content || task.result_summary || "请根据对话区提示补充条件后继续提问。"}</p>
+      </section>
+    );
+  }
+
+  if ((task.status === "failed" || task.status === "cancelled") && !report) {
+    return (
+      <section className="v3-report-card v3-report-error" role="alert">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">{meta.label}</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>{task.error_message || "本次分析没有生成报告"}</h3>
+        <p>请检查数据源快照、文档范围或稍后重新发起分析。</p>
+      </section>
+    );
+  }
+
+  if (task.status === "awaiting_review" && !report) {
+    const notice =
+      (task.review && reviewReasonNotices[task.review.reason_code]) ||
+      defaultReviewNotice;
+    return (
+      <section className="v3-report-card v3-report-review" role="status">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">等待人工审核</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>报告正在等待管理员审核</h3>
+        <p>{notice}</p>
+      </section>
+    );
+  }
+
+  if (!report) {
+    return (
+      <section className="v3-report-card v3-report-empty">
+        <div className="v3-report-head">
+          <p className="v3-eyebrow-dark">{meta.label}</p>
+          <TaskStatusBadge status={task.status} />
+        </div>
+        <h3>{task.result_summary || "分析已结束"}</h3>
+        <p>后端尚未返回可展示的结构化报告。</p>
+      </section>
+    );
+  }
+
+  const reasonLabel = task.render_reason
+    ? renderReasonLabels[task.render_reason]
+    : undefined;
+
+  if (
+    task.render_mode === "answer" &&
+    task.status !== "awaiting_review" &&
+    !expanded
+  ) {
+    return (
+      <section className="v3-report-card">
+        <header className="v3-report-head">
+          <div>
+            <p className="v3-eyebrow-dark">{meta.label}</p>
+            <h3>回答</h3>
+          </div>
+          <TaskStatusBadge status={task.status} />
+        </header>
+        <p className="v3-report-summary">
+          {task.assistant_content || task.result_summary || report.executive_summary}
+        </p>
+        {reasonLabel && (
+          <small className="v3-report-reason">展示为简答：{reasonLabel}</small>
+        )}
+        <div style={{ marginTop: 14 }}>
+          <button
+            type="button"
+            className="v3-btn-secondary"
+            onClick={() => setExpanded(true)}
+          >
+            展开完整报告
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  const groups: Array<
+    [
+      string,
+      string,
+      Array<{
+        statement?: string;
+        action?: string;
+        rationale?: string;
+        support_level?: string;
+        priority?: string;
+      }> | undefined,
+    ]
+  > = [
+    ["已确认事实", "facts", report.confirmed_facts],
+    ["可能原因", "hypotheses", report.hypotheses],
+    ["建议行动", "recommendations", report.recommendations],
+  ];
+
+  const kickerText =
+    task.status === "awaiting_review"
+      ? "待审核草稿"
+      : task.status === "partial"
+        ? "部分完成"
+        : "已完成";
+
+  return (
+    <section className="v3-report-card">
+      <header className="v3-report-head">
+        <div>
+          <p className="v3-eyebrow-dark">{kickerText}</p>
+          <h3>经营分析结果</h3>
+        </div>
+        <TaskStatusBadge status={task.status} />
+      </header>
+
+      {task.status === "awaiting_review" && (
+        <p className="v3-report-notice">
+          {(task.review && reviewReasonNotices[task.review.reason_code]) ||
+            defaultReviewNotice}
+        </p>
+      )}
+
+      {task.status === "partial" && report.limitations?.length ? (
+        <div className="v3-report-limitation-banner" role="status">
+          <strong>本次分析为部分完成，请先留意局限：</strong>
+          <ul>
+            {report.limitations.map((item, idx) => (
+              <li key={idx}>
+                {typeof item === "string"
+                  ? item
+                  : item.message || item.statement || "资料不足"}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {task.render_mode === "report" && reasonLabel && (
+        <small className="v3-report-reason">展示为报告：{reasonLabel}</small>
+      )}
+
+      <p className="v3-report-summary">
+        {report.executive_summary || task.result_summary}
+      </p>
+
+      {groups.map(([title, key, items]) =>
+        items?.length ? (
+          <section className="v3-report-group" key={key}>
+            <h4>{title}</h4>
+            <ol>
+              {items.map((item, idx) => (
+                <li key={`${key}-${idx}`}>
+                  <strong>{item.statement || item.action}</strong>
+                  {item.rationale && <span className="v3-report-rationale">{item.rationale}</span>}
+                  {(item.support_level || item.priority) && (
+                    <em className="v3-report-meta-tag">
+                      {item.support_level
+                        ? `支持度：${item.support_level}`
+                        : `优先级：${item.priority}`}
+                    </em>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null,
+      )}
+
+      {report.data_evidence?.length ? (
+        <section className="v3-report-group">
+          <h4>数据证据</h4>
+          <div className="v3-evidence-list">
+            {report.data_evidence.map((ev) => (
+              <article className="v3-evidence-item" key={ev.evidence_id}>
+                <div className="v3-evidence-head">
+                  <strong>{ev.purpose}</strong>
+                  <small className="v3-mono">证据编号：{ev.evidence_id}</small>
+                </div>
+                {ev.columns.length && ev.rows.length ? (
+                  <div className="v3-table-wrap">
+                    <table className="v3-table v3-tabular">
+                      <thead>
+                        <tr>
+                          {ev.columns.map((col) => (
+                            <th key={col}>{col}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ev.rows.map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            {ev.columns.map((col, cIdx) => (
+                              <td key={`${col}-${cIdx}`}>
+                                {String(row[cIdx] ?? "暂无")}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p>本项证据未返回可展示的数据行。</p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {report.document_citations?.length ? (
+        <section className="v3-report-group">
+          <h4>文档引用</h4>
+          <div className="v3-evidence-list">
+            {report.document_citations.map((cit) => (
+              <article className="v3-evidence-item" key={cit.chunk_id}>
+                <div className="v3-evidence-head">
+                  <strong>
+                    文档 #{cit.document_id ?? "未知"} · 分块 #{cit.chunk_id}
+                  </strong>
+                  {cit.score !== null && (
+                    <small className="v3-tabular">
+                      相关度：{cit.score.toFixed(3)}
+                    </small>
+                  )}
+                </div>
+                <p>{cit.excerpt}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {report.limitations?.length && task.status !== "partial" ? (
+        <section className="v3-report-group v3-report-limitation">
+          <h4>资料限制</h4>
+          <ul>
+            {report.limitations.map((item, idx) => (
+              <li key={idx}>
+                {typeof item === "string"
+                  ? item
+                  : item.message || item.statement || "资料不足"}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </section>
+  );
+}
