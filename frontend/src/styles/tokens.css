@@ -1,0 +1,55 @@
+/* Stratwell-aligned v3 design tokens (strictly scoped via --v3-* and .v3-*). */
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/noto-serif-sc-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/fonts/noto-serif-sc-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --v3-bg: #eaeff5;
+  --v3-surface: #ffffff;
+  --v3-navy: #121b60;
+  --v3-deep: #080e28;
+  --v3-accent: #1735dd;
+  --v3-accent-soft: #5e76fd;
+  --v3-cyan: #35e4fd;
+  --v3-cyan-soft: #96f1fe;
+  --v3-ink: #333333;
+  --v3-muted: #52607a;
+  --v3-border: #d4d4d4;
+  --v3-border-soft: #f4f4f4;
+  --v3-glass: rgba(255, 255, 255, 0.12);
+  --v3-glass-border: rgba(255, 255, 255, 0.24);
+  --v3-success: #137047;
+  --v3-warning: #916300;
+  --v3-danger: #b22828;
+
+  /* Dual scrim: Stratwell vertical gradient + left text-protection scrim (>=4.5:1 worst-pixel contrast). */
+  --v3-hero-scrim:
+    linear-gradient(90deg, rgba(8, 14, 40, 0.72) 0%, rgba(8, 14, 40, 0.48) 55%, rgba(8, 14, 40, 0) 82%),
+    linear-gradient(180deg, rgba(8, 14, 40, 0) 2%, rgba(8, 14, 40, 0.6) 84%);
+
+  --v3-radius-card: 24px;
+  --v3-radius-hero: 40px;
+  --v3-radius-pill: 50px;
+  --v3-radius-control: 12px;
+
+  --v3-max-w: 1199px;
+  --v3-sub-w: 1152px;
+  --v3-narrow-w: 809px;
+
+  --v3-font-serif: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --v3-font-sans: "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  --v3-font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}

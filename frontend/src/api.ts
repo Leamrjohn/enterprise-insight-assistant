@@ -73,6 +73,7 @@ export class ApiClient {
   updateDocument = (documentId: number, payload: { name: string; content: string; source: string; min_view_role: "any" | "admin" | "owner" }) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "PUT", body: JSON.stringify(payload) });
   documentChunks = (documentId: number) => this.request<DocumentChunk[]>(`/documents/${documentId}/chunks`);
   deleteDocument = (documentId: number) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "DELETE" });
+  /** @internal 冻结：UI 不得调用（后端上传路由未挂载，仅保留契约测试）。 */
   async uploadDocument(file: File): Promise<DocumentItem> {
     const formData = new FormData();
     formData.append("file", file);
@@ -84,6 +85,7 @@ export class ApiClient {
     }
     return response.json() as Promise<DocumentItem>;
   }
+  /** @internal 冻结：UI 不得调用（后端上传路由未挂载，仅保留契约测试）。 */
   initiateConversationAttachmentUpload = async (conversationId: number, file: File, idempotencyKey: string): Promise<AttachmentUploadSession> => {
     const sha256 = await sha256Hex(file);
     return this.request<AttachmentUploadSession>(`/conversations/${conversationId}/attachment-upload-sessions`, {
@@ -100,6 +102,7 @@ export class ApiClient {
     if (!response.ok) throw new Error("文件未能上传到隔离存储，请重新选择文件后重试。");
   }
   completeConversationAttachmentUpload = (conversationId: number, uploadSessionId: string) => this.request<AttachmentUploadSession>(`/conversations/${conversationId}/attachment-upload-sessions/${uploadSessionId}/complete`, { method: "POST" });
+  /** @internal 冻结：UI 不得调用（后端上传路由未挂载，仅保留契约测试）。 */
   async uploadConversationAttachment(conversationId: number, file: File): Promise<AttachmentUploadSession> {
     const idempotencyKey = crypto.randomUUID();
     const session = await this.initiateConversationAttachmentUpload(conversationId, file, idempotencyKey);
@@ -187,4 +190,21 @@ export async function reapplyForMembership(payload: { username: string; password
     throw new ApiError(response.status, messageMap[message] ?? message);
   }
   return response.json() as Promise<{ id: number; status: "pending"; created_at: string; reviewed_at: string | null }>;
+}
+
+/** One-time password setup for legacy API-key accounts; apiKey stays in caller memory only. */
+export async function setupInitialPassword(
+  apiKey: string,
+  payload: { username: string; password: string },
+): Promise<void> {
+  const response = await fetch(`${API_BASE}/auth/initial-password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const responsePayload = await response.json().catch(() => ({}));
+    const message = responsePayload.message ?? responsePayload.detail ?? "首次设置密码失败，请确认 API Key 与用户名后重试。";
+    throw new ApiError(response.status, messageMap[message] ?? message);
+  }
 }

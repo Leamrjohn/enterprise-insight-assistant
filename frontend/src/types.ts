@@ -16,6 +16,7 @@ export interface CurrentUser {
   default_output_mode?: OutputMode;
   company_review_policy?: ReviewPolicy;
   membership_status: string;
+  is_platform_admin?: boolean;
 }
 
 export interface DataConnection {
