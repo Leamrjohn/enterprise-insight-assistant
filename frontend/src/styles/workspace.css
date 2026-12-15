@@ -1,0 +1,285 @@
+/* Scoped styles for Batch 4 workspace pages & ConfirmDialog (.v3-ws-*, .v3-modal-*, .v3-btn-danger). */
+
+.v3-ws-container {
+  max-width: var(--v3-max-w);
+  margin: 24px auto 48px;
+  padding: 0 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.v3-ws-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.v3-ws-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.v3-ws-split {
+  display: grid;
+  grid-template-columns: 360px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.v3-ws-card {
+  background: var(--v3-surface);
+  border: 1px solid var(--v3-border-soft);
+  border-radius: var(--v3-radius-card);
+  padding: 24px;
+}
+
+.v3-ws-card h3 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--v3-navy);
+}
+
+.v3-ws-card h4 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  color: var(--v3-navy);
+}
+
+.v3-ws-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.v3-ws-muted {
+  color: var(--v3-muted);
+  font-size: 13px;
+}
+
+.v3-ws-empty {
+  margin: 0;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--v3-bg);
+  color: var(--v3-muted);
+  font-size: 14px;
+}
+
+.v3-ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.v3-ws-item {
+  border: 1px solid var(--v3-border-soft);
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: #fbfcfe;
+}
+
+.v3-ws-item.v3-active {
+  border-color: var(--v3-accent);
+  background: #f2f6ff;
+}
+
+.v3-ws-item-main {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--v3-ink);
+}
+
+.v3-ws-item-main strong {
+  font-size: 15px;
+  color: var(--v3-navy);
+}
+
+.v3-ws-item-main small {
+  font-size: 12px;
+  color: var(--v3-muted);
+}
+
+.v3-ws-item-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.v3-ws-form-box {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--v3-border-soft);
+}
+
+.v3-ws-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+
+.v3-ws-chunk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.v3-ws-chunk {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #f9fbfe;
+  border: 1px solid var(--v3-border-soft);
+}
+
+.v3-ws-chunk p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  color: var(--v3-ink);
+}
+
+.v3-ws-draft-box {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--v3-bg);
+  font-size: 14px;
+}
+
+.v3-ws-draft-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.v3-ws-pre {
+  margin: 8px 0 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: #f4f7fb;
+  border: 1px solid var(--v3-border-soft);
+  font-family: var(--v3-font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--v3-navy);
+}
+
+.v3-ws-json-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.v3-ws-audit-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--v3-ink);
+}
+
+.v3-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 22px;
+  border-radius: var(--v3-radius-pill);
+  background: var(--v3-danger);
+  color: var(--v3-surface);
+  font-size: 14px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+}
+
+.v3-btn-danger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.v3-btn-text-danger {
+  border: none;
+  background: transparent;
+  color: var(--v3-danger);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.v3-btn-text-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ConfirmDialog modal */
+.v3-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(8, 14, 40, 0.56);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.v3-modal-card {
+  width: 100%;
+  max-width: 480px;
+  background: var(--v3-surface);
+  border-radius: var(--v3-radius-card);
+  border: 1px solid var(--v3-border-soft);
+  padding: 28px;
+  color: var(--v3-ink);
+}
+
+.v3-modal-title {
+  margin: 0 0 12px;
+  font-size: 20px;
+  color: var(--v3-navy);
+}
+
+.v3-modal-target {
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--v3-bg);
+  font-size: 14px;
+  color: var(--v3-navy);
+}
+
+.v3-modal-desc {
+  margin: 0 0 22px;
+  font-size: 14px;
+  color: var(--v3-muted);
+}
+
+.v3-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .v3-ws-split {
+    grid-template-columns: 1fr;
+  }
+}

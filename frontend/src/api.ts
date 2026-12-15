@@ -1,4 +1,4 @@
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, Task, TaskMetrics } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ReviewRequest, Snapshot, Task, TaskMetrics, WriteOperation, WriteOperationStatus } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -67,11 +67,11 @@ export class ApiClient {
   dataSources = () => this.request<DataSource[]>("/company/data-sources");
   dataConnections = () => this.request<DataConnection[]>("/company/data-connections");
   assistantDataSources = () => this.request<AssistantDataSource[]>("/company/assistant-data-sources");
-  documents = () => this.request<DocumentItem[]>("/documents");
-  document = (documentId: number) => this.request<DocumentItem>(`/documents/${documentId}`);
+  documents = (signal?: AbortSignal) => this.request<DocumentItem[]>("/documents", signal ? { signal } : {});
+  document = (documentId: number, signal?: AbortSignal) => this.request<DocumentItem>(`/documents/${documentId}`, signal ? { signal } : {});
   createDocument = (payload: { name: string; content: string; source: string; min_view_role: "any" | "admin" | "owner" }) => this.request<DocumentItem>("/documents", { method: "POST", body: JSON.stringify(payload) });
   updateDocument = (documentId: number, payload: { name: string; content: string; source: string; min_view_role: "any" | "admin" | "owner" }) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "PUT", body: JSON.stringify(payload) });
-  documentChunks = (documentId: number) => this.request<DocumentChunk[]>(`/documents/${documentId}/chunks`);
+  documentChunks = (documentId: number, signal?: AbortSignal) => this.request<DocumentChunk[]>(`/documents/${documentId}/chunks`, signal ? { signal } : {});
   deleteDocument = (documentId: number) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "DELETE" });
   /** @internal 冻结：UI 不得调用（后端上传路由未挂载，仅保留契约测试）。 */
   async uploadDocument(file: File): Promise<DocumentItem> {
@@ -120,6 +120,29 @@ export class ApiClient {
   reviewRequests = () => this.request<ReviewRequest[]>("/review-requests");
   approveReview = (requestId: number, note?: string) => this.request<{ task_id: number; status: string; review_status: string }>(`/review-requests/${requestId}/approve`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   rejectReview = (requestId: number, note?: string) => this.request<{ task_id: number; status: string; review_status: string }>(`/review-requests/${requestId}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) });
+  coreMemoryBlocks = () => this.request<CoreMemoryBlock[]>("/memories/core-blocks");
+  coreMemoryBlock = (blockKey: CoreMemoryBlockKey) => this.request<CoreMemoryBlock>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`);
+  updateCoreMemoryBlock = (blockKey: CoreMemoryBlockKey, content: string) => this.request<CoreMemoryBlock>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`, { method: "PATCH", body: JSON.stringify({ content }) });
+  deleteCoreMemoryBlock = (blockKey: CoreMemoryBlockKey) => this.request<{ deleted: boolean; block_key: string }>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`, { method: "DELETE" });
+  memories = (params?: { status?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<MemoryItem[]>(`/memories${suffix}`);
+  };
+  memoryAudit = (memoryId: number) => this.request<MemoryAuditItem[]>(`/memories/${memoryId}/audit`);
+  flagMemory = (memoryId: number, reason: string) => this.request<MemoryItem>(`/memories/${memoryId}/flag`, { method: "POST", body: JSON.stringify({ reason }) });
+  reviewMemory = (memoryId: number, payload: { decision: MemoryReviewDecision; reason: string; replacement_memory_id?: number | null }) => this.request<MemoryItem>(`/memories/${memoryId}/review`, { method: "POST", body: JSON.stringify(payload) });
+  glossary = (status?: GlossaryStatus) => this.request<GlossaryTerm[]>(`/glossary${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+  createGlossaryTerm = (payload: { term: string; definition: string; kind: GlossaryKind; aliases: string[]; metric_definition_ref?: string | null }) => this.request<GlossaryTerm>("/glossary", { method: "POST", body: JSON.stringify(payload) });
+  approveGlossaryTerm = (termId: number) => this.request<GlossaryTerm>(`/glossary/${termId}/approve`, { method: "POST" });
+  retireGlossaryTerm = (termId: number) => this.request<GlossaryTerm>(`/glossary/${termId}/retire`, { method: "POST" });
+  writeOperations = (status: WriteOperationStatus = "pending_approval") => this.request<WriteOperation[]>(`/write-operations?status=${encodeURIComponent(status)}`);
+  writeOperation = (operationId: number) => this.request<WriteOperation>(`/write-operations/${operationId}`);
+  approveWriteOperation = (operationId: number, note?: string) => this.request<WriteOperation>(`/write-operations/${operationId}/approve`, { method: "POST", body: JSON.stringify({ note: note || null }) });
+  rejectWriteOperation = (operationId: number, note?: string) => this.request<WriteOperation>(`/write-operations/${operationId}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) });
+  undoWriteOperation = (operationId: number) => this.request<WriteOperation>(`/write-operations/${operationId}/undo`, { method: "POST" });
   taskMetrics = () => this.request<TaskMetrics>("/observability/task-metrics");
   snapshots = (sourceId: number) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`);
   discover = (sourceId: number) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST" });
