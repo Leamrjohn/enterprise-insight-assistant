@@ -19,6 +19,21 @@ export interface CurrentUser {
   is_platform_admin?: boolean;
 }
 
+export interface CurrentCompany {
+  user_id: number;
+  user_name: string;
+  company_id: number;
+  company_name: string;
+  role: Role;
+  membership_status: string;
+}
+
+export interface CompanyResources {
+  company: { id: number; name: string };
+  role: Role;
+  data_sources: AssistantDataSource[];
+}
+
 export interface DataConnection {
   id: number;
   name: string;

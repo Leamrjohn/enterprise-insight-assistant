@@ -1,4 +1,4 @@
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ReviewRequest, Snapshot, Task, TaskMetrics, WriteOperation, WriteOperationStatus } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ReviewRequest, Snapshot, Task, TaskMetrics, WriteOperation, WriteOperationStatus } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -64,8 +64,11 @@ export class ApiClient {
   updateCompanySettings = (review_policy: ReviewPolicy) => this.request<{ review_policy: ReviewPolicy }>("/company/settings", { method: "PATCH", body: JSON.stringify({ review_policy }) });
   changePassword = (current_password: string, new_password: string) => this.request<void>("/auth/me/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
   logout = () => this.request<void>("/auth/logout", { method: "POST" });
+  myCompany = () => this.request<CurrentCompany>("/me/company");
+  companyResources = () => this.request<CompanyResources>("/company/resources");
   dataSources = () => this.request<DataSource[]>("/company/data-sources");
-  dataConnections = () => this.request<DataConnection[]>("/company/data-connections");
+  dataSource = (sourceId: number, signal?: AbortSignal) => this.request<DataSource>(`/company/data-sources/${sourceId}`, signal ? { signal } : {});
+  dataConnections = (signal?: AbortSignal) => this.request<DataConnection[]>("/company/data-connections", signal ? { signal } : {});
   assistantDataSources = () => this.request<AssistantDataSource[]>("/company/assistant-data-sources");
   documents = (signal?: AbortSignal) => this.request<DocumentItem[]>("/documents", signal ? { signal } : {});
   document = (documentId: number, signal?: AbortSignal) => this.request<DocumentItem>(`/documents/${documentId}`, signal ? { signal } : {});
@@ -144,8 +147,9 @@ export class ApiClient {
   rejectWriteOperation = (operationId: number, note?: string) => this.request<WriteOperation>(`/write-operations/${operationId}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   undoWriteOperation = (operationId: number) => this.request<WriteOperation>(`/write-operations/${operationId}/undo`, { method: "POST" });
   taskMetrics = () => this.request<TaskMetrics>("/observability/task-metrics");
-  snapshots = (sourceId: number) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`);
-  discover = (sourceId: number) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST" });
+  snapshots = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`, signal ? { signal } : {});
+  currentSnapshot = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/current`, signal ? { signal } : {});
+  discover = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST", ...(signal ? { signal } : {}) });
   activateSnapshot = (sourceId: number, snapshotId: number) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/${snapshotId}/activate`, { method: "POST" });
   createDataSource = (payload: object) => this.request<DataSource>("/company/data-sources", { method: "POST", body: JSON.stringify(payload) });
   members = () => this.request<CompanyMember[]>("/company/members");

@@ -6,11 +6,13 @@ import { AccountProfilePage } from "./pages/AccountProfilePage";
 import { ApprovalsCenterPage } from "./pages/ApprovalsCenterPage";
 import { AssistantWorkspacePage } from "./pages/AssistantWorkspacePage";
 import { AuthPages } from "./pages/AuthPages";
+import { CompanyMembersPage } from "./pages/CompanyMembersPage";
+import { DataSourcesPage } from "./pages/DataSourcesPage";
 import { DocumentsWorkspacePage } from "./pages/DocumentsWorkspacePage";
 import { MemoryGlossaryPage } from "./pages/MemoryGlossaryPage";
 import { PublicHomePage } from "./pages/PublicHomePage";
 import { buildLoginHash, navigate, useHashRoute, type ParsedRoute, type RouteName } from "./router";
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, TaskMetrics } from "./types";
+import type { AssistantDataSource, CompanyInvitation, CompanyMember, Conversation, CurrentUser, DataSource, DocumentChunk, DocumentItem, ReviewRequest, TaskMetrics } from "./types";
 
 export { ReportView };
 
@@ -44,57 +46,6 @@ export function DocumentPage({ api, user, documents, refreshDocuments }: { api: 
   async function remove(document: DocumentItem) { if (!window.confirm(`确定删除“${document.name}”吗？删除后该文档不能再作为分析证据。`)) return; setBusy(true); setError(""); try { await api.deleteDocument(document.id); if (selectedId === document.id) { setSelectedId(null); setChunks([]); setEditing(null); } await refreshDocuments(); } catch (reason) { setError(toChineseError(reason)); } finally { setBusy(false); } }
   const documentForm = (mode: "create" | "edit") => <form className="document-draft-form" onSubmit={mode === "create" ? saveDraft : saveEdit}><div className="document-form-grid"><label>资料名称<input name="name" defaultValue={mode === "edit" ? editing?.name : ""} required disabled={busy} placeholder="例如：华东区 7 月客户回访纪要" /></label><label>来源<input name="source" defaultValue={mode === "edit" ? editing?.source : "手工录入"} required disabled={busy} placeholder="例如：经营例会" /></label><label>最小可见范围<select name="min_view_role" defaultValue={mode === "edit" ? editing?.min_view_role : "any"} disabled={busy}><option value="any">所有公司成员</option>{(user.role === "admin" || user.role === "owner") && <option value="admin">仅管理员及所有者</option>}{user.role === "owner" && <option value="owner">仅公司所有者</option>}</select></label></div><label>正文<textarea name="content" defaultValue={mode === "edit" ? editing?.content ?? "" : ""} required disabled={busy} placeholder="粘贴已确认的业务资料；请标明事实来源和时间范围。" /></label><div className="document-form-actions"><button className="primary-button" disabled={busy}>{busy ? "正在保存…" : mode === "create" ? "保存资料草稿" : "保存修改"}</button><button className="secondary-button" type="button" disabled={busy} onClick={() => mode === "create" ? setShowDraftForm(false) : setEditing(null)}>取消</button></div></form>;
   return <main className="page-content"><header className="page-header"><div><p className="kicker">公司资料</p><h2>文档知识库</h2><p>文件上传暂未开放；手工文本仍可建立可引用分块，只有处理完成的资料才能进入分析证据范围。</p></div></header>{error && <p className="inline-error" role="alert">{error}</p>}{canCreate ? <section className="document-inputs"><section className="document-draft"><div><p className="kicker">文本资料</p><h3>录入并建立索引</h3><p>适合会议纪要或经营说明；保存后会异步分块和向量化。</p></div><button className="secondary-button" onClick={() => { setShowDraftForm((value) => !value); setEditing(null); }} disabled={busy}>{showDraftForm ? "收起录入" : "录入文本"}</button>{showDraftForm && documentForm("create")}</section></section> : <p className="notice">查看者可以检索已授权资料，但不能新增、修改或删除资料。</p>}<div className="document-layout"><section className="document-list"><h3>当前公司资料</h3>{documents.length ? documents.map((document) => <article key={document.id} className={selected?.id === document.id ? "document-row active" : "document-row"}><button onClick={() => void selectDocument(document)}><strong>{document.name}</strong><small>{document.file_type || document.source} · {formatDate(document.created_at)}</small><span className={`status status-${document.status}`}>{statusLabel(document.status)}</span></button>{document.error_message && <p className="inline-error">{document.error_message}</p>}{canMutate(document) && <button className="text-button reject-button" disabled={busy} onClick={() => void remove(document)}>删除</button>}</article>) : <div className="empty-state">尚无资料。录入文本后，系统会建立可引用的证据索引。</div>}</section><section className="chunk-detail">{selected ? <><header><div><p className="kicker">资料详情</p><h3>{selected.name}</h3><p>{chunks.length ? `${chunks.length} 个可引用分块` : "等待建立可引用分块"}</p></div><div className="document-detail-actions"><span className={`status status-${selected.status}`}>{statusLabel(selected.status)}</span>{canMutate(selected) && selected.content && !selected.file_type && <button className="text-button" disabled={busy} onClick={() => void beginEdit()}>编辑资料</button>}</div></header>{editing ? documentForm("edit") : selected.status !== "completed" ? <div className="empty-state">该资料仍在处理，页面会自动刷新状态。</div> : chunks.length ? <div className="chunk-list">{chunks.map((chunk) => <article key={chunk.id}><strong>分块 #{chunk.chunk_index + 1}</strong><small>{chunk.token_count} tokens{chunk.page_number ? ` · 第 ${chunk.page_number} 页` : ""}</small><p>{chunk.content}</p></article>)}</div> : <div className="empty-state">资料处理完成，但当前没有可展示的分块。</div>}</> : <div className="empty-state">选择一条资料，查看它的可引用证据分块。</div>}</section></div></main>;
-}
-
-function SourcePage({ api, sources, refresh, canManage }: { api: ApiClient; sources: DataSource[]; refresh: () => Promise<void>; canManage: boolean }) {
-  const [selected, setSelected] = useState<DataSource | null>(sources[0] ?? null);
-  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({ name: "", connection_id: "" });
-  const [connections, setConnections] = useState<DataConnection[]>([]);
-  useEffect(() => { if (showCreate) void api.dataConnections().then(setConnections).catch((reason) => setError(toChineseError(reason))); }, [showCreate, api]);
-  useEffect(() => { if (selected) setSelected(sources.find((source) => source.id === selected.id) ?? sources[0] ?? null); }, [sources]);
-
-  const loadSnapshots = useCallback(async (source: DataSource) => { setSelected(source); setError(""); try { setSnapshots(await api.snapshots(source.id)); } catch (reason) { setError(toChineseError(reason)); } }, [api]);
-  useEffect(() => { if (selected) void loadSnapshots(selected); }, [selected?.id]);
-  async function discover() { if (!selected) return; setBusy(true); try { await api.discover(selected.id); await refresh(); await loadSnapshots(selected); } catch (reason) { setError(toChineseError(reason)); } finally { setBusy(false); } }
-  async function activate(snapshot: Snapshot) { if (!selected) return; setBusy(true); try { await api.activateSnapshot(selected.id, snapshot.id); await refresh(); await loadSnapshots(selected); } catch (reason) { setError(toChineseError(reason)); } finally { setBusy(false); } }
-  async function create(event: FormEvent) { event.preventDefault(); setBusy(true); try { await api.createDataSource({ name: form.name, connection_id: Number(form.connection_id) }); setShowCreate(false); setForm({ name: "", connection_id: "" }); await refresh(); } catch (reason) { setError(toChineseError(reason)); } finally { setBusy(false); } }
-  return <main className="page-content"><header className="page-header"><div><p className="kicker">公司配置</p><h2>数据源管理</h2><p>数据库连接由平台登记；此处从本公司已登记的连接中选择。</p></div>{canManage && <button className="primary-button" onClick={() => setShowCreate(true)}>添加数据源</button>}</header>
-    {error && <p className="inline-error" role="alert">{error}</p>}
-    <div className="source-layout"><section className="source-list"><h3>当前公司的数据源</h3>{sources.length ? sources.map((source) => <button key={source.id} className={source.id === selected?.id ? "source-row active" : "source-row"} onClick={() => void loadSnapshots(source)}><span><strong>{source.name}</strong><small>{source.connection_name ?? "未绑定平台连接"}</small></span><em className={`status status-${source.status}`}>{statusLabel(source.status)}</em></button>) : <div className="empty-state">尚未配置数据源。管理员可添加只读数据库连接。</div>}</section>
-      <section className="source-detail">{selected ? <><header><div><p className="kicker">数据源 #{selected.id}</p><h3>{selected.name}</h3></div><span className={`status status-${selected.status}`}>{statusLabel(selected.status)}</span></header><dl className="connection-grid"><div><dt>数据库类型</dt><dd>{selected.dialect}</dd></div><div><dt>平台连接</dt><dd>{selected.connection_name ?? "未绑定平台连接"}</dd></div></dl>{selected.last_error && <p className="inline-error">{selected.last_error}</p>}<div className="detail-toolbar"><div><h4>契约快照</h4><p>选择一个版本作为后续分析的运行边界。</p></div>{canManage && <button className="quiet-button" disabled={busy} onClick={() => void discover()}>{busy ? "正在发现…" : "发现新快照"}</button>}</div><div className="snapshot-list">{snapshots.length ? snapshots.map((snapshot) => <article key={snapshot.id} className={snapshot.id === selected.active_schema_snapshot_id ? "snapshot current" : "snapshot"}><div><strong>版本 #{snapshot.id}</strong>{snapshot.id === selected.active_schema_snapshot_id && <span>当前运行版本</span>}<small>指纹 {snapshot.fingerprint.slice(0, 14)}… · {formatDate(snapshot.created_at)}</small></div>{canManage && <button className="text-button" disabled={busy || snapshot.id === selected.active_schema_snapshot_id} onClick={() => void activate(snapshot)}>{snapshot.id === selected.active_schema_snapshot_id ? "正在使用" : "设为当前版本"}</button>}</article>) : <div className="empty-state">还没有契约快照。{canManage ? "请先执行“发现新快照”。" : "请联系管理员发现并选择运行版本。"}</div>}</div></> : <div className="empty-state">选择一个数据源以查看其数据库配置与快照。</div>}</section></div>
-    {showCreate && <div className="dialog-backdrop"><form className="dialog" onSubmit={create}><header><div><p className="kicker">管理员操作</p><h3>添加只读数据源</h3></div><button type="button" className="text-button" onClick={() => setShowCreate(false)}>关闭</button></header><label>数据源名称<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>平台连接<select required value={form.connection_id} onChange={(event) => setForm({ ...form, connection_id: event.target.value })}><option value="">请选择</option>{connections.filter((item) => item.status === "active").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{!connections.length && <p className="muted">本公司还没有平台登记的连接，请联系平台运维登记。</p>}<button className="primary-button" disabled={busy}>{busy ? "正在保存…" : "创建数据源"}</button></form></div>}
-  </main>;
-}
-
-function AccountPage({ api, user, members, applications, invitations, refreshUser, refreshMembers, refreshApplications, refreshInvitations }: { api: ApiClient; user: CurrentUser; members: CompanyMember[]; applications: MembershipApplication[]; invitations: CompanyInvitation[]; refreshUser: () => Promise<void>; refreshMembers: () => Promise<void>; refreshApplications: () => Promise<void>; refreshInvitations: () => Promise<void> }) {
-  const [name, setName] = useState(user.name); const [outputMode, setOutputMode] = useState<OutputMode>(user.default_output_mode ?? "auto"); const [reviewPolicy, setReviewPolicy] = useState<ReviewPolicy>(user.company_review_policy ?? "auto"); const [oldPassword, setOldPassword] = useState(""); const [newPassword, setNewPassword] = useState(""); const [invitationMaxUses, setInvitationMaxUses] = useState("1"); const [invitationExpiresAt, setInvitationExpiresAt] = useState(""); const [latestInvitation, setLatestInvitation] = useState<CreatedCompanyInvitation | null>(null); const [resettingMember, setResettingMember] = useState<CompanyMember | null>(null); const [resetPassword, setResetPassword] = useState(""); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [saving, setSaving] = useState(false);
-  const isAdmin = user.role === "owner" || user.role === "admin";
-  // P0-f: mirrors backend roles.may_manage_member; the backend still decides.
-  const canManage = (member: CompanyMember) => member.user_id !== user.id && (user.role === "owner" || member.role === "analyst" || member.role === "viewer");
-  const canGrant = (role: CompanyMember["role"]) => user.role === "owner" || role === "analyst" || role === "viewer";
-  useEffect(() => { if (isAdmin) void Promise.all([refreshApplications(), refreshInvitations()]).catch((reason) => setError(toChineseError(reason))); }, [isAdmin, refreshApplications, refreshInvitations]);
-  useEffect(() => setName(user.name), [user.name]);
-  useEffect(() => setOutputMode(user.default_output_mode ?? "auto"), [user.default_output_mode]);
-  useEffect(() => setReviewPolicy(user.company_review_policy ?? "auto"), [user.company_review_policy]);
-  async function updateProfile(event: FormEvent) { event.preventDefault(); setSaving(true); setError(""); try { await api.updateMe(name, outputMode); await refreshUser(); setNotice("个人信息已更新。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function updateReviewPolicy(event: FormEvent) { event.preventDefault(); setSaving(true); setError(""); try { await api.updateCompanySettings(reviewPolicy); await refreshUser(); setNotice("审核策略已更新。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function updatePassword(event: FormEvent) { event.preventDefault(); setSaving(true); setError(""); try { await api.changePassword(oldPassword, newPassword); setOldPassword(""); setNewPassword(""); setNotice("密码已更新，其他已登录设备将需要重新登录。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function updateMember(member: CompanyMember, patch: Partial<Pick<CompanyMember, "role" | "status">>) { setSaving(true); setError(""); try { await api.updateMember(member.id, patch); await refreshMembers(); setNotice("成员权限已更新。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function resetMemberLogin(event: FormEvent) { event.preventDefault(); if (!resettingMember) return; setSaving(true); setError(""); try { await api.resetMemberPassword(resettingMember.id, resetPassword); setResetPassword(""); setResettingMember(null); setNotice(`已重置 ${resettingMember.user_name} 的密码，其现有登录会话已失效。请通过受控渠道告知新密码。`); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function createInvitation(event: FormEvent) { event.preventDefault(); setSaving(true); setError(""); try { const expires_at = invitationExpiresAt ? new Date(invitationExpiresAt).toISOString() : undefined; const invitation = await api.createInvitation({ max_uses: Number(invitationMaxUses), ...(expires_at ? { expires_at } : {}) }); setLatestInvitation(invitation); await refreshInvitations(); setNotice("邀请码已创建。请仅通过受控渠道分享下方代码。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function revokeInvitation(invitation: CompanyInvitation) { if (!window.confirm("确定撤销此邀请码吗？撤销后它不能再用于提交申请。")) return; setSaving(true); setError(""); try { await api.revokeInvitation(invitation.id); await refreshInvitations(); setNotice("邀请码已撤销。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  async function reviewApplication(application: MembershipApplication, decision: "approve" | "reject") { setSaving(true); setError(""); try { if (decision === "approve") await api.approveMembershipApplication(application.id); else await api.rejectMembershipApplication(application.id); await refreshApplications(); await refreshMembers(); setNotice(decision === "approve" ? "申请已批准，用户现在可以登录。" : "申请已拒绝。"); } catch (reason) { setError(toChineseError(reason)); } finally { setSaving(false); } }
-  return <main className="page-content"><header className="page-header"><div><p className="kicker">账户与权限</p><h2>用户中心</h2><p>你的账户属于 {user.company_name}；权限由后端成员关系统一校验。</p></div><span className="role-badge">{user.role === "owner" ? "所有者" : user.role === "admin" ? "管理员" : user.role === "analyst" ? "分析员" : "查看者"}</span></header>{error && <p className="inline-error" role="alert">{error}</p>}{notice && <p className="notice" role="status">{notice}</p>}
-    <div className="account-grid"><section className="account-card"><h3>个人信息</h3><form onSubmit={updateProfile}><label>显示名称<input value={name} onChange={(event) => setName(event.target.value)} required /></label><label>回答默认展示<select value={outputMode} onChange={(event) => setOutputMode(event.target.value as OutputMode)}><option value="auto">自动（简单问题简答，复杂问题出报告）</option><option value="answer">总是简答</option><option value="report">总是完整报告</option></select></label><dl><div><dt>用户名</dt><dd>{user.username}</dd></div><div><dt>公司</dt><dd>{user.company_name}</dd></div><div><dt>成员状态</dt><dd>{statusLabel(user.membership_status)}</dd></div></dl><button className="primary-button" disabled={saving}>保存个人信息</button></form></section><section className="account-card"><h3>安全设置</h3><form onSubmit={updatePassword}><label>当前密码<input type="password" value={oldPassword} onChange={(event) => setOldPassword(event.target.value)} required minLength={8} /></label><label>新密码<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required minLength={8} /></label><button className="quiet-button" disabled={saving}>更新密码</button></form></section></div>
-    {isAdmin && <section className="members-section"><header><div><p className="kicker">管理员操作</p><h3>人工审核策略</h3><p>决定分析结果何时需要管理员确认后才正式发布。</p></div></header><form className="invite-form" onSubmit={updateReviewPolicy}><label>审核策略<select value={reviewPolicy} onChange={(event) => setReviewPolicy(event.target.value as ReviewPolicy)}><option value="auto">自动（仅涉及疑似错误数据的正式报告需审核）</option><option value="strict">严格（含可能原因或正式报告都需审核）</option><option value="off">关闭（全部直接发布）</option></select></label><button className="primary-button" disabled={saving}>保存审核策略</button></form></section>}
-    {isAdmin && <section className="members-section"><header><div><p className="kicker">管理员操作</p><h3>邀请码与入职申请</h3><p>邀请码只在创建后显示一次；申请人必须经审核批准后才能登录。</p></div></header><div className="account-grid invite-grid"><section><form className="invite-form" onSubmit={createInvitation}><label>最大使用次数<input type="number" min="1" max="1000" value={invitationMaxUses} onChange={(event) => setInvitationMaxUses(event.target.value)} required /></label><label>过期时间（可选）<input type="datetime-local" value={invitationExpiresAt} onChange={(event) => setInvitationExpiresAt(event.target.value)} /></label><button className="primary-button" disabled={saving}>创建邀请码</button></form>{latestInvitation && <div className="invitation-code"><strong>新邀请码</strong><code>{latestInvitation.code}</code><small>最多使用 {latestInvitation.max_uses} 次{latestInvitation.expires_at ? `，截至 ${formatDate(latestInvitation.expires_at)}` : "，未设置过期时间"}。</small></div>}<div className="invitation-list"><h4>邀请码状态</h4>{invitations.length ? invitations.map((invitation) => <article key={invitation.id}><div><strong>邀请码 #{invitation.id}</strong><small>已使用 {invitation.used_count} / {invitation.max_uses} 次 · 创建于 {formatDate(invitation.created_at)}{invitation.expires_at ? ` · 截至 ${formatDate(invitation.expires_at)}` : ""}</small></div><div><span className={`status status-${invitation.is_active ? "approved" : "disabled"}`}>{invitation.is_active ? "可用" : "已撤销"}</span>{invitation.is_active && <button className="text-button reject-button" disabled={saving} onClick={() => void revokeInvitation(invitation)}>撤销</button>}</div></article>) : <p className="muted">尚未创建邀请码。</p>}</div></section><section className="application-queue"><h4>待审核申请</h4>{applications.length ? <div className="application-list">{applications.map((application) => <article key={application.id}><div><strong>{application.user_name || `用户 #${application.user_id}`}</strong><small>{application.username ? `@${application.username}` : `用户 #${application.user_id}`} · 提交于 {formatDate(application.created_at)}</small></div><div><button className="text-button" disabled={saving} onClick={() => void reviewApplication(application, "approve")}>批准</button><button className="text-button reject-button" disabled={saving} onClick={() => void reviewApplication(application, "reject")}>拒绝</button></div></article>)}</div> : <p className="muted">当前没有待审核申请。</p>}</section></div></section>}
-    {isAdmin && <section className="members-section"><header><div><p className="kicker">管理员操作</p><h3>公司成员</h3><p>可以查看成员、调整角色，或禁用及恢复访问。只有所有者能为非所有者成员重置密码，且重置会使现有登录失效。</p></div></header><div className="member-table"><div className="member-head"><span>用户</span><span>角色</span><span>状态</span><span>加入时间</span><span>操作</span></div>{members.map((member) => <div className="member-row" key={member.id}><strong>{member.user_name}{member.user_id === user.id ? "（你）" : ""}<small>{member.username ? `@${member.username}` : `用户 #${member.user_id}`}</small></strong><select aria-label={`成员 ${member.user_name} 的角色`} value={member.role} disabled={saving || !canManage(member)} onChange={(event) => void updateMember(member, { role: event.target.value as CompanyMember["role"] })}><option value="owner" disabled={!canGrant("owner")}>所有者</option><option value="admin" disabled={!canGrant("admin")}>管理员</option><option value="analyst">分析员</option><option value="viewer">查看者</option></select><span className={`status status-${member.status}`}>{statusLabel(member.status)}</span><small>{formatDate(member.created_at)}</small><div className="member-actions">{user.role === "owner" && member.role !== "owner" && member.username && <button className="text-button" disabled={saving} onClick={() => { setResettingMember(member); setResetPassword(""); }}>重置密码</button>}{canManage(member) && (member.status === "disabled" ? <button className="text-button" disabled={saving} onClick={() => void updateMember(member, { status: "approved" })}>启用</button> : <button className="text-button reject-button" disabled={saving} onClick={() => void updateMember(member, { status: "disabled" })}>禁用</button>)}</div></div>)}</div></section>}
-    {resettingMember && <div className="dialog-backdrop"><form className="dialog" onSubmit={resetMemberLogin}><header><div><p className="kicker">账户恢复</p><h3>重置 {resettingMember.user_name} 的密码</h3></div><button type="button" className="text-button" onClick={() => { setResettingMember(null); setResetPassword(""); }}>关闭</button></header><p className="muted">不会读取或显示旧密码。保存后该成员的现有登录令牌全部失效。</p><label>新密码<input type="password" value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} required minLength={8} maxLength={128} autoComplete="new-password" /></label><button className="primary-button" disabled={saving}>{saving ? "正在重置…" : "确认重置"}</button></form></div>}
-  </main>;
 }
 
 function OperationsPage({ api }: { api: ApiClient }) {
@@ -153,7 +104,6 @@ function Workspace({
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [members, setMembers] = useState<CompanyMember[]>([]);
-  const [applications, setApplications] = useState<MembershipApplication[]>([]);
   const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
@@ -169,7 +119,6 @@ function Workspace({
   );
   const refreshConversations = useCallback(async () => setConversations(await api.conversations()), [api]);
   const refreshMembers = useCallback(async () => setMembers(await api.members()), [api]);
-  const refreshApplications = useCallback(async () => setApplications(await api.membershipApplications("pending")), [api]);
   const refreshInvitations = useCallback(async () => setInvitations(await api.invitations()), [api]);
 
   const refreshAll = useCallback(async () => {
@@ -188,20 +137,17 @@ function Workspace({
       setDocuments(nextDocuments);
       setConversations(nextConversations);
       if (current.role === "owner" || current.role === "admin") {
-        const [nextSources, nextMembers, nextApplications, nextInvitations] = await Promise.all([
+        const [nextSources, nextMembers, nextInvitations] = await Promise.all([
           api.dataSources(),
           api.members(),
-          api.membershipApplications("pending"),
           api.invitations(),
         ]);
         setSources(nextSources);
         setMembers(nextMembers);
-        setApplications(nextApplications);
         setInvitations(nextInvitations);
       } else {
         setSources([]);
         setMembers([]);
-        setApplications([]);
         setInvitations([]);
       }
     } catch (reason) {
@@ -337,37 +283,27 @@ function Workspace({
     if (route.name === "company-data") {
       if (!isAdmin) return <ForbiddenView />;
       return (
-        <>
-          <ModuleBanner eyebrow="公司治理" title="数据源与契约" subtitle="管理只读经营数据库连接与已启用表结构契约快照。" />
-          <div className="v3-legacy-host">
-            <div className="v3-legacy-card">
-              <SourcePage api={api} sources={sources} refresh={refreshSources} canManage={isAdmin} />
-            </div>
-          </div>
-        </>
+        <DataSourcesPage
+          api={api}
+          sources={sources}
+          refresh={refreshSources}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "company-members") {
       if (!isAdmin) return <ForbiddenView />;
       return (
-        <>
-          <ModuleBanner eyebrow="公司治理" title="成员与设置" subtitle="成员角色、邀请码、入职审批与公司审核策略。" />
-          <div className="v3-legacy-host">
-            <div className="v3-legacy-card">
-              <AccountPage
-                api={api}
-                user={user!}
-                members={members}
-                applications={applications}
-                invitations={invitations}
-                refreshUser={refreshUser}
-                refreshMembers={refreshMembers}
-                refreshApplications={refreshApplications}
-                refreshInvitations={refreshInvitations}
-              />
-            </div>
-          </div>
-        </>
+        <CompanyMembersPage
+          api={api}
+          user={user!}
+          members={members}
+          invitations={invitations}
+          refreshUser={refreshUser}
+          refreshMembers={refreshMembers}
+          refreshInvitations={refreshInvitations}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "company-observability") {
