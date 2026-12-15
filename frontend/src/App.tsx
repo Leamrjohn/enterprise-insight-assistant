@@ -1,14 +1,17 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiClient, ApiError } from "./api";
 import { AppShell, ForbiddenView, ModuleBanner, NotFoundView } from "./components/AppShell";
+import { ReportView } from "./components/ReportPanel";
 import { AccountProfilePage } from "./pages/AccountProfilePage";
+import { AssistantWorkspacePage } from "./pages/AssistantWorkspacePage";
 import { AuthPages } from "./pages/AuthPages";
 import { PublicHomePage } from "./pages/PublicHomePage";
 import { buildLoginHash, navigate, useHashRoute, type ParsedRoute, type RouteName } from "./router";
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, Report, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, TaskMetrics } from "./types";
+
+export { ReportView };
 
 const TOKEN_KEY = "enterprise-insight.access-token";
-const terminal = new Set<TaskStatus>(["completed", "partial", "failed", "cancelled", "needs_clarification", "awaiting_review"]);
 const PUBLIC_ROUTES = new Set<RouteName>(["home", "login", "register", "reapply", "setup"]);
 
 function toChineseError(error: unknown) {
@@ -21,90 +24,6 @@ function formatDate(value?: string | null) {
 
 function statusLabel(status: string) {
   return ({ queued: "等待执行", running: "正在分析", retrying: "正在重试", awaiting_review: "等待人工审核", completed: "已完成", partial: "部分完成", failed: "处理失败", cancelled: "已取消", needs_clarification: "请补充信息", ready: "可用", pending: "等待处理", processing: "正在处理", discovery_failed: "发现失败", approved: "已启用", disabled: "已禁用", rejected: "已拒绝" } as Record<string, string>)[status] ?? status;
-}
-
-const renderReasonLabels: Record<string, string> = {
-  explicit_request: "按你本次的要求",
-  user_preference: "按你的默认展示偏好",
-  auto_anomaly: "涉及被标记为疑似错误的数据",
-  auto_diagnostic: "这是诊断类问题",
-  auto_evidence_volume: "证据较多",
-  auto_default_answer: "简单问题默认简答",
-};
-const reviewReasonNotices: Record<string, string> = {
-  review_policy_strict: "公司开启了严格审核，报告尚未作为正式结论发布。管理员可在“运行与审核”处理。",
-  suspected_data_formal_report: "报告用到了被标记为疑似错误的数据，尚未作为正式结论发布。管理员可在“运行与审核”处理。",
-};
-const defaultReviewNotice = "草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“运行与审核”处理。";
-
-export function ReportView({ report, task }: { report: Report | null; task: Task | null }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!task) return <section className="report-placeholder"><p className="kicker">结构化输出</p><h3>结果将在这里呈现</h3><p>每次分析会分开呈现确认事实、可能原因、建议行动和证据限制。</p></section>;
-  if (!terminal.has(task.status)) return <section className="report-placeholder"><span className="loading-line" /><p className="kicker">{statusLabel(task.status)}</p><h3>正在整理证据</h3><p>系统正依照当前数据源、契约快照和文档范围执行分析。</p></section>;
-  if ((task.status === "failed" || task.status === "cancelled") && !report) return <section className="report-placeholder error-state"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.error_message || "本次分析没有生成报告"}</h3><p>请检查数据源快照、文档范围或稍后重新发起分析。</p></section>;
-  if (task.review?.status === "rejected") return <section className="report-placeholder"><p className="kicker">审核未通过</p><h3>报告未发布</h3><p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p></section>;
-  if (!report) return <section className="report-placeholder"><p className="kicker">{statusLabel(task.status)}</p><h3>{task.result_summary || "分析已结束"}</h3><p>后端尚未返回可展示的结构化报告。</p></section>;
-  const reasonLabel = task.render_reason ? renderReasonLabels[task.render_reason] : undefined;
-  // P0.5: the backend decides answer vs report; the full report stays one click away.
-  if (task.render_mode === "answer" && task.status !== "awaiting_review" && !expanded) return <section className="report answer-view"><header><div><p className="kicker">{statusLabel(task.status)}</p><h3>回答</h3></div></header>
-    <p className="summary">{task.assistant_content || task.result_summary || report.executive_summary}</p>
-    {reasonLabel && <small className="render-reason">展示为简答：{reasonLabel}</small>}
-    <button type="button" className="quiet-button" onClick={() => setExpanded(true)}>展开完整报告</button>
-  </section>;
-  const groups: Array<[string, string, Array<{ statement?: string; action?: string; rationale?: string; support_level?: string; priority?: string }> | undefined]> = [
-    ["已确认事实", "facts", report.confirmed_facts], ["可能原因", "hypotheses", report.hypotheses], ["建议行动", "recommendations", report.recommendations],
-  ];
-  return <section className="report"><header><div><p className="kicker">{task.status === "awaiting_review" ? "待审核草稿" : task.status === "partial" ? "部分完成" : "已完成"}</p><h3>经营分析结果</h3></div><span className={`status status-${task.status}`}>{statusLabel(task.status)}</span></header>
-    {task.status === "awaiting_review" && <p className="review-notice">{(task.review && reviewReasonNotices[task.review.reason_code]) || defaultReviewNotice}</p>}
-    {task.render_mode === "report" && reasonLabel && <small className="render-reason">展示为报告：{reasonLabel}</small>}
-    <p className="summary">{report.executive_summary || task.result_summary}</p>
-    {groups.map(([title, key, items]) => items?.length ? <section className="report-group" key={key}><h4>{title}</h4><ol>{items.map((item, index) => <li key={`${key}-${index}`}><strong>{item.statement || item.action}</strong>{item.rationale && <span>{item.rationale}</span>}{(item.support_level || item.priority) && <em>{item.support_level ? `支持度：${item.support_level}` : `优先级：${item.priority}`}</em>}</li>)}</ol></section> : null)}
-    {report.data_evidence?.length ? <section className="report-group"><h4>数据证据</h4><div className="evidence-list">{report.data_evidence.map((evidence) => <article className="data-evidence" key={evidence.evidence_id}><strong>{evidence.purpose}</strong><small>证据编号：{evidence.evidence_id}</small>{evidence.columns.length && evidence.rows.length ? <div className="evidence-table-wrap"><table><thead><tr>{evidence.columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{evidence.rows.map((row, rowIndex) => <tr key={rowIndex}>{evidence.columns.map((column, columnIndex) => <td key={`${column}-${columnIndex}`}>{String(row[columnIndex] ?? "暂无")}</td>)}</tr>)}</tbody></table></div> : <p>本项证据未返回可展示的数据行。</p>}</article>)}</div></section> : null}
-    {report.document_citations?.length ? <section className="report-group"><h4>文档引用</h4><div className="citation-list">{report.document_citations.map((citation) => <article className="citation" key={citation.chunk_id}><div><strong>文档 #{citation.document_id ?? "未知"} · 分块 #{citation.chunk_id}</strong>{citation.score !== null && <small>相关度：{citation.score.toFixed(3)}</small>}</div><p>{citation.excerpt}</p></article>)}</div></section> : null}
-    {report.limitations?.length ? <section className="report-group limitation"><h4>资料限制</h4><ul>{report.limitations.map((item, index) => <li key={index}>{typeof item === "string" ? item : item.message || item.statement || "资料不足"}</li>)}</ul></section> : null}
-  </section>;
-}
-
-function AssistantPage({ api, sources, documents, conversations, refreshConversations }: { api: ApiClient; sources: AssistantDataSource[]; documents: DocumentItem[]; conversations: Conversation[]; refreshConversations: () => Promise<void> }) {
-  const readySources = useMemo(() => sources.filter((source) => source.status === "ready" && source.active_schema_snapshot_id !== null), [sources]);
-  const [sourceId, setSourceId] = useState<number | null>(readySources[0]?.id ?? null);
-  const [documentIds, setDocumentIds] = useState<number[]>(documents.filter((document) => document.status === "completed").map((document) => document.id));
-  const [conversation, setConversation] = useState<Conversation | null>(null);
-  const [draft, setDraft] = useState(false);
-  const [messages, setMessages] = useState<ConversationMessage[]>([]);
-  const [question, setQuestion] = useState("");
-  const [task, setTask] = useState<Task | null>(null);
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-
-  const selectedSource = sources.find((source) => source.id === sourceId) ?? null;
-  useEffect(() => { if (!conversation && (!selectedSource || selectedSource.status !== "ready" || selectedSource.active_schema_snapshot_id === null)) setSourceId(readySources[0]?.id ?? null); }, [conversation, readySources, selectedSource]);
-  const loadConversation = useCallback(async (item: Conversation) => { setDraft(false); setConversation(item); setTask(null); setError(""); setSourceId(item.data_source_id); try { const loadedMessages = await api.messages(item.id); setMessages(loadedMessages); const latestTaskId = [...loadedMessages].reverse().find((message) => message.analysis_task_id)?.analysis_task_id; if (latestTaskId) setTask(await api.task(item.id, latestTaskId)); } catch (reason) { setError(toChineseError(reason)); } }, [api]);
-  useEffect(() => { if (!draft && !conversation && conversations[0]) void loadConversation(conversations[0]); }, [conversation, conversations, draft, loadConversation]);
-  useEffect(() => { if (!task || !conversation || terminal.has(task.status)) return; const timer = window.setInterval(async () => { try { const latest = await api.task(conversation.id, task.id); setTask(latest); if (terminal.has(latest.status)) setMessages(await api.messages(conversation.id)); } catch (reason) { setError(toChineseError(reason)); window.clearInterval(timer); } }, 1800); return () => window.clearInterval(timer); }, [api, conversation, task]);
-
-  async function send(event: FormEvent) {
-    event.preventDefault(); if (!question.trim() || !sourceId) return;
-    setSending(true); setError("");
-    try {
-      let current = conversation;
-      if (!current || current.data_source_id !== sourceId) { current = await api.createConversation(sourceId, question.trim().slice(0, 36)); setDraft(false); setConversation(current); await refreshConversations(); }
-      const accepted = await api.sendMessage(current.id, question.trim(), documentIds); setQuestion(""); setTask({ id: accepted.task_id, conversation_id: current.id, status: "queued", stage: "queued", attempt_count: 0, duration_ms: null, error_type: null, error_message: null, result_summary: null, assistant_message_id: accepted.assistant_message.id, assistant_content: null, report: null, report_draft: null, review: null, observability: null, created_at: null, updated_at: null }); setMessages(await api.messages(current.id));
-    } catch (reason) { setError(toChineseError(reason)); }
-    finally { setSending(false); }
-  }
-
-  return <div className="assistant-layout"><aside className="conversation-rail"><div className="rail-header"><span>分析会话</span><button onClick={() => { setDraft(true); setConversation(null); setMessages([]); setTask(null); }}>新建</button></div><div className="conversation-list">{conversations.map((item) => <button key={item.id} className={item.id === conversation?.id ? "conversation active" : "conversation"} onClick={() => void loadConversation(item)}>{item.title || "未命名经营分析"}<small>{formatDate(item.updated_at)}</small></button>)}</div></aside>
-    <main className="assistant-main"><header className="assistant-header"><div><p className="kicker">经营助手</p><h2>{conversation?.title || "开始一项经营分析"}</h2></div><div className="task-actions">{task && !terminal.has(task.status) && <button className="quiet-button" onClick={() => conversation && void api.cancelTask(conversation.id, task.id).then(async (cancelled) => { setTask(await api.task(conversation.id, cancelled.id)); setMessages(await api.messages(conversation.id)); }).catch((reason) => setError(toChineseError(reason)))}>取消分析</button>}{task && (task.status === "failed" || task.status === "cancelled") && <button className="quiet-button" onClick={() => conversation && void api.retryTask(conversation.id, task.id).then(async (accepted) => { setTask(await api.task(conversation.id, accepted.task_id)); setMessages(await api.messages(conversation.id)); }).catch((reason) => setError(toChineseError(reason)))}>重新发起</button>}</div></header>
-      {task && <section className="task-context" aria-label="当前任务状态"><div><span>状态</span><strong className={`status status-${task.status}`}>{statusLabel(task.status)}</strong></div><div><span>当前阶段</span><strong>{statusLabel(task.stage)}</strong></div><div><span>尝试次数</span><strong>{task.attempt_count}</strong></div><div><span>关联请求</span><strong>{task.observability?.request_id || "尚未分配"}</strong></div></section>}
-      <div className="message-list" aria-live="polite">{messages.map((message) => <article key={message.id} className={`message ${message.role}`}><span>{message.role === "user" ? "你" : "系统"} <time dateTime={message.created_at}>{formatDate(message.created_at)}</time></span><p>{message.content || statusLabel(message.status)}</p>{message.analysis_task_id && <small>任务 #{message.analysis_task_id} · {statusLabel(message.status)}</small>}</article>)}</div>
-      <ReportView key={task?.id ?? "none"} task={task} report={task?.report ?? task?.report_draft ?? null} />
-      {task?.observability && <section className="task-observability"><h3>执行记录</h3><div><span>模型调用 {task.observability.model_usage.calls} 次</span><span>{task.observability.model_usage.tokens} tokens</span><span>成本 {task.observability.model_usage.cost}</span></div>{task.observability.latest_checkpoint && <p>最近检查点：{task.observability.latest_checkpoint.completed_node || "未完成节点"}{task.observability.latest_checkpoint.next_node ? `，下一节点 ${task.observability.latest_checkpoint.next_node}` : ""}</p>}</section>}
-      <form className="composer" onSubmit={send}><textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="例如：华东区 6 月销售额较 5 月下降，哪些数据事实与文档资料能够说明情况？" aria-label="经营问题" /><div className="composer-bottom"><span>{selectedSource ? `数据源：${selectedSource.name}` : "请先选择一个可运行的数据源"}</span><span className="muted">附件上传暂未开放</span><button className="primary-button" disabled={sending || !sourceId}>{sending ? "正在提交…" : "发起分析"}</button></div></form>
-      {error && <p className="inline-error" role="alert">{error}</p>}
-    </main>
-    <aside className="evidence-inspector"><p className="kicker">本次分析范围</p><h3>证据边界</h3><label>经营数据源<select value={sourceId ?? ""} onChange={(event) => { setSourceId(Number(event.target.value)); setConversation(null); setTask(null); }}><option value="" disabled>选择数据源</option>{sources.map((source) => <option key={source.id} value={source.id} disabled={source.status !== "ready" || source.active_schema_snapshot_id === null}>{source.name}{source.status !== "ready" || source.active_schema_snapshot_id === null ? "（暂不可运行）" : ""}</option>)}</select></label>{!readySources.length && <p className="inline-error">当前没有可运行的数据源。请由管理员发现并启用契约快照后再发起分析。</p>}<div className="scope-item"><span>运行契约快照</span><strong>{selectedSource?.active_schema_snapshot_id ? `版本 #${selectedSource.active_schema_snapshot_id}` : "尚未选择"}</strong><small>当前任务将使用此版本限制可查询的表、字段和关联。</small></div><fieldset><legend>文档检索范围</legend>{documents.length ? documents.map((document) => <label className="check-row" key={document.id}><input type="checkbox" checked={documentIds.includes(document.id)} disabled={document.status !== "completed"} onChange={() => setDocumentIds((selected) => selected.includes(document.id) ? selected.filter((id) => id !== document.id) : [...selected, document.id])} /><span>{document.name}<small>{document.status === "completed" ? "可检索" : statusLabel(document.status)}</small></span></label>) : <p className="muted">当前没有可选择的已处理文档。</p>}</fieldset></aside>
-  </div>;
 }
 
 export function DocumentPage({ api, user, documents, refreshDocuments }: { api: ApiClient; user: CurrentUser; documents: DocumentItem[]; refreshDocuments: () => Promise<void> }) {
@@ -366,25 +285,18 @@ function Workspace({
       );
     }
     if (route.name === "chat") {
+      const routeConvId = route.params.id ? Number(route.params.id) : undefined;
       return (
-        <>
-          <ModuleBanner
-            eyebrow="工作区"
-            title="经营助手"
-            subtitle={user!.role === "viewer" ? "当前为只读查看者身份，可浏览历史会话与报告。" : `${user!.company_name} · 数据与文档协同分析`}
-          />
-          <div className="v3-legacy-host">
-            <div className="v3-legacy-card">
-              <AssistantPage
-                api={api}
-                sources={assistantSources}
-                documents={documents}
-                conversations={conversations}
-                refreshConversations={refreshConversations}
-              />
-            </div>
-          </div>
-        </>
+        <AssistantWorkspacePage
+          api={api}
+          user={user!}
+          sources={assistantSources}
+          documents={documents}
+          conversations={conversations}
+          routeConversationId={routeConvId}
+          refreshConversations={refreshConversations}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "documents") {
