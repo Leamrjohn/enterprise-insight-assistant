@@ -278,8 +278,130 @@
   gap: 10px;
 }
 
+/* Batch 5: catalog table list, member rows, one-time invitation banner */
+.v3-ws-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--v3-radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--v3-bg);
+  color: var(--v3-navy);
+  white-space: nowrap;
+}
+
+.v3-ws-badge-ok {
+  background: #eaf7f0;
+  color: var(--v3-success);
+}
+
+.v3-ws-badge-warn {
+  background: #fff6e5;
+  color: #9a6100;
+}
+
+.v3-ws-badge-err {
+  background: #fdecec;
+  color: var(--v3-danger);
+}
+
+.v3-ws-catalog-table {
+  border: 1px solid var(--v3-border-soft);
+  border-radius: 14px;
+  background: #fbfcfe;
+  overflow: hidden;
+}
+
+.v3-ws-catalog-toggle {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--v3-navy);
+  text-align: left;
+}
+
+.v3-ws-catalog-toggle:hover {
+  background: #f2f6ff;
+}
+
+.v3-ws-catalog-cols {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 12px;
+  border-top: 1px solid var(--v3-border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.v3-ws-catalog-col {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 6px;
+  font-size: 13px;
+}
+
+.v3-ws-code-banner {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #f2f6ff;
+  border: 1px solid var(--v3-accent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.v3-ws-code-value {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--v3-surface);
+  border: 1px solid var(--v3-border);
+  font-family: var(--v3-font-mono);
+  font-size: 13px;
+  word-break: break-all;
+  color: var(--v3-navy);
+}
+
+.v3-ws-member-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) 150px 96px minmax(120px, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--v3-border-soft);
+  border-radius: 16px;
+  background: #fbfcfe;
+}
+
+.v3-ws-member-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @media (max-width: 900px) {
   .v3-ws-split {
     grid-template-columns: 1fr;
+  }
+  .v3-ws-member-row {
+    grid-template-columns: 1fr;
+  }
+  .v3-ws-member-actions {
+    justify-content: flex-start;
   }
 }
