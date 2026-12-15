@@ -1,4 +1,4 @@
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ReviewRequest, Snapshot, Task, TaskMetrics, WriteOperation, WriteOperationStatus } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, LangfuseStatus, LangfuseTraceDetail, LangfuseTraceList, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ObservabilityTaskList, PlatformCompanies, PlatformEvals, PlatformOverview, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus, TaskTrace, WriteOperation, WriteOperationStatus } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -146,7 +146,34 @@ export class ApiClient {
   approveWriteOperation = (operationId: number, note?: string) => this.request<WriteOperation>(`/write-operations/${operationId}/approve`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   rejectWriteOperation = (operationId: number, note?: string) => this.request<WriteOperation>(`/write-operations/${operationId}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   undoWriteOperation = (operationId: number) => this.request<WriteOperation>(`/write-operations/${operationId}/undo`, { method: "POST" });
-  taskMetrics = () => this.request<TaskMetrics>("/observability/task-metrics");
+  taskMetrics = (days?: 7 | 30, signal?: AbortSignal) => this.request<TaskMetrics>(`/observability/task-metrics${days ? `?days=${days}` : ""}`, signal ? { signal } : {});
+  observabilityTasks = (params?: { status?: TaskStatus; data_source_id?: number; since?: string; until?: string; cursor?: number; limit?: number }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.data_source_id) qs.set("data_source_id", String(params.data_source_id));
+    if (params?.since) qs.set("since", params.since);
+    if (params?.until) qs.set("until", params.until);
+    if (params?.cursor) qs.set("cursor", String(params.cursor));
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<ObservabilityTaskList>(`/observability/tasks${suffix}`, signal ? { signal } : {});
+  };
+  observabilityTaskTrace = (taskId: number, signal?: AbortSignal) => this.request<TaskTrace>(`/observability/tasks/${taskId}/trace`, signal ? { signal } : {});
+  platformOverview = (signal?: AbortSignal) => this.request<PlatformOverview>("/platform/observability/overview", signal ? { signal } : {});
+  platformCompanies = (days?: 7 | 30, signal?: AbortSignal) => this.request<PlatformCompanies>(`/platform/observability/companies${days ? `?days=${days}` : ""}`, signal ? { signal } : {});
+  platformEvals = (limit = 20, signal?: AbortSignal) => this.request<PlatformEvals>(`/platform/observability/evals?limit=${limit}`, signal ? { signal } : {});
+  langfuseStatus = (signal?: AbortSignal) => this.request<LangfuseStatus>("/platform/observability/langfuse/status", signal ? { signal } : {});
+  langfuseTraces = (params?: { page?: number; limit?: number; name?: string; fromTimestamp?: string; toTimestamp?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams();
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.name) qs.set("name", params.name);
+    if (params?.fromTimestamp) qs.set("fromTimestamp", params.fromTimestamp);
+    if (params?.toTimestamp) qs.set("toTimestamp", params.toTimestamp);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return this.request<LangfuseTraceList>(`/platform/observability/langfuse/traces${suffix}`, signal ? { signal } : {});
+  };
+  langfuseTraceDetail = (traceId: string, signal?: AbortSignal) => this.request<LangfuseTraceDetail>(`/platform/observability/langfuse/traces/${encodeURIComponent(traceId)}`, signal ? { signal } : {});
   snapshots = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`, signal ? { signal } : {});
   currentSnapshot = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/current`, signal ? { signal } : {});
   discover = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST", ...(signal ? { signal } : {}) });
