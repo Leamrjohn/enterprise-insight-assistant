@@ -158,3 +158,86 @@ export interface ReviewRequest {
   created_at: string;
 }
 export interface TaskMetrics { total_tasks: number; terminal_tasks: number; completed_tasks: number; partial_tasks: number; failed_tasks: number; cancelled_tasks: number; completion_rate: number; partial_rate: number; retry_count: number; duration_p50_ms: number | null; duration_p95_ms: number | null; model_calls: number; model_tokens: number; model_cost: string; rag_sufficient_rate: number | null; citation_failure_rate: number | null; }
+
+export type CoreMemoryBlockKey = "user_preferences" | "standing_constraints" | "domain_notes";
+
+export interface CoreMemoryBlock {
+  id: number;
+  block_key: CoreMemoryBlockKey | string;
+  content: string;
+  version: number;
+  updated_by: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryItem {
+  id: number;
+  user_id: number;
+  source_task_id: number;
+  layer: string;
+  status: string;
+  content: Record<string, unknown>;
+  confidence: number;
+  importance: number;
+  use_count: number;
+  last_used_at: string | null;
+  expires_at: string | null;
+  superseded_by_id: number | null;
+  created_at: string;
+}
+
+export interface MemoryAuditItem {
+  original_memory_id: number;
+  action: string;
+  actor_kind: string;
+  actor_user_id: number | null;
+  reason: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export type MemoryReviewDecision = "restore" | "revoke" | "replace";
+
+export type GlossaryKind = "metric" | "entity" | "rule";
+export type GlossaryStatus = "draft" | "approved" | "retired";
+
+export interface GlossaryTerm {
+  id: number;
+  term: string;
+  aliases: string[];
+  definition: string;
+  kind: GlossaryKind | string;
+  metric_definition_ref: string | null;
+  status: GlossaryStatus | string;
+  version: number;
+  created_by: number | null;
+  created_at: string;
+  approved_by: number | null;
+  approved_at: string | null;
+  retired_by: number | null;
+  retired_at: string | null;
+}
+
+export type WriteOperationStatus =
+  | "pending_approval"
+  | "rejected"
+  | "applied"
+  | "failed"
+  | "undone";
+
+export interface WriteOperation {
+  id: number;
+  task_id: number | null;
+  tool_name: string;
+  risk: string;
+  arguments: Record<string, unknown>;
+  status: WriteOperationStatus | string;
+  result: Record<string, unknown> | null;
+  error_code: string | null;
+  decided_at: string | null;
+  applied_at: string | null;
+  undo_until: string | null;
+  undone_at: string | null;
+  created_at: string;
+}

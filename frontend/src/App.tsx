@@ -3,8 +3,11 @@ import { ApiClient, ApiError } from "./api";
 import { AppShell, ForbiddenView, ModuleBanner, NotFoundView } from "./components/AppShell";
 import { ReportView } from "./components/ReportPanel";
 import { AccountProfilePage } from "./pages/AccountProfilePage";
+import { ApprovalsCenterPage } from "./pages/ApprovalsCenterPage";
 import { AssistantWorkspacePage } from "./pages/AssistantWorkspacePage";
 import { AuthPages } from "./pages/AuthPages";
+import { DocumentsWorkspacePage } from "./pages/DocumentsWorkspacePage";
+import { MemoryGlossaryPage } from "./pages/MemoryGlossaryPage";
 import { PublicHomePage } from "./pages/PublicHomePage";
 import { buildLoginHash, navigate, useHashRoute, type ParsedRoute, type RouteName } from "./router";
 import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, ReviewRequest, Snapshot, TaskMetrics } from "./types";
@@ -160,7 +163,10 @@ function Workspace({
 
   const refreshUser = useCallback(async () => setUser(await api.me()), [api]);
   const refreshSources = useCallback(async () => setSources(await api.dataSources()), [api]);
-  const refreshDocuments = useCallback(async () => setDocuments(await api.documents()), [api]);
+  const refreshDocuments = useCallback(
+    async (signal?: AbortSignal) => setDocuments(await api.documents(signal)),
+    [api],
+  );
   const refreshConversations = useCallback(async () => setConversations(await api.conversations()), [api]);
   const refreshMembers = useCallback(async () => setMembers(await api.members()), [api]);
   const refreshApplications = useCallback(async () => setApplications(await api.membershipApplications("pending")), [api]);
@@ -301,58 +307,31 @@ function Workspace({
     }
     if (route.name === "documents") {
       return (
-        <>
-          <ModuleBanner
-            eyebrow="工作区"
-            title="文档知识库"
-            subtitle="按文档可见角色分级检索；上传入口已按安全策略默认关闭。"
-          />
-          <div className="v3-legacy-host">
-            <div className="v3-legacy-card">
-              <DocumentPage api={api} user={user!} documents={documents} refreshDocuments={refreshDocuments} />
-            </div>
-          </div>
-        </>
+        <DocumentsWorkspacePage
+          api={api}
+          user={user!}
+          documents={documents}
+          refreshDocuments={refreshDocuments}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "memory") {
       return (
-        <>
-          <ModuleBanner eyebrow="工作区" title="记忆与术语" subtitle="个人核心记忆块、公司记忆与术语词表（第 4 批上线完整交互）。" />
-          <main className="v3-container">
-            <section className="v3-state-box">
-              <p className="v3-eyebrow-dark">即将升级</p>
-              <h2 className="v3-section-title v3-serif">记忆与术语</h2>
-              <p>记忆块与术语表界面将在第 4 批接入，现有分析与文档功能均正常可用。</p>
-            </section>
-          </main>
-        </>
+        <MemoryGlossaryPage
+          api={api}
+          user={user!}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "approvals") {
-      if (!isAdmin) {
-        return (
-          <>
-            <ModuleBanner eyebrow="工作区" title="审批中心" subtitle="写操作审批界面将在第 4 批开放；报告人工审核需管理员权限。" />
-            <main className="v3-container">
-              <section className="v3-state-box">
-                <p className="v3-eyebrow-dark">即将升级</p>
-                <h2 className="v3-section-title v3-serif">审批中心</h2>
-                <p>当前账号可在此查看个人相关的写操作审批（第 4 批上线）；报告发布人工审核仅管理员可见。</p>
-              </section>
-            </main>
-          </>
-        );
-      }
       return (
-        <>
-          <ModuleBanner eyebrow="公司治理" title="审批中心" subtitle="人工发布审核队列（第 4 批将整合写操作审批标签页）。" />
-          <div className="v3-legacy-host">
-            <div className="v3-legacy-card">
-              <OperationsPage api={api} />
-            </div>
-          </div>
-        </>
+        <ApprovalsCenterPage
+          api={api}
+          user={user!}
+          onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
+        />
       );
     }
     if (route.name === "company-data") {
