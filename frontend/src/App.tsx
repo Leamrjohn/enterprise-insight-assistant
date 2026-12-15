@@ -1,10 +1,15 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { ApiClient, ApiError, applyForMembership, bootstrapOwner, login, reapplyForMembership } from "./api";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiClient, ApiError } from "./api";
+import { AppShell, ForbiddenView, ModuleBanner, NotFoundView } from "./components/AppShell";
+import { AccountProfilePage } from "./pages/AccountProfilePage";
+import { AuthPages } from "./pages/AuthPages";
+import { PublicHomePage } from "./pages/PublicHomePage";
+import { buildLoginHash, navigate, useHashRoute, type ParsedRoute, type RouteName } from "./router";
 import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, Conversation, ConversationMessage, CreatedCompanyInvitation, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, MembershipApplication, Report, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus } from "./types";
 
-type Page = "assistant" | "documents" | "sources" | "operations" | "account";
 const TOKEN_KEY = "enterprise-insight.access-token";
 const terminal = new Set<TaskStatus>(["completed", "partial", "failed", "cancelled", "needs_clarification", "awaiting_review"]);
+const PUBLIC_ROUTES = new Set<RouteName>(["home", "login", "register", "reapply", "setup"]);
 
 function toChineseError(error: unknown) {
   return error instanceof Error ? error.message : "操作失败，请稍后重试。";
@@ -16,67 +21,6 @@ function formatDate(value?: string | null) {
 
 function statusLabel(status: string) {
   return ({ queued: "等待执行", running: "正在分析", retrying: "正在重试", awaiting_review: "等待人工审核", completed: "已完成", partial: "部分完成", failed: "处理失败", cancelled: "已取消", needs_clarification: "请补充信息", ready: "可用", pending: "等待处理", processing: "正在处理", discovery_failed: "发现失败", approved: "已启用", disabled: "已禁用", rejected: "已拒绝" } as Record<string, string>)[status] ?? status;
-}
-
-function LoginScreen({ onLoggedIn }: { onLoggedIn: (token: string) => void }) {
-  const [mode, setMode] = useState<"login" | "register" | "bootstrap" | "reapply">("login");
-  const [name, setName] = useState("");
-  const [companyName, setCompanyName] = useState("");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [invitationCode, setInvitationCode] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setSubmitting(true); setError(""); setNotice("");
-    try {
-      if (mode === "login") {
-        const result = await login(username, password);
-        onLoggedIn(result.access_token);
-      } else if (mode === "register") {
-        await applyForMembership({ name, username, password, invitation_code: invitationCode });
-        setNotice("申请已提交，等待公司管理员审核通过后即可登录。");
-        setPassword("");
-        setInvitationCode("");
-      } else if (mode === "bootstrap") {
-        const result = await bootstrapOwner({ name, company_name: companyName, username, password });
-        onLoggedIn(result.access_token);
-      } else {
-        await reapplyForMembership({ username, password, invitation_code: invitationCode });
-        setNotice("申请已重新提交，等待公司管理员审核通过后即可登录。");
-        setPassword("");
-        setInvitationCode("");
-      }
-    }
-    catch (reason) { setError(toChineseError(reason)); }
-    finally { setSubmitting(false); }
-  }
-
-  function switchMode(nextMode: "login" | "register" | "bootstrap" | "reapply") {
-    setMode(nextMode); setError(""); setNotice("");
-  }
-
-  return <main className="login-shell">
-    <section className="login-brand"><span className="brand-mark" aria-hidden="true">EI</span><span>企业经营洞察助手</span></section>
-    <div className="login-layout">
-      <section className="login-copy"><p className="kicker">可信经营分析</p><h1>让每一个经营问题，<br />回到可验证的证据。</h1><p>连接当前公司的只读数据源与授权文档，在事实、推断、建议和限制之间保持清晰边界。</p></section>
-      <form className="login-card" onSubmit={submit}>
-        <div><p className="kicker">安全访问</p><h2>{mode === "login" ? "登录工作台" : mode === "bootstrap" ? "创建首个公司" : mode === "reapply" ? "重新提交申请" : "申请加入公司"}</h2><p className="muted">{mode === "login" ? "请输入公司账户的用户名和密码。" : mode === "bootstrap" ? "仅在平台尚未创建任何公司时可用；创建后将以所有者身份直接进入工作台。" : mode === "reapply" ? "仅适用于已被拒绝的原申请；请使用原公司的有效邀请码。" : "使用管理员提供的邀请码提交申请；审核通过后才能登录工作台。"}</p></div>
-        {(mode === "register" || mode === "bootstrap") && <label>姓名<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 张三" required minLength={1} maxLength={255} /></label>}
-        {mode === "bootstrap" && <label>公司名称<input autoComplete="organization" value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="例如 华东商贸" required minLength={1} maxLength={255} /></label>}
-        <label>用户名<input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} placeholder="例如 zhangsan" required minLength={3} /></label>
-        <label>密码<input type="password" autoComplete={mode === "login" || mode === "reapply" ? "current-password" : "new-password"} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="至少 8 位" required minLength={8} /></label>
-        {(mode === "register" || mode === "reapply") && <label>邀请码<input value={invitationCode} onChange={(event) => setInvitationCode(event.target.value)} placeholder="请向公司管理员获取" required minLength={16} /></label>}
-        {error && <p className="form-error" role="alert">{error}</p>}
-        {notice && <p className="notice" role="status">{notice}</p>}
-        <button className="primary-button" disabled={submitting}>{submitting ? "正在提交…" : mode === "login" ? "登录" : mode === "bootstrap" ? "创建公司并进入工作台" : mode === "reapply" ? "重新提交申请" : "提交申请"}</button>
-        {mode === "login" ? <div className="login-actions"><button type="button" className="text-button login-switch" onClick={() => switchMode("register")}>没有账户？申请加入公司</button><button type="button" className="text-button login-switch" onClick={() => switchMode("bootstrap")}>创建首个公司</button></div> : <div className="login-actions"><button type="button" className="text-button login-switch" onClick={() => switchMode("login")}>已有账户？返回登录</button>{mode === "register" && <button type="button" className="text-button login-switch" onClick={() => switchMode("reapply")}>申请被拒？重新提交</button>}</div>}
-      </form>
-    </div>
-  </main>;
 }
 
 const renderReasonLabels: Record<string, string> = {
@@ -271,19 +215,371 @@ function OperationsPage({ api }: { api: ApiClient }) {
   </main>;
 }
 
-function Workspace({ token, onLogout }: { token: string; onLogout: () => void }) {
+function Workspace({
+  token,
+  route,
+  onLogout,
+}: {
+  token: string;
+  route: ParsedRoute;
+  onLogout: (redirectHash?: string) => void;
+}) {
   const api = useMemo(() => new ApiClient(token), [token]);
-  const [user, setUser] = useState<CurrentUser | null>(null); const [sources, setSources] = useState<DataSource[]>([]); const [assistantSources, setAssistantSources] = useState<AssistantDataSource[]>([]); const [documents, setDocuments] = useState<DocumentItem[]>([]); const [conversations, setConversations] = useState<Conversation[]>([]); const [members, setMembers] = useState<CompanyMember[]>([]); const [applications, setApplications] = useState<MembershipApplication[]>([]); const [invitations, setInvitations] = useState<CompanyInvitation[]>([]); const [page, setPage] = useState<Page>("assistant"); const [error, setError] = useState(""); const [loading, setLoading] = useState(true);
-  const refreshUser = useCallback(async () => setUser(await api.me()), [api]); const refreshSources = useCallback(async () => setSources(await api.dataSources()), [api]); const refreshDocuments = useCallback(async () => setDocuments(await api.documents()), [api]); const refreshConversations = useCallback(async () => setConversations(await api.conversations()), [api]); const refreshMembers = useCallback(async () => setMembers(await api.members()), [api]); const refreshApplications = useCallback(async () => setApplications(await api.membershipApplications("pending")), [api]); const refreshInvitations = useCallback(async () => setInvitations(await api.invitations()), [api]);
-  const refreshAll = useCallback(async () => { try { const current = await api.me(); setUser(current); const [nextAssistantSources, nextDocuments, nextConversations] = await Promise.all([api.assistantDataSources(), api.documents(), api.conversations()]); setAssistantSources(nextAssistantSources); setDocuments(nextDocuments); setConversations(nextConversations); if (current.role === "owner" || current.role === "admin") { const [nextSources, nextMembers, nextApplications, nextInvitations] = await Promise.all([api.dataSources(), api.members(), api.membershipApplications("pending"), api.invitations()]); setSources(nextSources); setMembers(nextMembers); setApplications(nextApplications); setInvitations(nextInvitations); } else { setSources([]); setMembers([]); setApplications([]); setInvitations([]); } } catch (reason) { setError(toChineseError(reason)); if (reason instanceof ApiError && reason.status === 401) onLogout(); } finally { setLoading(false); } }, [api, onLogout]);
-  useEffect(() => { void refreshAll(); }, [refreshAll]);
-  if (loading) return <main className="app-loading"><span className="loading-line" /><p>正在加载当前公司工作台…</p></main>;
-  if (!user) return <main className="app-loading"><p className="inline-error">{error || "无法读取当前账户。"}</p></main>;
-  const canManageSources = user.role === "owner" || user.role === "admin";
-  return <div className="app-shell"><aside className="app-nav"><div className="nav-brand"><span className="brand-mark">EI</span><span>经营洞察</span></div><nav><button className={page === "assistant" ? "nav-link active" : "nav-link"} onClick={() => setPage("assistant")}>经营助手</button><button className={page === "documents" ? "nav-link active" : "nav-link"} onClick={() => setPage("documents")}>文档知识库</button>{canManageSources && <button className={page === "sources" ? "nav-link active" : "nav-link"} onClick={() => setPage("sources")}>数据源管理</button>}{canManageSources && <button className={page === "operations" ? "nav-link active" : "nav-link"} onClick={() => setPage("operations")}>运行与审核</button>}<button className={page === "account" ? "nav-link active" : "nav-link"} onClick={() => setPage("account")}>用户中心</button></nav><div className="nav-user"><strong>{user.name}</strong><span>{user.company_name}</span><button className="text-button" onClick={() => void api.logout().catch(() => undefined).finally(onLogout)}>退出登录</button></div></aside><section className="app-surface">{error && <p className="global-error" role="alert">{error}</p>}{page === "assistant" && <AssistantPage api={api} sources={assistantSources} documents={documents} conversations={conversations} refreshConversations={refreshConversations} />}{page === "documents" && <DocumentPage api={api} user={user} documents={documents} refreshDocuments={refreshDocuments} />}{page === "sources" && canManageSources && <SourcePage api={api} sources={sources} refresh={refreshSources} canManage={canManageSources} />}{page === "operations" && canManageSources && <OperationsPage api={api} />}{page === "account" && <AccountPage api={api} user={user} members={members} applications={applications} invitations={invitations} refreshUser={refreshUser} refreshMembers={refreshMembers} refreshApplications={refreshApplications} refreshInvitations={refreshInvitations} />}</section></div>;
+  const [user, setUser] = useState<CurrentUser | null>(null);
+  const [sources, setSources] = useState<DataSource[]>([]);
+  const [assistantSources, setAssistantSources] = useState<AssistantDataSource[]>([]);
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [members, setMembers] = useState<CompanyMember[]>([]);
+  const [applications, setApplications] = useState<MembershipApplication[]>([]);
+  const [invitations, setInvitations] = useState<CompanyInvitation[]>([]);
+  const [error, setError] = useState("");
+  const [forbidden, setForbidden] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const routeHashRef = useRef(route.rawHash);
+  routeHashRef.current = route.rawHash;
+
+  const refreshUser = useCallback(async () => setUser(await api.me()), [api]);
+  const refreshSources = useCallback(async () => setSources(await api.dataSources()), [api]);
+  const refreshDocuments = useCallback(async () => setDocuments(await api.documents()), [api]);
+  const refreshConversations = useCallback(async () => setConversations(await api.conversations()), [api]);
+  const refreshMembers = useCallback(async () => setMembers(await api.members()), [api]);
+  const refreshApplications = useCallback(async () => setApplications(await api.membershipApplications("pending")), [api]);
+  const refreshInvitations = useCallback(async () => setInvitations(await api.invitations()), [api]);
+
+  const refreshAll = useCallback(async () => {
+    setForbidden(false);
+    setError("");
+    try {
+      const current = await api.me();
+      setUser(current);
+      const canAnalyze = current.role === "owner" || current.role === "admin" || current.role === "analyst";
+      const [nextAssistantSources, nextDocuments, nextConversations] = await Promise.all([
+        canAnalyze ? api.assistantDataSources() : Promise.resolve([]),
+        api.documents(),
+        api.conversations(),
+      ]);
+      setAssistantSources(nextAssistantSources);
+      setDocuments(nextDocuments);
+      setConversations(nextConversations);
+      if (current.role === "owner" || current.role === "admin") {
+        const [nextSources, nextMembers, nextApplications, nextInvitations] = await Promise.all([
+          api.dataSources(),
+          api.members(),
+          api.membershipApplications("pending"),
+          api.invitations(),
+        ]);
+        setSources(nextSources);
+        setMembers(nextMembers);
+        setApplications(nextApplications);
+        setInvitations(nextInvitations);
+      } else {
+        setSources([]);
+        setMembers([]);
+        setApplications([]);
+        setInvitations([]);
+      }
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        onLogout(buildLoginHash(routeHashRef.current));
+        return;
+      }
+      if (reason instanceof ApiError && reason.status === 403) {
+        setForbidden(true);
+        return;
+      }
+      setError(toChineseError(reason));
+    } finally {
+      setLoading(false);
+    }
+  }, [api, onLogout]);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    if (user && (route.name === "login" || route.name === "register" || route.name === "reapply" || route.name === "setup")) {
+      navigate("#/chat");
+    }
+  }, [user, route.name]);
+
+  const handleLogout = useCallback(() => {
+    void api.logout().catch(() => undefined).finally(() => onLogout("#/login"));
+  }, [api, onLogout]);
+
+  if (loading) {
+    return (
+      <AppShell user={null} route={route}>
+        <main className="v3-container">
+          <section className="v3-state-box" aria-busy="true">
+            <p className="v3-eyebrow-dark">加载中</p>
+            <h1 className="v3-section-title v3-serif">企业经营洞察</h1>
+            <p>正在加载当前公司工作台…</p>
+          </section>
+        </main>
+      </AppShell>
+    );
+  }
+
+  if (forbidden) {
+    return (
+      <AppShell user={user} route={route} onLogout={handleLogout}>
+        <ForbiddenView />
+      </AppShell>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AppShell user={null} route={route}>
+        <main className="v3-container">
+          <section className="v3-state-box" role="alert">
+            <p className="v3-alert-error">{error || "无法读取当前账户信息。"}</p>
+            <div className="v3-cta-row" style={{ marginTop: 20 }}>
+              <button type="button" className="v3-btn-primary" onClick={() => void refreshAll()}>
+                重试
+              </button>
+              <button type="button" className="v3-btn-secondary" onClick={() => onLogout("#/login")}>
+                返回登录
+              </button>
+            </div>
+          </section>
+        </main>
+      </AppShell>
+    );
+  }
+
+  const isAdmin = user.role === "owner" || user.role === "admin";
+  const isPlatformAdmin = Boolean(user.is_platform_admin);
+
+  function renderBody() {
+    if (route.name === "home") return <PublicHomePage loggedIn />;
+    if (route.name === "me") {
+      return (
+        <AccountProfilePage
+          api={api}
+          user={user!}
+          refreshUser={refreshUser}
+          onLogout={() => onLogout("#/login")}
+        />
+      );
+    }
+    if (route.name === "chat") {
+      return (
+        <>
+          <ModuleBanner
+            eyebrow="工作区"
+            title="经营助手"
+            subtitle={user!.role === "viewer" ? "当前为只读查看者身份，可浏览历史会话与报告。" : `${user!.company_name} · 数据与文档协同分析`}
+          />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <AssistantPage
+                api={api}
+                sources={assistantSources}
+                documents={documents}
+                conversations={conversations}
+                refreshConversations={refreshConversations}
+              />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "documents") {
+      return (
+        <>
+          <ModuleBanner
+            eyebrow="工作区"
+            title="文档知识库"
+            subtitle="按文档可见角色分级检索；上传入口已按安全策略默认关闭。"
+          />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <DocumentPage api={api} user={user!} documents={documents} refreshDocuments={refreshDocuments} />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "memory") {
+      return (
+        <>
+          <ModuleBanner eyebrow="工作区" title="记忆与术语" subtitle="个人核心记忆块、公司记忆与术语词表（第 4 批上线完整交互）。" />
+          <main className="v3-container">
+            <section className="v3-state-box">
+              <p className="v3-eyebrow-dark">即将升级</p>
+              <h2 className="v3-section-title v3-serif">记忆与术语</h2>
+              <p>记忆块与术语表界面将在第 4 批接入，现有分析与文档功能均正常可用。</p>
+            </section>
+          </main>
+        </>
+      );
+    }
+    if (route.name === "approvals") {
+      if (!isAdmin) {
+        return (
+          <>
+            <ModuleBanner eyebrow="工作区" title="审批中心" subtitle="写操作审批界面将在第 4 批开放；报告人工审核需管理员权限。" />
+            <main className="v3-container">
+              <section className="v3-state-box">
+                <p className="v3-eyebrow-dark">即将升级</p>
+                <h2 className="v3-section-title v3-serif">审批中心</h2>
+                <p>当前账号可在此查看个人相关的写操作审批（第 4 批上线）；报告发布人工审核仅管理员可见。</p>
+              </section>
+            </main>
+          </>
+        );
+      }
+      return (
+        <>
+          <ModuleBanner eyebrow="公司治理" title="审批中心" subtitle="人工发布审核队列（第 4 批将整合写操作审批标签页）。" />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <OperationsPage api={api} />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "company-data") {
+      if (!isAdmin) return <ForbiddenView />;
+      return (
+        <>
+          <ModuleBanner eyebrow="公司治理" title="数据源与契约" subtitle="管理只读经营数据库连接与已启用表结构契约快照。" />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <SourcePage api={api} sources={sources} refresh={refreshSources} canManage={isAdmin} />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "company-members") {
+      if (!isAdmin) return <ForbiddenView />;
+      return (
+        <>
+          <ModuleBanner eyebrow="公司治理" title="成员与设置" subtitle="成员角色、邀请码、入职审批与公司审核策略。" />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <AccountPage
+                api={api}
+                user={user!}
+                members={members}
+                applications={applications}
+                invitations={invitations}
+                refreshUser={refreshUser}
+                refreshMembers={refreshMembers}
+                refreshApplications={refreshApplications}
+                refreshInvitations={refreshInvitations}
+              />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "company-observability") {
+      if (!isAdmin) return <ForbiddenView />;
+      return (
+        <>
+          <ModuleBanner
+            eyebrow="运行观测"
+            title="公司观测"
+            subtitle="本公司任务指标汇总（第 6 批将接入按天趋势图表、跨会话任务列表与单任务追踪）。"
+            variant="observability"
+          />
+          <div className="v3-legacy-host">
+            <div className="v3-legacy-card">
+              <OperationsPage api={api} />
+            </div>
+          </div>
+        </>
+      );
+    }
+    if (route.name === "platform") {
+      if (!isPlatformAdmin) return <ForbiddenView />;
+      return (
+        <>
+          <ModuleBanner
+            eyebrow="平台运维"
+            title="平台观测"
+            subtitle="全局运行健康、公司聚合对比、离线评测趋势与脱敏 Langfuse 追踪（第 6 批上线）。"
+            variant="observability"
+          />
+          <main className="v3-container">
+            <section className="v3-state-box">
+              <p className="v3-eyebrow-dark">即将升级</p>
+              <h2 className="v3-section-title v3-serif">平台观测</h2>
+              <p>后端 6 个平台观测只读接口与 Langfuse 脱敏代理已就绪，完整可视化看板将在第 6 批接入。</p>
+            </section>
+          </main>
+        </>
+      );
+    }
+    return <NotFoundView loggedIn />;
+  }
+
+  return (
+    <AppShell user={user} route={route} onLogout={handleLogout}>
+      {error && (
+        <div className="v3-container" style={{ marginTop: 16 }}>
+          <p className="v3-alert-error" role="alert">
+            {error}
+          </p>
+        </div>
+      )}
+      {renderBody()}
+    </AppShell>
+  );
 }
 
 export default function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY));
-  return token ? <Workspace token={token} onLogout={() => { sessionStorage.removeItem(TOKEN_KEY); setToken(null); }} /> : <LoginScreen onLoggedIn={(next) => { sessionStorage.setItem(TOKEN_KEY, next); setToken(next); }} />;
+  const route = useHashRoute();
+
+  const handleLogout = useCallback((redirectHash?: string) => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    if (redirectHash) {
+      navigate(redirectHash);
+    }
+  }, []);
+
+  const handleLoggedIn = useCallback((nextToken: string) => {
+    sessionStorage.setItem(TOKEN_KEY, nextToken);
+    setToken(nextToken);
+  }, []);
+
+  useEffect(() => {
+    if (!token && !PUBLIC_ROUTES.has(route.name)) {
+      navigate(buildLoginHash(route.rawHash));
+    }
+  }, [token, route.name, route.rawHash]);
+
+  if (token) {
+    return <Workspace token={token} route={route} onLogout={handleLogout} />;
+  }
+
+  if (route.name === "home") {
+    return (
+      <AppShell user={null} route={route}>
+        <PublicHomePage loggedIn={false} />
+      </AppShell>
+    );
+  }
+
+  if (route.name === "login" || route.name === "register" || route.name === "reapply" || route.name === "setup") {
+    return (
+      <AppShell user={null} route={route}>
+        <AuthPages mode={route.name} route={route} onLoggedIn={handleLoggedIn} />
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell user={null} route={route}>
+      <AuthPages mode="login" route={route} onLoggedIn={handleLoggedIn} />
+    </AppShell>
+  );
 }
