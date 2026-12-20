@@ -15,6 +15,7 @@ from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
+from app.modules.conversations.review_hold import held_in_conversation
 from app.modules.conversations.service import MAX_CONTEXT_MESSAGES
 from app.modules.conversations.summarizer import OVER_BUDGET, Summarization, summarize
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
@@ -68,7 +69,11 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         .where(ConversationMessage.conversation_id == record.conversation_id)
         .order_by(ConversationMessage.id)
     ).scalars()
-    messages = [_Message(row.id, row.role, row.content) for row in rows]
+    # W0-2a: the summary model reads a held report as its shown text.
+    held = held_in_conversation(db, record.conversation_id)
+    messages = [
+        _Message(row.id, row.role, held.get(row.id, row.content)) for row in rows
+    ]
     start = window_start(messages, window_size=MAX_CONTEXT_MESSAGES)
     if start is None:
         return "in_window"

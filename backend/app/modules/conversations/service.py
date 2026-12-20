@@ -18,6 +18,7 @@ from app.modules.conversations.repository import (
     get_recent_context_messages,
     touch_conversation,
 )
+from app.modules.conversations.review_hold import held_in_conversation, without_held
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
@@ -257,6 +258,10 @@ def create_conversation_task_service(
                     window_start_id=messages[-MAX_CONTEXT_MESSAGES:][0].id,
                 ),
             }
+        # W0-2a: no held draft reaches the Planner, in history or summary.
+        conversation_context_snapshot = without_held(
+            conversation_context_snapshot, held_in_conversation(db, conversation.id)
+        )
         if conversation.data_source_id is None:
             raise DataSourceNotReadyError("会话没有关联经营数据源")
         source = get_data_source(
@@ -385,7 +390,11 @@ def retry_conversation_task_service(
             user_id=context.user.id,
             question=original.question,
             conversation_id=conversation_id,
-            context_snapshot=original.context_snapshot,
+            # Frozen before a review may have held or rejected a report since.
+            context_snapshot=without_held(
+                original.context_snapshot,
+                held_in_conversation(db, conversation_id),
+            ),
             company_id=context.company.id,
             data_source_id=original.data_source_id,
             schema_snapshot_id=original.schema_snapshot_id,

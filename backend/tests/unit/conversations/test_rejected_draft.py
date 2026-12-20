@@ -5,9 +5,11 @@ from app.modules.conversations import api
 
 
 @pytest.mark.parametrize(
-    ("review_status", "shown"), [("pending", True), ("rejected", False)]
+    # W0-2a: a pending draft is hidden from the asker too; approved is the control.
+    ("review_status", "shown"),
+    [("pending", False), ("rejected", False), ("approved", True)],
 )
-def test_the_asker_sees_the_reason_but_not_a_rejected_draft(
+def test_the_asker_sees_the_reason_but_not_an_unreviewed_draft(
     monkeypatch, review_status, shown
 ):
     monkeypatch.setattr(api, "get_assistant_message_by_task_id", lambda *a, **k: None)

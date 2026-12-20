@@ -36,6 +36,7 @@ from app.modules.conversations.repository import (
     get_assistant_message_by_task_id,
     touch_conversation,
 )
+from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
@@ -654,14 +655,18 @@ def _save_workflow_result(
             "status": "pending",
             "reason_code": decision.reason_code,
         }
-    if task_status == "awaiting_review":
+    held = task_status == "awaiting_review"
+    if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
+    # W0-2a: the draft text stays in result_data for publishing; what the asker
+    # reads says it waits for review.
+    shown_answer = PENDING_REVIEW_TEXT if held else final_answer
     if not finish_execution(
         db,
         attempt=execution.attempt,
         task_status=task_status,
         attempt_status=attempt_status,
-        result_summary=final_answer,
+        result_summary=shown_answer,
         result_data=result_data,
         error_message=error_message,
         # Committed below with the assistant message: both are saved or neither.
@@ -672,7 +677,7 @@ def _save_workflow_result(
     db.refresh(record)
     if report is not None and task_status in {"completed", "partial"}:
         _remember_report(db, record, report)
-    if task_status != "failed":
+    if task_status != "failed" and not held:
         _save_conversation_state(db, record, workflow_result.get("conversation_state"))
     if task_status == "needs_clarification":
         record.clarification_status = "waiting"
@@ -685,10 +690,10 @@ def _save_workflow_result(
         db,
         record,
         status=task_status,
-        content=final_answer or GENERIC_WORKER_FAILURE_MESSAGE,
+        content=shown_answer or GENERIC_WORKER_FAILURE_MESSAGE,
     )
     db.commit()
-    if task_status != "failed":
+    if task_status != "failed" and not held:
         _queue_summary(record)
 
 
@@ -733,6 +738,7 @@ def _publish_approved_draft(
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(db, record, status="completed", content=summary)
     db.commit()
+    _queue_summary(record)  # held drafts were kept out of the summary until now
 
 
 def _queue_seconds(record: AnalysisTask) -> float | None:
