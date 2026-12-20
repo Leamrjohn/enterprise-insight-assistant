@@ -62,17 +62,45 @@ def create_review_request(
     return request
 
 
-def approve_review_request(
-    db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
-) -> ApprovedReviewBundle | None:
-    request = (
-        db.query(ReviewRequest)
+def _locked_request(
+    db: Session, *, request_id: int, company_id: int
+) -> tuple[ReviewRequest | None, AnalysisTask | None]:
+    """W0-13: the request and its task, row-locked and re-read.
+
+    Locks the task first, then the request (the order every writer of a task
+    uses), so a concurrent decision, cancel or worker waits and then sees the
+    committed outcome instead of overwriting it.
+    """
+    found = (
+        db.query(ReviewRequest.task_id)
         .filter(ReviewRequest.id == request_id, ReviewRequest.company_id == company_id)
         .first()
     )
+    if found is None:
+        return None, None
+    task = (
+        db.query(AnalysisTask)
+        .filter(AnalysisTask.id == found.task_id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+    request = (
+        db.query(ReviewRequest)
+        .filter(ReviewRequest.id == request_id)
+        .populate_existing()
+        .with_for_update()
+        .one()
+    )
+    return request, task
+
+
+def approve_review_request(
+    db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
+) -> ApprovedReviewBundle | None:
+    request, task = _locked_request(db, request_id=request_id, company_id=company_id)
     if request is None:
         return None
-    task = db.get(AnalysisTask, request.task_id)
     if (
         task is None
         or request.status != "pending"
@@ -118,14 +146,9 @@ def approve_review_request(
 def reject_review_request(
     db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
 ) -> AnalysisTask | None:
-    request = (
-        db.query(ReviewRequest)
-        .filter(ReviewRequest.id == request_id, ReviewRequest.company_id == company_id)
-        .first()
-    )
+    request, task = _locked_request(db, request_id=request_id, company_id=company_id)
     if request is None:
         return None
-    task = db.get(AnalysisTask, request.task_id)
     if (
         task is None
         or request.status != "pending"

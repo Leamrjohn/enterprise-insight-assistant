@@ -40,6 +40,7 @@ from app.modules.workflow.repository import (
     get_task_by_id,
     get_task_document_ids,
     get_task_input_artifact_version_ids,
+    lock_for_cancel,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -333,11 +334,11 @@ def cancel_conversation_task_service(
     )
     if task is None:
         return None
-    if task.status not in {"queued", "running", "retrying"}:
-        raise ValueError(
-            f"task {task_id} cannot be cancelled from status {task.status}"
-        )
     try:
+        refusal = lock_for_cancel(db, task)
+        if refusal is not None:
+            db.rollback()
+            raise ValueError(refusal)
         cancel_task(db, task)
         assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
         if assistant_message is not None:
@@ -369,6 +370,14 @@ def retry_conversation_task_service(
     )
     if original is None:
         return None
+    # W0-13: two concurrent retries of one task leave one retry.
+    db.refresh(original, with_for_update=True)
+    already = db.query(AnalysisTask.id).filter(
+        AnalysisTask.parent_task_id == original.id
+    )
+    if db.query(already.exists()).scalar():
+        db.rollback()
+        raise ValueError(f"task {task_id} has already been retried")
     if original.status not in {"failed", "cancelled"}:
         raise ValueError(
             f"task {task_id} cannot be retried from status {original.status}"
