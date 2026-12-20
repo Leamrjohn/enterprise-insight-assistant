@@ -6,6 +6,9 @@ import pytest
 from app.core.exceptions import InsufficientStorageError
 from fastapi.testclient import TestClient
 
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
+
 
 @pytest.fixture
 def client(frozen_upload_client):

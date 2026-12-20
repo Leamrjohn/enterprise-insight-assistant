@@ -1,3 +1,5 @@
+import pytest
+
 """C9c: a new task freezes the summary items that sit before its history."""
 
 from app.core.settings import get_settings
@@ -15,6 +17,9 @@ from tests.integration.conversations.test_conversation_state_snapshot import (
     _conversation,
     _send,
 )
+
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
 
 
 def _history(db_session: Session, conversation_id: int, count: int) -> list[int]:

@@ -23,6 +23,9 @@ from tests.integration.conversations.test_conversation_summary_snapshot import _
 from tests.integration.workflow.test_summary_task import FakeGateway, _ids, _task
 from tests.unit.workflow.test_worker_terminal_result import _save_company_report
 
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
+
 SECRET = "UNREVIEWED-CONCLUSION"
 
 

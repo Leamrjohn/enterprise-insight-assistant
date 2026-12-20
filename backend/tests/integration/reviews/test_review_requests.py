@@ -1,5 +1,9 @@
+import pytest
 from app.modules.reviews.models import ReviewRequest
 from app.modules.workflow.models import AnalysisTask
+
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
 
 
 def _reviewable_report() -> dict:

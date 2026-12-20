@@ -21,7 +21,6 @@ from app.modules.organizations.models import (
     SchemaSnapshot,
 )
 from app.modules.organizations.repository import (
-    get_application_for_company,
     get_application_for_user,
     get_applications_for_company,
     get_data_source,
@@ -240,6 +239,7 @@ def approve_membership_application(
             MembershipApplication.company_id == company_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if application is None:
         return None
@@ -289,8 +289,15 @@ def approve_membership_application(
 def reject_membership_application(
     db: Session, *, application_id: int, company_id: int, reviewer_user_id: int
 ) -> MembershipApplication | None:
-    application = get_application_for_company(
-        db, application_id=application_id, company_id=company_id
+    # N-10: locked like approval, so approve and reject have one winner.
+    application = db.scalar(
+        select(MembershipApplication)
+        .where(
+            MembershipApplication.id == application_id,
+            MembershipApplication.company_id == company_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if application is None:
         return None

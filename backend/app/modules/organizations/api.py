@@ -3,7 +3,7 @@
 import logging
 
 from app.db.session import get_db
-from app.modules.identity.authentication import get_current_user
+from app.modules.identity.authentication import require_platform_admin
 from app.modules.identity.models import User
 from app.modules.organizations.access import (
     CurrentCompanyContext,
@@ -106,7 +106,9 @@ def _application_out(db: Session, application) -> MembershipApplicationOut:
 )
 def bootstrap_company(
     request: CompanyCreate,
-    current_user: User = Depends(get_current_user),
+    # N-10 / decision 14 (2026-12-20): only platform administrators create
+    # companies; a pending or rejected account cannot make itself an owner.
+    current_user: User = Depends(require_platform_admin),
     db: Session = Depends(get_db),
 ):
     if db.query(CompanyMember).filter(CompanyMember.user_id == current_user.id).first():
@@ -459,17 +461,36 @@ def update_member(
     context: CurrentCompanyContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
+    # N-10: lock the company's owners and this member, so two owners demoting
+    # each other at once cannot leave the company without an owner.
+    db.query(CompanyMember.id).filter_by(
+        company_id=context.company.id, role="owner"
+    ).order_by(CompanyMember.id).with_for_update().all()
     member = (
         db.query(CompanyMember)
         .filter(
             CompanyMember.id == member_id,
             CompanyMember.company_id == context.company.id,
         )
+        .populate_existing()
+        .with_for_update()
         .first()
     )
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
-    if not may_manage_member(context.role, member.role, request.role):
+    # Re-read the caller's own role under the lock: it may have just been lowered.
+    caller = (
+        db.query(CompanyMember)
+        .filter_by(company_id=context.company.id, user_id=context.user.id)
+        .populate_existing()
+        .one_or_none()
+    )
+    caller_role = (
+        caller.role if caller is not None and caller.status == "approved" else None
+    )
+    if caller_role not in {"owner", "admin"}:
+        raise HTTPException(status_code=403, detail="admin permission required")
+    if not may_manage_member(caller_role, member.role, request.role):
         raise HTTPException(
             status_code=403, detail="cannot manage a member at or above your role"
         )

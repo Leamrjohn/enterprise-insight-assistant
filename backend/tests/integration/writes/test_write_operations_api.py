@@ -1,9 +1,14 @@
+import pytest
+
 """T13: the approval API over HTTP, scoped to the caller's company."""
 
 from app.db.session import set_tenant_scope
 from app.modules.organizations.models import Company
 from app.modules.runtime.writes.models import WriteOperation
 from tests.unit.runtime.test_write_operations import HIGH, effects  # noqa: F401
+
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
 
 
 def _pending(db_session, company_id, actor_id, note="下线旧制度"):
