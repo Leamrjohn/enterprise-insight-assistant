@@ -16,6 +16,9 @@ from app.modules.organizations.service import discover_data_source_schema
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
+
 
 def _register(db_session, company_id: int, name: str):
     # Like scripts/db/register_data_connection.py: the table is under RLS (P0-c).

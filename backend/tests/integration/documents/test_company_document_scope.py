@@ -1,3 +1,5 @@
+import pytest
+
 """Document routes infer company scope from the approved membership."""
 
 from app.main import app
@@ -5,6 +7,9 @@ from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
 from app.modules.organizations.models import CompanyMember
 from fastapi.testclient import TestClient
+
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
 
 
 def test_document_routes_ignore_client_company_id(

@@ -73,6 +73,7 @@ def execute_registered_readonly_query(
         user=connection["user"],
         password=connection["password"],
         options="-c default_transaction_read_only=on",
+        connect_timeout=5,  # N-7: an unreachable business database fails fast
     )
     cur = conn.cursor()
 
@@ -118,6 +119,7 @@ def execute_readonly_sql(
         user=connection["user"],
         password=connection["password"],
         options="-c default_transaction_read_only=on",
+        connect_timeout=5,  # N-7: an unreachable business database fails fast
     )
     cur = conn.cursor()
 

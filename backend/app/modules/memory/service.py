@@ -1016,7 +1016,12 @@ def flag_memory(
 def flag_memories_from_model(
     db: Session, *, company_id: int, flags: list[dict], allowed_ids: set[int]
 ) -> list[int]:
-    """Apply a model's suspicions, only to memories this task really used."""
+    """Record a model's suspicions, only on memories this task really used.
+
+    N-5 / decision 11 (2026-12-20): the model only proposes; the memory stays
+    active and in use until a person flags it (POST /memories/{id}/flag).  The
+    suspicion is an audit event the person can read.
+    """
     flagged = []
     for item in flags:
         memory_id = item.get("memory_id")
@@ -1029,9 +1034,10 @@ def flag_memories_from_model(
             or memory.status != "active"
         ):
             continue
-        flag_memory(
+        _audit(
             db,
             memory,
+            action="model_suspected",
             actor_kind="model",
             reason=str(item.get("reason") or "")[:500],
         )

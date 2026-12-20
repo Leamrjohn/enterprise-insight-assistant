@@ -30,6 +30,9 @@ from app.modules.workflow.repository import create_task
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
+
 
 def _setup_company_data_source(
     client: TestClient, db_session: Session, test_user: User

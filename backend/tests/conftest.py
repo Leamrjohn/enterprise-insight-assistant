@@ -79,6 +79,14 @@ def test_user(db_session: Session) -> User:
 
 
 @pytest.fixture
+def platform_admin(db_session: Session, test_user: User) -> User:
+    """N-10: only a platform administrator may create a company."""
+    test_user.is_platform_admin = True
+    db_session.flush()
+    return test_user
+
+
+@pytest.fixture
 def client(
     db_session: Session,
     test_user: User,

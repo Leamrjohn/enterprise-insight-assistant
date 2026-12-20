@@ -9,6 +9,7 @@ from app.modules.workflow.repository import (
     create_task,
     get_task_by_id,
     get_tasks,
+    lock_for_cancel,
 )
 from sqlalchemy.orm import Session
 
@@ -41,11 +42,11 @@ def cancel_task_service(db: Session, task_id: int, user_id: int):
     record = get_task_service(db, task_id, user_id)
     if record is None:
         return None
-    if record.status not in {"queued", "running", "retrying"}:
-        raise TaskCannotBeCancelledError(
-            f"task {task_id} cannot be cancelled from status {record.status}"
-        )
     try:
+        refusal = lock_for_cancel(db, record)
+        if refusal is not None:
+            db.rollback()
+            raise TaskCannotBeCancelledError(refusal)
         task = cancel_task(db, record)
         assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
         if assistant_message is not None:

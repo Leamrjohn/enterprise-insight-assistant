@@ -47,6 +47,7 @@ from app.modules.runtime.tools.results import (
     ToolResultStore,
     extract_evidence_refs,
 )
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
@@ -301,8 +302,8 @@ def _duplicate_call_reply(tool_name: str, existing_refs: dict[str, Any]) -> Tool
 def _call_handler(handler: Handler, parsed: BaseModel, name: str) -> ToolReply:
     try:
         return handler(parsed)
-    except (ModelBudgetExceeded, ModelCallCancelled):
-        raise
+    except (ModelBudgetExceeded, ModelCallCancelled, SoftTimeLimitExceeded):
+        raise  # N-7: a task stop or the task deadline is never a tool failure
     except Exception:
         logger.exception("Tool loop handler failed", extra={"tool": name})
         return ToolReply(

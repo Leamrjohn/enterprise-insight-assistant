@@ -155,6 +155,25 @@ def _safe_validation_failure_answer(data_summary: str | None) -> str:
     return "现有资料未通过证据校验，无法形成可引用的原因判断。"
 
 
+def _validated_failure_answer(
+    data_summary: str | None, input: AgentInput, data_result: dict
+) -> str:
+    """W0-2b: the failure notice repeats the data only if the data passes alone."""
+    if not data_summary:
+        return _safe_validation_failure_answer(None)
+    valid, _ = _validate_final_answer(
+        answer=data_summary,
+        question=input.question,
+        user_id=input.user_id,
+        data_result=data_result,
+        knowledge_evidences=[],
+        citation_validator=None,
+    )
+    if valid:
+        return _safe_validation_failure_answer(data_summary)
+    return "查询结果未通过数值或格式校验，未发布结论，请检查查询条件后重试。"
+
+
 def _unsupported_claim_reason(data_result: dict) -> str | None:
     for evidence in data_result.get("evidence") or []:
         assessment = evidence.get("claim_assessment")
@@ -484,7 +503,9 @@ class ReviewerAgent(Agent):
             return AgentOutput(
                 success=True,
                 answer=(
-                    answer if valid else _safe_validation_failure_answer(data_summary)
+                    answer
+                    if valid
+                    else _validated_failure_answer(data_summary, input, data_result)
                 ),
                 evidence=[
                     _review_metadata(
@@ -552,6 +573,18 @@ class ReviewerAgent(Agent):
                 ],
             )
         if semantic_review is not None and semantic_review.verdict == "unsupported":
+            # W0-2b: the answer says nothing is supported, so the report must
+            # not still list facts or conclusions.
+            report = report.model_copy(
+                update={
+                    "status": "partial",
+                    "confirmed_facts": [],
+                    "hypotheses": [],
+                    "recommendations": [],
+                    "document_findings": [],
+                    "document_citations": [],
+                }
+            )
             return AgentOutput(
                 success=True,
                 answer="现有数据和资料不足以支持回答该问题，请补充相关指标、筛选范围或可引用资料后重试。",
@@ -616,7 +649,7 @@ class ReviewerAgent(Agent):
                         ],
                     }
                 )
-                answer = _safe_validation_failure_answer(data_summary)
+                answer = _validated_failure_answer(data_summary, input, data_result)
 
             return AgentOutput(
                 success=True,
@@ -667,7 +700,7 @@ class ReviewerAgent(Agent):
                 answer=(
                     data_summary
                     if valid
-                    else _safe_validation_failure_answer(data_summary)
+                    else _validated_failure_answer(data_summary, input, data_result)
                 ),
                 evidence=[
                     _review_metadata(
@@ -704,7 +737,9 @@ class ReviewerAgent(Agent):
             return AgentOutput(
                 success=True,
                 answer=(
-                    answer if valid else _safe_validation_failure_answer(data_summary)
+                    answer
+                    if valid
+                    else _validated_failure_answer(data_summary, input, data_result)
                 ),
                 evidence=[
                     _review_metadata(

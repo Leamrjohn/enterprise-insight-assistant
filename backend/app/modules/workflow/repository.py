@@ -184,6 +184,22 @@ def get_tasks(db: Session, user_id: int) -> list[AnalysisTask]:
     )
 
 
+def lock_for_cancel(db: Session, task: AnalysisTask) -> str | None:
+    """W0-13: row-lock and re-read the task; why it cannot be cancelled, or None.
+
+    The lock makes a cancel and a concurrent finish, approval or rejection
+    leave one winner: whoever commits second sees the first one's status.
+    """
+    db.refresh(task, with_for_update=True)
+    if task.status not in {"queued", "running", "retrying"}:
+        return f"task {task.id} cannot be cancelled from status {task.status}"
+    if (task.result_data or {}).get("review_publish_only"):
+        # An approved report waiting to be published; cancelling would leave
+        # the review approved and the task cancelled.
+        return f"task {task.id} is publishing an approved report"
+    return None
+
+
 def cancel_task(db: Session, task: AnalysisTask):
     require_task_transition(task.status, "cancelled")
     execution_id = task.active_execution_id

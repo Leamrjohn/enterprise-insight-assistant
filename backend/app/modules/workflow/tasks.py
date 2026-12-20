@@ -7,6 +7,7 @@ import re
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from threading import Event, Thread
+from time import monotonic
 from typing import Any, cast
 
 from app.core import tracing
@@ -36,6 +37,7 @@ from app.modules.conversations.repository import (
     get_assistant_message_by_task_id,
     touch_conversation,
 )
+from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
@@ -68,7 +70,11 @@ from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
-from app.modules.runtime.model_governance import ModelBudgetExceeded, model_call_scope
+from app.modules.runtime.model_governance import (
+    ExecutionLeaseLost,
+    ModelBudgetExceeded,
+    model_call_scope,
+)
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
@@ -431,9 +437,23 @@ def _maintain_execution_lease(execution: ClaimedExecution):
     task_id = execution.attempt.task_id
     execution_id = execution.attempt.execution_id
 
+    interval_seconds = execution_heartbeat_interval_seconds()
+    # N-7: a main thread stuck past the task deadline (one that even the soft
+    # time limit could not interrupt) must not keep its lease alive forever;
+    # stop renewing so the lease expires and recovery can take over.
+    renew_until = (
+        monotonic()
+        + get_settings().analysis_task_max_wall_seconds
+        + 2 * interval_seconds
+    )
+
     def heartbeat() -> None:
-        interval_seconds = execution_heartbeat_interval_seconds()
         while not stop.wait(interval_seconds):
+            if monotonic() > renew_until:
+                logger.warning(
+                    "Task %s ran past its deadline; lease not renewed", task_id
+                )
+                return
             heartbeat_db = SessionLocal()
             try:
                 if not renew_execution_lease(
@@ -461,6 +481,20 @@ def _maintain_execution_lease(execution: ClaimedExecution):
         thread.join(timeout=1)
         if thread.is_alive():
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
+
+
+def _record_lease_lost(db, attempt, operation: str) -> None:
+    task = db.get(AnalysisTask, attempt.task_id)
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id if task is not None else None,
+        event_type="execution_write_rejected",
+        status="rejected",
+        error_code=ExecutionLeaseLost.code,
+        details={"operation": operation},
+    )
+    db.commit()
 
 
 def _save_conversation_state(
@@ -654,14 +688,26 @@ def _save_workflow_result(
             "status": "pending",
             "reason_code": decision.reason_code,
         }
-    if task_status == "awaiting_review":
+    if decision.report_location == "none" and report is not None:
+        # W0-2b: a report that may not publish is not kept for anyone to read.
+        result_data["report"] = None
+        result_data["review_result"] = {
+            k: v
+            for k, v in (result_data.get("review_result") or {}).items()
+            if k != "report"
+        }
+    held = task_status == "awaiting_review"
+    if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
+    # W0-2a: the draft text stays in result_data for publishing; what the asker
+    # reads says it waits for review.
+    shown_answer = PENDING_REVIEW_TEXT if held else final_answer
     if not finish_execution(
         db,
         attempt=execution.attempt,
         task_status=task_status,
         attempt_status=attempt_status,
-        result_summary=final_answer,
+        result_summary=shown_answer,
         result_data=result_data,
         error_message=error_message,
         # Committed below with the assistant message: both are saved or neither.
@@ -670,9 +716,9 @@ def _save_workflow_result(
         logger.info("Task %s execution lost ownership before final publish", record.id)
         return
     db.refresh(record)
-    if report is not None and task_status in {"completed", "partial"}:
+    if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
-    if task_status != "failed":
+    if task_status != "failed" and not held:
         _save_conversation_state(db, record, workflow_result.get("conversation_state"))
     if task_status == "needs_clarification":
         record.clarification_status = "waiting"
@@ -685,10 +731,10 @@ def _save_workflow_result(
         db,
         record,
         status=task_status,
-        content=final_answer or GENERIC_WORKER_FAILURE_MESSAGE,
+        content=shown_answer or GENERIC_WORKER_FAILURE_MESSAGE,
     )
     db.commit()
-    if task_status != "failed":
+    if task_status != "failed" and not held:
         _queue_summary(record)
 
 
@@ -702,14 +748,16 @@ def _publish_approved_draft(
         raise ValueError("approved review task is missing its report draft")
     allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
     report = validate_report(draft, allowed_chunk_ids=allowed_chunk_ids)
-    if report.status != "completed":
-        raise ValueError("approved review draft is not a completed report")
+    if report.status not in ("completed", "partial"):
+        raise ValueError("approved review draft is not a publishable report")
     result_data.pop("review_publish_only", None)
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
     result_data["publication"] = {
-        "decision": "published",
+        "decision": "published"
+        if report.status == "completed"
+        else "published_partial",
         "report_location": "report",
         "reason_code": "human_review_approved",
     }
@@ -717,8 +765,8 @@ def _publish_approved_draft(
     if not finish_execution(
         db,
         attempt=execution.attempt,
-        task_status="completed",
-        attempt_status="completed",
+        task_status=report.status,
+        attempt_status=report.status,
         result_summary=summary,
         result_data=result_data,
         error_message=None,
@@ -731,8 +779,9 @@ def _publish_approved_draft(
     db.refresh(record)
     _remember_report(db, record, report)
     record.duration_ms = _duration_ms(db, record)
-    _sync_assistant_message(db, record, status="completed", content=summary)
+    _sync_assistant_message(db, record, status=report.status, content=summary)
     db.commit()
+    _queue_summary(record)  # held drafts were kept out of the summary until now
 
 
 def _queue_seconds(record: AnalysisTask) -> float | None:
@@ -1065,6 +1114,13 @@ def process_analysis_task(self, task_id: int):
         )
         db.commit()
         raise self.retry(exc=exc, countdown=_retry_countdown(self.request.retries))
+    except ExecutionLeaseLost as exc:
+        # N-2: another worker owns the task now; record why and stop quietly.
+        db.rollback()
+        db.expire_all()
+        if execution is not None:
+            _record_lease_lost(db, execution.attempt, str(exc))
+        return
     except ModelBudgetExceeded as exc:
         db.rollback()
         db.expire_all()

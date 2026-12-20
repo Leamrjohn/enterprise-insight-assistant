@@ -3,6 +3,7 @@
 from app.core.exceptions import TaskAdmissionLimitError, TaskCapacityAdmissionError
 from app.db.session import get_db
 from app.modules.conversations.repository import get_assistant_message_by_task_id
+from app.modules.conversations.review_hold import held_messages, held_text
 from app.modules.conversations.schemas import (
     ConversationCreate,
     ConversationMessageAccepted,
@@ -36,7 +37,6 @@ from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttemp
 from app.modules.workflow.schemas import (
     ConversationTaskOut,
     ConversationTaskReviewOut,
-    TaskOut,
 )
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func
@@ -119,6 +119,8 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
                 "reviewed_at": review_request.reviewed_at,
             }
         )
+    # W0-2a: a pending or rejected draft stays with the reviewers.
+    hidden = held_text(review.status if review is not None else None)
     return ConversationTaskOut(
         id=task.id,
         conversation_id=task.conversation_id,
@@ -128,14 +130,13 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         duration_ms=task.duration_ms,
         error_type=task.error_type,
         error_message=task.error_message,
-        result_summary=task.result_summary,
+        result_summary=hidden or task.result_summary,
         assistant_message_id=assistant_message.id if assistant_message else None,
-        assistant_content=assistant_message.content if assistant_message else None,
+        assistant_content=(hidden or assistant_message.content)
+        if assistant_message
+        else None,
         report=task.report,
-        # A rejected draft stays with the reviewers; the asker gets the reason.
-        report_draft=None
-        if review is not None and review.status == "rejected"
-        else result_data.get("report_draft"),
+        report_draft=None if hidden else result_data.get("report_draft"),
         render_mode=result_data.get("render_mode")
         if result_data.get("render_mode") in ("answer", "report")
         else None,
@@ -210,7 +211,16 @@ def list_conversation_messages_endpoint(
     )
     if messages is None:
         raise HTTPException(status_code=404, detail="conversation not found")
-    return messages
+    hidden = held_messages(db, messages)
+    # Copies, so the masked text is never flushed back to the rows.
+    return [
+        ConversationMessageOut.model_validate(message).model_copy(
+            update={"content": hidden[message.id]}
+        )
+        if message.id in hidden
+        else message
+        for message in messages
+    ]
 
 
 @router.get(
@@ -236,7 +246,7 @@ def get_conversation_task_endpoint(
 
 @router.post(
     "/conversations/{conversation_id}/tasks/{task_id}/cancel",
-    response_model=TaskOut,
+    response_model=ConversationTaskOut,
 )
 def cancel_conversation_task_endpoint(
     conversation_id: int,
@@ -255,7 +265,7 @@ def cancel_conversation_task_endpoint(
         raise HTTPException(status_code=409, detail=str(exc))
     if task is None:
         raise HTTPException(status_code=404, detail="task not found")
-    return task
+    return _conversation_task_out(db, task)
 
 
 @router.post(

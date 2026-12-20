@@ -153,6 +153,7 @@ export interface Report {
   recommendations?: ReportItem[];
   data_evidence?: DataEvidence[];
   document_citations?: DocumentCitation[];
+  document_findings?: Array<{ statement: string; citation_chunk_ids: number[] }>;
   limitations?: Array<{ message?: string; statement?: string } | string>;
 }
 export interface TaskObservability {

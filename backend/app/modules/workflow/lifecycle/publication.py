@@ -76,23 +76,15 @@ def decide_completion(
             str(terminal_reason),
         )
     # The deterministic gate, not the reviewer, decides whether a report publishes.
+    # W0-2b: a report that failed it is never published nor kept, whatever the
+    # review policy.
     if (deterministic_validation or {}).get("status") == "failed":
         return CompletionDecision(
             "partial",
             "partial",
-            "published_partial" if report is not None else "not_published",
-            "report" if report is not None else "none",
+            "not_published",
+            "none",
             "deterministic_validation_failed",
-        )
-    if review_status == "partial" or (
-        report is not None and report.status == "partial"
-    ):
-        return CompletionDecision(
-            "partial",
-            "partial",
-            "published_partial" if report is not None else "not_published",
-            "report" if report is not None else "none",
-            "report_partial" if report is not None else "review_partial_without_report",
         )
     review_reason = (
         human_review_reason(
@@ -105,12 +97,23 @@ def decide_completion(
         else None
     )
     if review_reason is not None:
+        # W0-2b: a partial report waits for review like a completed one.
         return CompletionDecision(
             "awaiting_review",
             "completed",
             "awaiting_human_review",
             "report_draft",
             review_reason,
+        )
+    if review_status == "partial" or (
+        report is not None and report.status == "partial"
+    ):
+        return CompletionDecision(
+            "partial",
+            "partial",
+            "published_partial" if report is not None else "not_published",
+            "report" if report is not None else "none",
+            "report_partial" if report is not None else "review_partial_without_report",
         )
     if report is not None:
         return CompletionDecision(

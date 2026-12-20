@@ -12,6 +12,7 @@ from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.organizations.models import CompanyMember
 from app.modules.runtime.model_governance import (
+    ExecutionLeaseLost,
     ModelBudgetExceeded,
     ModelCallCancelled,
 )
@@ -43,6 +44,7 @@ from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
+from celery.exceptions import SoftTimeLimitExceeded
 from mcp.server import MCPServer
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -617,9 +619,21 @@ class ToolRuntime:
         return task
 
     def _reserve_call(self, tool: Tool) -> ToolOutput | None:
-        task = self._db.get(AnalysisTask, self._attempt.task_id, with_for_update=True)
+        task = self._db.get(
+            AnalysisTask,
+            self._attempt.task_id,
+            with_for_update=True,
+            populate_existing=True,
+        )
         if task is None:
             return self._deny(tool, "tool_task_missing", {})
+        # N-2: a worker whose lease was taken over calls no more tools.
+        if not (
+            task.status == "running"
+            and getattr(task, "active_execution_id", None)
+            == getattr(self._attempt, "execution_id", None)
+        ):
+            return self._deny(tool, ExecutionLeaseLost.code, {})
         budget = ToolBudget.model_validate(task.tool_budget_snapshot)
         usage = dict(task.tool_budget_usage or {})
         calls_by_tool = dict(usage.get("calls_by_tool") or {})
@@ -755,6 +769,8 @@ class ToolRuntime:
             result = ToolOutput(
                 success=False, error="任务已停止。", error_code=stop.code
             )
+        except SoftTimeLimitExceeded:
+            raise  # N-7: the task deadline ends the task; never a tool/plan failure
         except Exception:  # noqa: BLE001 - Persist a failed tool receipt without exception text.
             result = ToolOutput(
                 success=False,

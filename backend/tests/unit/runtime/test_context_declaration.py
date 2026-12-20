@@ -68,7 +68,7 @@ def _task(test_user) -> AnalysisTask:
     return AnalysisTask(
         user_id=test_user.id,
         question="c2 ledger",
-        status="queued",
+        status="running",  # only a running task reserves model calls (N-2)
         stage="queued",
         model_budget_snapshot={
             "max_calls": 3,

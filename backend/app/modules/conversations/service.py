@@ -18,6 +18,7 @@ from app.modules.conversations.repository import (
     get_recent_context_messages,
     touch_conversation,
 )
+from app.modules.conversations.review_hold import held_in_conversation, without_held
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
@@ -39,6 +40,7 @@ from app.modules.workflow.repository import (
     get_task_by_id,
     get_task_document_ids,
     get_task_input_artifact_version_ids,
+    lock_for_cancel,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -257,6 +259,10 @@ def create_conversation_task_service(
                     window_start_id=messages[-MAX_CONTEXT_MESSAGES:][0].id,
                 ),
             }
+        # W0-2a: no held draft reaches the Planner, in history or summary.
+        conversation_context_snapshot = without_held(
+            conversation_context_snapshot, held_in_conversation(db, conversation.id)
+        )
         if conversation.data_source_id is None:
             raise DataSourceNotReadyError("会话没有关联经营数据源")
         source = get_data_source(
@@ -328,11 +334,11 @@ def cancel_conversation_task_service(
     )
     if task is None:
         return None
-    if task.status not in {"queued", "running", "retrying"}:
-        raise ValueError(
-            f"task {task_id} cannot be cancelled from status {task.status}"
-        )
     try:
+        refusal = lock_for_cancel(db, task)
+        if refusal is not None:
+            db.rollback()
+            raise ValueError(refusal)
         cancel_task(db, task)
         assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
         if assistant_message is not None:
@@ -364,6 +370,14 @@ def retry_conversation_task_service(
     )
     if original is None:
         return None
+    # W0-13: two concurrent retries of one task leave one retry.
+    db.refresh(original, with_for_update=True)
+    already = db.query(AnalysisTask.id).filter(
+        AnalysisTask.parent_task_id == original.id
+    )
+    if db.query(already.exists()).scalar():
+        db.rollback()
+        raise ValueError(f"task {task_id} has already been retried")
     if original.status not in {"failed", "cancelled"}:
         raise ValueError(
             f"task {task_id} cannot be retried from status {original.status}"
@@ -385,7 +399,11 @@ def retry_conversation_task_service(
             user_id=context.user.id,
             question=original.question,
             conversation_id=conversation_id,
-            context_snapshot=original.context_snapshot,
+            # Frozen before a review may have held or rejected a report since.
+            context_snapshot=without_held(
+                original.context_snapshot,
+                held_in_conversation(db, conversation_id),
+            ),
             company_id=context.company.id,
             data_source_id=original.data_source_id,
             schema_snapshot_id=original.schema_snapshot_id,

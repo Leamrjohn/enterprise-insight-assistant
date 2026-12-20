@@ -1,3 +1,5 @@
+import pytest
+
 """M7: a new task freezes the conversation state; its publish saves it once."""
 
 from types import SimpleNamespace
@@ -20,6 +22,9 @@ from sqlalchemy.orm import Session
 from tests.integration.conversations.test_conversations import (
     _setup_company_data_source,
 )
+
+# Company setup goes through POST /companies, open to platform admins only.
+pytestmark = pytest.mark.usefixtures("platform_admin")
 
 
 def _with_region(value: str) -> dict:

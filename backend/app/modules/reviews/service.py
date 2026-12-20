@@ -4,12 +4,20 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.modules.conversations.repository import get_assistant_message_by_task_id
+from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.repository import visible_document_ids
 from app.modules.identity.models import User
 from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.models import ReviewRequest
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
 from app.modules.workflow.lifecycle.task_state import require_task_transition
-from app.modules.workflow.models import AnalysisTask
+from app.modules.workflow.models import (
+    AnalysisTask,
+    AnalysisTaskDocument,
+    AnalysisTaskInputArtifactVersion,
+)
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 HIGH_RISK_REASON = "causal_hypothesis_requires_human_review"
@@ -37,7 +45,8 @@ def human_review_reason(
     """
     # shortcut: no irreversible external write exists yet; when one is added it
     # must always require review, whatever the policy.
-    if report.status != "completed" or review_policy == "off":
+    # W0-2b: partial reports follow the same policy (they used to skip it).
+    if report.status not in ("completed", "partial") or review_policy == "off":
         return None
     if review_policy == "strict" and (
         bool(report.hypotheses) or render_mode == "report"
@@ -46,6 +55,77 @@ def human_review_reason(
     if suspected_data_present and render_mode == "report":
         return "suspected_data_formal_report"
     return None
+
+
+def _cited_chunk_ids(draft: dict) -> set[int]:
+    cited = {c.get("chunk_id") for c in draft.get("document_citations") or []}
+    for item in (draft.get("hypotheses") or []) + (
+        draft.get("document_findings") or []
+    ):
+        cited.update(item.get("citation_chunk_ids") or [])
+    return {chunk_id for chunk_id in cited if isinstance(chunk_id, int)}
+
+
+def _has_input_artifacts(db: Session, task_id: int) -> bool:
+    return (
+        db.query(AnalysisTaskInputArtifactVersion.task_id)
+        .filter(AnalysisTaskInputArtifactVersion.task_id == task_id)
+        .first()
+        is not None
+    )
+
+
+def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bool:
+    """W0-2b: a reviewer sees, approves or rejects a draft only if they may read
+    everything it cites: every cited document now, and the asker's private
+    attachments (only the asker may read those)."""
+    if task.company_id is None:
+        return False
+    if reviewer_id != task.user_id and _has_input_artifacts(db, task.id):
+        return False
+    chunk_ids = _cited_chunk_ids((task.result_data or {}).get("report_draft") or {})
+    if not chunk_ids:
+        return True
+    document_ids = {
+        document_id
+        for (document_id,) in db.query(DocumentChunk.document_id).filter(
+            DocumentChunk.id.in_(chunk_ids)
+        )
+    }
+    # Chunks that no longer exist show nothing; approval then fails validation.
+    return document_ids <= visible_document_ids(
+        db, company_id=task.company_id, user_id=reviewer_id, document_ids=document_ids
+    )
+
+
+def _validated_draft(db: Session, task: AnalysisTask) -> FinalAnalysisReport:
+    """W0-2b: approval runs the same check publishing will, on today's documents.
+
+    A document changed or retired while the draft waited makes its citations
+    fail here, so the draft goes back for a new run instead of failing after
+    approval.
+    """
+    draft = (task.result_data or {}).get("report_draft")
+    if draft is None:
+        raise ValueError("there is no report draft to approve")
+    document_ids = [
+        document_id
+        for (document_id,) in db.query(AnalysisTaskDocument.document_id).filter(
+            AnalysisTaskDocument.task_id == task.id
+        )
+    ]
+    allowed = {
+        chunk_id
+        for (chunk_id,) in db.query(DocumentChunk.id).filter(
+            DocumentChunk.document_id.in_(document_ids)
+        )
+    }
+    try:
+        return validate_report(draft, allowed_chunk_ids=allowed)
+    except (ReportValidationError, ValidationError, ValueError) as exc:
+        raise ValueError(
+            "the cited documents changed while the draft waited; run it again"
+        ) from exc
 
 
 def create_review_request(
@@ -62,17 +142,45 @@ def create_review_request(
     return request
 
 
-def approve_review_request(
-    db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
-) -> ApprovedReviewBundle | None:
-    request = (
-        db.query(ReviewRequest)
+def _locked_request(
+    db: Session, *, request_id: int, company_id: int
+) -> tuple[ReviewRequest | None, AnalysisTask | None]:
+    """W0-13: the request and its task, row-locked and re-read.
+
+    Locks the task first, then the request (the order every writer of a task
+    uses), so a concurrent decision, cancel or worker waits and then sees the
+    committed outcome instead of overwriting it.
+    """
+    found = (
+        db.query(ReviewRequest.task_id)
         .filter(ReviewRequest.id == request_id, ReviewRequest.company_id == company_id)
         .first()
     )
+    if found is None:
+        return None, None
+    task = (
+        db.query(AnalysisTask)
+        .filter(AnalysisTask.id == found.task_id)
+        .populate_existing()
+        .with_for_update()
+        .one_or_none()
+    )
+    request = (
+        db.query(ReviewRequest)
+        .filter(ReviewRequest.id == request_id)
+        .populate_existing()
+        .with_for_update()
+        .one()
+    )
+    return request, task
+
+
+def approve_review_request(
+    db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
+) -> ApprovedReviewBundle | None:
+    request, task = _locked_request(db, request_id=request_id, company_id=company_id)
     if request is None:
         return None
-    task = db.get(AnalysisTask, request.task_id)
     if (
         task is None
         or request.status != "pending"
@@ -80,10 +188,11 @@ def approve_review_request(
         or task.company_id != company_id
     ):
         raise ValueError("review request is not awaiting approval")
-    draft = (task.result_data or {}).get("report_draft")
-    report = FinalAnalysisReport.model_validate(draft)
-    if report.status != "completed":
-        raise ValueError("only a completed report draft can be approved")
+    if not reviewer_may_see(db, task=task, reviewer_id=reviewer.id):
+        raise PermissionError("reviewer may not read everything the draft cites")
+    report = _validated_draft(db, task)
+    if report.status not in ("completed", "partial"):
+        raise ValueError("only a completed or partial report draft can be approved")
 
     now = datetime.now(timezone.utc)
     request.status = "approved"
@@ -96,8 +205,11 @@ def approve_review_request(
     task.completed_at = None
     task.error_type = None
     task.error_message = None
+    # Decision 5 (2026-12-20): during the pilot an admin may approve their own
+    # report; it is recorded.  shortcut: refuse it here at formal launch.
     task.result_data = {
         **(task.result_data or {}),
+        "review_decision": {"self_approved": reviewer.id == task.user_id},
         "review_publish_only": True,
         "publication": {
             "decision": "awaiting_human_review",
@@ -118,14 +230,9 @@ def approve_review_request(
 def reject_review_request(
     db: Session, *, request_id: int, company_id: int, reviewer: User, note: str | None
 ) -> AnalysisTask | None:
-    request = (
-        db.query(ReviewRequest)
-        .filter(ReviewRequest.id == request_id, ReviewRequest.company_id == company_id)
-        .first()
-    )
+    request, task = _locked_request(db, request_id=request_id, company_id=company_id)
     if request is None:
         return None
-    task = db.get(AnalysisTask, request.task_id)
     if (
         task is None
         or request.status != "pending"
@@ -133,6 +240,8 @@ def reject_review_request(
         or task.company_id != company_id
     ):
         raise ValueError("review request is not awaiting rejection")
+    if not reviewer_may_see(db, task=task, reviewer_id=reviewer.id):
+        raise PermissionError("reviewer may not read everything the draft cites")
 
     now = datetime.now(timezone.utc)
     request.status = "rejected"

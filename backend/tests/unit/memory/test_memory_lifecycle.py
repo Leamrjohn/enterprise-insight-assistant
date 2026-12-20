@@ -315,7 +315,9 @@ def test_only_a_flagged_memory_can_be_reviewed(world):
         _review(world.add("x"), world, "revoke")
 
 
-def test_model_can_only_flag_memories_this_task_used(world):
+def test_model_can_only_suspect_memories_this_task_used(world):
+    # N-5 / decision 11: a model's suspicion is recorded; the memory stays in
+    # use until a person flags it.
     used = world.add("a")
     unrelated = world.add("b")
     flagged = flag_memories_from_model(
@@ -329,13 +331,13 @@ def test_model_can_only_flag_memories_this_task_used(world):
         allowed_ids={used.id},
     )
     assert flagged == [used.id]
-    assert used.status == "flagged" and unrelated.status == "active"
+    assert used.status == "active" and unrelated.status == "active"
     event = (
         world.db.query(MemoryAuditEvent)
         .filter(MemoryAuditEvent.original_memory_id == used.id)
         .one()
     )
-    assert event.actor_kind == "model"
+    assert (event.actor_kind, event.action) == ("model", "model_suspected")
 
 
 NOW = datetime(2026, 11, 2, tzinfo=timezone.utc)

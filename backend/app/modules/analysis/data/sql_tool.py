@@ -7,6 +7,7 @@ from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.organizations.connections import ConnectionNotAllowed
 from app.modules.organizations.data_source_policy import DataSourcePolicyError
 from app.modules.organizations.models import BusinessDataSource
+from celery.exceptions import SoftTimeLimitExceeded
 from psycopg import DataError, ProgrammingError
 from psycopg.errors import GroupingError, InsufficientPrivilege, QueryCanceled
 
@@ -120,6 +121,8 @@ class SQLTool(Tool):
                 repairable=False,
                 model_feedback=error.diag.message_primary or "SQL 执行被数据库拒绝。",
             )
+        except SoftTimeLimitExceeded:
+            raise  # N-7: the task deadline ends the task; never a tool/plan failure
         except Exception:  # noqa: BLE001 - Return a non-repairable failure without driver details.
             return ToolOutput(
                 success=False,

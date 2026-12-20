@@ -478,6 +478,8 @@ class _FakeDocTool(Tool):
 class _StubTask:
     def __init__(self, *, allowed_tools: list[str]) -> None:
         self.id = 99
+        self.status = "running"  # N-2: tools run only for the live execution
+        self.active_execution_id = "exec-99"
         self.user_id = 7
         self.company_id = 3
         self.tool_policy_snapshot = ToolPolicy(
