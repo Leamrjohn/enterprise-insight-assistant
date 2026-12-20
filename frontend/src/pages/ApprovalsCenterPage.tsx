@@ -1,6 +1,6 @@
 /** Batch 4: v3 Approvals Center (Report manual review for admins + Write operations approval). */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -341,6 +341,46 @@ export function ApprovalsCenterPage({
                           )}
                         </div>
                       </div>
+                      {/* W0-2b: the reviewer sees everything that would be published. */}
+                      <DraftSection title="查询数据">
+                        {req.report_draft.data_evidence?.map((e) => (
+                          <li key={e.evidence_id}>
+                            {e.purpose}：{e.columns.join(" / ")}
+                            {" → "}
+                            {e.rows
+                              .slice(0, 5)
+                              .map((row) => row.map(String).join(" / "))
+                              .join("；")}
+                            {e.rows.length > 5 ? `（共 ${e.rows.length} 行，仅显示前 5 行）` : ""}
+                          </li>
+                        ))}
+                      </DraftSection>
+                      <DraftSection title="资料结论">
+                        {req.report_draft.document_findings?.map((f, i) => (
+                          <li key={i}>
+                            {f.statement}（引用 {f.citation_chunk_ids.join("、")}）
+                          </li>
+                        ))}
+                      </DraftSection>
+                      <DraftSection title="引用资料">
+                        {req.report_draft.document_citations?.map((c) => (
+                          <li key={c.chunk_id}>
+                            [{c.chunk_id}] {c.excerpt}
+                          </li>
+                        ))}
+                      </DraftSection>
+                      <DraftSection title="建议">
+                        {req.report_draft.recommendations?.map((r, i) => (
+                          <li key={i}>{r.action ?? r.statement}</li>
+                        ))}
+                      </DraftSection>
+                      <DraftSection title="限制">
+                        {req.report_draft.limitations?.map((l, i) => (
+                          <li key={i}>
+                            {typeof l === "string" ? l : l.message ?? l.statement}
+                          </li>
+                        ))}
+                      </DraftSection>
                     </div>
                   ) : (
                     <p className="v3-alert-error" role="alert" style={{ marginTop: 14 }}>
@@ -370,7 +410,7 @@ export function ApprovalsCenterPage({
                     <button
                       type="button"
                       className="v3-btn-primary"
-                      disabled={busy}
+                      disabled={busy || !req.report_draft}
                       onClick={() => void handleApproveReview(req)}
                     >
                       {busy ? "处理中…" : "批准发布"}
@@ -602,5 +642,14 @@ export function ApprovalsCenterPage({
         onCancel={() => setConfirmWriteAction(null)}
       />
     </main>
+  );
+}
+
+function DraftSection({ title, children }: { title: string; children?: ReactNode[] }) {
+  return (
+    <div style={{ marginTop: 12 }}>
+      <strong>{title}</strong>
+      {children?.length ? <ul>{children}</ul> : <p className="v3-ws-muted">无</p>}
+    </div>
   );
 }

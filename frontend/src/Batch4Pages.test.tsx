@@ -432,6 +432,54 @@ describe("ApprovalsCenterPage & SafeJsonBlock (Batch 4)", () => {
     expect(screen.getByRole("button", { name: "收起" })).toBeTruthy();
   });
 
+  it("shows the whole draft before approval and cannot approve without one (W0-2b)", async () => {
+    const reviews: ReviewRequest[] = [
+      {
+        id: 3,
+        task_id: 12,
+        task_question: "八月销售",
+        status: "pending",
+        reason_code: "review_policy_strict",
+        report_draft: {
+          executive_summary: "摘要",
+          data_evidence: [{ evidence_id: "d1", purpose: "月度销售", columns: ["销售额"], rows: [[123456]] }],
+          document_findings: [{ statement: "客户减少采购", citation_chunk_ids: [8] }],
+          document_citations: [{ chunk_id: 8, document_id: 1, excerpt: "采购计划缩减", score: null }],
+          recommendations: [{ action: "复核客户计划" }],
+          limitations: [{ message: "九月数据未入库" }],
+        },
+        draft_error: null,
+        created_at: "2026-12-10T00:00:00Z",
+      },
+      {
+        id: 4,
+        task_id: 13,
+        task_question: "无草稿",
+        status: "pending",
+        reason_code: "review_policy_strict",
+        report_draft: null,
+        draft_error: "missing",
+        created_at: "2026-12-10T00:00:00Z",
+      },
+    ];
+    const api = {
+      reviewRequests: vi.fn().mockResolvedValue(reviews),
+      approveReview: vi.fn().mockResolvedValue({}),
+      rejectReview: vi.fn(),
+      writeOperations: vi.fn().mockResolvedValue([]),
+    } as unknown as ApiClient;
+
+    render(<ApprovalsCenterPage api={api} user={makeUser("admin")} />);
+
+    await waitFor(() => expect(screen.getByText(/123456/)).toBeTruthy());
+    for (const text of [/客户减少采购/, /采购计划缩减/, /复核客户计划/, /九月数据未入库/]) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    const approve = screen.getAllByRole("button", { name: "批准发布" });
+    expect((approve[0] as HTMLButtonElement).disabled).toBe(false);
+    expect((approve[1] as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("hides report review tab for non-admin and calls onUnauthorized on 401", async () => {
     const onUnauthorized = vi.fn();
     const reviewRequests = vi.fn();

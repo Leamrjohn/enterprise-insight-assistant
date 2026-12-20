@@ -133,7 +133,8 @@ def test_off_policy_never_waits_for_review() -> None:
     assert decision.publication == "published"
 
 
-def test_partial_report_keeps_its_partial_path_under_strict_policy() -> None:
+def test_partial_report_waits_for_review_under_strict_policy() -> None:
+    # W0-2b (A5-02): a partial report no longer skips the review policy.
     decision = _decide(
         _report(
             status="partial",
@@ -149,8 +150,9 @@ def test_partial_report_keeps_its_partial_path_under_strict_policy() -> None:
         render_mode="report",
     )
 
-    assert decision.task_status == "partial"
-    assert decision.reason_code == "report_partial"
+    assert decision.task_status == "awaiting_review"
+    assert decision.report_location == "report_draft"
+    assert decision.reason_code == "review_policy_strict"
 
 
 def test_failed_and_partial_paths_do_not_claim_completed_publication() -> None:

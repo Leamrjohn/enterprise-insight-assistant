@@ -9,7 +9,11 @@ from app.modules.reviews.schemas import (
     ReviewDecisionOut,
     ReviewRequestOut,
 )
-from app.modules.reviews.service import approve_review_request, reject_review_request
+from app.modules.reviews.service import (
+    approve_review_request,
+    reject_review_request,
+    reviewer_may_see,
+)
 from app.modules.workflow.delivery.outbox import publish_analysis_task_event
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
@@ -61,7 +65,12 @@ def list_review_requests_endpoint(
         .order_by(ReviewRequest.created_at.desc(), ReviewRequest.id.desc())
         .all()
     )
-    return [_review_request_out(record) for record in records]
+    # W0-2b: only drafts this reviewer may read in full are listed.
+    return [
+        _review_request_out(record)
+        for record in records
+        if reviewer_may_see(db, task=record.task, reviewer_id=context.user.id)
+    ]
 
 
 @router.post(
@@ -83,6 +92,8 @@ def approve_review_request_endpoint(
             reviewer=context.user,
             note=payload.note,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if bundle is None:
@@ -112,6 +123,8 @@ def reject_review_request_endpoint(
             reviewer=context.user,
             note=payload.note,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if task is None:

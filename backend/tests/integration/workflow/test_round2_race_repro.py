@@ -208,7 +208,10 @@ def test_approve_and_reject_have_one_winner(rows, monkeypatch, first):
     with _session(company_id) as db:
         task = db.get(AnalysisTask, task_id)
         task.status = task.stage = "awaiting_review"
-        task.result_data = {"report_draft": _completed_draft(chunk_id=1)}
+        # No document citations: the race, not document scope, is under test.
+        draft = _completed_draft(chunk_id=1)
+        draft["hypotheses"], draft["document_citations"] = [], []
+        task.result_data = {"report_draft": draft}
         _message(db, task_id).status = "awaiting_review"
         request = ReviewRequest(
             task_id=task_id, company_id=company_id, reason_code="race"

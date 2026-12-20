@@ -3,9 +3,8 @@ import pytest
 from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
-from app.modules.organizations.models import Company
+from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reporting.schemas import FinalAnalysisReport
-from app.modules.reporting.validation import ReportValidationError
 from app.modules.reviews.models import ReviewRequest
 from app.modules.reviews.service import approve_review_request, reject_review_request
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
@@ -64,6 +63,12 @@ def test_approval_requeues_then_new_execution_publishes_draft(
     company = Company(name="review-company")
     db_session.add(company)
     db_session.flush()
+    # The reviewer is an approved admin who may read the cited document.
+    db_session.add(
+        CompanyMember(
+            company_id=company.id, user_id=test_user.id, role="admin", status="approved"
+        )
+    )
     set_tenant_scope(db_session, company.id)
     document = Documents(
         uploaded_by_user_id=test_user.id,
@@ -146,6 +151,12 @@ def test_approved_draft_cannot_publish_outside_frozen_chunk_scope(
     company = Company(name="review-company")
     db_session.add(company)
     db_session.flush()
+    # The reviewer is an approved admin who may read the cited document.
+    db_session.add(
+        CompanyMember(
+            company_id=company.id, user_id=test_user.id, role="admin", status="approved"
+        )
+    )
     set_tenant_scope(db_session, company.id)
     document_a = Documents(
         uploaded_by_user_id=test_user.id,
@@ -203,29 +214,21 @@ def test_approved_draft_cannot_publish_outside_frozen_chunk_scope(
     db_session.add(request)
     db_session.commit()
 
-    bundle = approve_review_request(
-        db_session,
-        request_id=request.id,
-        company_id=company.id,
-        reviewer=test_user,
-        note="已核验后批准。",
-    )
-
-    assert bundle is not None
-    assert bundle.task.status == "queued"
-    assert bundle.task.result_data["review_publish_only"] is True
-    execution = claim_execution(
-        db_session, task_id=task.id, celery_task_id="review-publish", worker_id="test"
-    )
-    assert execution is not None
-    with pytest.raises(
-        ReportValidationError,
-        match="outside the frozen task scope",
-    ):
-        _publish_approved_draft(db_session, execution.task, execution)
+    # W0-2b: refused at approval, not after it (the publish-time check stays).
+    with pytest.raises(ValueError, match="documents changed"):
+        approve_review_request(
+            db_session,
+            request_id=request.id,
+            company_id=company.id,
+            reviewer=test_user,
+            note="已核验后批准。",
+        )
+    db_session.rollback()
     db_session.expire_all()
-    assert execution.task.report is None
-    assert "report_draft" in execution.task.result_data
+    stored = db_session.get(AnalysisTask, task.id)
+    assert stored.status == "awaiting_review"
+    assert stored.report is None
+    assert "report_draft" in stored.result_data
 
 
 def test_rejection_keeps_draft_unpublished_with_explicit_publication_state(
@@ -372,3 +375,64 @@ def test_a_failed_memory_write_does_not_stop_publication(
     stored = db_session.get(AnalysisTask, task.id)
     assert stored.status == "completed"
     assert stored.report is not None
+
+
+@pytest.mark.parametrize(("role", "may_see"), [("admin", False), ("owner", True)])
+def test_a_reviewer_must_be_able_to_read_every_cited_document(
+    db_session, test_user, role, may_see
+) -> None:
+    from app.modules.reviews.service import reviewer_may_see
+
+    company = Company(name=f"review-visibility-{role}")
+    db_session.add(company)
+    db_session.flush()
+    db_session.add(
+        CompanyMember(
+            company_id=company.id, user_id=test_user.id, role=role, status="approved"
+        )
+    )
+    set_tenant_scope(db_session, company.id)
+    document = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=company.id,
+        name="owners-only",
+        source="test",
+        status="completed",
+        min_view_role="owner",
+    )
+    db_session.add(document)
+    db_session.flush()
+    chunk = DocumentChunk(
+        document_id=document.id,
+        company_id=company.id,
+        chunk_index=0,
+        content="客户减少采购。",
+        token_count=3,
+    )
+    db_session.add(chunk)
+    db_session.flush()
+    task = AnalysisTask(
+        user_id=test_user.id + 1000,  # someone else asked
+        company_id=company.id,
+        question="q",
+        status="awaiting_review",
+        stage="awaiting_review",
+        result_data={"report_draft": _completed_draft(chunk_id=chunk.id)},
+    )
+    assert reviewer_may_see(db_session, task=task, reviewer_id=test_user.id) is may_see
+
+
+@pytest.mark.parametrize(("asker", "may_see"), [(True, True), (False, False)])
+def test_only_the_asker_may_review_a_draft_built_on_private_attachments(
+    monkeypatch, asker, may_see
+) -> None:
+    from types import SimpleNamespace
+
+    from app.modules.reviews import service
+
+    monkeypatch.setattr(
+        service, "get_task_input_artifact_version_ids", lambda *_a, **_k: [5]
+    )
+    task = SimpleNamespace(id=1, user_id=7, company_id=3, result_data={})
+    reviewer_id = 7 if asker else 8
+    assert service.reviewer_may_see(None, task=task, reviewer_id=reviewer_id) is may_see

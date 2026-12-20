@@ -655,6 +655,14 @@ def _save_workflow_result(
             "status": "pending",
             "reason_code": decision.reason_code,
         }
+    if decision.report_location == "none" and report is not None:
+        # W0-2b: a report that may not publish is not kept for anyone to read.
+        result_data["report"] = None
+        result_data["review_result"] = {
+            k: v
+            for k, v in (result_data.get("review_result") or {}).items()
+            if k != "report"
+        }
     held = task_status == "awaiting_review"
     if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
@@ -675,7 +683,7 @@ def _save_workflow_result(
         logger.info("Task %s execution lost ownership before final publish", record.id)
         return
     db.refresh(record)
-    if report is not None and task_status in {"completed", "partial"}:
+    if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
     if task_status != "failed" and not held:
         _save_conversation_state(db, record, workflow_result.get("conversation_state"))
@@ -707,14 +715,16 @@ def _publish_approved_draft(
         raise ValueError("approved review task is missing its report draft")
     allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
     report = validate_report(draft, allowed_chunk_ids=allowed_chunk_ids)
-    if report.status != "completed":
-        raise ValueError("approved review draft is not a completed report")
+    if report.status not in ("completed", "partial"):
+        raise ValueError("approved review draft is not a publishable report")
     result_data.pop("review_publish_only", None)
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
     result_data["publication"] = {
-        "decision": "published",
+        "decision": "published"
+        if report.status == "completed"
+        else "published_partial",
         "report_location": "report",
         "reason_code": "human_review_approved",
     }
@@ -722,8 +732,8 @@ def _publish_approved_draft(
     if not finish_execution(
         db,
         attempt=execution.attempt,
-        task_status="completed",
-        attempt_status="completed",
+        task_status=report.status,
+        attempt_status=report.status,
         result_summary=summary,
         result_data=result_data,
         error_message=None,
@@ -736,7 +746,7 @@ def _publish_approved_draft(
     db.refresh(record)
     _remember_report(db, record, report)
     record.duration_ms = _duration_ms(db, record)
-    _sync_assistant_message(db, record, status="completed", content=summary)
+    _sync_assistant_message(db, record, status=report.status, content=summary)
     db.commit()
     _queue_summary(record)  # held drafts were kept out of the summary until now
 
