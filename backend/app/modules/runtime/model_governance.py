@@ -20,6 +20,7 @@ from app.modules.runtime.context_measurement import (
     gateway_sections,
     take_declared_sections,
 )
+from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -77,6 +78,38 @@ class ModelCallCancelled(RuntimeError):
     """Do not start another model operation after task cancellation."""
 
     code = "task_cancelled"
+
+
+class ExecutionLeaseLost(ModelCallCancelled):
+    """N-2: another worker now owns the task; this one must not spend or write."""
+
+    code = "execution_fence_lost"
+
+
+def refuse_unless_current(
+    db: Session, task: AnalysisTask, attempt: TaskExecutionAttempt, operation: str
+) -> None:
+    """N-2: raise unless ``attempt`` still owns the (row-locked) ``task``.
+
+    A worker whose lease was taken over keeps running until it notices; every
+    reservation checks here so it cannot spend money, call tools or propose
+    writes meanwhile.  The refusal is recorded where audits look for it.
+    """
+    if task.status == "running" and getattr(
+        task, "active_execution_id", None
+    ) == getattr(attempt, "execution_id", None):
+        return
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id,
+        event_type="execution_write_rejected",
+        status="rejected",
+        error_code=ExecutionLeaseLost.code,
+        details={"operation": operation},
+    )
+    db.commit()
+    raise ExecutionLeaseLost(f"execution lease lost before {operation}")
 
 
 CHAT_MESSAGE_OVERHEAD_TOKENS = 4
@@ -203,6 +236,9 @@ class ModelCallScope:
     pricing_key: str | None = None
     charge_kind: str = "provider_model"
     record: ModelCallRecord | None = None
+    # False only for work done after publication (the conversation summary),
+    # when the task has no live execution any more.
+    fenced: bool = True
 
 
 _scope: ContextVar[ModelCallScope | None] = ContextVar("model_call_scope", default=None)
@@ -233,6 +269,7 @@ def model_call_scope(
     node_name: str,
     prompt_version: str | None = None,
     is_repair: bool = False,
+    fenced: bool = True,
 ) -> Iterator[None]:
     token = _scope.set(
         ModelCallScope(
@@ -242,6 +279,7 @@ def model_call_scope(
             node_name=node_name,
             prompt_version=prompt_version,
             is_repair=is_repair,
+            fenced=fenced,
         )
     )
     try:
@@ -556,6 +594,8 @@ def reserve_model_call(
         raise ModelBudgetExceeded("task disappeared")
     if task.status == "cancelled":
         raise ModelCallCancelled("task cancelled")
+    if scope.fenced:
+        refuse_unless_current(scope.db, task, scope.attempt, "model_call")
     parameters = pricing_parameters or {}
     price_version, pricing_key, prompt_price, completion_price = _price_for_call(
         task.model_policy_snapshot or {},
@@ -704,6 +744,8 @@ def reserve_local_resource_call(
         raise ModelBudgetExceeded("task disappeared")
     if task.status == "cancelled":
         raise ModelCallCancelled("task cancelled")
+    if scope.fenced:
+        refuse_unless_current(scope.db, task, scope.attempt, "local_resource_call")
     record = ModelCallRecord(
         model_call_id=str(uuid4()),
         task_id=task.id,

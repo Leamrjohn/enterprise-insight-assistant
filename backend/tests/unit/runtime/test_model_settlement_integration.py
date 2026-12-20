@@ -15,7 +15,7 @@ def test_paid_call_reservation_and_duplicate_settlement_are_durable(
     task = AnalysisTask(
         user_id=test_user.id,
         question="test ledger",
-        status="queued",
+        status="running",  # only a running task reserves model calls (N-2)
         stage="queued",
         model_policy_snapshot={
             "model_pricing": {

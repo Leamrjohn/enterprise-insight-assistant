@@ -63,6 +63,8 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "tool_budget_exhausted": ErrorClass.EXHAUSTED,
     "model_budget_exhausted": ErrorClass.TASK_STOP,
     "task_cancelled": ErrorClass.TASK_STOP,
+    # N-2: another worker owns the task now; this one stops.
+    "execution_fence_lost": ErrorClass.TASK_STOP,
 }
 
 

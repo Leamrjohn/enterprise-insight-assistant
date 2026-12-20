@@ -92,6 +92,7 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         db,
         task=record,
         attempt=attempt,
+        fenced=False,  # runs after publication; the execution has ended
         node_name=SUMMARY.node,
         prompt_version=get_prompt_registry().prompt_set_version,
     ):
