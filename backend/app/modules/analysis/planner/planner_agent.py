@@ -12,6 +12,7 @@ from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.runtime.model_governance import ModelBudgetExceeded
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,8 @@ class PlannerAgent(Agent):
                 error=f"无法生成 Planner 决策: {error}",
                 error_code="planner_invalid_output",
             )
+        except SoftTimeLimitExceeded:
+            raise  # N-7: the task deadline ends the task; never a tool/plan failure
         except Exception as error:
             # A platform-database outage is infrastructure, not a planning result:
             # let the Worker roll back and apply its retry classification.

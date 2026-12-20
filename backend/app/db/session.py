@@ -23,6 +23,8 @@ engine = create_engine(
     pool_size=settings.database_pool_size,
     max_overflow=settings.database_max_overflow,
     pool_timeout=settings.database_pool_timeout_seconds,
+    # N-7: an unreachable database errors in seconds instead of hanging a worker.
+    connect_args={"connect_timeout": 5},
 )
 
 SessionLocal = sessionmaker(

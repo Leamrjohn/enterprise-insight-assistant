@@ -44,6 +44,7 @@ from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
+from celery.exceptions import SoftTimeLimitExceeded
 from mcp.server import MCPServer
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -768,6 +769,8 @@ class ToolRuntime:
             result = ToolOutput(
                 success=False, error="任务已停止。", error_code=stop.code
             )
+        except SoftTimeLimitExceeded:
+            raise  # N-7: the task deadline ends the task; never a tool/plan failure
         except Exception:  # noqa: BLE001 - Persist a failed tool receipt without exception text.
             result = ToolOutput(
                 success=False,

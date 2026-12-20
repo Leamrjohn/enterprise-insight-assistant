@@ -7,6 +7,7 @@ import re
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from threading import Event, Thread
+from time import monotonic
 from typing import Any, cast
 
 from app.core import tracing
@@ -432,9 +433,23 @@ def _maintain_execution_lease(execution: ClaimedExecution):
     task_id = execution.attempt.task_id
     execution_id = execution.attempt.execution_id
 
+    interval_seconds = execution_heartbeat_interval_seconds()
+    # N-7: a main thread stuck past the task deadline (one that even the soft
+    # time limit could not interrupt) must not keep its lease alive forever;
+    # stop renewing so the lease expires and recovery can take over.
+    renew_until = (
+        monotonic()
+        + get_settings().analysis_task_max_wall_seconds
+        + 2 * interval_seconds
+    )
+
     def heartbeat() -> None:
-        interval_seconds = execution_heartbeat_interval_seconds()
         while not stop.wait(interval_seconds):
+            if monotonic() > renew_until:
+                logger.warning(
+                    "Task %s ran past its deadline; lease not renewed", task_id
+                )
+                return
             heartbeat_db = SessionLocal()
             try:
                 if not renew_execution_lease(
