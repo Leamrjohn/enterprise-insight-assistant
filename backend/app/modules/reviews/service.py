@@ -12,8 +12,11 @@ from app.modules.reporting.validation import ReportValidationError, validate_rep
 from app.modules.reviews.models import ReviewRequest
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
 from app.modules.workflow.lifecycle.task_state import require_task_transition
-from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
-from app.modules.workflow.repository import get_task_input_artifact_version_ids
+from app.modules.workflow.models import (
+    AnalysisTask,
+    AnalysisTaskDocument,
+    AnalysisTaskInputArtifactVersion,
+)
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -63,15 +66,22 @@ def _cited_chunk_ids(draft: dict) -> set[int]:
     return {chunk_id for chunk_id in cited if isinstance(chunk_id, int)}
 
 
+def _has_input_artifacts(db: Session, task_id: int) -> bool:
+    return (
+        db.query(AnalysisTaskInputArtifactVersion.task_id)
+        .filter(AnalysisTaskInputArtifactVersion.task_id == task_id)
+        .first()
+        is not None
+    )
+
+
 def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bool:
     """W0-2b: a reviewer sees, approves or rejects a draft only if they may read
     everything it cites: every cited document now, and the asker's private
     attachments (only the asker may read those)."""
     if task.company_id is None:
         return False
-    if reviewer_id != task.user_id and get_task_input_artifact_version_ids(
-        db, task_id=task.id
-    ):
+    if reviewer_id != task.user_id and _has_input_artifacts(db, task.id):
         return False
     chunk_ids = _cited_chunk_ids((task.result_data or {}).get("report_draft") or {})
     if not chunk_ids:

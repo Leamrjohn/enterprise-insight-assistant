@@ -48,6 +48,10 @@ def test_a_stale_worker_is_refused_and_the_refusal_is_recorded(
             reserve_local_resource_call(
                 resource_kind="embedding", model_name="m", resource_usage={}
             )
+    # The worker (workflow layer) records why it stopped.
+    from app.modules.workflow.tasks import _record_lease_lost
+
+    _record_lease_lost(db_session, attempt, "model_call")
     event = (
         db_session.query(WorkflowEvent)
         .filter_by(execution_attempt_id=attempt.id, error_code="execution_fence_lost")

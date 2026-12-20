@@ -70,7 +70,11 @@ from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import create_review_request
-from app.modules.runtime.model_governance import ModelBudgetExceeded, model_call_scope
+from app.modules.runtime.model_governance import (
+    ExecutionLeaseLost,
+    ModelBudgetExceeded,
+    model_call_scope,
+)
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
@@ -477,6 +481,20 @@ def _maintain_execution_lease(execution: ClaimedExecution):
         thread.join(timeout=1)
         if thread.is_alive():
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
+
+
+def _record_lease_lost(db, attempt, operation: str) -> None:
+    task = db.get(AnalysisTask, attempt.task_id)
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id if task is not None else None,
+        event_type="execution_write_rejected",
+        status="rejected",
+        error_code=ExecutionLeaseLost.code,
+        details={"operation": operation},
+    )
+    db.commit()
 
 
 def _save_conversation_state(
@@ -1096,6 +1114,13 @@ def process_analysis_task(self, task_id: int):
         )
         db.commit()
         raise self.retry(exc=exc, countdown=_retry_countdown(self.request.retries))
+    except ExecutionLeaseLost as exc:
+        # N-2: another worker owns the task now; record why and stop quietly.
+        db.rollback()
+        db.expire_all()
+        if execution is not None:
+            _record_lease_lost(db, execution.attempt, str(exc))
+        return
     except ModelBudgetExceeded as exc:
         db.rollback()
         db.expire_all()

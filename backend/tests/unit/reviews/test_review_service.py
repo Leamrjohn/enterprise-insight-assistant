@@ -430,9 +430,7 @@ def test_only_the_asker_may_review_a_draft_built_on_private_attachments(
 
     from app.modules.reviews import service
 
-    monkeypatch.setattr(
-        service, "get_task_input_artifact_version_ids", lambda *_a, **_k: [5]
-    )
+    monkeypatch.setattr(service, "_has_input_artifacts", lambda *_a: True)
     task = SimpleNamespace(id=1, user_id=7, company_id=3, result_data={})
     reviewer_id = 7 if asker else 8
     assert service.reviewer_may_see(None, task=task, reviewer_id=reviewer_id) is may_see

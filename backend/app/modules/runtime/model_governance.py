@@ -20,7 +20,6 @@ from app.modules.runtime.context_measurement import (
     gateway_sections,
     take_declared_sections,
 )
-from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -87,29 +86,19 @@ class ExecutionLeaseLost(ModelCallCancelled):
 
 
 def refuse_unless_current(
-    db: Session, task: AnalysisTask, attempt: TaskExecutionAttempt, operation: str
+    task: AnalysisTask, attempt: TaskExecutionAttempt, operation: str
 ) -> None:
     """N-2: raise unless ``attempt`` still owns the (row-locked) ``task``.
 
     A worker whose lease was taken over keeps running until it notices; every
-    reservation checks here so it cannot spend money, call tools or propose
-    writes meanwhile.  The refusal is recorded where audits look for it.
+    reservation checks here so it cannot spend money meanwhile.  The worker
+    (workflow layer) records the refusal as an execution_write_rejected event.
     """
     if task.status == "running" and getattr(
         task, "active_execution_id", None
     ) == getattr(attempt, "execution_id", None):
         return
-    append_workflow_event(
-        db,
-        attempt=attempt,
-        company_id=task.company_id,
-        event_type="execution_write_rejected",
-        status="rejected",
-        error_code=ExecutionLeaseLost.code,
-        details={"operation": operation},
-    )
-    db.commit()
-    raise ExecutionLeaseLost(f"execution lease lost before {operation}")
+    raise ExecutionLeaseLost(operation)
 
 
 CHAT_MESSAGE_OVERHEAD_TOKENS = 4
@@ -595,7 +584,7 @@ def reserve_model_call(
     if task.status == "cancelled":
         raise ModelCallCancelled("task cancelled")
     if scope.fenced:
-        refuse_unless_current(scope.db, task, scope.attempt, "model_call")
+        refuse_unless_current(task, scope.attempt, "model_call")
     parameters = pricing_parameters or {}
     price_version, pricing_key, prompt_price, completion_price = _price_for_call(
         task.model_policy_snapshot or {},
@@ -745,7 +734,7 @@ def reserve_local_resource_call(
     if task.status == "cancelled":
         raise ModelCallCancelled("task cancelled")
     if scope.fenced:
-        refuse_unless_current(scope.db, task, scope.attempt, "local_resource_call")
+        refuse_unless_current(task, scope.attempt, "local_resource_call")
     record = ModelCallRecord(
         model_call_id=str(uuid4()),
         task_id=task.id,
