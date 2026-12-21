@@ -17,6 +17,10 @@ DEFAULT_STATEMENT_TIMEOUT_MS = 10_000
 
 MAX_ROWS = 1000  # the system row cap, as execute_readonly_sql had by default
 
+# Decision 33: SQLSTATEs where the statement itself is wrong (bad value, syntax,
+# unknown column/table/function).  Rewriting helps; replaying it never does.
+_STATEMENT_SQLSTATES = ("22", "42601", "42703", "42P01", "42883")
+
 
 class SQLTool(Tool):
     """基于只读SQL查询经营数据的工具"""
@@ -117,22 +121,33 @@ class SQLTool(Tool):
                 repairable=True,
             )
         except InsufficientPrivilege:
-            # A permission problem is not the statement's mistake: nothing to repair.
+            # Decision 33: the connection's account lacks a grant.  A deployment
+            # fault, not the user overstepping: never retried, never repaired.
             return ToolOutput(
                 success=False,
-                error="经营数据查询暂时无法完成。",
-                error_code="business_db_execution_failed",
+                error="经营数据库账号缺少读取权限，本次未查询经营数据。",
+                error_code="business_db_permission_denied",
                 repairable=False,
             )
         except (DataError, ProgrammingError) as error:
-            # The statement itself is wrong (a bad date, an unknown column). The
-            # error code stays as it was; only a model in the loop reads the reason.
+            reason = error.diag.message_primary or "SQL 执行被数据库拒绝。"
+            if (error.sqlstate or "").startswith(_STATEMENT_SQLSTATES):
+                # Decision 33: the statement is wrong; rewrite it with the reason.
+                return ToolOutput(
+                    success=False,
+                    error="经营数据查询语句被数据库拒绝。",
+                    error_code="sql_statement_rejected",
+                    repairable=True,
+                    model_feedback=reason,
+                )
+            # Other statement-level refusals keep their old code; a model in the
+            # loop still reads the reason.
             return ToolOutput(
                 success=False,
                 error="经营数据查询暂时无法完成。",
                 error_code="business_db_execution_failed",
                 repairable=False,
-                model_feedback=error.diag.message_primary or "SQL 执行被数据库拒绝。",
+                model_feedback=reason,
             )
         except SoftTimeLimitExceeded:
             raise  # N-7: the task deadline ends the task; never a tool/plan failure

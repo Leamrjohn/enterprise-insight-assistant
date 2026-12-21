@@ -437,6 +437,11 @@ class DataAgent(Agent):
             if result.repairable and attempt_index < _max_data_attempts() - 1:
                 repair_reason = result.error_code or "sql_validation_error"
                 previous_sql = candidate.sql
+                if repair_reason == "sql_statement_rejected" and result.model_feedback:
+                    # Decision 33: without the database's reason the rewrite is blind.
+                    # Not behind sql_repair_detail_enabled: this path is new, so no
+                    # recorded replay has a prompt to miss.
+                    repair_detail = result.model_feedback
                 continue
 
             return AgentOutput(

@@ -10,6 +10,10 @@ class ErrorClass(StrEnum):
     INFRA = "infra_error"  # A dependency failed: retry, count toward the breaker.
     EXHAUSTED = "exhausted"  # A tool budget ran out: end this loop.
     TASK_STOP = "task_stop"  # Cancelled or model budget spent: let it propagate.
+    # Decision 33 (codex #2157): deployment set-up is wrong (e.g. a missing grant).
+    # Never retried or counted by the breaker, never handed to the model, and not a
+    # denial, so only this side is dropped.
+    CONFIG = "config_error"
 
 
 ERROR_CLASSES: dict[str, ErrorClass] = {
@@ -42,6 +46,10 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "sql_semantic_error": ErrorClass.CALLER,
     # A timeout is usually the statement's fault, so the model is asked to fix it.
     "sql_statement_timeout": ErrorClass.CALLER,
+    # Decision 33: the database refused the statement itself (SQLSTATE 22/42xxx).
+    "sql_statement_rejected": ErrorClass.CALLER,
+    # Decision 33: the database account lacks a grant (SQLSTATE 42501).
+    "business_db_permission_denied": ErrorClass.CONFIG,
     "rag_input_missing": ErrorClass.CALLER,
     "rag_validity_window_invalid": ErrorClass.CALLER,
     "template_query_invalid_request": ErrorClass.CALLER,
