@@ -6,7 +6,6 @@ first in shadow mode, so a wrong word list costs nothing until a rule is enforce
 
 from __future__ import annotations
 
-import calendar
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -90,10 +89,6 @@ METRIC_WORDS: tuple[str, ...] = (
 VALUE_REQUEST_WORDS: tuple[str, ...] = ("请给出", "查询", "统计", "计算")
 
 # "2025年7月与8月": the second month inherits the year stated for the first.
-_FOLLOWING_MONTH = re.compile(
-    r"(20\d{2})年(\d{1,2})月(?:与|和|及|以及|、|至|到|-)(\d{1,2})月"
-)
-
 _ALL_TIME = re.compile("有史以来|历史|累计|所有时间")
 # What is still owed adds up every invoice unless the user names a period.
 _BALANCE = re.compile("未收(?!货)|未回款|欠款|应收[^，。？,?]{0,4}余额")
@@ -160,10 +155,6 @@ def _mentions(question: str, words: tuple[str, ...]) -> bool:
     return any(word in question for word in words)
 
 
-def _month(year: int, month: int) -> tuple[date, date]:
-    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
-
-
 def _asks_business_metric(
     question: str, *, asks_quantity: bool, is_comparison: bool
 ) -> bool:
@@ -174,12 +165,8 @@ def _asks_business_metric(
 
 
 def extract_question_facts(question: str, today: date) -> QuestionFacts:
+    # 提前-2: the same parser as the document side, so both read one period.
     periods = set(explicit_periods(question, today))
-    for match in _FOLLOWING_MONTH.finditer(question):
-        try:
-            periods.add(_month(int(match[1]), int(match[3])))
-        except ValueError:  # 2025年7月与13月 is not a month
-            continue
     asks_quantity = _mentions(question, QUANTITY_WORDS)
     is_comparison = _mentions(question, COMPARISON_WORDS)
     return QuestionFacts(

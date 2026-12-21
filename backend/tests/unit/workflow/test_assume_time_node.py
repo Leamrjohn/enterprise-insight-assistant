@@ -82,3 +82,14 @@ def test_repair_rounds_never_assume(monkeypatch):
     )
     assert len(contexts) == 1
     assert result["assumptions"] == []
+
+
+def test_an_empty_table_asks_with_the_reason(monkeypatch):
+    # 提前-2: the question says which data is empty instead of a bare ask.
+    empty = ToolOutput(
+        success=True,
+        data={"metrics": [{"name": "利润", "latest": None, "time_column": "x.d"}]},
+    )
+    result, _ = _run(monkeypatch, "哪类产品的利润最拖后腿？", freshness=empty)
+    assert result["plan"]["action"] == "needs_clarification"
+    assert "利润的数据暂无记录" in result["plan"]["clarification_question"]

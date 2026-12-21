@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any, Literal
 
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -22,6 +22,7 @@ from app.modules.analysis.data.data_agent import _validated_evaluation_scope
 from app.modules.analysis.data.data_request import DataRequest
 from app.modules.analysis.data.template_matching import match_template_request
 from app.modules.analysis.planner.facts import QuestionFacts, extract_question_facts
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.workflow.orchestration.toolsets import model_tools_enabled
 
 DispatchNode = Literal["data", "knowledge"]
@@ -55,7 +56,7 @@ class DispatchContext:
             question=question,
             plan=plan_dict,
             evaluation_scope=_validated_evaluation_scope(plan_dict),
-            facts=extract_question_facts(question, today or datetime.now(UTC).date()),
+            facts=extract_question_facts(question, today or business_today()),
             catalog=catalog,
         )
 

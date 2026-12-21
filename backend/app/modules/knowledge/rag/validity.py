@@ -25,11 +25,23 @@ _CHINESE_NUMBERS = {
     "十一": 11,
     "十二": 12,
 }
-_DAY = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")
+# "2025年7-9月" is a month range, not 9 July.
+_DAY = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d|\s*月)日?")
 _QUARTER = re.compile(r"(20\d{2})\s*年?\s*(?:第?([一二三四1-4])季度|[Qq]([1-4]))")
 _HALF = re.compile(r"(20\d{2})\s*年?\s*(上|下)半年")
 _MONTH_OF_YEAR = re.compile(rf"(20\d{{2}})(?:年|-|/)\s*{_MONTH}月?")
 _YEAR = re.compile(r"(20\d{2})\s*(?:财年|年度?|版)")
+_TO = r"\s*(?:至|到|-|~|—|－)\s*"
+# 提前-2: one span ("2025年7-9月", "7月至9月"), or two months ("7月与8月").
+_MONTH_RANGE_OF_YEAR = re.compile(rf"(20\d{{2}})年\s*{_MONTH}\s*月?{_TO}{_MONTH}\s*月")
+_MONTH_PAIR_OF_YEAR = re.compile(
+    rf"(20\d{{2}})年\s*{_MONTH}月\s*(?:与|和|及|以及|、)\s*{_MONTH}月"
+)
+# Without a year: the latest such period that has begun.
+_QUARTER_NO_YEAR = re.compile(
+    r"第([一二三四1-4])季度|(?<![A-Za-z\d\-])[Qq]([1-4])(?!\d)"
+)
+_MONTH_RANGE_NO_YEAR = re.compile(rf"(?<![\d年]){_MONTH}\s*月?{_TO}{_MONTH}\s*月")
 _RELATIVE_YEARS = {"今年": 0, "去年": 1, "前年": 2}
 _CURRENT = re.compile(r"现在|目前|当前|现行|最新|如今")
 _ANY_VERSION = re.compile(r"旧版|老版|历史版本|历次|修订前|调整前|原规定|以前的")
@@ -76,10 +88,19 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
         nonlocal question
         for match in pattern.finditer(question):
             try:
-                periods.append(build(match))
-            except ValueError:  # 2024年13月 is not a date
+                built = build(match)
+            except (ValueError, KeyError):  # 2024年13月 is not a date
                 continue
+            periods.extend(built if isinstance(built, list) else [built])
         question = pattern.sub(" ", question)
+
+    def begun(first_month: int) -> int:
+        return today.year if first_month <= today.month else today.year - 1
+
+    def month_range(year: int | None, first: int, last: int) -> tuple[date, date]:
+        if not 1 <= first <= last <= 12:
+            raise ValueError("not a month range")
+        return _months(begun(first) if year is None else year, first, last)
 
     def day(match: re.Match) -> tuple[date, date]:
         value = date(int(match[1]), int(match[2]), int(match[3]))
@@ -91,6 +112,17 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
 
     # Most specific first: each pattern removes what it matched.
     consume(_DAY, day)
+    consume(
+        _MONTH_RANGE_OF_YEAR,
+        lambda m: month_range(int(m[1]), _number(m[2]), _number(m[3])),
+    )
+    consume(
+        _MONTH_PAIR_OF_YEAR,
+        lambda m: [
+            _months(int(m[1]), _number(m[2]), _number(m[2])),
+            _months(int(m[1]), _number(m[3]), _number(m[3])),
+        ],
+    )
     consume(_QUARTER, quarter)
     consume(
         _HALF,
@@ -101,6 +133,18 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
         lambda m: _months(int(m[1]), _number(m[2]), _number(m[2])),
     )
     consume(_YEAR, lambda m: _months(int(m[1]), 1, 12))
+    consume(
+        _QUARTER_NO_YEAR,
+        lambda m: month_range(
+            None,
+            _number(m[1] or m[2]) * 3 - 2,
+            _number(m[1] or m[2]) * 3,
+        ),
+    )
+    consume(
+        _MONTH_RANGE_NO_YEAR,
+        lambda m: month_range(None, _number(m[1]), _number(m[2])),
+    )
     for word, years_ago in _RELATIVE_YEARS.items():
         if word in question:
             periods.append(_months(today.year - years_ago, 1, 12))
