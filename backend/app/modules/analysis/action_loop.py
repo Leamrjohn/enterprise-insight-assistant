@@ -857,6 +857,10 @@ class ActionLoopAgent:
                 telemetry=telemetry,
             )
 
+        if loop.stop_reason == "model_retryable_error":
+            # W0-7: nothing collected yet, so the worker's retry loses nothing;
+            # ending here would turn a passing outage into a failed task.
+            raise RetryableModelError("action loop model call failed transiently")
         # W0-6: the terminal reason is what stopped the loop, never an earlier
         # failure the model already moved past.
         stopped_by_tool = loop.stop_reason in ("denied", "exhausted", "unavailable")
