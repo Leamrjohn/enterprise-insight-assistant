@@ -68,7 +68,7 @@ from app.modules.organizations.models import (
 )
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
-from app.modules.reporting.validation import validate_report
+from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.service import create_review_request
 from app.modules.runtime.model_governance import (
     ExecutionLeaseLost,
@@ -87,6 +87,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
+    latest_workflow_state,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -135,6 +136,9 @@ def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
             .all()
         )
     }
+
+
+REPORT_REJECTED_TEXT = "报告未通过发布前校验，未发布。"
 
 
 def _deterministic_validation_result(
@@ -483,6 +487,33 @@ def _maintain_execution_lease(execution: ClaimedExecution):
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
 
 
+def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
+    """W0-4: on a budget or time stop, publish the last reviewed result.
+
+    It goes through the same save path as a normal finish: deterministic
+    validation, the review hold, cancellation and lease checks all apply, and
+    the stop reason makes it partial.  False when nothing reviewed was kept.
+    """
+    state = latest_workflow_state(db, attempt_id=execution.attempt.id)
+    review = (state or {}).get("review_result") or {}
+    answer = (state or {}).get("final_answer")
+    if not isinstance(review.get("report"), dict) or not isinstance(answer, str):
+        return False
+    record = db.get(AnalysisTask, execution.attempt.task_id)
+    if record is None or not answer:
+        return False
+    terminal = {**((state or {}).get("terminal_result") or {}), "reason": reason}
+    try:
+        _save_workflow_result(
+            db, record, execution, {**(state or {}), "terminal_result": terminal}
+        )
+    except Exception:
+        logger.exception("Task %s could not publish its kept result", record.id)
+        db.rollback()
+        return False
+    return True
+
+
 def _record_lease_lost(db, attempt, operation: str) -> None:
     task = db.get(AnalysisTask, attempt.task_id)
     append_workflow_event(
@@ -510,14 +541,22 @@ def _save_conversation_state(
     frozen = (record.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
     if not frozen or record.conversation_id is None or record.company_id is None:
         return
-    if not save_state(
-        db,
-        conversation_id=record.conversation_id,
-        company_id=record.company_id,
-        state=conversation_state,
-        expected_version=frozen["version"],
-        task_id=record.id,
-    ):
+    # W0-3: optional, like the report memory: a state that cannot be saved
+    # must not undo the publication it is committed with.
+    try:
+        with db.begin_nested():
+            saved = save_state(
+                db,
+                conversation_id=record.conversation_id,
+                company_id=record.company_id,
+                state=conversation_state,
+                expected_version=frozen["version"],
+                task_id=record.id,
+            )
+    except Exception:
+        logger.exception("Task %s published without its conversation state", record.id)
+        return
+    if not saved:
         logger.info(
             "Task %s kept the newer conversation state of another task", record.id
         )
@@ -597,14 +636,25 @@ def _save_workflow_result(
             ),
         ]
     allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
-    report = (
-        validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
-        if isinstance(raw_report, dict)
-        else None
-    )
+    report = None
+    report_rejected = False
+    if isinstance(raw_report, dict):
+        try:
+            report = validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
+        except ReportValidationError as exc:
+            # W0-1: a report the final gate rejects is not published; the task
+            # ends partial with that reason instead of crashing into "failed".
+            logger.warning(
+                "Task %s report rejected before saving: %s", record.id, exc.code
+            )
+            report_rejected = True
+            final_answer = REPORT_REJECTED_TEXT
     deterministic_validation = (
-        _deterministic_validation_result(review_result, report is not None)
+        _deterministic_validation_result(
+            review_result, False if report_rejected else report is not None
+        )
         if report is not None
+        or report_rejected
         or isinstance(review_result.get("answer_validation"), dict)
         else None
     )
@@ -1126,6 +1176,8 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
+        if _publish_kept_result(db, execution, "model_budget_exhausted"):
+            return
         record = transition_execution(
             db,
             attempt=execution.attempt,
@@ -1140,7 +1192,8 @@ def process_analysis_task(self, task_id: int):
         if record is None:
             return
         record.duration_ms = _duration_ms(db, record)
-        record.result_summary = "模型调用预算已耗尽，已保留当前可用结果与限制。"
+        # W0-4: nothing reviewed was kept, so do not say it was.
+        record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
         record.result_data = {
             "type": "model_budget_exhausted",
             "error_code": exc.code,
@@ -1159,6 +1212,8 @@ def process_analysis_task(self, task_id: int):
         db.rollback()
         db.expire_all()
         if execution is None:
+            return
+        if _publish_kept_result(db, execution, "task_deadline_exceeded"):
             return
         max_wall = get_settings().analysis_task_max_wall_seconds
         _fail_exhausted(
@@ -1185,7 +1240,9 @@ def process_analysis_task(self, task_id: int):
                 max_retries=self.max_retries,
                 exc=exc,
             )
-            if exhausted is not None and exhausted[2] == "task_budget_exhausted":
+            # W0-6: a spent retry budget is a stop reason too; it must not fall
+            # through to the generic "failed without retry" path below.
+            if exhausted is not None:
                 _fail_exhausted(db, execution, exhausted)
                 return
             if exhausted is None:

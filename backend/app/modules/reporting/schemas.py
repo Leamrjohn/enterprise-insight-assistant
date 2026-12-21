@@ -54,8 +54,15 @@ class DataEvidence(BaseModel):
     claim_assessment: "ClaimAssessment | None" = None
 
 
+# Limitations that state a premise or a note, not a gap in the evidence.
+# N-3: "facts_first_rows" only says the facts list the first rows.
+NOTE_CODES = frozenset({"assumption", "suspected_data", "all_time", "facts_first_rows"})
+
+
 class MetricAssessment(BaseModel):
-    status: Literal["supported", "insufficient", "irrelevant"]
+    # W0-1: the same statuses metric validation produces ("incomplete": the
+    # comparison scope is partial), so degraded evidence does not crash here.
+    status: Literal["supported", "insufficient", "irrelevant", "incomplete"]
     reason: str = Field(min_length=1)
     metric_definition_ref: str | None = None
     unit: MetricUnit | None = None
@@ -202,11 +209,7 @@ class FinalAnalysisReport(BaseModel):
         # P0.5: so is a suspected-data label (T14); the review policy, not the
         # report status, decides whether such a report waits for a person.
         # "all_time" only states that the user asked for the whole history.
-        gaps = [
-            item
-            for item in self.limitations
-            if item.code not in {"assumption", "suspected_data", "all_time"}
-        ]
+        gaps = [item for item in self.limitations if item.code not in NOTE_CODES]
         if self.status == "completed":
             if not self.confirmed_facts and not self.document_findings:
                 raise ValueError("completed 状态必须包含确认事实或文档事实")

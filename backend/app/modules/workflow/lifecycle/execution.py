@@ -197,6 +197,13 @@ def _latest_stateful_checkpoint_for_attempt(
     )
 
 
+def latest_workflow_state(db: Session, *, attempt_id: int) -> dict | None:
+    """W0-4: the last graph state this attempt saved, to publish on a stop."""
+    checkpoint = _latest_stateful_checkpoint_for_attempt(db, attempt_id=attempt_id)
+    state = checkpoint.state_patch.get("workflow_state") if checkpoint else None
+    return dict(state) if isinstance(state, dict) else None
+
+
 def _latest_stateful_checkpoint_before(
     db: Session, *, attempt_id: int, before_checkpoint_id: int
 ) -> WorkflowCheckpoint | None:
@@ -473,6 +480,7 @@ def claim_execution(
             error_type, error_message = exhaustion
             candidate.status = "failed"
             candidate.stage = "completed"
+            candidate.completed_at = now
             candidate.active_execution_id = None
             candidate.error_type = error_type
             candidate.error_message = error_message
@@ -964,7 +972,8 @@ def transition_execution(
                 AnalysisTask.stage: stage,
                 AnalysisTask.error_type: error_type,
                 AnalysisTask.error_message: error_message,
-                AnalysisTask.completed_at: now if task_status == "failed" else None,
+                # W0-6: every terminal status records when it ended.
+                AnalysisTask.completed_at: None if task_status == "retrying" else now,
                 AnalysisTask.active_execution_id: None,
             },
             synchronize_session=False,
@@ -1108,6 +1117,7 @@ def recover_expired_executions(
                 error_type, error_message = exhaustion
                 task.status = "failed"
                 task.stage = "completed"
+                task.completed_at = current
                 task.active_execution_id = None
                 task.error_type = error_type
                 task.error_message = error_message

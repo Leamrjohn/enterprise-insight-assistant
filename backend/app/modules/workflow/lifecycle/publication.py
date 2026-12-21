@@ -14,6 +14,14 @@ PublicationDecision = Literal[
     "not_applicable",
 ]
 ReportLocation = Literal["report", "report_draft", "none"]
+STOPPED_EARLY_REASONS = frozenset(
+    {
+        "retry_budget_insufficient",
+        "external_retry_budget_exhausted",
+        "model_budget_exhausted",
+        "task_deadline_exceeded",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -62,19 +70,6 @@ def decide_completion(
         return CompletionDecision(
             "failed", "failed", "not_published", "none", "workflow_failed"
         )
-    # The router stopped a rejected round it could not retry (P1): by model
-    # budget or by retry count.  Never completed.
-    if terminal_reason in (
-        "retry_budget_insufficient",
-        "external_retry_budget_exhausted",
-    ):
-        return CompletionDecision(
-            "partial",
-            "partial",
-            "published_partial" if report is not None else "not_published",
-            "report" if report is not None else "none",
-            str(terminal_reason),
-        )
     # The deterministic gate, not the reviewer, decides whether a report publishes.
     # W0-2b: a report that failed it is never published nor kept, whatever the
     # review policy.
@@ -104,6 +99,18 @@ def decide_completion(
             "awaiting_human_review",
             "report_draft",
             review_reason,
+        )
+    # The router stopped a rejected round it could not retry (P1), or the task
+    # ran out of model budget or time with a reviewed result (W0-4).  Never
+    # completed; checked after the deterministic gate and the review hold so a
+    # stop never publishes what they would not (W0-4).
+    if terminal_reason in STOPPED_EARLY_REASONS:
+        return CompletionDecision(
+            "partial",
+            "partial",
+            "published_partial" if report is not None else "not_published",
+            "report" if report is not None else "none",
+            str(terminal_reason),
         )
     if review_status == "partial" or (
         report is not None and report.status == "partial"

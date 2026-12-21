@@ -353,6 +353,16 @@ def cancel_conversation_task_service(
         raise
 
 
+def _stopped_early(task: AnalysisTask) -> bool:
+    """W0-4: a partial result cut short by model budget or time may be retried."""
+    data = task.result_data or {}
+    reason = (data.get("publication") or {}).get("reason_code") or data.get("type")
+    return task.status == "partial" and reason in {
+        "model_budget_exhausted",
+        "task_deadline_exceeded",
+    }
+
+
 def retry_conversation_task_service(
     db: Session,
     *,
@@ -378,7 +388,7 @@ def retry_conversation_task_service(
     if db.query(already.exists()).scalar():
         db.rollback()
         raise ValueError(f"task {task_id} has already been retried")
-    if original.status not in {"failed", "cancelled"}:
+    if original.status not in {"failed", "cancelled"} and not _stopped_early(original):
         raise ValueError(
             f"task {task_id} cannot be retried from status {original.status}"
         )

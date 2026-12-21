@@ -438,6 +438,7 @@ class _DataToolSession:
             contract=candidate.query_contract,
             columns=columns,
             rows=rows,
+            truncated=bool((result.data or {}).get("truncated")),
             assessment=assessment,
             claim_assessment=claim_assessment,
             metric_assessment=metric_assessment,

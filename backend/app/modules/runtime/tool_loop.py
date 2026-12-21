@@ -63,6 +63,9 @@ StopReason = Literal[
     "limit_reached",  # Round, call or wall-time ceiling.
     "token_budget_exceeded",  # P2a: cumulative token ceiling hit before next call.
     "model_error",  # The model service failed after code-level retries.
+    # W0-7: a transient failure the gateway's retries did not clear; the caller
+    # keeps what it collected or hands the error to the worker's retry.
+    "model_retryable_error",
     "tool_calling_unsupported",  # P2a: gateway does not support native tool calling.
     "context_budget",  # T8: even with handles/condensation the next round would not fit.
     "cancelled",  # P2a: task was cancelled between rounds or tool calls.
@@ -412,7 +415,11 @@ def run_tool_loop(
             logger.warning(
                 "Tool loop model call failed", extra={"error": type(error).__name__}
             )
-            result.stop_reason = "model_error"
+            result.stop_reason = (
+                "model_retryable_error"
+                if isinstance(error, RetryableModelError)
+                else "model_error"
+            )
             return result
         assistant_message = response.assistant_message()
         result.total_tokens += condensed.tokens + count_tokens(assistant_message)

@@ -1,0 +1,64 @@
+"""提前-1: when the document side fails review, the confirmed data still answers."""
+
+from typing import Any
+
+import pytest
+from app.core.exceptions import RetryableModelError
+from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.semantic_review import EvidenceSemanticReview
+from app.modules.reporting.semantic_review_service import SemanticReviewService
+from tests.unit.reporting.test_p05_model_side import (
+    _BudgetExceededReviewer,
+    _FixedEvidenceReviewer,
+    _hybrid_data_result,
+    _hybrid_knowledge_result,
+)
+
+
+class _DownReviewer(SemanticReviewService):
+    def __init__(self) -> None:
+        pass
+
+    def review_evidence(self, **kwargs: Any) -> EvidenceSemanticReview:
+        raise RetryableModelError("timeout")
+
+
+def _partial():
+    return _FixedEvidenceReviewer(
+        EvidenceSemanticReview(
+            verdict="partial",
+            reason="资料只支持一部分。",
+            limitations=["资料只覆盖部分客户。"],
+            supported_document_chunk_ids=[42],
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "reviewer",
+    [_partial, _DownReviewer, _BudgetExceededReviewer],
+    ids=["review-partial", "review-failed", "review-too-long"],
+)
+def test_the_data_side_still_answers(reviewer):
+    agent = ReviewerAgent(
+        semantic_reviewer=reviewer(),
+        citation_validator=lambda *a, **k: (True, []),
+    )
+    result = agent.run(
+        AgentInput(
+            question="华东区销售额为什么下降？",
+            user_id=7,
+            context={
+                "semantic_review_enabled": True,
+                "plan": {"route": "hybrid"},
+                "data_result": _hybrid_data_result(),
+                "knowledge_result": _hybrid_knowledge_result(),
+            },
+        )
+    )
+    assert "1847604.72" in (result.answer or "")
+    report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
+    assert report.confirmed_facts
+    assert report.status == "partial" and report.limitations

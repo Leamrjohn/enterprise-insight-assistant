@@ -204,6 +204,7 @@ def cancel_task(db: Session, task: AnalysisTask):
     require_task_transition(task.status, "cancelled")
     execution_id = task.active_execution_id
     task.status = "cancelled"
+    task.completed_at = database_now(db)
     task.active_execution_id = None
     if execution_id is not None:
         attempt = (

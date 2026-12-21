@@ -410,6 +410,7 @@ class DataAgent(Agent):
                     contract=candidate.query_contract,
                     columns=columns,
                     rows=rows,
+                    truncated=bool((result.data or {}).get("truncated")),
                     assessment=assessment,
                     claim_assessment=claim_assessment,
                     metric_assessment=metric_assessment,
@@ -487,8 +488,11 @@ class DataAgent(Agent):
         assessment,
         claim_assessment,
         metric_assessment,
+        truncated: bool = False,
     ) -> dict:
         return {
+            # N-3: the system row cap or the token cap dropped rows.
+            **({"truncated": True} if truncated else {}),
             "sql": sql,
             "purpose": purpose,
             "query_contract": contract.model_dump() if contract is not None else None,
@@ -558,6 +562,7 @@ class DataAgent(Agent):
                 contract=contract,
                 columns=columns,
                 rows=rows,
+                truncated=bool((result.data or {}).get("truncated")),
                 assessment=assessment,
                 claim_assessment=claim_assessment,
                 metric_assessment=metric_assessment,

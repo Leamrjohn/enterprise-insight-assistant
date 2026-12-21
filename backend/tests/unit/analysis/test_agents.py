@@ -1400,7 +1400,7 @@ def test_reviewer_reports_data_but_refuses_unsupported_cause():
     assert result.success is True
     assert result.answer is not None
     assert "-166405.92" in result.answer
-    assert "无法根据现有文档说明下降原因" in result.answer
+    assert "无法根据现有文档说明原因" in result.answer
     assert result.evidence[0]["review_status"] == "partial"
 
 
@@ -1430,7 +1430,7 @@ def test_reviewer_marks_successful_data_only_query_as_completed():
     assert result.success is True
     assert result.answer is not None
     assert "1847604.72" in result.answer
-    assert "无法根据现有文档说明下降原因" not in result.answer
+    assert "无法根据现有文档说明原因" not in result.answer
     assert result.evidence[0]["review_status"] == "completed"
 
 

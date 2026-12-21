@@ -1,3 +1,4 @@
+import pytest
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.lifecycle.publication import decide_completion
 
@@ -208,3 +209,38 @@ def test_a_round_stopped_for_retry_budget_is_never_completed() -> None:
     assert decision.task_status == "partial"
     assert decision.publication == "published_partial"
     assert decision.reason_code == "retry_budget_insufficient"
+
+
+@pytest.mark.parametrize("reason", ["model_budget_exhausted", "task_deadline_exceeded"])
+def test_a_stop_never_bypasses_the_gate_or_the_review_hold(reason) -> None:
+    # W0-4: a result kept on a budget or time stop is checked like any other.
+    held = decide_completion(
+        final_answer="ok",
+        terminal_outcome="completed",
+        terminal_reason=reason,
+        review_status="completed",
+        report=_report(),
+        company_id=1,
+        review_policy="strict",
+        render_mode="report",
+    )
+    assert held.task_status == "awaiting_review"
+    rejected = decide_completion(
+        final_answer="ok",
+        terminal_outcome="completed",
+        terminal_reason=reason,
+        review_status="completed",
+        report=_report(),
+        company_id=1,
+        deterministic_validation={"status": "failed"},
+    )
+    assert rejected.publication == "not_published"
+    kept = decide_completion(
+        final_answer="ok",
+        terminal_outcome="completed",
+        terminal_reason=reason,
+        review_status="completed",
+        report=_report(),
+        company_id=1,
+    )
+    assert (kept.task_status, kept.publication) == ("partial", "published_partial")
