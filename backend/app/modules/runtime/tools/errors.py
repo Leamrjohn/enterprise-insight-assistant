@@ -23,6 +23,8 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "tool_document_current_authorization_denied": ErrorClass.DENIED,
     "tool_task_missing": ErrorClass.DENIED,
     "data_source_not_allowed": ErrorClass.DENIED,
+    # N-13: the fixed query needs a column an admin closed; asking again cannot help.
+    "template_query_not_registered": ErrorClass.DENIED,
     "tool_context_signature_invalid": ErrorClass.DENIED,
     "tool_context_expired": ErrorClass.DENIED,
     # The caller's own request.

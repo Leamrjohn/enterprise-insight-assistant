@@ -212,4 +212,5 @@ def test_template_query_only_runs_on_a_company_connection():
                 builders[path.relative_to(app_root).as_posix()] = [
                     keyword.arg for keyword in node.keywords
                 ]
-    assert builders == {"tool_service/server.py": ["data_source"]}
+    # N-13 (user approved #2114): it also gets the snapshot, to check open columns.
+    assert builders == {"tool_service/server.py": ["data_source", "snapshot_catalog"]}

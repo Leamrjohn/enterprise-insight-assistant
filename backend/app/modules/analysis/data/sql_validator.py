@@ -1,12 +1,15 @@
 """Read-only SQL validation with a tenant snapshot table boundary."""
 
-import re
-
 import sqlglot
 from app.modules.analysis.catalog.semantic_catalog import is_allowed_table
-from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.catalog.snapshot_catalog import (
+    CREDENTIAL_COLUMN,
+    SnapshotCatalog,
+)
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 
 def validate_sql(
@@ -29,7 +32,54 @@ def validate_sql(
     if catalog is not None:
         # After _validate_tables: every starred table is a known catalog table.
         _validate_no_starred_credentials(statement, catalog)
+        _validate_registered_columns(statement, catalog)
     _validate_joins_have_conditions(statement)
+
+
+def validate_registered_columns(sql: str, catalog: SnapshotCatalog) -> None:
+    """N-13 alone, for repository SQL whose other rules are fixed in code."""
+    _validate_registered_columns(_parse_single_select(sql), catalog)
+
+
+def _validate_registered_columns(
+    statement: exp.Select, catalog: SnapshotCatalog
+) -> None:
+    """N-13: every column read from a physical table must be one left open.
+
+    sqlglot resolves each name the way PostgreSQL does, innermost scope first,
+    and expands stars, so an open customers.phone cannot cover users.phone
+    inside an EXISTS (#2107).  It needs the hidden columns to do that.
+    """
+    if not catalog.hidden_columns:
+        return
+    schema: dict[str, dict[str, str]] = {}
+    for table, columns in (*catalog.tables.items(), *catalog.hidden_columns.items()):
+        schema.setdefault(table, {}).update(dict.fromkeys(columns, "unknown"))
+    hidden_names = {c.lower() for cols in catalog.hidden_columns.values() for c in cols}
+    try:
+        resolved = qualify(
+            statement.copy(),
+            schema=schema,
+            dialect="postgres",
+            validate_qualify_columns=False,
+            quote_identifiers=False,
+        )
+    except OptimizeError as error:
+        # e.g. t.x where table t has no column x: PostgreSQL would refuse it too.
+        raise ValueError(f"查询引用了数据目录中不存在的列：{error}") from error
+    for scope in traverse_scope(resolved):
+        for column in scope.columns:
+            source, outer = None, scope
+            while source is None and outer is not None and column.table:
+                # A correlated name (c.phone inside EXISTS) belongs to an outer scope.
+                source, outer = outer.sources.get(column.table), outer.parent
+            if isinstance(source, exp.Table):
+                closed = column.name in catalog.hidden_columns.get(source.name, ())
+            else:
+                # Unresolved (unknown or ambiguous): refuse if it could be a hidden one.
+                closed = source is None and column.name.lower() in hidden_names
+            if closed:
+                raise ValueError(f"列 {column.name!r} 未登记为可分析列，不允许查询")
 
 
 def _parse_single_select(sql: str) -> exp.Select:
@@ -140,17 +190,9 @@ def _validate_no_side_effects(statement: exp.Select) -> None:
                 raise ValueError(f"函数 {denied} 不允许在业务查询中使用")
 
 
-# W0-16 (user approved #2031): account secrets are never business data.
-_CREDENTIAL_COLUMN = re.compile(
-    r"(?:^|_)(?:password|passwd|pwd|secret|api_?key|private_?key|credentials?)"
-    r"(?:_|$)|(?:^|_)(?:token|salt)$|密码|口令",
-    re.IGNORECASE,
-)
-
-
 def _validate_no_credentials(statement: exp.Select) -> None:
     for column in statement.find_all(exp.Column):
-        if _CREDENTIAL_COLUMN.search(column.name):
+        if CREDENTIAL_COLUMN.search(column.name):
             raise ValueError(f"列 {column.name!r} 是账号凭据，不允许查询")
 
 
@@ -159,7 +201,7 @@ def _secret_column(table: exp.Table, catalog: SnapshotCatalog) -> str | None:
         (
             name
             for name in catalog.columns_for(table.name)
-            if _CREDENTIAL_COLUMN.search(name)
+            if CREDENTIAL_COLUMN.search(name)
         ),
         None,
     )

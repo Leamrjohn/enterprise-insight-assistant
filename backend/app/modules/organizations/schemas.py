@@ -75,6 +75,12 @@ class SchemaSnapshotOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class SchemaExposureUpdate(BaseModel):
+    """N-13: the full set of open columns per table; tables left out are closed."""
+
+    open_columns: dict[str, list[str]]
+
+
 class CompanyMemberOut(BaseModel):
     id: int
     user_id: int

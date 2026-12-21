@@ -2,8 +2,26 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Any
+
+# W0-16 (user approved #2031): account secrets are never business data.
+CREDENTIAL_COLUMN = re.compile(
+    r"(?:^|_)(?:password|passwd|pwd|secret|api_?key|private_?key|credentials?)"
+    r"(?:_|$)|(?:^|_)(?:token|salt)$|密码|口令",
+    re.IGNORECASE,
+)
+
+
+# N-13: personal data starts closed when a column is first discovered; an admin
+# may open it.  Credentials can never be opened.
+PERSONAL_COLUMN = re.compile(
+    r"(?:^|_)(?:id_?card|id_?number|phone|mobile|tel|email|e_?mail|address|addr"
+    r"|salary|wage|bank_?(?:account|card)|iban)(?:_|$)"
+    r"|身份证|手机|电话|邮箱|住址|地址|工资|薪资|薪酬|银行卡|银行账号",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -18,6 +36,10 @@ class SnapshotCatalog:
     # ("table.column", value) pairs read at discovery; snapshots without them
     # simply ground no entities.
     entity_values: tuple[tuple[str, str], ...] = ()
+    # N-13: columns an admin left closed.  Only the SQL validator reads these, to
+    # resolve an unqualified name to the table PostgreSQL would read it from;
+    # they never reach the planner, joins or entity values.
+    hidden_columns: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
     def from_snapshot(cls, snapshot: dict[str, Any]) -> SnapshotCatalog:
@@ -27,17 +49,35 @@ class SnapshotCatalog:
             raise ValueError("Schema snapshot is missing tables metadata")  # noqa: TRY004
 
         tables: dict[str, frozenset[str]] = {}
+        hidden: dict[str, frozenset[str]] = {}
+        known: dict[str, frozenset[str]] = {}
         for table_name, raw_columns in raw_tables.items():
             if not isinstance(table_name, str) or not isinstance(raw_columns, list):
                 raise ValueError("Schema snapshot contains invalid table metadata")  # noqa: TRY004
-            columns = {
-                column["name"]
+            named = [
+                column
                 for column in raw_columns
                 if isinstance(column, dict) and isinstance(column.get("name"), str)
-            }
-            if not columns:
+            ]
+            if not named:
                 raise ValueError(f"Schema snapshot table {table_name!r} has no columns")
-            tables[table_name] = frozenset(columns)
+            # No "exposed" key = open: snapshots from before N-13 stay as they were.
+            open_columns = {
+                c["name"] for c in named if c.get("exposed", True) is not False
+            }
+            closed = {c["name"] for c in named} - open_columns
+            known[table_name] = frozenset(open_columns | closed)
+            if open_columns:
+                tables[table_name] = frozenset(open_columns)
+            if closed:
+                hidden[table_name] = frozenset(closed)
+
+        def is_open(table: str, column: str) -> bool:
+            if column not in known.get(table, ()):
+                raise ValueError(
+                    "Schema snapshot metadata references an unknown table or column"
+                )
+            return column in tables.get(table, ())
 
         joins: set[tuple[str, str, str, str]] = set()
         raw_joins = snapshot.get("joins", [])
@@ -50,19 +90,15 @@ class SnapshotCatalog:
             left_column = join.get("left_column")
             right_table = join.get("right_table")
             right_column = join.get("right_column")
-            values = (left_table, left_column, right_table, right_column)
-            if not all(isinstance(value, str) for value in values):
-                raise ValueError("Schema snapshot contains invalid join metadata")
-            if (
-                left_table not in tables
-                or right_table not in tables
-                or left_column not in tables[left_table]
-                or right_column not in tables[right_table]
+            if not (
+                isinstance(left_table, str)
+                and isinstance(left_column, str)
+                and isinstance(right_table, str)
+                and isinstance(right_column, str)
             ):
-                raise ValueError(
-                    "Schema snapshot join references an unknown table or column"
-                )
-            joins.add((left_table, left_column, right_table, right_column))
+                raise ValueError("Schema snapshot contains invalid join metadata")  # noqa: TRY004
+            if is_open(left_table, left_column) and is_open(right_table, right_column):
+                joins.add((left_table, left_column, right_table, right_column))
 
         unique_columns: set[tuple[str, str]] = set()
         raw_unique = snapshot.get("unique_columns", [])
@@ -74,12 +110,13 @@ class SnapshotCatalog:
             if not (
                 isinstance(table, str)
                 and isinstance(column, str)
-                and column in tables.get(table, ())
+                and column in known.get(table, ())
             ):
                 raise ValueError(
                     "Schema snapshot unique metadata references an unknown column"
                 )
-            unique_columns.add((table, column))
+            if is_open(table, column):
+                unique_columns.add((table, column))
 
         entity_values: list[tuple[str, str]] = []
         raw_values = snapshot.get("entity_values", {})
@@ -87,10 +124,12 @@ class SnapshotCatalog:
             raise ValueError("Schema snapshot contains invalid entity values")  # noqa: TRY004
         for qualified, values in raw_values.items():
             table, _, column = str(qualified).partition(".")
-            if column not in tables.get(table, ()) or not isinstance(values, list):
+            if column not in known.get(table, ()) or not isinstance(values, list):
                 raise ValueError(
                     "Schema snapshot entity values reference an unknown column"
                 )
+            if not is_open(table, column):
+                continue
             entity_values.extend(
                 (qualified, value) for value in values if isinstance(value, str)
             )
@@ -100,6 +139,7 @@ class SnapshotCatalog:
             joins=frozenset(joins),
             unique_columns=frozenset(unique_columns),
             entity_values=tuple(entity_values),
+            hidden_columns=hidden,
         )
 
     def has_table(self, table_name: str) -> bool:

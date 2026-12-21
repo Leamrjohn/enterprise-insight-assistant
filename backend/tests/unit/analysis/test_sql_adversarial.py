@@ -6,6 +6,7 @@ tested separately; this suite assumes they could be bypassed.
 
 import json
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
@@ -17,6 +18,8 @@ T = "customers"
 
 
 class _SnapshotTables:
+    hidden_columns: ClassVar[dict] = {}  # N-13: nothing closed
+
     def has_table(self, name: str) -> bool:
         return name in ALLOWED
 
