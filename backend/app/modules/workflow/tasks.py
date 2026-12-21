@@ -144,6 +144,8 @@ def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
     }
 
 
+# Where a held task keeps its conversation state until approval.
+HELD_STATE_KEY = "held_conversation_state"
 REPORT_REJECTED_TEXT = "报告未通过发布前校验，未发布。"
 
 
@@ -760,6 +762,10 @@ def _save_workflow_result(
     held = task_status == "awaiting_review"
     if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
+        # antigravity #2002: the user's own constraints this round are kept
+        # and saved when the draft is approved (a rejection drops them).
+        if workflow_result.get("conversation_state") is not None:
+            result_data[HELD_STATE_KEY] = workflow_result["conversation_state"]
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -812,6 +818,7 @@ def _publish_approved_draft(
     if report.status not in ("completed", "partial"):
         raise ValueError("approved review draft is not a publishable report")
     result_data.pop("review_publish_only", None)
+    held_state = result_data.pop(HELD_STATE_KEY, None)
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
@@ -839,6 +846,7 @@ def _publish_approved_draft(
         return
     db.refresh(record)
     _remember_report(db, record, report)
+    _save_conversation_state(db, record, held_state)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(db, record, status=report.status, content=summary)
     db.commit()

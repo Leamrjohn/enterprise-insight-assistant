@@ -3,7 +3,7 @@ from collections.abc import Collection
 from app.modules.documents.models import Documents
 from app.modules.organizations.models import CompanyMember
 from psycopg import errors as psycopg_errors
-from sqlalchemy import select
+from sqlalchemy import select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,7 @@ def visible_document_ids(
             Documents.id.in_(list(document_ids)),
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
-            True if include_retired else Documents.retired_at.is_(None),
+            true() if include_retired else Documents.retired_at.is_(None),
         )
         .all()
     }

@@ -104,3 +104,44 @@ def test_a_document_retired_after_approval_is_not_published_from(db_session, wai
     document.retired_at = func.now()
     db_session.flush()
     assert chunk.id not in _frozen_allowed_chunk_ids(db_session, task_id=task.id)
+
+
+def test_approval_saves_the_conversation_state_held_with_the_draft(
+    db_session, test_user, waiting, monkeypatch
+):
+    # antigravity #2002: a held task skipped the state save and approval never
+    # made it up, so the user's own constraints of that round were lost.
+    import app.modules.workflow.tasks as analysis_tasks
+    from app.modules.reviews.models import ReviewRequest
+    from app.modules.reviews.service import approve_review_request
+    from app.modules.workflow.delivery.outbox import create_analysis_task_event
+    from app.modules.workflow.lifecycle.execution import claim_execution
+
+    task, _document, _chunk = waiting("owner")
+    state = {"constraints": {"region": {"op": "include", "value": "华东"}}}
+    task.result_data = {**task.result_data, analysis_tasks.HELD_STATE_KEY: state}
+    create_analysis_task_event(db_session, task_id=task.id).status = "worker_claimed"
+    request = ReviewRequest(
+        task_id=task.id, company_id=task.company_id, reason_code="review_policy_strict"
+    )
+    db_session.add(request)
+    db_session.commit()
+    approve_review_request(
+        db_session,
+        request_id=request.id,
+        company_id=task.company_id,
+        reviewer=test_user,
+        note="ok",
+    )
+    saved = []
+    monkeypatch.setattr(
+        analysis_tasks, "_save_conversation_state", lambda _db, _r, s: saved.append(s)
+    )
+    execution = claim_execution(
+        db_session, task_id=task.id, celery_task_id="held-state", worker_id="test"
+    )
+    analysis_tasks._publish_approved_draft(db_session, execution.task, execution)
+    db_session.expire_all()
+    assert saved == [state]
+    stored = db_session.get(AnalysisTask, task.id)
+    assert analysis_tasks.HELD_STATE_KEY not in stored.result_data
