@@ -1,3 +1,4 @@
+import logging
 from typing import BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
@@ -20,8 +21,11 @@ from app.utils.document_chunk import (
     chunk_text_for_strategy,
     chunk_text_with_metadata,
 )
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 
 def upload_document_service(
@@ -92,6 +96,10 @@ def process_document_chunks(
     document.status = "processing"
     document.error_message = None
     db.commit()
+    db.refresh(document)
+    # W0-12: an edit bumps updated_at; the result is written only if the row
+    # is still the version this run read.
+    claimed_version = document.updated_at
     try:
         if document.file_path is not None:
             absolute_path = settings.storage_dir / document.file_path
@@ -129,6 +137,12 @@ def process_document_chunks(
 
         if len(embeddings) != len(chunk_texts):
             raise RuntimeError("Embedding count does not match document chunk count")
+        if not _still_this_version(db, document_id, claimed_version):
+            db.rollback()
+            logger.info(
+                "Document %s changed while processing; result dropped", document_id
+            )
+            return document
         db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).delete(
             synchronize_session=False
         )
@@ -154,11 +168,25 @@ def process_document_chunks(
         return document
     except Exception as exc:
         db.rollback()
-
-        failed_document = db.get(Documents, document_id)
-        if failed_document is not None:
+        # An edited document is pending its own run; this failure is not its.
+        if _still_this_version(db, document_id, claimed_version):
+            failed_document = db.get(Documents, document_id)
+            assert failed_document is not None
             failed_document.status = "failed"
             failed_document.error_message = str(exc)
-            db.commit()
-
+        db.commit()
         raise
+
+
+def _still_this_version(db: Session, document_id: int, claimed_version) -> bool:
+    """Lock the row until commit and check nobody edited it since the claim."""
+    row = db.execute(
+        select(Documents.status, Documents.updated_at)
+        .where(Documents.id == document_id)
+        .with_for_update()
+    ).one_or_none()
+    return (
+        row is not None
+        and row.status == "processing"
+        and row.updated_at == claimed_version
+    )

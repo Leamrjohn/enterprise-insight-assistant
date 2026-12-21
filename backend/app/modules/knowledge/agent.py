@@ -156,6 +156,11 @@ class KnowledgeAgent(Agent):
                 attempts=attempts,
             )
         data = result.data or {}
+        if data.get("unindexed_document_ids"):
+            attempts = {
+                **attempts,
+                "unindexed_document_ids": data["unindexed_document_ids"],
+            }
 
         if data.get("status") == "insufficient_evidence":
             return AgentOutput(

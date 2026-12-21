@@ -71,6 +71,9 @@ def compose_report(
         rows_listed=FACT_ROWS
         if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
         else 0,
+        unindexed=len(
+            (knowledge_result.get("attempts") or {}).get("unindexed_document_ids") or []
+        ),
     )
     status = (
         "completed"
@@ -257,8 +260,18 @@ def _limitations(
     knowledge_failed: bool,
     truncated: bool = False,
     rows_listed: int = 0,
+    unindexed: int = 0,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if unindexed:
+        # W0-12: a document without its index was left out of the search.
+        limitations.append(
+            Limitation(
+                code="documents_not_indexed",
+                message=f"有 {unindexed} 份所选资料尚未建好检索索引，本次没有查阅。",
+                next_step="等资料处理完成后重新提问。",
+            )
+        )
     if rows_listed:
         # N-3: a note, not a gap: the facts list only the first rows.
         limitations.append(

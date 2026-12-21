@@ -1,0 +1,215 @@
+"""W0-12: an edit made while a document is processed is never overwritten by
+the stale result, and a document stranded by a crashed worker is picked up."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import app.modules.documents.tasks as document_tasks
+import pytest
+from app.core.exceptions import VectorSearchError
+from app.db.session import SessionLocal, set_tenant_scope
+from app.modules.documents import ingestion
+from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.models import Documents
+from app.modules.documents.tasks import process_document_task
+from app.modules.identity.models import User
+from app.modules.organizations.models import Company, CompanyMember
+from sqlalchemy import func, update
+
+OLD, NEW = "旧版本正文。", "新版本正文，已修改。"
+
+
+@pytest.fixture
+def document_row():
+    db = SessionLocal()
+    suffix = uuid4().hex
+    user = User(name=f"w012-{suffix}", api_key=f"w012-{suffix}")
+    db.add(user)
+    db.commit()
+    company = Company(name=f"w012-{suffix}")
+    db.add(company)
+    db.flush()
+    db.add(
+        CompanyMember(
+            user_id=user.id, company_id=company.id, role="owner", status="approved"
+        )
+    )
+    db.commit()
+    set_tenant_scope(db, company.id)
+    document = Documents(
+        uploaded_by_user_id=user.id,
+        company_id=company.id,
+        name="制度",
+        content=OLD,
+        source="test",
+        status="pending",
+    )
+    db.add(document)
+    db.commit()
+    try:
+        yield db, document.id, company.id
+    finally:
+        db.rollback()
+        set_tenant_scope(db, company.id)
+        db.query(DocumentChunk).filter(
+            DocumentChunk.document_id == document.id
+        ).delete()
+        db.query(Documents).filter(Documents.id == document.id).delete()
+        db.commit()
+        db.delete(db.get(User, user.id))
+        db.commit()
+        db.close()
+
+
+def _edit(document_id: int, company_id: int) -> None:
+    """Another request edits the document, as update_document_service does."""
+    other = SessionLocal()
+    try:
+        set_tenant_scope(other, company_id)
+        other.execute(
+            update(Documents)
+            .where(Documents.id == document_id)
+            .values(content=NEW, status="pending", updated_at=func.now())
+        )
+        other.commit()
+    finally:
+        other.close()
+
+
+def _embedder(on_embed):
+    class Fake:
+        def embed_batch(self, texts):
+            on_embed()
+            return [[0.1] * 384 for _ in texts]
+
+    return Fake
+
+
+def _stored(db, document_id):
+    db.expire_all()
+    document = db.get(Documents, document_id)
+    chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id)
+    return document, [chunk.content for chunk in chunks]
+
+
+def test_an_edit_during_processing_is_not_overwritten(document_row, monkeypatch):
+    db, document_id, company_id = document_row
+    monkeypatch.setattr(
+        ingestion,
+        "LocalEmbeddingProvider",
+        _embedder(lambda: _edit(document_id, company_id)),
+    )
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    document, chunks = _stored(db, document_id)
+    assert document.content == NEW
+    assert document.status == "pending"  # the edit's own run indexes it
+    assert not any(OLD in chunk for chunk in chunks)
+
+
+def test_a_failure_after_an_edit_does_not_mark_the_new_version_failed(
+    document_row, monkeypatch
+):
+    db, document_id, company_id = document_row
+
+    def edit_then_fail():
+        _edit(document_id, company_id)
+        raise RuntimeError("embedding service down")
+
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(edit_then_fail))
+    with pytest.raises(RuntimeError):
+        process_document_task.run(document_id=document_id, company_id=company_id)
+    document, _ = _stored(db, document_id)
+    assert document.status == "pending"
+
+
+def test_an_unchanged_document_still_completes(document_row, monkeypatch):
+    db, document_id, company_id = document_row
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(lambda: None))
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    document, chunks = _stored(db, document_id)
+    assert document.status == "completed" and chunks
+
+
+@pytest.mark.parametrize("status", ["processing", "pending"])
+def test_a_stranded_document_is_picked_up_again(document_row, monkeypatch, status):
+    db, document_id, company_id = document_row
+    db.execute(
+        update(Documents)
+        .where(Documents.id == document_id)
+        .values(
+            status=status,
+            updated_at=func.now()
+            - document_tasks.STRANDED_AFTER
+            - timedelta(minutes=1),
+        )
+    )
+    db.commit()
+    queued = []
+    monkeypatch.setattr(
+        document_tasks.process_document_task,
+        "delay",
+        lambda *a, **k: queued.append((a, k)),
+    )
+    document_tasks.recover_stranded_documents.run()
+    document, _ = _stored(db, document_id)
+    assert document.status == "pending"
+    assert ((), {"document_id": document_id, "company_id": company_id}) in queued
+
+
+def test_a_fresh_document_is_left_alone(document_row, monkeypatch):
+    _db, document_id, company_id = document_row
+    queued = []
+    monkeypatch.setattr(
+        document_tasks.process_document_task,
+        "delay",
+        lambda *a, **k: queued.append((a, k)),
+    )
+    document_tasks.recover_stranded_documents.run()
+    assert ((), {"document_id": document_id, "company_id": company_id}) not in queued
+
+
+def test_a_document_without_its_index_is_skipped_and_named(document_row, monkeypatch):
+    from app.modules.knowledge.rag import retrieval
+
+    db, document_id, company_id = document_row
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(lambda: None))
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    monkeypatch.setattr(retrieval, "search_similar_chunks", lambda **_: [])
+    monkeypatch.setattr(
+        retrieval, "search_keyword_chunks", lambda **_: [], raising=False
+    )
+    embedder = type("E", (), {"embed": lambda self, q: [0.1] * 384})()
+    unindexed: list[int] = []
+    set_tenant_scope(db, company_id)
+    retrieval.retrieve_evidence(
+        db,
+        "制度",
+        company_id,
+        embedder,
+        document_ids=[document_id, 999_999_999],
+        unindexed=unindexed,
+    )
+    assert unindexed == [999_999_999]
+    with pytest.raises(VectorSearchError):
+        retrieval.retrieve_evidence(
+            db, "制度", company_id, embedder, document_ids=[999_999_999]
+        )
+
+
+def test_the_report_says_a_document_was_skipped():
+    from app.modules.reporting.composer import compose_report
+
+    report = compose_report(
+        data_result={"status": "not_run"},
+        knowledge_result={
+            "status": "ready",
+            "answer": "制度规定续约需提前通知。",
+            "evidences": [
+                {"chunk_id": 1, "document_id": 1, "content": "续约需提前通知。"}
+            ],
+            "attempts": {"unindexed_document_ids": [7]},
+        },
+        route="knowledge_only",
+    )
+    assert "documents_not_indexed" in {item.code for item in report.limitations}
+    assert report.status == "partial"

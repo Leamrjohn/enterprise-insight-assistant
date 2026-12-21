@@ -132,6 +132,7 @@ class _KnowledgeToolSession:
         self.searches = 0
         self.seen_queries: set[str] = set()
         self.degraded = False
+        self.unindexed: set[int] = set()
         self.switched_from: str | None = None
         self.attempts: dict = {}
         self.final: AgentOutput | None = None
@@ -156,6 +157,7 @@ class _KnowledgeToolSession:
             return result
         data = result.data or {}
         self.degraded = self.degraded or bool(data.get("degraded"))
+        self.unindexed.update(data.get("unindexed_document_ids") or [])
         self.switched_from = self.switched_from or data.get("switched_from")
         for evidence in data.get("evidences") or []:
             self.retrieved[evidence["chunk_id"]] = evidence
@@ -285,6 +287,8 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
         session.attempts["tool_loop"] = tool_loop
         if session.degraded:
             session.attempts["degraded"] = ["rerank"]
+        if session.unindexed:
+            session.attempts["unindexed_document_ids"] = sorted(session.unindexed)
         if session.switched_from:
             session.attempts["switched_from"] = session.switched_from
         if session.final is not None:
