@@ -83,7 +83,16 @@ CASES = [
         False,
         False,
     ),
-    ("最近三个月和上季度相比，回款情况怎么样？", [], True, False, False, True, False),
+    (
+        # User approved #2017: "上季度" is now a stated period.
+        "最近三个月和上季度相比，回款情况怎么样？",
+        [(date(2026, 7, 1), date(2026, 9, 30))],
+        True,
+        False,
+        False,
+        True,
+        False,
+    ),
 ]
 
 

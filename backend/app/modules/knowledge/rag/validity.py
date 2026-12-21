@@ -56,6 +56,7 @@ _MONTH_SINCE = re.compile(rf"(?<![\d年]){_MONTH}\s*月份?\s*(?={_SINCE_WORDS})
 _YEAR_START_SINCE = re.compile(rf"年初(?={_SINCE_WORDS})")
 # Not "以上月度" or "线上月活".
 _LAST_MONTH = re.compile(r"(?<![以线])上个?月(?![度报活均])")
+_LAST_QUARTER = re.compile(r"(?<![以线])上个?季度")
 _RELATIVE_YEARS = {"今年": 0, "去年": 1, "前年": 2}
 _CURRENT = re.compile(r"现在|目前|当前|现行|最新|如今")
 _ANY_VERSION = re.compile(r"旧版|老版|历史版本|历次|修订前|调整前|原规定|以前的")
@@ -175,6 +176,14 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
     previous = date(today.year, today.month, 1) - timedelta(days=1)
     consume(
         _LAST_MONTH, lambda _m: _months(previous.year, previous.month, previous.month)
+    )
+    quarter_start = date(today.year, (today.month - 1) // 3 * 3 + 1, 1)
+    last_quarter_end = quarter_start - timedelta(days=1)
+    consume(
+        _LAST_QUARTER,
+        lambda _m: _months(
+            last_quarter_end.year, last_quarter_end.month - 2, last_quarter_end.month
+        ),
     )
     consume(
         _QUARTER_NO_YEAR,

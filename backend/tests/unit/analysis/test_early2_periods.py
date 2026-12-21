@@ -41,6 +41,8 @@ TODAY = date(2026, 5, 20)
         ("3月到现在的销售额", date(2026, 3, 1), TODAY),
         ("年初到现在的回款", date(2026, 1, 1), TODAY),
         ("去年一季度的销售额", date(2025, 1, 1), date(2025, 3, 31)),
+        ("上季度的回款", date(2026, 1, 1), date(2026, 3, 31)),
+        ("上个季度的回款", date(2026, 1, 1), date(2026, 3, 31)),
     ],
 )
 def test_both_sides_read_the_same_period(question, start, end):
