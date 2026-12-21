@@ -194,11 +194,13 @@ def test_agent_with_nothing_supported_cites_nothing():
     assert "520" not in output.answer
 
 
-def test_agent_fails_closed_when_the_check_output_is_malformed():
+def test_agent_keeps_the_answer_unverified_when_the_check_output_is_malformed():
+    # Decision 55 item 8 (user #2126 approved changing this expectation): the
+    # written answer and its citations stay, marked unverified, not dropped.
     output, _ = _run(ANSWER, "not json")
-    assert output.evidence == []
-    assert output.error_code == "knowledge_invalid_output"
-    assert "520" not in output.answer
+    assert [e["chunk_id"] for e in output.evidence] == [1]
+    assert output.error_code == "knowledge_support_unverified"
+    assert output.answer == "上限520元。因为成本上涨。"
 
 
 def test_agent_without_the_check_makes_one_call():

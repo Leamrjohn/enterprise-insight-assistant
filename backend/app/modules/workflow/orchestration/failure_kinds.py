@@ -45,6 +45,8 @@ NODE_FAILURE_KINDS: dict[str, FailureKind] = {
     "knowledge_answer_context_budget_exceeded": "source_failed",
     "knowledge_support_context_budget_exceeded": "source_failed",
     "knowledge_no_supported_claim": "insufficient_evidence",
+    # Decision 55 item 8: the answer is kept, but its check did not finish.
+    "knowledge_support_unverified": "source_failed",
     "insufficient_evidence": "insufficient_evidence",
     # Planning and review.
     "planner_invalid_output": "source_failed",

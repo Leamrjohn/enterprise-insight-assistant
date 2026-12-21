@@ -166,7 +166,7 @@ class _ReadyTool(Tool):
         )
 
 
-def test_agent_cites_nothing_when_the_check_cannot_fit(monkeypatch):
+def test_agent_keeps_the_answer_unverified_when_the_check_cannot_fit(monkeypatch):
     _mode(monkeypatch, "enforce")
     # The answer call is small and fits; checking its many sentences does not.
     answer = json.dumps(
@@ -177,9 +177,10 @@ def test_agent_cites_nothing_when_the_check_cannot_fit(monkeypatch):
     output = KnowledgeAgent(
         rag_tool=_ReadyTool(), gateway=gateway, support_check=True
     ).run(AgentInput(question="上限是多少？", user_id=1, context={"company_id": 1}))
-    # The answer was written, the check was refused: nothing unchecked is cited.
+    # The answer was written, the check was refused: decision 55 item 8 (user
+    # #2126 approved changing this expectation) keeps it, marked unverified.
     assert len(gateway.calls) == 1
     assert output.success is True
-    assert output.evidence == []
-    assert output.error_code == "knowledge_support_context_budget_exceeded"
-    assert "520" not in output.answer
+    assert [e["chunk_id"] for e in output.evidence] == [1]
+    assert output.error_code == "knowledge_support_unverified"
+    assert "520" in output.answer

@@ -53,6 +53,7 @@ def compose_report(
     )
     data_failed = data_result.get("status") == "failed"
     knowledge_failed = knowledge_result.get("status") == "failed"
+    unverified = knowledge_result.get("error_code") == "knowledge_support_unverified"
 
     # P0.5: base composition never auto-wraps knowledge text into unverified
     # causal hypotheses or boilerplate recommendations. Hypotheses are attached
@@ -73,6 +74,15 @@ def compose_report(
         else 0,
         unindexed=len(_unindexed(data_result, knowledge_result)),
     )
+    if unverified and document_findings:
+        # Decision 55 item 8: not a note, so the report is partial.
+        limitations.append(
+            Limitation(
+                code="knowledge_support_unverified",
+                message="文档结论未完成逐句核验，可能包含原文没有的说法。",
+                next_step="请对照所列原文确认后再使用该结论。",
+            )
+        )
     status = (
         "completed"
         if (facts or document_findings)
