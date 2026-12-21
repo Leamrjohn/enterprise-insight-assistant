@@ -318,12 +318,14 @@ def run_container(payload):
     def forget_earlier_memories() -> int:
         """W0-15: a case must not read what an earlier case of this run wrote.
 
-        Uses the normal forget path (status revoked, audit kept); nothing is deleted.
+        Uses the normal undo-write path (status revoked, audit kept); nothing is
+        deleted.  Not forget_memory: M-1 keeps a user-forgotten subject from being
+        written again, which would stop later cases from remembering it.
         shortcut: a memory written after this point by the previous case's late
         background job still slips in; wait for those jobs if it shows up in runs.
         """
         from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock
-        from app.modules.memory.service import forget_memory
+        from app.modules.memory.service import undo_memory_write
 
         with SessionLocal() as db:
             set_tenant_scope(db, resources["company_id"])
@@ -331,11 +333,13 @@ def run_container(payload):
                 AnalysisMemory.company_id == resources["company_id"],
                 AnalysisMemory.status.in_(("active", "flagged")))).all()
             for memory in rows:
-                forget_memory(db, memory, actor_user_id=resources["user_id"],
-                              reason="scoreboard: isolate the next case")
+                undo_memory_write(db, memory, superseded_ids=[],
+                                  actor_user_id=resources["user_id"])
             for block in db.scalars(select(CoreMemoryBlock).where(
                     CoreMemoryBlock.company_id == resources["company_id"])).all():
-                block.content = ""
+                if block.content:
+                    block.content = ""
+                    block.version += 1  # N-1 undo checks rely on every change bumping it
             db.commit()
             return len(rows)
 

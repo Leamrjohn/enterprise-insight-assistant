@@ -90,3 +90,34 @@ def test_a_total_and_a_per_customer_result_are_different_subjects():
     assert first is not None and second is not None
     assert structured_subject_key(1, first) != structured_subject_key(1, second)
     assert first.grouping == ()
+
+
+def test_group_by_an_output_position_is_still_grouped():
+    # Review #2058 5B: GROUP BY 1 read as no grouping made it the plain total.
+    from app.modules.analysis.metrics.metric_validation import grouping_columns
+
+    by_position = grouping_columns(
+        "SELECT c.customer_code, SUM(o.total_amount) FROM sales_orders AS o "
+        "JOIN customers AS c ON c.id = o.customer_id GROUP BY 1"
+    )
+    by_name = grouping_columns(
+        "SELECT c.customer_code, SUM(o.total_amount) FROM sales_orders AS o "
+        "JOIN customers AS c ON c.id = o.customer_id GROUP BY c.customer_code"
+    )
+    assert by_position == by_name != set()
+
+
+def test_scoreboard_isolation_does_not_count_as_forgetting(world):  # noqa: F811
+    """Review #2058 5A: run_scoreboard clears earlier cases with undo_memory_write,
+    so a later case on the same subject can still be remembered."""
+    from app.modules.memory.service import undo_memory_write
+
+    report = _report("CUST-0280未收余额100元")
+    first = persist_report_memory(world.db, task=_task(world, QUESTION), report=report)
+    world.db.flush()
+    undo_memory_write(world.db, first, superseded_ids=[], actor_user_id=world.owner.id)
+    world.db.flush()
+
+    again = persist_report_memory(world.db, task=_task(world, QUESTION), report=report)
+
+    assert again is not None and again.status == "active"

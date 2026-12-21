@@ -405,3 +405,26 @@ def test_a_demoted_member_cannot_undo_their_own_write(world):
     with pytest.raises(service.WriteForbidden):
         _undo(world, operation)
     assert world["own"].name == "新名字"
+
+
+def test_undo_of_an_import_refuses_when_the_document_was_edited_after(world):
+    # Review #2058: undo_ingest lacked the N-1 check undo_document_update has.
+    operation = _approve(
+        world, _write(world, "doc_ingest", file_name="新制度.txt", min_view_role="any")
+    )
+    document = world["db"].get(Documents, operation.result["document_id"])
+    document.name = "后来改的名字"
+    world["db"].flush()
+
+    with pytest.raises(service.WriteConflict):
+        _undo(world, operation)
+    assert document.retired_at is None
+
+
+def test_undo_of_an_untouched_import_retires_it(world):
+    operation = _approve(
+        world, _write(world, "doc_ingest", file_name="新制度.txt", min_view_role="any")
+    )
+    _undo(world, operation)
+    document = world["db"].get(Documents, operation.result["document_id"])
+    assert document.retired_at is not None

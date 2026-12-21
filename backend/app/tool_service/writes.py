@@ -277,7 +277,19 @@ def ingest_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
         file_name=operation.arguments["file_name"],
         min_view_role=min_view_role,
     )
-    return {"document_id": document.id}
+    # N-1: what undo compares against, so it never retires an edited document.
+    written = {field: _plain(getattr(document, field)) for field in _DOCUMENT_FIELDS}
+    return {"document_id": document.id, "written": written}
+
+
+_DOCUMENT_FIELDS = (
+    "name",
+    "min_view_role",
+    "effective_from",
+    "effective_to",
+    "document_kind",
+    "applies_to",
+)
 
 
 def update_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
@@ -288,14 +300,7 @@ def update_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
         return _new_version(db, operation, document)
     changes = {
         field: arguments[field]
-        for field in (
-            "name",
-            "min_view_role",
-            "effective_from",
-            "effective_to",
-            "document_kind",
-            "applies_to",
-        )
+        for field in _DOCUMENT_FIELDS
         if arguments.get(field) is not None
     }
     if document.version_group is not None and _DATE_FIELDS & set(changes):
@@ -433,9 +438,31 @@ def undo_retire(db: Session, operation: WriteOperation) -> None:
 
 
 def undo_ingest(db: Session, operation: WriteOperation) -> None:
-    document = db.get(Documents, (operation.result or {})["document_id"])
-    if document is not None:
-        document.retired_at = datetime.now(UTC)
+    """Retire the imported document, unless it changed after the import (N-1)."""
+    result = operation.result or {}
+    document = db.get(Documents, result["document_id"], with_for_update=True)
+    if document is None:
+        return
+    newer = (
+        db.query(Documents.id)
+        .filter(
+            Documents.company_id == operation.company_id,
+            Documents.version_group == document.version_group,
+            Documents.version_number > (document.version_number or 0),
+        )
+        .first()
+        if document.version_group is not None
+        else None
+    )
+    # Imports applied before this check recorded no "written": only the
+    # version and retirement checks apply to them.
+    edited = any(
+        _plain(getattr(document, field)) != value
+        for field, value in (result.get("written") or {}).items()
+    )
+    if document.retired_at is not None or newer is not None or edited:
+        raise _changed_since()
+    document.retired_at = datetime.now(UTC)
 
 
 def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:

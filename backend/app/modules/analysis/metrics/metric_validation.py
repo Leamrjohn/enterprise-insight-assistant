@@ -1111,11 +1111,23 @@ def grouping_columns(sql: str) -> set[str] | None:
     aliases = {
         table.alias_or_name: table.name for table in statement.find_all(exp.Table)
     }
-    return {
-        _canonical_column(column, aliases)
-        for group in statement.find_all(exp.Group)
-        for column in group.find_all(exp.Column)
-    }
+    columns: set[str] = set()
+    for group in statement.find_all(exp.Group):
+        select = group.find_ancestor(exp.Select)
+        for item in group.expressions:
+            # GROUP BY 1 names the first output column, not the number 1.
+            if (
+                isinstance(item, exp.Literal)
+                and not item.is_string
+                and item.this.isdigit()
+                and select is not None
+                and 1 <= int(item.this) <= len(select.expressions)
+            ):
+                item = select.expressions[int(item.this) - 1].unalias()
+            found = {_canonical_column(c, aliases) for c in item.find_all(exp.Column)}
+            # Grouped by something without a column: still not the plain total.
+            columns |= found or {item.sql(dialect="postgres")}
+    return columns
 
 
 def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
