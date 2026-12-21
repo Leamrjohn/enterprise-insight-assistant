@@ -63,13 +63,16 @@ def _round_tokens(calls: dict[str, int]) -> int:
     )
 
 
-def _keeps_documents(state: WorkflowState) -> bool:
-    """A mixed question whose data failed still has reviewed document findings."""
+def _keeps_other_side(state: WorkflowState, reason: str) -> bool:
+    """提前-1: a mixed question whose one side failed still answers from the
+    other side's reviewed evidence (findings for data, facts for documents)."""
     report = (state.get("review_result") or {}).get("report") or {}
+    kept = {"data_failed": "document_findings", "knowledge_failed": "confirmed_facts"}
     return (
-        (state.get("plan") or {}).get("route") == "hybrid"
+        reason in kept
+        and (state.get("plan") or {}).get("route") == "hybrid"
         and report.get("status") == "partial"
-        and bool(report.get("document_findings"))
+        and bool(report.get(kept[reason]))
     )
 
 
@@ -120,7 +123,7 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
                 "data_insufficient",
                 "no_matching_records",
             }
-            or (reason == "data_failed" and _keeps_documents(state))
+            or _keeps_other_side(state, reason)
             else "failed"
             if reason == "non_retryable_or_unknown_failure"
             or reason.endswith(("_denied", "_failed"))

@@ -553,9 +553,28 @@ class ReviewerAgent(Agent):
                     ],
                 }
             )
+            documents_unverified = (
+                "现有资料未通过问题相关性复核，无法据此形成原因判断。"
+            )
+            answer = documents_unverified
+            validation = None
+            if data_summary:
+                # 提前-1: the document half failed review (partial, failed or too
+                # long); the confirmed data still answers, checked like any answer.
+                answer = f"{data_summary}\n{documents_unverified}"
+                valid, validation = _validate_final_answer(
+                    answer=answer,
+                    question=input.question,
+                    user_id=input.user_id,
+                    data_result=data_result,
+                    knowledge_evidences=[],
+                    citation_validator=self._citation_validator,
+                )
+                if not valid:
+                    answer = _validated_failure_answer(data_summary, input, data_result)
             return AgentOutput(
                 success=True,
-                answer="现有资料未通过问题相关性复核，无法据此形成原因判断。",
+                answer=answer,
                 evidence=[
                     _review_metadata(
                         report,
@@ -563,10 +582,17 @@ class ReviewerAgent(Agent):
                         data_available=bool(data_result.get("evidence")),
                         knowledge_available=bool(citation_chunk_ids),
                         citation_chunk_ids=citation_chunk_ids,
+                        # 提前-1: one type for limitations, the messages (the
+                        # fallback used to hand over Limitation objects).
                         limitations=(
                             semantic_review.limitations
                             if semantic_review is not None
-                            else report.limitations
+                            else [item.message for item in report.limitations]
+                        ),
+                        **(
+                            {"answer_validation": validation}
+                            if validation is not None
+                            else {}
                         ),
                         **semantic_metadata,
                     )
@@ -725,7 +751,8 @@ class ReviewerAgent(Agent):
                 if knowledge_failed
                 else "未检索到足够的文档证据，未对原因作出结论。"
             )
-            answer = f"{data_summary}\n无法根据现有文档说明下降原因。"
+            # 提前-1: the question may not be about a decline.
+            answer = f"{data_summary}\n无法根据现有文档说明原因。"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,

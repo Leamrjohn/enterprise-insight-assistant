@@ -82,6 +82,13 @@ def choose_next_action(state: Mapping[str, Any]) -> tuple[RoutingAction, str]:
         ("knowledge", knowledge_outcome),
         ("reviewer", reviewer_outcome),
     )
+    # 提前-1: empty data must not hide a retry the other side can still make.
+    retry_pending = any(
+        outcome is not None
+        and outcome.status == "retryable_error"
+        and outcome.retry_hint == "retry"
+        for _name, outcome in outcomes
+    )
     for name, outcome in outcomes:
         if outcome is None:
             continue
@@ -93,7 +100,9 @@ def choose_next_action(state: Mapping[str, Any]) -> tuple[RoutingAction, str]:
             return "stop", f"{name}_failed"
         if outcome.status == "no_matching_records":
             # Empty business data is a valid fact, not a transport or SQL error.
-            return "stop", "no_matching_records"
+            if not retry_pending:
+                return "stop", "no_matching_records"
+            continue
         if outcome.status == "repairable_error":
             return (
                 ("replan", f"{name}_repairable_error")
