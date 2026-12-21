@@ -109,7 +109,7 @@ def apply_update(
             reason = QUOTE_TOO_LONG
         elif op != "clear" and (not value or value not in quote):
             reason = VALUE_NOT_IN_QUOTE
-        elif _newer_than(new_state["constraints"].get(dimension), source_id):
+        elif _newer_than(new_state["constraints"].get(dimension), source.id):
             reason = OLDER_THAN_CURRENT
         else:
             reason = None
