@@ -101,3 +101,76 @@ def test_aggregated_or_one_row_sides_may_sit_side_by_side(sql):
 def test_a_raw_cte_cannot_be_multiplied():
     with pytest.raises(ValueError, match="JOIN"):
         _validate("WITH a AS (SELECT id FROM orders) SELECT a.id FROM a, a AS b")
+
+
+ONE = "WITH one AS (SELECT COUNT(*) AS c FROM orders) "
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Review #2058 A: a one-row table first must not excuse o1 × o2.
+        ONE + "SELECT one.c, o1.id, o2.id FROM one, orders o1, orders o2",
+        # #2062: nor after a conditioned join has made the left side many rows.
+        ONE + "SELECT o1.id FROM one JOIN orders o1 ON o1.id = one.c, orders o2",
+        # #2058 B: a window or a nested count keeps every row of orders.
+        (
+            "WITH a AS (SELECT id, COUNT(*) OVER () AS c FROM orders) "
+            "SELECT a.id, u.id FROM a CROSS JOIN users u"
+        ),
+        (
+            "WITH a AS (SELECT id, (SELECT COUNT(*) FROM users) AS c FROM orders) "
+            "SELECT a.id, u.id FROM a, users u"
+        ),
+    ],
+)
+def test_review_bypasses_of_the_multiplication_rule_are_refused(sql):
+    with pytest.raises(ValueError, match="JOIN"):
+        _validate(sql)
+
+
+def test_one_total_row_still_sits_beside_two_totals():
+    _validate(
+        ONE + ", two AS (SELECT COUNT(*) AS d FROM users) "
+        "SELECT one.c, two.d, o.id FROM one, two, orders o"
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM users",
+        "SELECT u.* FROM users u",
+        "WITH a AS (SELECT * FROM users) SELECT a.id FROM a",
+        "SELECT o.id FROM orders o JOIN users u ON u.id = o.user_id, (SELECT * FROM users) s",
+    ],
+)
+def test_a_star_over_a_table_with_secrets_is_refused(sql):
+    with pytest.raises(ValueError, match="账号凭据"):
+        _validate(sql)
+
+
+def test_a_star_over_a_table_without_secrets_passes():
+    _validate("SELECT o.*, u.name FROM orders o JOIN users u ON u.id = o.user_id")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Review #2069: the reference name folds case like PostgreSQL does.
+        "SELECT U.* FROM users u",
+        "SELECT u.* FROM users U",
+        "SELECT USERS.* FROM users",
+        # PostgreSQL returns the whole row, secrets included, for a bare alias.
+        "SELECT u FROM users u",
+        "SELECT u.id FROM users u WHERE u::text LIKE '%x%'",
+        "SELECT md5(u::text) FROM users u",
+    ],
+)
+def test_case_and_whole_row_references_cannot_carry_secrets(sql):
+    with pytest.raises(ValueError, match="账号凭据"):
+        _validate(sql)
+
+
+def test_a_column_named_like_an_alias_is_still_a_column():
+    _validate("SELECT name FROM users name")

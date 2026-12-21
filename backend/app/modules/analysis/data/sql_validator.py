@@ -26,6 +26,9 @@ def validate_sql(
     _validate_no_credentials(statement)
     _validate_cte_names(statement, allowed_tables, catalog)
     _validate_tables(statement, allowed_tables, catalog)
+    if catalog is not None:
+        # After _validate_tables: every starred table is a known catalog table.
+        _validate_no_starred_credentials(statement, catalog)
     _validate_joins_have_conditions(statement)
 
 
@@ -151,6 +154,71 @@ def _validate_no_credentials(statement: exp.Select) -> None:
             raise ValueError(f"列 {column.name!r} 是账号凭据，不允许查询")
 
 
+def _secret_column(table: exp.Table, catalog: SnapshotCatalog) -> str | None:
+    return next(
+        (
+            name
+            for name in catalog.columns_for(table.name)
+            if _CREDENTIAL_COLUMN.search(name)
+        ),
+        None,
+    )
+
+
+def _table_reference(table: exp.Table) -> str:
+    """The name the query refers to the table by, as PostgreSQL folds it."""
+    alias = table.args.get("alias")
+    return (
+        _folded(alias.this)
+        if isinstance(alias, exp.TableAlias)
+        else _folded(table.this)
+    )
+
+
+def _validate_no_starred_credentials(
+    statement: exp.Select, catalog: SnapshotCatalog
+) -> None:
+    """SELECT * / u.* / a bare u (PostgreSQL's whole-row value) would bring the
+    secrets along: check the physical tables the SELECT itself reads (an outer
+    * over a CTE is checked where the CTE reads the table)."""
+    for select in statement.find_all(exp.Select):
+        sources = [getattr(select.args.get("from_"), "this", None)]
+        sources += [join.this for join in select.args.get("joins") or []]
+        tables = {
+            _table_reference(source): source
+            for source in sources
+            if isinstance(source, exp.Table)
+            and _folded(source.this) not in _visible_cte_names(source)
+        }
+        starred: list[exp.Table] = []
+        for projection in select.expressions:
+            if isinstance(projection, exp.Star):
+                starred += tables.values()
+            elif isinstance(projection, exp.Column) and isinstance(
+                projection.this, exp.Star
+            ):
+                table = tables.get(_folded(projection.args.get("table")))
+                starred += [table] if table is not None else []
+        for column in select.find_all(exp.Column):
+            name = (
+                _folded(column.this) if isinstance(column.this, exp.Identifier) else ""
+            )
+            if column.table or name not in tables:
+                continue
+            # A real column of the same name wins over the whole-row value.
+            if not any(
+                name in {c.lower() for c in catalog.columns_for(t.name)}
+                for t in tables.values()
+            ):
+                starred.append(tables[name])
+        for table in starred:
+            secret = _secret_column(table, catalog)
+            if secret:
+                raise ValueError(
+                    f"表 {table.name!r} 含账号凭据列 {secret!r}，不允许整行查询"
+                )
+
+
 def _source_select(source: exp.Expression | None) -> exp.Expression | None:
     """The SELECT behind a subquery or a visible CTE name; None for a table."""
     select: exp.Expression | None = None
@@ -170,9 +238,20 @@ def _source_select(source: exp.Expression | None) -> exp.Expression | None:
     return select
 
 
+def _has_aggregate(node: exp.Expression) -> bool:
+    """An aggregate of this SELECT's own rows: COUNT(*) OVER () keeps every row
+    and a nested (SELECT COUNT(*) ...) belongs to another query."""
+    if isinstance(node, exp.Window | exp.Select | exp.Subquery):
+        return False
+    if isinstance(node, exp.AggFunc):
+        return True
+    return any(_has_aggregate(child) for child in node.iter_expressions())
+
+
 def _aggregates(select: exp.Expression | None) -> bool:
+    # A UNION is not an exp.Select, so it never counts as aggregated.
     return isinstance(select, exp.Select) and any(
-        expression.find(exp.AggFunc) for expression in select.expressions
+        _has_aggregate(expression) for expression in select.expressions
     )
 
 
@@ -197,19 +276,27 @@ def _one_row_source(source: exp.Expression | None) -> bool:
 def _validate_joins_have_conditions(statement: exp.Select) -> None:
     """W0-16 (option A): a join needs ON or USING; CROSS JOIN and tables listed
     with commas multiply row counts before any limit applies.  Aggregated CTEs
-    or subqueries ("当月, 上月, 去年同期") may still be put side by side."""
-    for join in statement.find_all(exp.Join):
-        conditioned = join.args.get("on") or join.args.get("using")
-        if conditioned and join.args.get("kind", "").upper() != "CROSS":
-            continue
-        select = join.parent
-        from_ = select.args.get("from_") if isinstance(select, exp.Select) else None
-        sides = [join.this, getattr(from_, "this", None)]
-        if not (
-            any(_one_row_source(side) for side in sides)
-            or all(_aggregated_source(side) for side in sides)
-        ):
-            raise ValueError("表之间必须用 JOIN … ON 写明连接条件，不允许直接相乘")
+    or subqueries ("当月, 上月, 去年同期") may still be put side by side.
+
+    Each SELECT walks its own joins in order and tracks what the rows so far
+    are, so FROM one_row, orders o1, orders o2 still refuses o1 × o2."""
+    for select in statement.find_all(exp.Select):
+        left = getattr(select.args.get("from_"), "this", None)
+        left_one_row, left_aggregated = _one_row_source(left), _aggregated_source(left)
+        for join in select.args.get("joins") or []:
+            right = join.this
+            right_one_row = _one_row_source(right)
+            right_aggregated = _aggregated_source(right)
+            conditioned = (join.args.get("on") or join.args.get("using")) and (
+                join.args.get("kind", "").upper() != "CROSS"
+            )
+            if not conditioned and not (
+                left_one_row or right_one_row or (left_aggregated and right_aggregated)
+            ):
+                raise ValueError("表之间必须用 JOIN … ON 写明连接条件，不允许直接相乘")
+            # A LEFT JOIN on a one-row side can still return many rows.
+            left_one_row = left_one_row and right_one_row and not conditioned
+            left_aggregated = left_aggregated and right_aggregated
 
 
 def _folded(identifier: exp.Expression | None) -> str:
