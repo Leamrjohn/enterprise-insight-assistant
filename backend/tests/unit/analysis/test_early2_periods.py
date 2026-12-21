@@ -36,6 +36,11 @@ TODAY = date(2026, 5, 20)
         ("2025年3月至今的销售额", date(2025, 3, 1), TODAY),
         ("2023年以来的规定", date(2023, 1, 1), TODAY),
         ("上个月的销售额", date(2026, 4, 1), date(2026, 4, 30)),
+        # antigravity #2015
+        ("2027年3月至今的规定", date(2027, 3, 1), date(2027, 3, 31)),
+        ("3月到现在的销售额", date(2026, 3, 1), TODAY),
+        ("年初到现在的回款", date(2026, 1, 1), TODAY),
+        ("去年一季度的销售额", date(2025, 1, 1), date(2025, 3, 31)),
     ],
 )
 def test_both_sides_read_the_same_period(question, start, end):
@@ -91,3 +96,10 @@ def test_dispatch_reads_today_in_beijing(monkeypatch):
 def test_a_year_written_with_a_dash_is_not_guessed():
     # "2026-Q4" names its year; the yearless rule must not guess another one.
     assert extract_question_facts("2025-Q4的销售额", TODAY).periods == ()
+
+
+@pytest.mark.parametrize("question", ["以上月度数据", "线上月活多少"])
+def test_words_that_only_contain_last_month_are_not_last_month(question):
+    from app.modules.knowledge.rag.validity import explicit_periods
+
+    assert explicit_periods(question, TODAY) == []

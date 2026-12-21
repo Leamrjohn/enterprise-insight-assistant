@@ -45,15 +45,17 @@ _MONTH_RANGE_NO_YEAR = re.compile(rf"(?<![\d年]){_MONTH}\s*月?{_TO}{_MONTH}\s*
 # antigravity #2011: "去年Q1", "今年1-3月", "去年3月" take their year from the
 # prefix, which they consume, so a leftover "去年" does not add a whole year.
 _REL = r"(今年|去年|前年)"
-_REL_QUARTER = re.compile(rf"{_REL}\s*(?:第([一二三四1-4])季度|[Qq]([1-4]))")
+_REL_QUARTER = re.compile(rf"{_REL}\s*(?:第?([一二三四1-4])季度|[Qq]([1-4]))")
 _REL_HALF = re.compile(rf"{_REL}\s*(上|下)半年")
 _REL_MONTH_RANGE = re.compile(rf"{_REL}\s*{_MONTH}\s*月?{_TO}{_MONTH}\s*月")
 _REL_MONTH = re.compile(rf"{_REL}\s*{_MONTH}\s*月")
 # "3月至今", "2023年以来", "年初至今": the period runs up to today.
-_SINCE = re.compile(r"至今|以来|迄今|到现在|到目前为止")
-_MONTH_SINCE = re.compile(rf"(?<![\d年]){_MONTH}\s*月份?\s*(?=至今|以来|迄今)")
-_YEAR_START_SINCE = re.compile(r"年初(?=至今|以来|迄今)")
-_LAST_MONTH = re.compile(r"上个?月")
+_SINCE_WORDS = r"至今|以来|迄今|到现在|到目前为止"
+_SINCE = re.compile(_SINCE_WORDS)
+_MONTH_SINCE = re.compile(rf"(?<![\d年]){_MONTH}\s*月份?\s*(?={_SINCE_WORDS})")
+_YEAR_START_SINCE = re.compile(rf"年初(?={_SINCE_WORDS})")
+# Not "以上月度" or "线上月活".
+_LAST_MONTH = re.compile(r"(?<![以线])上个?月(?![度报活均])")
 _RELATIVE_YEARS = {"今年": 0, "去年": 1, "前年": 2}
 _CURRENT = re.compile(r"现在|目前|当前|现行|最新|如今")
 _ANY_VERSION = re.compile(r"旧版|老版|历史版本|历次|修订前|调整前|原规定|以前的")
@@ -191,7 +193,14 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
             periods.append(_months(today.year - years_ago, 1, 12))
     if since and periods:
         # One span from the earliest start up to today.
-        periods = [(min(start for start, _end in periods), today)]
+        # A future start (a typo like "2027年3月至今") keeps its own end, so the
+        # window never starts after it ends.
+        periods = [
+            (
+                min(start for start, _end in periods),
+                max(today, *(end for _start, end in periods)),
+            )
+        ]
     return periods
 
 
