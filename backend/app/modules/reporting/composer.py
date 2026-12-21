@@ -219,6 +219,9 @@ def _uncontradicted_findings(
     if not kept:
         return []
     finding = report.document_findings[0]
+    # shortcut: citations stay whole, so a chunk that backed only a dropped
+    # sentence is still cited; pass check_support's per-sentence chunk ids into
+    # knowledge_result when answers start mixing several chunks per sentence.
     return [finding.model_copy(update={"statement": "".join(kept).strip()})]
 
 

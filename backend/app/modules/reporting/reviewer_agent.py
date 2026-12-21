@@ -538,8 +538,10 @@ class ReviewerAgent(Agent):
         review_enabled = bool(input.context.get("semantic_review_enabled"))
         if (
             not review_enabled
-            and _is_document_question(plan)
             and report.document_findings
+            # antigravity #2002: any answer resting on documents alone, not only
+            # the document_question intent (a knowledge_only cause or policy).
+            and (_is_document_question(plan) or not report.confirmed_facts)
         ):
             # B1 (decided 2026-12-20, #1987): with semantic review turned off a
             # document question is answered, but never as completed, and says
