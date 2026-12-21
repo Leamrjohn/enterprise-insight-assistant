@@ -68,7 +68,7 @@ from app.modules.organizations.models import (
 )
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
-from app.modules.reporting.validation import validate_report
+from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.service import create_review_request
 from app.modules.runtime.model_governance import (
     ExecutionLeaseLost,
@@ -135,6 +135,9 @@ def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
             .all()
         )
     }
+
+
+REPORT_REJECTED_TEXT = "报告未通过发布前校验，未发布。"
 
 
 def _deterministic_validation_result(
@@ -597,14 +600,25 @@ def _save_workflow_result(
             ),
         ]
     allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
-    report = (
-        validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
-        if isinstance(raw_report, dict)
-        else None
-    )
+    report = None
+    report_rejected = False
+    if isinstance(raw_report, dict):
+        try:
+            report = validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
+        except ReportValidationError as exc:
+            # W0-1: a report the final gate rejects is not published; the task
+            # ends partial with that reason instead of crashing into "failed".
+            logger.warning(
+                "Task %s report rejected before saving: %s", record.id, exc.code
+            )
+            report_rejected = True
+            final_answer = REPORT_REJECTED_TEXT
     deterministic_validation = (
-        _deterministic_validation_result(review_result, report is not None)
+        _deterministic_validation_result(
+            review_result, False if report_rejected else report is not None
+        )
         if report is not None
+        or report_rejected
         or isinstance(review_result.get("answer_validation"), dict)
         else None
     )

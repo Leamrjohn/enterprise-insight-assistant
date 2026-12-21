@@ -55,7 +55,9 @@ class DataEvidence(BaseModel):
 
 
 class MetricAssessment(BaseModel):
-    status: Literal["supported", "insufficient", "irrelevant"]
+    # W0-1: the same statuses metric validation produces ("incomplete": the
+    # comparison scope is partial), so degraded evidence does not crash here.
+    status: Literal["supported", "insufficient", "irrelevant", "incomplete"]
     reason: str = Field(min_length=1)
     metric_definition_ref: str | None = None
     unit: MetricUnit | None = None
