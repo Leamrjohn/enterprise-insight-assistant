@@ -1185,7 +1185,9 @@ def process_analysis_task(self, task_id: int):
                 max_retries=self.max_retries,
                 exc=exc,
             )
-            if exhausted is not None and exhausted[2] == "task_budget_exhausted":
+            # W0-6: a spent retry budget is a stop reason too; it must not fall
+            # through to the generic "failed without retry" path below.
+            if exhausted is not None:
                 _fail_exhausted(db, execution, exhausted)
                 return
             if exhausted is None:

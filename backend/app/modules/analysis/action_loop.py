@@ -339,7 +339,6 @@ class _ActionLoopSession:
         self.finished_analysis: FinishAnalysisArgs | None = None
         self.finished_direct: FinishDirectArgs | None = None
         self.insufficient: ReportInsufficientArgs | None = None
-        self.last_failure: tuple[str, str] | None = None
 
     def _reviewer(self) -> SemanticReviewService:
         if self._semantic_reviewer is None:
@@ -395,31 +394,22 @@ class _ActionLoopSession:
                     )
                 self.semantic_review_attempts += 1
             except ContextBudgetExceeded:
-                self.last_failure = (
-                    "sql_review_context_budget_exceeded",
-                    "SQL 语义复核所需上下文超出预算，未调用模型。",
-                )
                 return ToolReply(
-                    {"error": self.last_failure[1]},
+                    {"error": "SQL 语义复核所需上下文超出预算，未调用模型。"},
                     "unavailable",
-                    self.last_failure[0],
+                    "sql_review_context_budget_exceeded",
                 )
             except (
                 PermanentModelError,
                 RetryableModelError,
                 StructuredOutputError,
             ) as error:
-                self.last_failure = (
-                    "sql_semantic_review_failed",
-                    f"SQL 语义复核未能完成: {error}",
-                )
                 return ToolReply(
-                    {"error": self.last_failure[1]},
+                    {"error": f"SQL 语义复核未能完成: {error}"},
                     "unavailable",
-                    self.last_failure[0],
+                    "sql_semantic_review_failed",
                 )
             if review.decision == "insufficient_schema":
-                self.last_failure = ("insufficient_schema", review.reason)
                 return ToolReply(
                     {
                         "error": review.reason,
@@ -429,7 +419,6 @@ class _ActionLoopSession:
                     "insufficient_schema",
                 )
             if review.decision == "repair":
-                self.last_failure = ("sql_semantic_unsupported", review.reason)
                 return ToolReply(
                     {
                         "error": review.reason,
@@ -440,7 +429,6 @@ class _ActionLoopSession:
                 )
             if metric_assessment.status != "supported":
                 code = "metric_contract_" + metric_assessment.status
-                self.last_failure = (code, metric_assessment.reason)
                 return ToolReply(
                     {"error": metric_assessment.reason}, "repairable", code
                 )
@@ -449,7 +437,6 @@ class _ActionLoopSession:
         result: ToolOutput = self._tools.call("sql_query", {"sql": candidate.sql})
         if not result.success:
             code = result.error_code or "sql_execution_failed"
-            self.last_failure = (code, result.error or "经营数据查询失败。")
             outcome = outcome_of_failure(result)
             detail = (
                 result.model_feedback or result.error
@@ -481,7 +468,6 @@ class _ActionLoopSession:
             metric_assessment=metric_assessment,
         )
         if assessment.status not in ("supported", "no_matching_records"):
-            self.last_failure = (assessment.status, assessment.reason)
             return ToolReply(
                 {
                     "error": assessment.reason,
@@ -530,7 +516,6 @@ class _ActionLoopSession:
         result: ToolOutput = self._tools.call("rag_search", params)
         if not result.success:
             code = result.error_code or "rag_retrieval_failed"
-            self.last_failure = (code, result.error or "文档检索失败。")
             return ToolReply(
                 {"error": result.error or "文档检索失败。"},
                 outcome_of_failure(result),
@@ -872,10 +857,19 @@ class ActionLoopAgent:
                 telemetry=telemetry,
             )
 
-        code, message = session.last_failure or (
-            loop.limit_detail or loop.stop_reason,
-            "探索循环未能获取足够证据，本次分析未完成。",
+        # W0-6: the terminal reason is what stopped the loop, never an earlier
+        # failure the model already moved past.
+        stopped_by_tool = loop.stop_reason in ("denied", "exhausted", "unavailable")
+        code = (
+            (
+                loop.trace[-1].get("error_code")
+                if stopped_by_tool and loop.trace
+                else None
+            )
+            or loop.limit_detail
+            or loop.stop_reason
         )
+        message = "探索循环未能获取足够证据，本次分析未完成。"
         terminal_outcome = (
             "insufficient_evidence"
             if loop.stop_reason in ("limit_reached", "no_progress", "answered_in_text")

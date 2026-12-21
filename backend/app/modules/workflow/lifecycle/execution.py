@@ -473,6 +473,7 @@ def claim_execution(
             error_type, error_message = exhaustion
             candidate.status = "failed"
             candidate.stage = "completed"
+            candidate.completed_at = now
             candidate.active_execution_id = None
             candidate.error_type = error_type
             candidate.error_message = error_message
@@ -964,7 +965,8 @@ def transition_execution(
                 AnalysisTask.stage: stage,
                 AnalysisTask.error_type: error_type,
                 AnalysisTask.error_message: error_message,
-                AnalysisTask.completed_at: now if task_status == "failed" else None,
+                # W0-6: every terminal status records when it ended.
+                AnalysisTask.completed_at: None if task_status == "retrying" else now,
                 AnalysisTask.active_execution_id: None,
             },
             synchronize_session=False,
@@ -1108,6 +1110,7 @@ def recover_expired_executions(
                 error_type, error_message = exhaustion
                 task.status = "failed"
                 task.stage = "completed"
+                task.completed_at = current
                 task.active_execution_id = None
                 task.error_type = error_type
                 task.error_message = error_message
