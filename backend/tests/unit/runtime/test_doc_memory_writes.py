@@ -386,3 +386,22 @@ def test_undo_of_a_forget_refuses_when_the_memory_is_no_longer_forgotten(world):
 
     with pytest.raises(service.WriteConflict):
         _undo(world, forgotten)
+
+
+def test_a_demoted_member_cannot_undo_their_own_write(world):
+    # N-1 / A5-09: undo checks the initiator's current role, as approval does.
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=world["own"].id, name="新名字")
+    )
+    member = (
+        world["db"]
+        .query(CompanyMember)
+        .filter_by(company_id=world["company"].id, user_id=world["analyst"].id)
+        .one()
+    )
+    member.role = "viewer"
+    world["db"].flush()
+
+    with pytest.raises(service.WriteForbidden):
+        _undo(world, operation)
+    assert world["own"].name == "新名字"

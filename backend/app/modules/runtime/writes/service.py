@@ -213,6 +213,15 @@ def undo(
         return None
     if operation.actor_id != actor_id and actor_role not in ADMIN_ROLES:
         raise WriteForbidden("actor may not undo this write operation")
+    if actor_role not in ADMIN_ROLES and not current_member_allowed(
+        db,
+        company_id=company_id,
+        user_id=actor_id,
+        definition=default_registry().get(operation.tool_name),
+    ):
+        # N-1 (user approved #2022): undo is a write too, so the initiator's
+        # current role is checked again, as approval does.
+        raise WriteForbidden("actor may no longer run this tool")
     moment = now or _now()
     handler = HANDLERS.get(operation.tool_name)
     if (
