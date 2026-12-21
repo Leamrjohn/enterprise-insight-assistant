@@ -197,11 +197,37 @@ def _latest_stateful_checkpoint_for_attempt(
     )
 
 
-def latest_workflow_state(db: Session, *, attempt_id: int) -> dict | None:
-    """W0-4: the last graph state this attempt saved, to publish on a stop."""
-    checkpoint = _latest_stateful_checkpoint_for_attempt(db, attempt_id=attempt_id)
-    state = checkpoint.state_patch.get("workflow_state") if checkpoint else None
-    return dict(state) if isinstance(state, dict) else None
+def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
+    """W0-4: the newest graph state of this attempt holding a reviewed report
+    that passed the reviewer's checks, to publish on a budget or time stop.
+
+    Not simply the last checkpoint: a retry or replan clears the review before
+    the next round starts, so the stop usually lands after that.
+    """
+    checkpoints = (
+        db.query(WorkflowCheckpoint)
+        .filter(
+            WorkflowCheckpoint.execution_attempt_id == attempt_id,
+            WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
+        )
+        .order_by(WorkflowCheckpoint.id.desc())
+        .all()
+    )
+    for checkpoint in checkpoints:
+        state = checkpoint.state_patch.get("workflow_state")
+        if not isinstance(state, dict):
+            continue
+        review = state.get("review_result") or {}
+        answer = state.get("final_answer")
+        if (
+            isinstance(review, dict)
+            and isinstance(review.get("report"), dict)
+            and review.get("review_outcome") != "validation_failed"
+            and isinstance(answer, str)
+            and answer.strip()
+        ):
+            return dict(state)
+    return None
 
 
 def _latest_stateful_checkpoint_before(

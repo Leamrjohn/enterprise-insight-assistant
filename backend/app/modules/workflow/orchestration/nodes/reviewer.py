@@ -14,6 +14,7 @@ from app.modules.workflow.orchestration.nodes._common import (
     _effective_question,
 )
 from app.modules.workflow.orchestration.state import WorkflowState
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ def _flag_contradicted_memories(state: WorkflowState, review_result: dict) -> No
             db, company_id=company_id, flags=flags, allowed_ids=allowed_ids
         )
         db.commit()
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception:
         db.rollback()
         logger.exception("Could not flag contradicted memories")

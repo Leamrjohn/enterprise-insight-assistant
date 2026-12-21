@@ -1,5 +1,6 @@
 """Celery 任务入口：读取已提交任务，执行 LangGraph，并保存图的结果。"""
 
+import copy
 import errno
 import logging
 import random as _random
@@ -42,7 +43,7 @@ from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.models import Documents  # noqa: F401
+from app.modules.documents.models import Documents
 from app.modules.evaluation.result_fingerprint import (
     result_fingerprint_from_data_result,
     revenue_month_comparison_fingerprint_from_data_result,
@@ -87,7 +88,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
-    latest_workflow_state,
+    latest_reviewed_state,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -132,12 +133,19 @@ def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
         row[0]
         for row in (
             db.query(DocumentChunk.id)
-            .filter(DocumentChunk.document_id.in_(document_ids))
+            .join(Documents, Documents.id == DocumentChunk.document_id)
+            .filter(
+                DocumentChunk.document_id.in_(document_ids),
+                # A document retired after approval is not published from.
+                Documents.retired_at.is_(None),
+            )
             .all()
         )
     }
 
 
+# Where a held task keeps its conversation state until approval.
+HELD_STATE_KEY = "held_conversation_state"
 REPORT_REJECTED_TEXT = "报告未通过发布前校验，未发布。"
 
 
@@ -494,18 +502,23 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     validation, the review hold, cancellation and lease checks all apply, and
     the stop reason makes it partial.  False when nothing reviewed was kept.
     """
-    state = latest_workflow_state(db, attempt_id=execution.attempt.id)
-    review = (state or {}).get("review_result") or {}
-    answer = (state or {}).get("final_answer")
-    if not isinstance(review.get("report"), dict) or not isinstance(answer, str):
-        return False
+    state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
     record = db.get(AnalysisTask, execution.attempt.task_id)
-    if record is None or not answer:
+    if state is None or record is None:
         return False
-    terminal = {**((state or {}).get("terminal_result") or {}), "reason": reason}
+    try:
+        # A report the final gate would reject is no kept result: the stop
+        # keeps its own reason (and stays retryable) instead.
+        validate_report(
+            copy.deepcopy(state["review_result"]["report"]),
+            allowed_chunk_ids=_frozen_allowed_chunk_ids(db, task_id=record.id),
+        )
+    except ReportValidationError:
+        return False
+    terminal = {**(state.get("terminal_result") or {}), "reason": reason}
     try:
         _save_workflow_result(
-            db, record, execution, {**(state or {}), "terminal_result": terminal}
+            db, record, execution, {**state, "terminal_result": terminal}
         )
     except Exception:
         logger.exception("Task %s could not publish its kept result", record.id)
@@ -749,6 +762,10 @@ def _save_workflow_result(
     held = task_status == "awaiting_review"
     if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
+        # antigravity #2002: the user's own constraints this round are kept
+        # and saved when the draft is approved (a rejection drops them).
+        if workflow_result.get("conversation_state") is not None:
+            result_data[HELD_STATE_KEY] = workflow_result["conversation_state"]
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -801,6 +818,7 @@ def _publish_approved_draft(
     if report.status not in ("completed", "partial"):
         raise ValueError("approved review draft is not a publishable report")
     result_data.pop("review_publish_only", None)
+    held_state = result_data.pop(HELD_STATE_KEY, None)
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
@@ -828,6 +846,7 @@ def _publish_approved_draft(
         return
     db.refresh(record)
     _remember_report(db, record, report)
+    _save_conversation_state(db, record, held_state)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(db, record, status=report.status, content=summary)
     db.commit()

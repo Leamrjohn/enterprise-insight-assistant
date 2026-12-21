@@ -20,6 +20,7 @@ from app.modules.runtime.tools.authorization import current_member_allowed
 from app.modules.runtime.tools.definition import ToolDefinition
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.writes.models import WriteOperation
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import BaseModel
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -245,6 +246,8 @@ def _apply(db: Session, operation: WriteOperation, *, now: datetime) -> None:
         operation.status = "failed"
         operation.error_code = rejected.code
         return
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception:  # noqa: BLE001 - The row keeps the failure; no exception text.
         savepoint.rollback()
         logger.warning(

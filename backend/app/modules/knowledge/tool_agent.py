@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 
 from app.core.config.snapshot import runtime_settings
+from app.core.exceptions import RetryableModelError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
@@ -296,6 +297,10 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
                 error_code=failure.error_code if failure else loop.stop_reason,
                 attempts=session.attempts,
             )
+        if loop.stop_reason == "model_retryable_error":
+            # W0-7 (antigravity #2002): the gateway already spent its retries;
+            # the fixed route would hit it again at once.  The task retries.
+            raise RetryableModelError("tool loop model call failed transiently")
         # Lost its way without an answer: the fixed route takes this question.
         output = super().run(input)
         output.attempts = {

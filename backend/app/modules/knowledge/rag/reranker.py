@@ -6,6 +6,7 @@ from typing import Protocol
 
 from app.core.exceptions import RerankingError
 from app.modules.knowledge.rag.engine import EvidenceRef
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,8 @@ class LocalCrossEncoderReranker:
                 activation_fn=Sigmoid(),
                 show_progress_bar=False,
             )
+        except SoftTimeLimitExceeded:
+            raise  # the task is out of time, not this step
         except Exception as exc:
             raise RerankingError("Failed to rerank retrieved evidence") from exc
 

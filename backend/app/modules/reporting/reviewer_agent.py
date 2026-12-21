@@ -478,12 +478,21 @@ class ReviewerAgent(Agent):
                 f"{data_summary}\n"
                 "文档中的原因说明与已确认经营数据存在冲突，未将其作为可能原因发布。"
             )
+            if report.document_findings:
+                # A1: the document sentences the data does not contradict stay.
+                finding = report.document_findings[0]
+                kept_citations = " ".join(
+                    f"[引用:{chunk_id}]" for chunk_id in finding.citation_chunk_ids
+                )
+                answer += f"\n文档说明：{finding.statement}\n文档引用：{kept_citations}"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
                 user_id=input.user_id,
                 data_result=data_result,
-                knowledge_evidences=[],
+                knowledge_evidences=knowledge_evidences
+                if report.document_findings
+                else [],
                 citation_validator=self._citation_validator,
             )
             if not valid:
@@ -512,8 +521,12 @@ class ReviewerAgent(Agent):
                         report,
                         review_status="partial",
                         data_available=True,
-                        knowledge_available=False,
-                        citation_chunk_ids=[],
+                        knowledge_available=bool(report.document_findings),
+                        citation_chunk_ids=[
+                            chunk_id
+                            for finding in report.document_findings
+                            for chunk_id in finding.citation_chunk_ids
+                        ],
                         limitations=[
                             limitation.message for limitation in report.limitations
                         ],
@@ -522,16 +535,36 @@ class ReviewerAgent(Agent):
                     )
                 ],
             )
+        review_enabled = bool(input.context.get("semantic_review_enabled"))
         if (
-            (
+            not review_enabled
+            and report.document_findings
+            # antigravity #2002: any answer resting on documents alone, not only
+            # the document_question intent (a knowledge_only cause or policy).
+            and (_is_document_question(plan) or not report.confirmed_facts)
+        ):
+            # B1 (decided 2026-12-20, #1987): with semantic review turned off a
+            # document question is answered, but never as completed, and says
+            # its documents were only checked for real citations.
+            report = report.model_copy(
+                update={
+                    "status": "partial",
+                    "limitations": [
+                        *report.limitations,
+                        Limitation(
+                            code="semantic_review_disabled",
+                            message="资料未经语义复核，只核对了引用确实存在于资料中。",
+                            next_step="开启语义复核后重新提问，可得到经复核的结论。",
+                        ),
+                    ],
+                }
+            )
+        if (
+            review_enabled
+            and (
                 _is_document_question(plan)
-                or (
-                    input.context.get("semantic_review_enabled")
-                    and (
-                        semantic_review is None
-                        or semantic_review.verdict != "supported"
-                    )
-                )
+                or semantic_review is None
+                or semantic_review.verdict != "supported"
             )
             and knowledge_answer
             and citation_chunk_ids

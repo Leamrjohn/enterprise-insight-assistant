@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from app.modules.conversations.repository import get_assistant_message_by_task_id
 from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.models import Documents
 from app.modules.documents.repository import visible_document_ids
 from app.modules.identity.models import User
 from app.modules.reporting.schemas import FinalAnalysisReport
@@ -83,18 +84,33 @@ def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bo
         return False
     if reviewer_id != task.user_id and _has_input_artifacts(db, task.id):
         return False
-    chunk_ids = _cited_chunk_ids((task.result_data or {}).get("report_draft") or {})
+    draft = (task.result_data or {}).get("report_draft") or {}
+    chunk_ids = _cited_chunk_ids(draft)
     if not chunk_ids:
         return True
-    document_ids = {
-        document_id
-        for (document_id,) in db.query(DocumentChunk.document_id).filter(
-            DocumentChunk.id.in_(chunk_ids)
-        )
+    # A chunk re-split or deleted while the draft waited is no longer in the
+    # table; the document id the draft recorded for it still says whose it is.
+    document_of = {
+        citation.get("chunk_id"): citation.get("document_id")
+        for citation in draft.get("document_citations") or []
+        if isinstance(citation.get("document_id"), int)
     }
-    # Chunks that no longer exist show nothing; approval then fails validation.
+    document_of.update(
+        db.query(DocumentChunk.id, DocumentChunk.document_id)
+        .filter(DocumentChunk.id.in_(chunk_ids))
+        .all()
+    )
+    if not chunk_ids <= document_of.keys():
+        return False  # a citation whose document is unknown shows nothing
+    document_ids = {document_of[chunk_id] for chunk_id in chunk_ids}
+    # Retired documents still count: whoever may read one may see and reject
+    # the draft; approving it fails validation and sends it back.
     return document_ids <= visible_document_ids(
-        db, company_id=task.company_id, user_id=reviewer_id, document_ids=document_ids
+        db,
+        company_id=task.company_id,
+        user_id=reviewer_id,
+        document_ids=document_ids,
+        include_retired=True,
     )
 
 
@@ -116,8 +132,11 @@ def _validated_draft(db: Session, task: AnalysisTask) -> FinalAnalysisReport:
     ]
     allowed = {
         chunk_id
-        for (chunk_id,) in db.query(DocumentChunk.id).filter(
-            DocumentChunk.document_id.in_(document_ids)
+        for (chunk_id,) in db.query(DocumentChunk.id)
+        .join(Documents, Documents.id == DocumentChunk.document_id)
+        .filter(
+            DocumentChunk.document_id.in_(document_ids),
+            Documents.retired_at.is_(None),
         )
     }
     try:
