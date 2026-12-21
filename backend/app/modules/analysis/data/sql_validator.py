@@ -1,5 +1,7 @@
 """Read-only SQL validation with a tenant snapshot table boundary."""
 
+import re
+
 import sqlglot
 from app.modules.analysis.catalog.semantic_catalog import is_allowed_table
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -21,8 +23,10 @@ def validate_sql(
     """
     statement = _parse_single_select(sql)
     _validate_no_side_effects(statement)
+    _validate_no_credentials(statement)
     _validate_cte_names(statement, allowed_tables, catalog)
     _validate_tables(statement, allowed_tables, catalog)
+    _validate_joins_have_conditions(statement)
 
 
 def _parse_single_select(sql: str) -> exp.Select:
@@ -131,6 +135,81 @@ def _validate_no_side_effects(statement: exp.Select) -> None:
             denied = _denied_function_name(node)
             if denied is not None:
                 raise ValueError(f"函数 {denied} 不允许在业务查询中使用")
+
+
+# W0-16 (user approved #2031): account secrets are never business data.
+_CREDENTIAL_COLUMN = re.compile(
+    r"(?:^|_)(?:password|passwd|pwd|secret|api_?key|private_?key|credentials?)"
+    r"(?:_|$)|(?:^|_)(?:token|salt)$|密码|口令",
+    re.IGNORECASE,
+)
+
+
+def _validate_no_credentials(statement: exp.Select) -> None:
+    for column in statement.find_all(exp.Column):
+        if _CREDENTIAL_COLUMN.search(column.name):
+            raise ValueError(f"列 {column.name!r} 是账号凭据，不允许查询")
+
+
+def _source_select(source: exp.Expression | None) -> exp.Expression | None:
+    """The SELECT behind a subquery or a visible CTE name; None for a table."""
+    select: exp.Expression | None = None
+    if isinstance(source, exp.Subquery):
+        select = source.this
+    elif isinstance(source, exp.Table) and not source.db:
+        name = _folded(source.this)
+        if name in _visible_cte_names(source):
+            node = source.parent
+            while node is not None and select is None:
+                with_ = node.args.get("with_") if node.args else None
+                for cte in getattr(with_, "expressions", []) or []:
+                    if _cte_name(cte) == name:
+                        select = cte.this
+                        break
+                node = node.parent
+    return select
+
+
+def _aggregates(select: exp.Expression | None) -> bool:
+    return isinstance(select, exp.Select) and any(
+        expression.find(exp.AggFunc) for expression in select.expressions
+    )
+
+
+def _aggregated_source(source: exp.Expression | None) -> bool:
+    """A CTE or subquery that aggregates, so it holds few rows: "当月, 上月"."""
+    select = _source_select(source)
+    return isinstance(select, exp.Select) and (
+        bool(select.args.get("group")) or _aggregates(select)
+    )
+
+
+def _one_row_source(source: exp.Expression | None) -> bool:
+    """An aggregate without GROUP BY: exactly one row, so it multiplies nothing."""
+    select = _source_select(source)
+    return (
+        isinstance(select, exp.Select)
+        and not select.args.get("group")
+        and _aggregates(select)
+    )
+
+
+def _validate_joins_have_conditions(statement: exp.Select) -> None:
+    """W0-16 (option A): a join needs ON or USING; CROSS JOIN and tables listed
+    with commas multiply row counts before any limit applies.  Aggregated CTEs
+    or subqueries ("当月, 上月, 去年同期") may still be put side by side."""
+    for join in statement.find_all(exp.Join):
+        conditioned = join.args.get("on") or join.args.get("using")
+        if conditioned and join.args.get("kind", "").upper() != "CROSS":
+            continue
+        select = join.parent
+        from_ = select.args.get("from_") if isinstance(select, exp.Select) else None
+        sides = [join.this, getattr(from_, "this", None)]
+        if not (
+            any(_one_row_source(side) for side in sides)
+            or all(_aggregated_source(side) for side in sides)
+        ):
+            raise ValueError("表之间必须用 JOIN … ON 写明连接条件，不允许直接相乘")
 
 
 def _folded(identifier: exp.Expression | None) -> str:
