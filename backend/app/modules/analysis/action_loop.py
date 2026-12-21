@@ -596,11 +596,13 @@ def _history_texts(context: dict[str, Any] | None) -> list[str]:
     texts = [
         str(c.get("content") or "") for c in context.get("standing_constraints") or []
     ]
-    for constraint in state.get("constraints") or []:
+    # apply_update keys constraints by dimension: {"region": {"value", "quote", ...}}.
+    for dimension, constraint in (state.get("constraints") or {}).items():
+        texts.append(str(dimension))
         if isinstance(constraint, dict):
             texts.extend(
                 str(constraint[key])
-                for key in ("dimension", "value", "quote")
+                for key in ("value", "quote")
                 if constraint.get(key)
             )
     texts.extend(str(e) for e in (state.get("subject") or {}).get("entities") or [])

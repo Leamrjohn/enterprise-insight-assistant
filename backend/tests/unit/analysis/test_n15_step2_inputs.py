@@ -1,10 +1,12 @@
 """N-15 step 2: plan review, table seeding, repair and subject keep the conversation."""
 
 import json
+from types import SimpleNamespace
 
 from app.modules.analysis.action_loop import _history_texts
 from app.modules.analysis.planner.planning import build_planning_repair_prompt
 from app.modules.conversations.state import empty_state
+from app.modules.conversations.state_update import apply_update
 from app.modules.reporting.semantic_review_service import _review_history
 from app.modules.workflow.tasks import _state_with_subject
 from pydantic import BaseModel, ValidationError
@@ -27,12 +29,24 @@ def test_plan_review_without_them_is_unchanged():
 
 
 def test_table_seeding_reads_the_conditions_still_in_force():
-    state = {
-        **empty_state(),
-        "constraints": [{"dimension": "region", "op": "=", "value": "华东"}],
-    }
+    # The state as apply_update really leaves it: constraints keyed by dimension.
+    state, rejected = apply_update(
+        empty_state(),
+        [
+            {
+                "dimension": "region",
+                "op": "include",
+                "value": "华东",
+                "source_message_id": 1,
+                "quote": "只看华东区",
+            }
+        ],
+        [SimpleNamespace(id=1, role="user", content="后面都只看华东区。")],
+    )
+    assert not rejected
     texts = _history_texts({**STANDING, "conversation_state": state})
-    assert "以后只看华东区。" in texts and "华东" in texts
+    assert "以后只看华东区。" in texts
+    assert {"region", "华东", "只看华东区"} <= set(texts)
 
 
 def test_the_repair_prompt_explains_the_standing_requests():

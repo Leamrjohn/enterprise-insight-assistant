@@ -227,8 +227,9 @@ def create_conversation_task_service(
         )
         # N-15: a message the length budget left out counts as outside the
         # window, so the standing-requirement scan and the summary still see it.
-        history_start = oldest_shown_message_id(conversation_context_snapshot) or (
-            messages[-MAX_CONTEXT_MESSAGES:][0].id if messages else user_message.id
+        # Nothing shown at all: every earlier message is outside the window.
+        history_start = (
+            oldest_shown_message_id(conversation_context_snapshot) or user_message.id
         )
         standing_constraints = find_standing_constraints(
             get_older_user_messages(
