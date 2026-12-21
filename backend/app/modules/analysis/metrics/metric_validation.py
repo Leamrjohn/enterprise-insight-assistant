@@ -1043,6 +1043,23 @@ def equality_filters(sql: str) -> set[str] | None:
     return pairs
 
 
+def grouping_columns(sql: str) -> set[str] | None:
+    """Columns a query groups its rows by (M-1): a per-customer result and a
+    total over the same filters are different subjects.  None when unparsable."""
+    try:
+        statement = sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError:
+        return None
+    aliases = {
+        table.alias_or_name: table.name for table in statement.find_all(exp.Table)
+    }
+    return {
+        _canonical_column(column, aliases)
+        for group in statement.find_all(exp.Group)
+        for column in group.find_all(exp.Column)
+    }
+
+
 def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
     # With one table in the query an unqualified column can only belong to it.
     if not column.table and len(aliases) == 1:
