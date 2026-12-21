@@ -225,15 +225,16 @@ def create_conversation_task_service(
         conversation_context_snapshot = build_conversation_context(
             messages,
         )
+        # N-15: a message the length budget left out counts as outside the
+        # window, so the standing-requirement scan and the summary still see it.
+        history_start = oldest_shown_message_id(conversation_context_snapshot) or (
+            messages[-MAX_CONTEXT_MESSAGES:][0].id if messages else user_message.id
+        )
         standing_constraints = find_standing_constraints(
             get_older_user_messages(
                 db,
                 conversation_id=conversation_id,
-                before_message_id=(
-                    messages[-MAX_CONTEXT_MESSAGES:][0].id
-                    if messages
-                    else user_message.id
-                ),
+                before_message_id=history_start,
             )
         )
         if standing_constraints:
@@ -256,7 +257,7 @@ def create_conversation_task_service(
                 "version": loaded.version,
                 "items": planner_summary(
                     loaded.summary,
-                    window_start_id=messages[-MAX_CONTEXT_MESSAGES:][0].id,
+                    window_start_id=history_start,
                 ),
             }
         # W0-2a: no held draft reaches the Planner, in history or summary.
@@ -538,6 +539,24 @@ def _token_limited_prefix(content: str, max_tokens: int) -> str:
         else:
             high = middle - 1
     return content[:low]
+
+
+def oldest_shown_message_id(context: dict) -> int | None:
+    """The oldest message the history actually shows, after length limits."""
+    return min((m["id"] for m in context.get("messages") or []), default=None)
+
+
+def context_window_start(messages: list) -> int | None:
+    """N-15: like summary_update.window_start, but a message the length
+    budget leaves out also counts as outside the window; None when nothing is.
+    """
+    shown = oldest_shown_message_id(
+        build_conversation_context(messages[-MAX_CONTEXT_MESSAGES:])
+    )
+    oldest = next((m.id for m in messages if (m.content or "").strip()), None)
+    if shown is None or oldest is None or oldest >= shown:
+        return None
+    return shown
 
 
 def build_conversation_context(
