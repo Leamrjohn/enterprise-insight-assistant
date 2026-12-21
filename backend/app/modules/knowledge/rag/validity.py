@@ -42,6 +42,18 @@ _QUARTER_NO_YEAR = re.compile(
     r"第([一二三四1-4])季度|(?<![A-Za-z\d\-])[Qq]([1-4])(?!\d)"
 )
 _MONTH_RANGE_NO_YEAR = re.compile(rf"(?<![\d年]){_MONTH}\s*月?{_TO}{_MONTH}\s*月")
+# antigravity #2011: "去年Q1", "今年1-3月", "去年3月" take their year from the
+# prefix, which they consume, so a leftover "去年" does not add a whole year.
+_REL = r"(今年|去年|前年)"
+_REL_QUARTER = re.compile(rf"{_REL}\s*(?:第([一二三四1-4])季度|[Qq]([1-4]))")
+_REL_HALF = re.compile(rf"{_REL}\s*(上|下)半年")
+_REL_MONTH_RANGE = re.compile(rf"{_REL}\s*{_MONTH}\s*月?{_TO}{_MONTH}\s*月")
+_REL_MONTH = re.compile(rf"{_REL}\s*{_MONTH}\s*月")
+# "3月至今", "2023年以来", "年初至今": the period runs up to today.
+_SINCE = re.compile(r"至今|以来|迄今|到现在|到目前为止")
+_MONTH_SINCE = re.compile(rf"(?<![\d年]){_MONTH}\s*月份?\s*(?=至今|以来|迄今)")
+_YEAR_START_SINCE = re.compile(r"年初(?=至今|以来|迄今)")
+_LAST_MONTH = re.compile(r"上个?月")
 _RELATIVE_YEARS = {"今年": 0, "去年": 1, "前年": 2}
 _CURRENT = re.compile(r"现在|目前|当前|现行|最新|如今")
 _ANY_VERSION = re.compile(r"旧版|老版|历史版本|历次|修订前|调整前|原规定|以前的")
@@ -83,6 +95,7 @@ def _months(year: int, first: int, last: int) -> tuple[date, date]:
 
 def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
     periods: list[tuple[date, date]] = []
+    since = bool(_SINCE.search(question))
 
     def consume(pattern: re.Pattern, build) -> None:
         nonlocal question
@@ -133,6 +146,34 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
         lambda m: _months(int(m[1]), _number(m[2]), _number(m[2])),
     )
     consume(_YEAR, lambda m: _months(int(m[1]), 1, 12))
+
+    def rel_year(word: str) -> int:
+        return today.year - _RELATIVE_YEARS[word]
+
+    consume(
+        _REL_QUARTER,
+        lambda m: _months(
+            rel_year(m[1]), _number(m[2] or m[3]) * 3 - 2, _number(m[2] or m[3]) * 3
+        ),
+    )
+    consume(
+        _REL_HALF,
+        lambda m: _months(rel_year(m[1]), *((1, 6) if m[2] == "上" else (7, 12))),
+    )
+    consume(
+        _REL_MONTH_RANGE,
+        lambda m: month_range(rel_year(m[1]), _number(m[2]), _number(m[3])),
+    )
+    consume(
+        _REL_MONTH,
+        lambda m: month_range(rel_year(m[1]), _number(m[2]), _number(m[2])),
+    )
+    consume(_MONTH_SINCE, lambda m: month_range(None, _number(m[1]), _number(m[1])))
+    consume(_YEAR_START_SINCE, lambda _m: _months(today.year, 1, 1))
+    previous = date(today.year, today.month, 1) - timedelta(days=1)
+    consume(
+        _LAST_MONTH, lambda _m: _months(previous.year, previous.month, previous.month)
+    )
     consume(
         _QUARTER_NO_YEAR,
         lambda m: month_range(
@@ -148,6 +189,9 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
     for word, years_ago in _RELATIVE_YEARS.items():
         if word in question:
             periods.append(_months(today.year - years_ago, 1, 12))
+    if since and periods:
+        # One span from the earliest start up to today.
+        periods = [(min(start for start, _end in periods), today)]
     return periods
 
 

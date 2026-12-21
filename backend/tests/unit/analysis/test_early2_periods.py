@@ -25,6 +25,17 @@ TODAY = date(2026, 5, 20)
         ("Q1的销售额", date(2026, 1, 1), date(2026, 3, 31)),
         ("Q3的销售额", date(2025, 7, 1), date(2025, 9, 30)),
         ("第二季度的规定", date(2026, 4, 1), date(2026, 6, 30)),
+        # antigravity #2011: a relative year prefix sets the year, once.
+        ("去年Q1的销售额", date(2025, 1, 1), date(2025, 3, 31)),
+        ("去年1-3月的销售额", date(2025, 1, 1), date(2025, 3, 31)),
+        ("今年3月的销售额", date(2026, 3, 1), date(2026, 3, 31)),
+        ("去年上半年的规定", date(2025, 1, 1), date(2025, 6, 30)),
+        # ... and "since" runs up to today.
+        ("3月至今的销售额", date(2026, 3, 1), TODAY),
+        ("年初至今的回款", date(2026, 1, 1), TODAY),
+        ("2025年3月至今的销售额", date(2025, 3, 1), TODAY),
+        ("2023年以来的规定", date(2023, 1, 1), TODAY),
+        ("上个月的销售额", date(2026, 4, 1), date(2026, 4, 30)),
     ],
 )
 def test_both_sides_read_the_same_period(question, start, end):
