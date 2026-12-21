@@ -156,6 +156,8 @@ class KnowledgeAgent(Agent):
                 attempts=attempts,
             )
         data = result.data or {}
+        if data.get("degraded"):
+            attempts = {**attempts, "degraded": ["rerank"]}
         if data.get("unindexed_document_ids"):
             attempts = {
                 **attempts,

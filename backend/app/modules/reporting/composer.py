@@ -73,6 +73,8 @@ def compose_report(
         if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
         else 0,
         unindexed=len(_unindexed(data_result, knowledge_result)),
+        not_reranked="rerank"
+        in ((knowledge_result.get("attempts") or {}).get("degraded") or []),
     )
     if unverified and document_findings:
         # Decision 55 item 8: not a note, so the report is partial.
@@ -282,8 +284,18 @@ def _limitations(
     truncated: bool = False,
     rows_listed: int = 0,
     unindexed: int = 0,
+    not_reranked: bool = False,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if not_reranked and citations:
+        # Decision 55 item 7: a note, not a gap; the excerpts are still sound.
+        limitations.append(
+            Limitation(
+                code="documents_not_reranked",
+                message="文档片段按检索相似度排序，未经重排，最相关的内容不一定排在最前。",
+                next_step="如需更精确的引用，可稍后重新提问。",
+            )
+        )
     if unindexed:
         # W0-12: a document without its index was left out of the search.
         limitations.append(

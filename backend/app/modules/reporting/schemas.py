@@ -56,7 +56,15 @@ class DataEvidence(BaseModel):
 
 # Limitations that state a premise or a note, not a gap in the evidence.
 # N-3: "facts_first_rows" only says the facts list the first rows.
-NOTE_CODES = frozenset({"assumption", "suspected_data", "all_time", "facts_first_rows"})
+NOTE_CODES = frozenset(
+    {
+        "assumption",
+        "suspected_data",
+        "all_time",
+        "facts_first_rows",
+        "documents_not_reranked",
+    }
+)
 
 
 class MetricAssessment(BaseModel):
