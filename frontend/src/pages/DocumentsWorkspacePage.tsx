@@ -101,11 +101,15 @@ export function DocumentsWorkspacePage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // N-4: a cited document cannot be deleted; offer to retire it instead.
+  const [retireCandidate, setRetireCandidate] = useState<DocumentItem | null>(null);
+  const [retiredDocs, setRetiredDocs] = useState<DocumentItem[] | null>(null);
 
   const chunksAbortRef = useRef<AbortController | null>(null);
 
   const selected = documents.find((d) => d.id === selectedId) ?? null;
   const canCreate = user.role !== "viewer";
+  const isManager = user.role === "owner" || user.role === "admin";
   const canMutate = (doc: DocumentItem) =>
     user.role === "owner" ||
     user.role === "admin" ||
@@ -322,6 +326,7 @@ export function DocumentsWorkspacePage({
 
   async function handleConfirmDelete() {
     if (!deletingTarget) return;
+    setRetireCandidate(null);
     setBusy(true);
     setError("");
     setNotice("");
@@ -338,9 +343,51 @@ export function DocumentsWorkspacePage({
       setNotice(`已删除资料“${removedName}”。`);
     } catch (reason) {
       if (handleAuth(reason)) return;
+      if (reason instanceof ApiError && reason.status === 409) {
+        setRetireCandidate(deletingTarget);
+        setDeletingTarget(null);
+      }
       setError(errMsg(reason));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function proposeDocumentWrite(
+    action: "retire" | "restore",
+    doc: DocumentItem,
+  ) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const operation =
+        action === "retire"
+          ? await api.retireDocument(doc.id, "资料已被历史分析引用，改为停用")
+          : await api.restoreDocument(doc.id, "资料页申请恢复启用");
+      setRetireCandidate(null);
+      setNotice(
+        `已提交${action === "retire" ? "停用" : "恢复启用"}“${doc.name}”的申请（写操作 #${operation.id}），管理员批准后生效。`,
+      );
+    } catch (reason) {
+      if (handleAuth(reason)) return;
+      setError(errMsg(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleRetired() {
+    if (retiredDocs) {
+      setRetiredDocs(null);
+      return;
+    }
+    setError("");
+    try {
+      setRetiredDocs(await api.retiredDocuments());
+    } catch (reason) {
+      if (handleAuth(reason)) return;
+      setError(errMsg(reason));
     }
   }
 
@@ -458,6 +505,18 @@ export function DocumentsWorkspacePage({
             {notice}
           </p>
         )}
+        {retireCandidate && (
+          <div className="v3-ws-item-actions">
+            <button
+              type="button"
+              className="v3-btn-text-danger"
+              disabled={busy}
+              onClick={() => void proposeDocumentWrite("retire", retireCandidate)}
+            >
+              申请停用“{retireCandidate.name}”
+            </button>
+          </div>
+        )}
 
         {!canCreate && (
           <p className="v3-chat-readonly-note">
@@ -473,6 +532,39 @@ export function DocumentsWorkspacePage({
           <section className="v3-ws-card" aria-label="录入新文本资料">
             <h3>录入文本资料</h3>
             {renderForm("create")}
+          </section>
+        )}
+
+        {isManager && (
+          <section className="v3-ws-card" aria-label="已停用资料">
+            <div className="v3-ws-head">
+              <h3>已停用资料</h3>
+              <button type="button" className="v3-btn-secondary" onClick={() => void toggleRetired()}>
+                {retiredDocs ? "收起" : "查看已停用资料"}
+              </button>
+            </div>
+            {retiredDocs &&
+              (retiredDocs.length ? (
+                <div className="v3-ws-list">
+                  {retiredDocs.map((doc) => (
+                    <article key={doc.id} className="v3-ws-item">
+                      <strong>{doc.name}</strong>
+                      <div className="v3-ws-item-actions">
+                        <button
+                          type="button"
+                          className="v3-btn-secondary"
+                          disabled={busy}
+                          onClick={() => void proposeDocumentWrite("restore", doc)}
+                        >
+                          申请恢复启用
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="v3-ws-empty">没有已停用的资料。</p>
+              ))}
           </section>
         )}
 
@@ -615,7 +707,7 @@ export function DocumentsWorkspacePage({
         open={deletingTarget !== null}
         title="确认删除文档资料"
         targetLabel={deletingTarget ? deletingTarget.name : ""}
-        description="删除后该资料及其检索分块将立即移除，不再作为后续经营分析的文档证据。"
+        description="未被历史分析引用的资料会连同检索分块一并删除；已被引用的资料不能删除，只能申请停用。"
         confirmLabel="确认删除"
         busy={busy}
         onConfirm={handleConfirmDelete}
