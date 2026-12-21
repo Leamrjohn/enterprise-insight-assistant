@@ -183,17 +183,30 @@ def _enqueue_indexing(document_id: int, company_id: int) -> None:
     cast(Any, process_document_task).delay(document_id, company_id)
 
 
+_PENDING_INDEXING_KEY = "pending_document_indexing"
+
+
 def _index_after_commit(db: Session, document: Documents) -> None:
     """Chunk and embed in the worker once the row is committed, never inline."""
     document_id, company_id = document.id, document.company_id
     assert company_id is not None
-    # A rolled-back write still enqueues; the task finds no pending row and stops.
-    event.listen(
-        db,
-        "after_commit",
-        lambda _session: _enqueue_indexing(document_id, company_id),
-        once=True,
-    )
+    db.info.setdefault(_PENDING_INDEXING_KEY, []).append((document_id, company_id))
+
+
+@event.listens_for(Session, "after_commit")
+def _dispatch_pending_indexing(session: Session) -> None:
+    # W0-12 (antigravity #2009): releasing the write's savepoint fires this
+    # too, before the outer transaction commits and the worker can see the row.
+    if session.in_nested_transaction():
+        return
+    for document_id, company_id in session.info.pop(_PENDING_INDEXING_KEY, None) or []:
+        _enqueue_indexing(document_id, company_id)
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_pending_indexing(session: Session) -> None:
+    if not session.in_nested_transaction():
+        session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
 def _imported_document(

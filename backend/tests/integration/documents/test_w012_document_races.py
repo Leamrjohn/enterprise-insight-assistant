@@ -213,3 +213,123 @@ def test_the_report_says_a_document_was_skipped():
     )
     assert "documents_not_indexed" in {item.code for item in report.limitations}
     assert report.status == "partial"
+
+
+# antigravity #2009 follow-ups
+
+
+def test_an_edit_between_the_claim_and_the_run_is_not_overwritten(
+    document_row, monkeypatch
+):
+    db, document_id, company_id = document_row
+    from app.core.settings import get_settings as real_settings
+
+    def edit_and_claim_then_settings():
+        # Right after A's claim commits: an edit, and worker B claims it.
+        _edit(document_id, company_id)
+        other = SessionLocal()
+        try:
+            set_tenant_scope(other, company_id)
+            other.execute(
+                update(Documents)
+                .where(Documents.id == document_id)
+                .values(status="processing", updated_at=func.now())
+            )
+            other.commit()
+        finally:
+            other.close()
+        return real_settings()
+
+    monkeypatch.setattr(document_tasks, "get_settings", edit_and_claim_then_settings)
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(lambda: None))
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    document, chunks = _stored(db, document_id)
+    # A drops its run: B owns the row, still processing, and nothing was written.
+    assert document.status == "processing"
+    assert chunks == []
+
+
+def test_one_failed_requeue_does_not_stop_the_others(document_row, monkeypatch):
+    db, document_id, company_id = document_row
+    db.execute(
+        update(Documents)
+        .where(Documents.id == document_id)
+        .values(
+            updated_at=func.now() - document_tasks.STRANDED_AFTER - timedelta(minutes=1)
+        )
+    )
+    db.commit()
+    calls = []
+
+    def delay(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise ConnectionError("broker down")
+
+    monkeypatch.setattr(document_tasks.process_document_task, "delay", delay)
+    # A second stranded document in the same company.
+    set_tenant_scope(db, company_id)
+    other = Documents(
+        uploaded_by_user_id=db.get(Documents, document_id).uploaded_by_user_id,
+        company_id=company_id,
+        name="另一份",
+        content=OLD,
+        source="test",
+        status="pending",
+    )
+    db.add(other)
+    db.commit()
+    db.execute(
+        update(Documents)
+        .where(Documents.id == other.id)
+        .values(
+            updated_at=func.now() - document_tasks.STRANDED_AFTER - timedelta(minutes=1)
+        )
+    )
+    db.commit()
+    try:
+        document_tasks.recover_stranded_documents.run()
+        queued = {call["document_id"] for call in calls}
+        assert {document_id, other.id} <= queued
+    finally:
+        set_tenant_scope(db, company_id)
+        db.query(Documents).filter(Documents.id == other.id).delete()
+        db.commit()
+
+
+def test_a_write_queues_indexing_only_after_the_outer_commit(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.tool_service import writes
+
+    queued = []
+    monkeypatch.setattr(writes, "_enqueue_indexing", lambda *a: queued.append(a))
+    db = SessionLocal()
+    try:
+        db.begin()
+        savepoint = db.begin_nested()
+        writes._index_after_commit(db, SimpleNamespace(id=5, company_id=7))
+        savepoint.commit()
+        assert queued == []  # the savepoint is not the outer commit
+        db.commit()
+        assert queued == [(5, 7)]
+    finally:
+        db.close()
+
+
+def test_a_rolled_back_write_queues_nothing(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.tool_service import writes
+
+    queued = []
+    monkeypatch.setattr(writes, "_enqueue_indexing", lambda *a: queued.append(a))
+    db = SessionLocal()
+    try:
+        db.begin()
+        writes._index_after_commit(db, SimpleNamespace(id=5, company_id=7))
+        db.rollback()
+        db.commit()
+        assert queued == []
+    finally:
+        db.close()

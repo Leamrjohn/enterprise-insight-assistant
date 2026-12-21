@@ -27,7 +27,7 @@ def process_document_task(document_id: int, company_id: int) -> None:
             logger.error("Document %s not found", document_id)
             return
 
-        claimed_document_id = db.execute(
+        claimed_version = db.execute(
             update(Documents)
             .where(
                 Documents.id == document_id,
@@ -37,10 +37,10 @@ def process_document_task(document_id: int, company_id: int) -> None:
                 status="processing",
                 error_message=None,
             )
-            .returning(Documents.id)
+            .returning(Documents.updated_at)
         ).scalar_one_or_none()
 
-        if claimed_document_id is None:
+        if claimed_version is None:
             logger.info(
                 "Document %s is no longer pending; skipping duplicate task",
                 document_id,
@@ -53,6 +53,9 @@ def process_document_task(document_id: int, company_id: int) -> None:
             db=db,
             document=document,
             settings=get_settings(),
+            # W0-12 (antigravity #2009): the version this claim took; an edit
+            # between the claim and the run is not overwritten back.
+            claimed_version=claimed_version,
         )
 
     except Exception:
@@ -95,5 +98,8 @@ def recover_stranded_documents() -> int:
     finally:
         db.close()
     for document_id, company_id in stranded:
-        process_document_task.delay(document_id=document_id, company_id=company_id)
+        try:
+            process_document_task.delay(document_id=document_id, company_id=company_id)
+        except Exception:
+            logger.exception("Document %s could not be queued again", document_id)
     return len(stranded)

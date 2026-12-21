@@ -71,9 +71,7 @@ def compose_report(
         rows_listed=FACT_ROWS
         if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
         else 0,
-        unindexed=len(
-            (knowledge_result.get("attempts") or {}).get("unindexed_document_ids") or []
-        ),
+        unindexed=len(_unindexed(data_result, knowledge_result)),
     )
     status = (
         "completed"
@@ -249,6 +247,19 @@ def _document_findings(
             citation_chunk_ids=[citation.chunk_id for citation in citations],
         )
     ]
+
+
+def _unindexed(data_result: dict, knowledge_result: dict) -> set[int]:
+    """W0-12: chosen documents left out of the search for want of an index,
+    from the knowledge agents and from the action loop's telemetry."""
+    found: set[int] = set()
+    for attempts in (
+        knowledge_result.get("attempts") or {},
+        (knowledge_result.get("attempts") or {}).get("action_loop") or {},
+        (data_result.get("attempts") or {}).get("action_loop") or {},
+    ):
+        found.update(attempts.get("unindexed_document_ids") or [])
+    return found
 
 
 def _limitations(

@@ -332,6 +332,7 @@ class _ActionLoopSession:
         self._validity_window = resolve_validity_window(question, business_today())
         self.evidence: dict[str, dict[str, Any]] = {}
         self.retrieved: dict[int, dict[str, Any]] = {}
+        self.unindexed: set[int] = set()
         self.searches = 0
         self.seen_queries: set[str] = set()
         self.sql_attempts = 0
@@ -522,6 +523,7 @@ class _ActionLoopSession:
                 outcome_of_failure(result),
                 code,
             )
+        self.unindexed.update((result.data or {}).get("unindexed_document_ids") or [])
         evidences = (result.data or {}).get("evidences") or []
         for item in evidences:
             chunk_id = item.get("chunk_id")
@@ -730,6 +732,11 @@ class ActionLoopAgent:
             "searches": session.searches,
             "semantic_review_attempts": session.semantic_review_attempts,
             "trace": loop.trace,
+            **(
+                {"unindexed_document_ids": sorted(session.unindexed)}
+                if session.unindexed
+                else {}
+            ),
         }
         return self._resolve_outcome(question, session, loop, telemetry)
 

@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from typing import BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
@@ -87,19 +88,22 @@ def process_document_chunks(
     db: Session,
     document: Documents,
     settings: Settings,
+    claimed_version: datetime | None = None,
 ) -> Documents:
 
     document_id = document.id
     if document.company_id is None:
         raise ValueError("Document company scope is missing")
 
-    document.status = "processing"
-    document.error_message = None
-    db.commit()
-    db.refresh(document)
+    if claimed_version is None:
+        # A direct caller that did not claim the row itself.
+        document.status = "processing"
+        document.error_message = None
+        db.commit()
+        db.refresh(document)
+        claimed_version = document.updated_at
     # W0-12: an edit bumps updated_at; the result is written only if the row
     # is still the version this run read.
-    claimed_version = document.updated_at
     try:
         if document.file_path is not None:
             absolute_path = settings.storage_dir / document.file_path
@@ -178,7 +182,9 @@ def process_document_chunks(
         raise
 
 
-def _still_this_version(db: Session, document_id: int, claimed_version) -> bool:
+def _still_this_version(
+    db: Session, document_id: int, claimed_version: datetime
+) -> bool:
     """Lock the row until commit and check nobody edited it since the claim."""
     row = db.execute(
         select(Documents.status, Documents.updated_at)

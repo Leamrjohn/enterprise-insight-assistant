@@ -99,3 +99,15 @@ def test_a_task_stop_signal_is_not_reported_as_a_search_failure(
 
     with pytest.raises(signal):
         _run(RAGTool(reranker=_Broken(), degrade_on_rerank_failure=True))
+
+
+def test_an_empty_search_still_names_the_unindexed_documents(rag, monkeypatch):
+    # W0-12 / antigravity #2009
+    def retrieve(**kwargs):
+        kwargs["unindexed"].append(9)
+        return []
+
+    monkeypatch.setattr(tool_module, "retrieve_evidence", retrieve)
+    output = _run(RAGTool(reranker=_Broken(), degrade_on_rerank_failure=True))
+    assert output.data["status"] == "insufficient_evidence"
+    assert output.data["unindexed_document_ids"] == [9]

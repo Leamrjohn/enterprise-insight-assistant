@@ -219,6 +219,9 @@ class RAGTool(Tool):
                         "status": "insufficient_evidence",
                         "answer": "无法回答：资料不足",
                         "evidences": [],
+                        # antigravity #2009: here above all the user must hear
+                        # that a chosen document was not searched.
+                        **({"unindexed_document_ids": unindexed} if unindexed else {}),
                     },
                 )
             # C7: an excerpted chunk carries the words the answer read, so the
