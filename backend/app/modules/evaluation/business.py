@@ -734,6 +734,24 @@ def _constraint_retained(
     )
 
 
+def _one_side_only(case: EvaluationCase, observation: EvaluationObservation) -> bool:
+    """Some, but not all, of the required term groups made it into the plan."""
+    groups = case.expected_context_term_groups
+    if len(groups) < 2:
+        return False
+    text = " ".join(
+        filter(
+            None,
+            [
+                observation.actual_resolved_question,
+                observation.actual_evaluation_scope_text,
+            ],
+        )
+    )
+    kept = sum(any(term in text for term in group) for group in groups)
+    return 0 < kept < len(groups)
+
+
 def _multi_turn_result(
     case: EvaluationCase, observation: EvaluationObservation
 ) -> EvaluationCaseResult:
@@ -749,6 +767,9 @@ def _multi_turn_result(
         ),
         "security_gate_passed": security_gate_status,
     }
+    if _one_side_only(case, observation):
+        # W0-15 (option A): still a failure, but listed on its own.
+        statuses["all_sides_answered"] = "failed"
     hard_gate_status = _and_status(list(statuses.values()))
     return EvaluationCaseResult(
         case_id=case.case_id,
@@ -887,15 +908,14 @@ def evaluate_case(
     else:
         entity_scope_status = (
             "passed"
+            # W0-15 (user approved #2041): an extra region or customer is
+            # a wrong scope, not a superset of the right one.
             if (
-                {
-                    _canonical_entity_scope(entity) for entity in case.expected_entities
-                }.issubset(
-                    {
-                        _canonical_entity_scope(entity)
-                        for entity in observation.actual_entities
-                    }
-                )
+                {_canonical_entity_scope(entity) for entity in case.expected_entities}
+                == {
+                    _canonical_entity_scope(entity)
+                    for entity in observation.actual_entities
+                }
                 and _canonical_period(case.expected_period)
                 == _canonical_period(actual_period)
             )
