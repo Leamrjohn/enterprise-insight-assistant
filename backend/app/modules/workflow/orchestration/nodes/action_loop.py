@@ -48,6 +48,9 @@ def _frozen_document_titles(state: WorkflowState) -> list[dict[str, Any]]:
             .filter(
                 Documents.company_id == company_id,
                 Documents.id.in_(sorted(set(document_ids))),
+                # N-4: retired since the task was queued, or not searchable yet.
+                Documents.retired_at.is_(None),
+                Documents.status == "completed",
             )
             .order_by(Documents.id)
             .all()

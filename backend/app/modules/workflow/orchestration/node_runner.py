@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.modules.runtime.model_governance import ModelCallCancelled
+from app.modules.workflow.lifecycle.recovery import RESUME_STATE_KEYS
 from app.modules.workflow.orchestration.state import WorkflowState
 
 
@@ -31,38 +32,12 @@ def _checkpoint(
         # Knowledge needs the already-approved Planner plan after Data was
         # completed).  Persist a small allow-listed cumulative snapshot rather
         # than the entire runtime state, which contains sessions and callbacks.
-        snapshot_keys = (
-            "conversation_state",
-            "state_extraction",
-            "plan",
-            "planner_result",
-            "planner_failure",
-            "planner_outcome",
-            "semantic_review_outcome",
-            "data_result",
-            "confirmed_facts",
-            "knowledge_result",
-            "data_outcome",
-            "knowledge_outcome",
-            "review_result",
-            "reviewer_outcome",
-            "terminal_result",
-            "final_answer",
-            "error",
-            "scope_fingerprint",
-            "external_retry_count",
-            "routing_action",
-            "routing_feedback",
-            "retry_context",
-            "recovery_decision",
-            "loop_stop_reason",
-            "loop_history",
-            "empty_result_replanned",
-        )
         snapshot = {
             key: update[key] if key in update else state.get(key)
-            for key in snapshot_keys
-            if (update[key] if key in update else state.get(key)) is not None
+            for key in RESUME_STATE_KEYS
+            # W1-3a: a value this node cleared is saved as None; dropping it
+            # let the older value from an earlier checkpoint come back.
+            if key in update or state.get(key) is not None
         }
         callback(completed_node, next_node, snapshot)
     return update

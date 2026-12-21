@@ -9,7 +9,11 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.modules.analysis.catalog.schema_discovery import discover_postgres_schema
+from app.modules.analysis.catalog.schema_discovery import (
+    apply_exposure,
+    discover_postgres_schema,
+    mark_exposure,
+)
 from app.modules.identity.models import User
 from app.modules.organizations.models import (
     BusinessDataSource,
@@ -400,6 +404,16 @@ def discover_data_source_schema(
         return None
     try:
         catalog, fingerprint = discover_postgres_schema(source)
+        active = (
+            get_snapshot(
+                db,
+                snapshot_id=source.active_schema_snapshot_id,
+                data_source_id=source.id,
+            )
+            if source.active_schema_snapshot_id is not None
+            else None
+        )
+        mark_exposure(catalog, active.catalog if active else None)
         snapshot = SchemaSnapshot(
             company_id=source.company_id,
             data_source_id=source.id,
@@ -455,6 +469,46 @@ def activate_schema_snapshot(
     db.commit()
     db.refresh(snapshot)
     return snapshot
+
+
+class ExposureRejected(ValueError):
+    """The requested open columns do not fit the snapshot (422)."""
+
+
+def set_snapshot_exposure(
+    db: Session,
+    *,
+    data_source_id: int,
+    company_id: int,
+    user_id: int,
+    snapshot_id: int,
+    open_columns: dict[str, list[str]],
+) -> tuple[SchemaSnapshot, set[str], set[str]] | None:
+    """N-13: an owner/admin chooses which columns analysis may read.
+
+    Changes this snapshot in place, so tasks frozen on it (and their retries)
+    follow the new choice at once (#2107).  Returns (snapshot, before, after)
+    as "table.column" sets for the audit line.
+    """
+    membership = get_membership(db, company_id=company_id, user_id=user_id)
+    if (
+        membership is None
+        or membership.status != "approved"
+        or membership.role not in {"owner", "admin"}
+    ):
+        return None
+    source = get_data_source(db, data_source_id=data_source_id, company_id=company_id)
+    snapshot = get_snapshot(db, snapshot_id=snapshot_id, data_source_id=data_source_id)
+    if source is None or snapshot is None:
+        return None
+    try:
+        catalog, before, after = apply_exposure(snapshot.catalog, open_columns)
+    except ValueError as error:
+        raise ExposureRejected(str(error)) from error
+    snapshot.catalog = catalog
+    db.commit()
+    db.refresh(snapshot)
+    return snapshot, before, after
 
 
 def list_company_members(db: Session, *, company_id: int) -> list[CompanyMember]:

@@ -16,13 +16,12 @@ from app.core.settings import get_settings
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.review_hold import held_in_conversation
-from app.modules.conversations.service import MAX_CONTEXT_MESSAGES
+from app.modules.conversations.service import context_window_start
 from app.modules.conversations.summarizer import OVER_BUDGET, Summarization, summarize
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
 from app.modules.conversations.summary_update import (
     apply_summary,
     messages_to_summarize,
-    window_start,
 )
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import model_call_scope
@@ -74,7 +73,7 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     messages = [
         _Message(row.id, row.role, held.get(row.id, row.content)) for row in rows
     ]
-    start = window_start(messages, window_size=MAX_CONTEXT_MESSAGES)
+    start = context_window_start(messages)
     if start is None:
         return "in_window"
     loaded = load_summary(db, record.conversation_id)
@@ -119,6 +118,12 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     summary, rejected = apply_summary(
         base, result.items, messages, window_start_id=start
     )
+    if loaded.summary.get("items") and not summary["items"]:
+        # N-15: an empty answer would wipe what earlier rounds kept and mark
+        # those messages covered; keep the old summary and its progress.
+        db.commit()
+        logger.warning("Task %s summary came back empty; kept the old one", record.id)
+        return "empty_kept_old"
     summary["incremental_count"] = 0 if rewrite else base["incremental_count"] + 1
     saved = save_summary(
         db,

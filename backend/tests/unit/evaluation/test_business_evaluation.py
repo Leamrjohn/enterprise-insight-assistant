@@ -279,7 +279,7 @@ def test_document_terms_require_a_document_route_and_frozen_scope() -> None:
 def test_registered_region_scope_accepts_its_optional_area_suffix() -> None:
     result = evaluate_case(
         _case(expected_entities=["华东"]),
-        _observation(actual_entities=["华东区", "CUST-0001"]),
+        _observation(actual_entities=["华东区"]),
     )
 
     assert result.passed

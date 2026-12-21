@@ -85,25 +85,38 @@ def get_document(
     db: Session,
     company_id: int,
     role: str,
+    *,
+    retired: bool = False,
 ):
     return (
         db.query(Documents)
         .filter(
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(role)),
+            Documents.retired_at.is_not(None)
+            if retired
+            else Documents.retired_at.is_(None),  # N-4
         )
         .order_by(Documents.id.desc())
         .all()
     )
 
 
-def get_document_by_id(db: Session, document_id: int, company_id: int, role: str):
+def get_document_by_id(
+    db: Session,
+    document_id: int,
+    company_id: int,
+    role: str,
+    *,
+    include_retired: bool = False,
+):
     return (
         db.query(Documents)
         .filter(
             Documents.id == document_id,
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(role)),
+            true() if include_retired else Documents.retired_at.is_(None),  # N-4
         )
         .first()
     )
@@ -116,8 +129,11 @@ def get_document_for_mutation(
     company_id: int,
     role: str,
     actor_user_id: int,
+    include_retired: bool = False,
 ):
-    record = get_document_by_id(db, document_id, company_id, role)
+    record = get_document_by_id(
+        db, document_id, company_id, role, include_retired=include_retired
+    )
     if record is None:
         return None
     if role not in {"owner", "admin", "analyst"}:
@@ -140,6 +156,7 @@ def delete_document(
         company_id=company_id,
         role=role,
         actor_user_id=actor_user_id,
+        include_retired=True,  # N-4: a retired document can still be deleted
     )
     if record is None:
         return None

@@ -32,10 +32,12 @@ from app.modules.organizations.schemas import (
     CurrentCompanyOut,
     DataConnectionOut,
     MembershipApplicationOut,
+    SchemaExposureUpdate,
     SchemaSnapshotOut,
 )
 from app.modules.organizations.service import (
     DataConnectionNotFound,
+    ExposureRejected,
     activate_schema_snapshot,
     approve_membership_application,
     create_company,
@@ -50,6 +52,7 @@ from app.modules.organizations.service import (
     reject_membership_application,
     reset_company_member_password,
     revoke_company_invitation,
+    set_snapshot_exposure,
 )
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -323,6 +326,47 @@ def activate_schema_snapshot_endpoint(
     )
     if snapshot is None:
         raise HTTPException(status_code=404, detail="schema snapshot not found")
+    return snapshot
+
+
+@router.put(
+    "/company/data-sources/{data_source_id}/schema-snapshots/{snapshot_id}/exposure",
+    response_model=SchemaSnapshotOut,
+)
+def set_schema_exposure_endpoint(
+    data_source_id: int,
+    snapshot_id: int,
+    request: SchemaExposureUpdate,
+    context: CurrentCompanyContext = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """N-13: choose which columns analysis may read (only these can be queried)."""
+    try:
+        result = set_snapshot_exposure(
+            db,
+            data_source_id=data_source_id,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            snapshot_id=snapshot_id,
+            open_columns=request.open_columns,
+        )
+    except ExposureRejected as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    if result is None:
+        raise HTTPException(status_code=404, detail="schema snapshot not found")
+    snapshot, before, after = result
+    # shortcut: no audit-event table yet; a structured log line is the record.
+    logger.info(
+        "schema exposure changed",
+        extra={
+            "actor_user_id": context.user.id,
+            "company_id": context.company.id,
+            "data_source_id": data_source_id,
+            "snapshot_id": snapshot_id,
+            "opened": sorted(after - before),
+            "closed": sorted(before - after),
+        },
+    )
     return snapshot
 
 

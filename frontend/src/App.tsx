@@ -209,6 +209,7 @@ function Workspace({
           conversations={conversations}
           routeConversationId={routeConvId}
           refreshConversations={refreshConversations}
+          refreshDocuments={refreshDocuments}
           onUnauthorized={() => onLogout(buildLoginHash(routeHashRef.current))}
         />
       );

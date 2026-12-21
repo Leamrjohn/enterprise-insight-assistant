@@ -84,6 +84,10 @@ def search_similar_chunks(
         WHERE
             dc.company_id = :company_id
             AND d.company_id = :company_id
+            -- N-4: the SQL itself drops retired or unfinished documents; a
+            -- queued task or a retry may still carry them in document_ids.
+            AND d.retired_at IS NULL
+            AND d.status = 'completed'
             AND dc.chunk_strategy = :chunk_strategy
             AND 1 - (dc.embedding <=> :embedding) > :min_score
             {_scope_filter(document_ids)}
@@ -170,6 +174,10 @@ def search_keyword_chunks(
         WHERE
             dc.company_id = :company_id
             AND d.company_id = :company_id
+            -- N-4: the SQL itself drops retired or unfinished documents; a
+            -- queued task or a retry may still carry them in document_ids.
+            AND d.retired_at IS NULL
+            AND d.status = 'completed'
             AND dc.chunk_strategy = :chunk_strategy
             AND dc.search_vector @@ query.q
             {_scope_filter(document_ids)}

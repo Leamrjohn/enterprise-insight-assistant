@@ -582,3 +582,46 @@ def test_deleting_core_block_rejects_pending_proposals_for_same_block(
             actor_role="analyst",
             approve=True,
         )
+
+
+def test_n1_core_memory_undo_refuses_after_a_later_edit(world) -> None:
+    proposal = _propose_core_edit(
+        world,
+        world.analyst,
+        op="append",
+        block_key="standing_constraints",
+        entry="默认统计已交付订单",
+        reason="记住口径",
+    )
+    write_service.decide(
+        world.db,
+        operation_id=proposal.id,
+        company_id=world.company.id,
+        actor_id=world.analyst.id,
+        actor_role="analyst",
+        approve=True,
+    )
+    # The user edits the block by hand afterwards.
+    from app.modules.memory.core_blocks import replace_core_memory_block_direct
+
+    replace_core_memory_block_direct(
+        world.db,
+        company_id=world.company.id,
+        user_id=world.analyst.id,
+        block_key="standing_constraints",
+        content="默认统计已签收订单",
+    )
+    with pytest.raises(write_service.WriteConflict):
+        write_service.undo(
+            world.db,
+            operation_id=proposal.id,
+            company_id=world.company.id,
+            actor_id=world.analyst.id,
+            actor_role="analyst",
+        )
+    block = (
+        world.db.query(CoreMemoryBlock)
+        .filter_by(user_id=world.analyst.id, block_key="standing_constraints")
+        .one()
+    )
+    assert block.content == "默认统计已签收订单"

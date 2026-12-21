@@ -75,6 +75,10 @@ export class ApiClient {
   createDocument = (payload: { name: string; content: string; source: string; min_view_role: "any" | "admin" | "owner" }) => this.request<DocumentItem>("/documents", { method: "POST", body: JSON.stringify(payload) });
   updateDocument = (documentId: number, payload: { name: string; content: string; source: string; min_view_role: "any" | "admin" | "owner" }) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "PUT", body: JSON.stringify(payload) });
   documentChunks = (documentId: number, signal?: AbortSignal) => this.request<DocumentChunk[]>(`/documents/${documentId}/chunks`, signal ? { signal } : {});
+  // N-4: retire / restore propose a write an admin approves (/write-operations).
+  retiredDocuments = () => this.request<DocumentItem[]>("/documents?retired=true");
+  retireDocument = (documentId: number, reason: string) => this.request<{ id: number; status: string }>(`/documents/${documentId}/retire`, { method: "POST", body: JSON.stringify({ reason }) });
+  restoreDocument = (documentId: number, reason: string) => this.request<{ id: number; status: string }>(`/documents/${documentId}/restore`, { method: "POST", body: JSON.stringify({ reason }) });
   deleteDocument = (documentId: number) => this.request<DocumentItem>(`/documents/${documentId}`, { method: "DELETE" });
   /** @internal 冻结：UI 不得调用（后端上传路由未挂载，仅保留契约测试）。 */
   async uploadDocument(file: File): Promise<DocumentItem> {
@@ -116,7 +120,8 @@ export class ApiClient {
   conversations = (signal?: AbortSignal) => this.request<Conversation[]>("/conversations", signal ? { signal } : {});
   createConversation = (data_source_id: number, title?: string) => this.request<Conversation>("/conversations", { method: "POST", body: JSON.stringify({ data_source_id, title }) });
   messages = (conversationId: number, signal?: AbortSignal) => this.request<ConversationMessage[]>(`/conversations/${conversationId}/messages`, signal ? { signal } : {});
-  sendMessage = (conversationId: number, content: string, document_ids: number[]) => this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage }>(`/conversations/${conversationId}/messages`, { method: "POST", body: JSON.stringify({ content, document_ids }) });
+  // N-4: document_ids undefined = "whatever I may search now" (the user never changed the selection).
+  sendMessage = (conversationId: number, content: string, document_ids?: number[]) => this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage; excluded_documents?: { id: number; name: string }[] }>(`/conversations/${conversationId}/messages`, { method: "POST", body: JSON.stringify({ content, document_ids }) });
   task = (conversationId: number, taskId: number, signal?: AbortSignal) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}`, signal ? { signal } : {});
   cancelTask = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/cancel`, { method: "POST" });
   retryTask = (conversationId: number, taskId: number) => this.request<{ task_id: number }>(`/conversations/${conversationId}/tasks/${taskId}/retry`, { method: "POST" });
@@ -177,6 +182,8 @@ export class ApiClient {
   snapshots = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`, signal ? { signal } : {});
   currentSnapshot = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/current`, signal ? { signal } : {});
   discover = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST", ...(signal ? { signal } : {}) });
+  // N-13: the full set of open columns per table; tables left out are closed.
+  setSnapshotExposure = (sourceId: number, snapshotId: number, open_columns: Record<string, string[]>) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/${snapshotId}/exposure`, { method: "PUT", body: JSON.stringify({ open_columns }) });
   activateSnapshot = (sourceId: number, snapshotId: number) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/${snapshotId}/activate`, { method: "POST" });
   createDataSource = (payload: object) => this.request<DataSource>("/company/data-sources", { method: "POST", body: JSON.stringify(payload) });
   members = () => this.request<CompanyMember[]>("/company/members");

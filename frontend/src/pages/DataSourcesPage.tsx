@@ -18,6 +18,8 @@ export interface CatalogColumn {
   name: string;
   type: string;
   nullable: boolean;
+  /** N-13: open for analysis; a column without the flag (older snapshot) is open. */
+  exposed: boolean;
 }
 
 export interface CatalogTableSummary {
@@ -112,6 +114,7 @@ export function parseCatalogSummary(
               name: typeof col.name === "string" ? col.name : String(col.name ?? ""),
               type: typeof col.type === "string" ? col.type : "unknown",
               nullable: Boolean(col.nullable),
+              exposed: col.exposed !== false,
             });
           }
         }
@@ -307,6 +310,36 @@ export function DataSourcesPage({
     () => parseCatalogSummary(inspectedSnapshot?.catalog),
     [inspectedSnapshot],
   );
+  // N-13: unsaved "open for analysis" changes, keyed "table.column".
+  const [exposureEdits, setExposureEdits] = useState<Map<string, boolean>>(
+    () => new Map(),
+  );
+  useEffect(() => setExposureEdits(new Map()), [inspectedSnapshot?.id]);
+  const isExposed = (table: string, col: CatalogColumn) =>
+    exposureEdits.get(`${table}.${col.name}`) ?? col.exposed;
+
+  async function handleSaveExposure() {
+    if (!selected || !inspectedSnapshot || busy) return;
+    const open: Record<string, string[]> = {};
+    for (const table of catalogSummary.tables) {
+      const names = table.columns.filter((c) => isExposed(table.name, c)).map((c) => c.name);
+      if (names.length) open[table.name] = names;
+    }
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await api.setSnapshotExposure(selected.id, inspectedSnapshot.id, open);
+      setSnapshots((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+      setExposureEdits(new Map());
+      setNotice(`快照 #${saved.id} 的开放设置已保存，未开放的列不能再被分析查询。`);
+    } catch (reason) {
+      if (handleAuth(reason)) return;
+      setError(errMsg(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function selectSource(source: DataSource) {
     if (source.id === selected?.id) return;
@@ -655,6 +688,22 @@ export function DataSourcesPage({
                       </span>
                     </div>
 
+                    {catalogSummary.tables.length > 0 && (
+                      <p className="v3-ws-muted" style={{ margin: "8px 0" }}>
+                        只有勾选“开放给分析”的列能被问答查询；个人信息和账号凭据列默认不开放，凭据列不能开放。
+                        {exposureEdits.size > 0 && (
+                          <button
+                            type="button"
+                            className="v3-btn-primary"
+                            style={{ marginLeft: 12 }}
+                            disabled={busy}
+                            onClick={() => void handleSaveExposure()}
+                          >
+                            保存开放设置
+                          </button>
+                        )}
+                      </p>
+                    )}
                     {catalogSummary.tables.length > 0 ? (
                       <div className="v3-ws-list">
                         {catalogSummary.tables.map((table) => {
@@ -672,8 +721,9 @@ export function DataSourcesPage({
                               >
                                 <strong className="v3-mono">{table.name}</strong>
                                 <span className="v3-ws-muted v3-tabular">
-                                  {table.columns.length} 列 ·{" "}
-                                  {isOpen ? "收起" : "展开列"}
+                                  {table.columns.length} 列 · 开放{" "}
+                                  {table.columns.filter((c) => isExposed(table.name, c)).length}{" "}
+                                  · {isOpen ? "收起" : "展开列"}
                                 </span>
                               </button>
                               {isOpen && (
@@ -688,6 +738,20 @@ export function DataSourcesPage({
                                         {col.type} ·{" "}
                                         {col.nullable ? "可空" : "非空"}
                                       </span>
+                                      <label className="v3-ws-muted">
+                                        <input
+                                          type="checkbox"
+                                          aria-label={`开放给分析：${table.name}.${col.name}`}
+                                          checked={isExposed(table.name, col)}
+                                          disabled={busy}
+                                          onChange={(event) => {
+                                            const key = `${table.name}.${col.name}`;
+                                            const checked = event.target.checked;
+                                            setExposureEdits((prev) => new Map(prev).set(key, checked));
+                                          }}
+                                        />{" "}
+                                        开放给分析
+                                      </label>
                                     </li>
                                   ))}
                                 </ul>

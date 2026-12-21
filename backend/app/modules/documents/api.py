@@ -37,12 +37,21 @@ router = APIRouter()
 upload_router = APIRouter()  # Frozen: not mounted by the production application.
 
 
+_MANAGERS = {"owner", "admin"}
+
+
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(
+    retired: bool = False,
     context: CurrentCompanyContext = Depends(get_current_company_context),
     db: Session = Depends(get_db),
 ):
-    return get_document_service(db, company_id=context.company.id, role=context.role)
+    # N-4 (option A): only owners and admins may look at retired documents.
+    if retired and context.role not in _MANAGERS:
+        raise HTTPException(status_code=403, detail="only owners and admins")
+    return get_document_service(
+        db, company_id=context.company.id, role=context.role, retired=retired
+    )
 
 
 def _validate_requested_visibility(context: CurrentCompanyContext, role: str) -> None:

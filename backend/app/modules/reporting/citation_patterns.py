@@ -45,8 +45,23 @@ _LOOSE_CITATION = re.compile(
 )
 
 
+# 提前-3 (user approved #2029): 《2025年资料管理办法》 is a document title; one
+# with a marker word anywhere inside (《来源：12》, 《管理办法（来源：12）》) is
+# still a citation in disguise.  English words keep letter boundaries, so
+# 《Resource Guide》 is a title.
+_BOOK_TITLE = re.compile(
+    r"《(?![^《》\n]*?(?:来源|來源|引用|出处|出處"
+    r"|(?<![a-z])(?:sources?|chunks?|ref)(?![a-z])))[^《》\n]{1,60}》",
+    re.IGNORECASE,
+)
+
+
+def _without_titles(text: str) -> str:
+    return _BOOK_TITLE.sub("《》", _ZERO_WIDTH.sub("", text))
+
+
 def has_loose_citation(text: str) -> bool:
-    return _LOOSE_CITATION.search(_ZERO_WIDTH.sub("", text)) is not None
+    return _LOOSE_CITATION.search(_without_titles(text)) is not None
 
 
 # What is left after parsed citations are removed but still looks like one
@@ -61,7 +76,7 @@ _UNPARSED_CITATION = re.compile(
 
 
 def has_unparsed_citation(text: str) -> bool:
-    remainder = CITATION_PATTERN.sub("", _ZERO_WIDTH.sub("", text))
+    remainder = CITATION_PATTERN.sub("", _without_titles(text))
     # The loose net too: words between marker and number ({来源：文档100}, [doc100]).
     return bool(
         _UNPARSED_CITATION.search(remainder) or _LOOSE_CITATION.search(remainder)

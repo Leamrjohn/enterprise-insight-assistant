@@ -40,6 +40,7 @@ from app.modules.conversations.repository import (
 )
 from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
+from app.modules.conversations.state_update import set_subject
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
 from app.modules.documents.chunks import DocumentChunk
@@ -88,6 +89,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
+    finished_workflow_state,
     latest_reviewed_state,
     renew_execution_lease,
     retry_resume_node,
@@ -541,6 +543,20 @@ def _record_lease_lost(db, attempt, operation: str) -> None:
     db.commit()
 
 
+def _state_with_subject(workflow_result: dict) -> dict | None:
+    """N-15 (user chose B, #2028): the scope this analysis covered becomes the
+    subject a later "this region" or "same period" refers to."""
+    state = workflow_result.get("conversation_state")
+    if state is None:
+        return None
+    scope = (workflow_result.get("plan") or {}).get("evaluation_scope") or {}
+    entities = [str(e) for e in scope.get("entities") or [] if e]
+    period = scope.get("period") or None
+    if not entities and not period:
+        return state
+    return set_subject(state, entities, period)
+
+
 def _save_conversation_state(
     db, record: AnalysisTask, conversation_state: dict | None
 ) -> None:
@@ -765,7 +781,7 @@ def _save_workflow_result(
         # antigravity #2002: the user's own constraints this round are kept
         # and saved when the draft is approved (a rejection drops them).
         if workflow_result.get("conversation_state") is not None:
-            result_data[HELD_STATE_KEY] = workflow_result["conversation_state"]
+            result_data[HELD_STATE_KEY] = _state_with_subject(workflow_result)
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -786,7 +802,7 @@ def _save_workflow_result(
     if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
     if task_status != "failed" and not held:
-        _save_conversation_state(db, record, workflow_result.get("conversation_state"))
+        _save_conversation_state(db, record, _state_with_subject(workflow_result))
     if task_status == "needs_clarification":
         record.clarification_status = "waiting"
         record.clarification_missing_fields = (terminal_result or {}).get(
@@ -1097,39 +1113,47 @@ def process_analysis_task(self, task_id: int):
             workflow_kwargs["suspected_data"] = open_suspicions(
                 db, company_id=source.company_id, data_source_id=source.id
             )
-        with (
-            model_call_scope(
-                db,
-                task=record,
-                attempt=execution.attempt,
-                node_name="workflow",
-                prompt_version=get_prompt_registry().prompt_set_version,
-            ),
-            _maintain_execution_lease(execution),
-        ):
-            workflow_record = record
-            workflow_result = run_analysis(
-                workflow_record.question,
-                workflow_record.user_id,
-                company_id=workflow_record.company_id,
-                stage_callback=lambda stage, node_name=None: _update_stage(
-                    db, workflow_record, execution, stage, node_name
+        finished = finished_workflow_state(
+            db, task_id=record.id, excluding_attempt_id=execution.attempt.id
+        )
+        if finished is not None:
+            # W1-3a: the graph finished in an earlier attempt and only saving
+            # failed; save again without running the model nodes a second time.
+            workflow_result = finished
+        else:
+            with (
+                model_call_scope(
+                    db,
+                    task=record,
+                    attempt=execution.attempt,
+                    node_name="workflow",
+                    prompt_version=get_prompt_registry().prompt_set_version,
                 ),
-                checkpoint_callback=lambda completed_node, next_node, patch: (
-                    _checkpoint_workflow_node(
-                        db,
-                        workflow_record,
-                        execution,
-                        completed_node,
-                        next_node,
-                        patch,
-                    )
-                ),
-                cancel_check=lambda: _is_cancelled(db, workflow_record),
-                resume_next_node=execution.resume_next_node,
-                resume_state=execution.resume_state,
-                **workflow_kwargs,
-            )
+                _maintain_execution_lease(execution),
+            ):
+                workflow_record = record
+                workflow_result = run_analysis(
+                    workflow_record.question,
+                    workflow_record.user_id,
+                    company_id=workflow_record.company_id,
+                    stage_callback=lambda stage, node_name=None: _update_stage(
+                        db, workflow_record, execution, stage, node_name
+                    ),
+                    checkpoint_callback=lambda completed_node, next_node, patch: (
+                        _checkpoint_workflow_node(
+                            db,
+                            workflow_record,
+                            execution,
+                            completed_node,
+                            next_node,
+                            patch,
+                        )
+                    ),
+                    cancel_check=lambda: _is_cancelled(db, workflow_record),
+                    resume_next_node=execution.resume_next_node,
+                    resume_state=execution.resume_state,
+                    **workflow_kwargs,
+                )
 
         terminal_result = workflow_result.get("terminal_result") or {}
         if terminal_result.get("retryable"):

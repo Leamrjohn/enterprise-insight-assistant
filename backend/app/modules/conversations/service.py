@@ -1,7 +1,7 @@
 """Transactional orchestration for conversation APIs."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
@@ -23,7 +23,10 @@ from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
 from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
+from app.modules.documents.repository import (
+    allowed_min_view_roles,
+    visible_document_ids,
+)
 from app.modules.input_artifacts.repository import (
     get_ready_owned_input_artifact_versions,
 )
@@ -52,6 +55,7 @@ class ConversationTaskBundle:
     outbox_event_id: int
     user_message: ConversationMessage
     assistant_message: ConversationMessage
+    excluded_documents: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,41 @@ def get_conversation_task_service(
 MAX_CONTEXT_MESSAGES = 8
 
 
+def _without_retired(
+    db: Session,
+    *,
+    context: CurrentCompanyContext,
+    selected: list[int],
+    allowed_ids: set[int],
+) -> tuple[list[int], list[dict]]:
+    """N-4 (option A): a page that loaded the list before a document was
+    retired still asks; that document is left out and named.
+
+    Only a document of this company that the user's role may see and that is
+    merely retired is left out this way.  Any other id (another company's,
+    missing, above the role) refuses the question as before and names nothing.
+    """
+    unknown = set(selected) - allowed_ids
+    retired = (
+        db.query(Documents)
+        .filter(
+            Documents.id.in_(sorted(unknown)),
+            Documents.company_id == context.company.id,
+            Documents.min_view_role.in_(allowed_min_view_roles(context.role)),
+            Documents.retired_at.is_not(None),
+        )
+        .order_by(Documents.id)
+        .all()
+    )
+    if {document.id for document in retired} != unknown:
+        raise ConversationDocumentScopeError("所选文档不存在或当前用户无权检索")
+    kept = [document_id for document_id in selected if document_id in allowed_ids]
+    if not kept:
+        names = "、".join(document.name for document in retired)
+        raise ConversationDocumentScopeError(f"所选资料都已停用：{names}。请重新勾选。")
+    return kept, [{"id": d.id, "name": d.name} for d in retired]
+
+
 def create_conversation_task_service(
     db: Session,
     *,
@@ -197,10 +236,16 @@ def create_conversation_task_service(
         .all()
     )
     allowed_ids = {document.id for document in allowed_documents}
+    excluded_documents: list[dict] = []
     if selected_document_ids is None:
         selected_document_ids = sorted(allowed_ids)
     elif not set(selected_document_ids).issubset(allowed_ids):
-        raise ConversationDocumentScopeError("所选文档不存在或当前用户无权检索")
+        selected_document_ids, excluded_documents = _without_retired(
+            db,
+            context=context,
+            selected=selected_document_ids,
+            allowed_ids=allowed_ids,
+        )
 
     selected_artifact_version_ids = _resolve_ready_owned_artifact_version_ids(
         db,
@@ -225,15 +270,17 @@ def create_conversation_task_service(
         conversation_context_snapshot = build_conversation_context(
             messages,
         )
+        # N-15: a message the length budget left out counts as outside the
+        # window, so the standing-requirement scan and the summary still see it.
+        # Nothing shown at all: every earlier message is outside the window.
+        history_start = (
+            oldest_shown_message_id(conversation_context_snapshot) or user_message.id
+        )
         standing_constraints = find_standing_constraints(
             get_older_user_messages(
                 db,
                 conversation_id=conversation_id,
-                before_message_id=(
-                    messages[-MAX_CONTEXT_MESSAGES:][0].id
-                    if messages
-                    else user_message.id
-                ),
+                before_message_id=history_start,
             )
         )
         if standing_constraints:
@@ -256,7 +303,7 @@ def create_conversation_task_service(
                 "version": loaded.version,
                 "items": planner_summary(
                     loaded.summary,
-                    window_start_id=messages[-MAX_CONTEXT_MESSAGES:][0].id,
+                    window_start_id=history_start,
                 ),
             }
         # W0-2a: no held draft reaches the Planner, in history or summary.
@@ -311,6 +358,7 @@ def create_conversation_task_service(
             outbox_event_id=outbox_event.id,
             user_message=user_message,
             assistant_message=assistant_message,
+            excluded_documents=excluded_documents,
         )
     except Exception:
         db.rollback()
@@ -396,6 +444,7 @@ def retry_conversation_task_service(
         raise ValueError("task does not have a reusable execution scope")
 
     document_ids = get_task_document_ids(db, task_id=original.id)
+    _require_documents_still_usable(db, context=context, document_ids=document_ids)
     artifact_version_ids = _resolve_ready_owned_artifact_version_ids(
         db,
         context=context,
@@ -443,6 +492,43 @@ def retry_conversation_task_service(
     except Exception:
         db.rollback()
         raise
+
+
+def _require_documents_still_usable(
+    db: Session, *, context: CurrentCompanyContext, document_ids: list[int]
+) -> None:
+    """N-4: a retry re-checks the original task's documents against the user's
+    current role and retirement; it never runs on a document gone since.
+
+    Only retired documents the user may still see are named; one they may no
+    longer see, or that is gone, is not described at all.
+    """
+    if not document_ids:
+        return
+    missing = set(document_ids) - visible_document_ids(
+        db,
+        company_id=context.company.id,
+        user_id=context.user.id,
+        document_ids=document_ids,
+    )
+    if not missing:
+        return
+    retired = [
+        name
+        for (name,) in db.query(Documents.name)
+        .filter(
+            Documents.id.in_(sorted(missing)),
+            Documents.company_id == context.company.id,
+            Documents.min_view_role.in_(allowed_min_view_roles(context.role)),
+            Documents.retired_at.is_not(None),
+        )
+        .order_by(Documents.id)
+        .all()
+    ]
+    parts = [f"原任务用到的资料已停用：{'、'.join(retired)}"] if retired else []
+    if len(retired) < len(missing):
+        parts.append("另有资料已删除或你已无权查看")
+    raise ConversationDocumentScopeError("；".join(parts) + "。无法重试，请重新提问。")
 
 
 def _resolve_ready_owned_artifact_version_ids(
@@ -538,6 +624,24 @@ def _token_limited_prefix(content: str, max_tokens: int) -> str:
         else:
             high = middle - 1
     return content[:low]
+
+
+def oldest_shown_message_id(context: dict) -> int | None:
+    """The oldest message the history actually shows, after length limits."""
+    return min((m["id"] for m in context.get("messages") or []), default=None)
+
+
+def context_window_start(messages: list) -> int | None:
+    """N-15: like summary_update.window_start, but a message the length
+    budget leaves out also counts as outside the window; None when nothing is.
+    """
+    shown = oldest_shown_message_id(
+        build_conversation_context(messages[-MAX_CONTEXT_MESSAGES:])
+    )
+    oldest = next((m.id for m in messages if (m.content or "").strip()), None)
+    if shown is None or oldest is None or oldest >= shown:
+        return None
+    return shown
 
 
 def build_conversation_context(

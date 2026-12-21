@@ -20,8 +20,10 @@ _CHINESE_ERROR_MESSAGES = {
     "member not found": "未找到公司成员。",
     "document not found": "未找到文档。",
     "document is cited by past analysis tasks": (
-        "该文档已被历史分析任务引用，不能删除，以保证旧报告的证据可以追溯。"
+        "该文档已被历史分析任务引用，不能删除，只能停用；这样旧报告的证据仍可追溯。"
     ),
+    "only owners and admins": "只有所有者和管理员可以查看或恢复已停用的文档。",
+    "a replaced version cannot be restored": "该版本已被新版本替代，不能恢复启用，请使用现行版本。",
     "membership application not found": "未找到成员申请。",
     "account already belongs to a company": "该账户已经加入了一家公司。",
     "cannot change the last owner": "不能修改公司最后一位所有者。",

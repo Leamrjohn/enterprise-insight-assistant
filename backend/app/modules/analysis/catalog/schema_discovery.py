@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
 
 import psycopg
 from app.modules.analysis.catalog.semantic_catalog import ENTITY_VALUE_COLUMNS
+from app.modules.analysis.catalog.snapshot_catalog import (
+    CREDENTIAL_COLUMN,
+    PERSONAL_COLUMN,
+)
 from app.modules.organizations.connections import resolve_connection
 from app.modules.organizations.models import BusinessDataSource
 from psycopg import sql
@@ -127,6 +132,75 @@ def discover_postgres_schema(source: BusinessDataSource) -> tuple[dict, str]:
     if entity_values:
         catalog["entity_values"] = entity_values
     return catalog, fingerprint
+
+
+def mark_exposure(catalog: dict, previous: dict | None) -> None:
+    """N-13: set each column's "exposed" flag in a newly discovered catalog.
+
+    A column the active snapshot already has keeps the admin's choice (no flag
+    there = open); a new column starts open unless it looks personal or secret.
+    Called after the fingerprint, which describes structure only.
+    """
+    before = {
+        (table, column["name"]): column.get("exposed", True) is not False
+        for table, columns in ((previous or {}).get("tables") or {}).items()
+        for column in columns
+        if isinstance(column, dict)
+    }
+    for table, columns in catalog["tables"].items():
+        for column in columns:
+            name = column["name"]
+            default = not (
+                CREDENTIAL_COLUMN.search(name) or PERSONAL_COLUMN.search(name)
+            )
+            column["exposed"] = before.get(
+                (table, name), default
+            ) and not CREDENTIAL_COLUMN.search(name)
+    # Values of a closed column must not be stored for the planner either.
+    values = catalog.get("entity_values") or {}
+    for qualified in list(values):
+        table, _, name = qualified.partition(".")
+        if not any(
+            c["name"] == name and c["exposed"] for c in catalog["tables"].get(table, ())
+        ):
+            del values[qualified]
+
+
+def _opened(catalog: dict) -> set[str]:
+    return {
+        f"{table}.{column['name']}"
+        for table, columns in (catalog.get("tables") or {}).items()
+        for column in columns
+        if isinstance(column, dict) and column.get("exposed", True) is not False
+    }
+
+
+def apply_exposure(
+    catalog: dict, open_columns: dict[str, list[str]]
+) -> tuple[dict, set[str], set[str]]:
+    """N-13: a copy of catalog where exactly open_columns are open.
+
+    Tables left out are closed.  Unknown tables/columns and credentials raise
+    ValueError.  Returns (new catalog, open before, open after) as
+    "table.column" sets for the audit line.
+    """
+    tables = catalog.get("tables") or {}
+    for table, columns in open_columns.items():
+        known = {c["name"] for c in tables.get(table, ()) if isinstance(c, dict)}
+        if not known:
+            raise ValueError(f"表 {table} 不在该结构快照中")
+        for name in columns:
+            if name not in known:
+                raise ValueError(f"列 {table}.{name} 不在该结构快照中")
+            if CREDENTIAL_COLUMN.search(name):
+                raise ValueError(f"列 {table}.{name} 是账号凭据，不能开放给分析")
+    updated = copy.deepcopy(catalog)  # a new object, so SQLAlchemy saves the JSONB
+    for table, columns in updated["tables"].items():
+        wanted = set(open_columns.get(table, ()))
+        for column in columns:
+            if isinstance(column, dict):
+                column["exposed"] = column.get("name") in wanted
+    return updated, _opened(catalog), _opened(updated)
 
 
 def _read_entity_values(

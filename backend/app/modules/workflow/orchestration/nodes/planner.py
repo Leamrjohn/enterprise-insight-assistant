@@ -14,6 +14,7 @@ from app.modules.analysis.planner.assumptions import (
     may_assume_time,
     planner_feedback,
     time_assumption,
+    time_blocker,
 )
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
@@ -111,14 +112,19 @@ def _planner_history_summary(state: WorkflowState) -> list[str] | None:
     return (frozen or {}).get("items") or None
 
 
-def _time_assumption(state: WorkflowState, plan: dict | None) -> dict | None:
-    """T9c: the period to assume instead of asking back, or None to keep asking."""
+def _time_assumption(
+    state: WorkflowState, plan: dict | None
+) -> tuple[dict | None, str | None]:
+    """T9c: the period to assume instead of asking back, or None to keep asking
+    (提前-2: with the reason when an empty table is why)."""
     if state.get("routing_feedback") is not None or state.get("tool_runtime") is None:
-        return None
+        return None, None
     if not may_assume_time(state["question"], plan, business_today()):
-        return None
+        return None, None
     reply = build_toolset("data", state).call("data_freshness", {})
-    return time_assumption(reply.data) if reply.success else None
+    if not reply.success:
+        return None, None
+    return time_assumption(reply.data), time_blocker(reply.data)
 
 
 def _planner_node(state: WorkflowState) -> NodeStep:
@@ -167,7 +173,11 @@ def _planner_node(state: WorkflowState) -> NodeStep:
                 question=state["question"], user_id=state["user_id"], context=context
             )
         )
-        assumption = _time_assumption(state, result.plan) if result.success else None
+        assumption, blocker = (
+            _time_assumption(state, result.plan) if result.success else (None, None)
+        )
+        if assumption is None and blocker and result.plan:
+            result.plan = {**result.plan, "clarification_question": blocker}
         if assumption is not None:
             retried = agent.run(
                 AgentInput(
@@ -245,6 +255,8 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 proposed_plan=plan,
                 catalog=catalog,
                 conversation_context=_planner_conversation_context(state),
+                history_summary=_planner_history_summary(state),
+                assumptions=state.get("assumptions"),
             )
             reviewed_plan = enforce_explicit_document_evidence_contract(
                 state["question"], reviewed_plan

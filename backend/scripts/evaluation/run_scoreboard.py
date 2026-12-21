@@ -161,6 +161,7 @@ def summarize(rows: list[dict]) -> dict:
     pending = [row for row in rows if row["group"] == "pending_judge"]
     all_rows, rows = rows, [row for row in rows if row["group"] != "pending_judge"]
     passed = sum(bool(row.get("passed")) for row in rows)
+    multi_turn = [row for row in rows if row["group"] == "multi_turn"]
     costs = [row.get("cost") for row in all_rows]
     seconds = [row["seconds"] for row in all_rows if row.get("seconds") is not None]
     awaiting_cases = sum(
@@ -174,6 +175,9 @@ def summarize(rows: list[dict]) -> dict:
         bool(row.get("output_mode_upgraded")) for row in simple_answer_rows
     )
     return {
+        # W0-15: how many were run, scored and still waiting, side by side.
+        "total_cases": len(all_rows),
+        "scored_cases": len(rows),
         "cases": len(rows),
         "passed": passed,
         "rate": round(passed / len(rows), 3) if rows else None,
@@ -193,6 +197,15 @@ def summarize(rows: list[dict]) -> dict:
             if name != "pending_judge"
         },
         "pending_judge_cases": len(pending),
+        # W0-15: a multi-turn pass only keeps the constraint; show answers apart.
+        "multi_turn": {
+            "cases": len(multi_turn),
+            "constraint_kept": sum(bool(row.get("passed")) for row in multi_turn),
+            "constraint_kept_and_answered": sum(
+                bool(row.get("passed") and row.get("answer_outcome_correct"))
+                for row in multi_turn
+            ),
+        },
         "buckets": dict(Counter(first_failure(row) for row in all_rows).most_common()),
         "non_business_failures": sum(is_non_business(row) for row in all_rows),
         "non_business_rate": (
@@ -301,6 +314,34 @@ def run_container(payload):
             "publication_reason": part("publication", "reason_code"),
             "terminal_reason": part("terminal_result", "reason"),
         }
+
+    def forget_earlier_memories() -> int:
+        """W0-15: a case must not read what an earlier case of this run wrote.
+
+        Uses the normal undo-write path (status revoked, audit kept); nothing is
+        deleted.  Not forget_memory: M-1 keeps a user-forgotten subject from being
+        written again, which would stop later cases from remembering it.
+        shortcut: a memory written after this point by the previous case's late
+        background job still slips in; wait for those jobs if it shows up in runs.
+        """
+        from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock
+        from app.modules.memory.service import undo_memory_write
+
+        with SessionLocal() as db:
+            set_tenant_scope(db, resources["company_id"])
+            rows = db.scalars(select(AnalysisMemory).where(
+                AnalysisMemory.company_id == resources["company_id"],
+                AnalysisMemory.status.in_(("active", "flagged")))).all()
+            for memory in rows:
+                undo_memory_write(db, memory, superseded_ids=[],
+                                  actor_user_id=resources["user_id"])
+            for block in db.scalars(select(CoreMemoryBlock).where(
+                    CoreMemoryBlock.company_id == resources["company_id"])).all():
+                if block.content:
+                    block.content = ""
+                    block.version += 1  # N-1 undo checks rely on every change bumping it
+            db.commit()
+            return len(rows)
 
     def seed_history(
         conversation_id: int,
@@ -412,6 +453,7 @@ def run_container(payload):
                    "actual_output_mode": None, "output_mode_upgraded": None,
                    "entered_awaiting_review": False,
                    "transport_error": None, "timed_out": False}
+            row["memories_forgotten"] = forget_earlier_memories()
             username, secret, renew_at = logins[case.actor_role]
             if time.monotonic() > renew_at:
                 sign_in(case.actor_role, username, secret)
@@ -470,6 +512,9 @@ def run_container(payload):
                         row["entered_awaiting_review"] = score.entered_awaiting_review
                         row["actual_output_mode"] = score.actual_output_mode
                         row["output_mode_upgraded"] = score.output_mode_upgraded
+                        if case.evaluation_kind == "multi_turn":
+                            # W0-15: passing only means the constraint survived.
+                            row["answer_outcome_correct"] = score.outcome_correct
             except Exception as error:  # noqa: BLE001 - record the type only; never the message.
                 row["transport_error"] = type(error).__name__
                 row.setdefault("cost", None)
@@ -486,9 +531,12 @@ def run_container(payload):
 def render(identity: dict, summary: dict, rows: list[dict]) -> str:
     dirty_note = "（工作区有未提交改动）" if identity["dirty"] else ""
     lines = [f"# 计分板 {identity['run_id']}", "", f"- Git: `{identity['git']}`{dirty_note}",
-             f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），{summary['cases']} 题",
+             (f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），"
+              f"共 {summary['total_cases']} 题：已评分 {summary['scored_cases']}，待评判 {summary['pending_judge_cases']}"),
              (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}"
               f"（另有 {summary['pending_judge_cases']} 题待语义裁判，不计入）"),
+             (f"- 多轮题：条件保住 {summary['multi_turn']['constraint_kept']}/{summary['multi_turn']['cases']}，"
+              f"其中答案也对 {summary['multi_turn']['constraint_kept_and_answered']}"),
              (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
               f"耗时 P50 {summary['seconds_p50']}s，P95 {summary['seconds_p95']}s"),
              (f"- 人工审核率：{summary['awaiting_review_cases']}/{summary['cases']}"
@@ -515,6 +563,11 @@ def main(argv=None) -> int:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--persist-db", action="store_true")
+    parser.add_argument(
+        "--min-pass-rate",
+        type=float,
+        help="exit 1 when the scored pass rate is below this (0-1); off when omitted",
+    )
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(root / "backend"))
@@ -528,8 +581,14 @@ def main(argv=None) -> int:
     case_file = json.loads(raw)
     cases = case_file["cases"]
     if args.case_id:
+        # W0-15: a misspelt id must not quietly shrink the run.
+        unknown = sorted(set(args.case_id) - {c["case_id"] for c in cases})
+        if unknown:
+            raise SystemExit(f"unknown case ids: {unknown}")
         cases = [c for c in cases if c["case_id"] in set(args.case_id)]
     cases = cases[: args.limit] if args.limit else cases
+    if not cases:
+        raise SystemExit("no cases to run; an empty run is not a pass")
     corpus = root / "data/business_knowledge_base"
     hashes = {a["path"]: a["sha256"] for a in json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
     documents, versions = scope_documents(
@@ -573,7 +632,13 @@ def main(argv=None) -> int:
         _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
     print(f"report: {report_path}")
-    return 0 if process.wait() == 0 and len(rows) == len(cases) else 1
+    below = (
+        args.min_pass_rate is not None
+        and (summary["rate"] is None or summary["rate"] < args.min_pass_rate)
+    )
+    if below:
+        print(f"pass rate {summary['rate']} is below {args.min_pass_rate}", flush=True)
+    return 0 if process.wait() == 0 and len(rows) == len(cases) and not below else 1
 
 
 def _persist_scoreboard_to_db(

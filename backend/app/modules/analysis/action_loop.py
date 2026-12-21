@@ -332,6 +332,7 @@ class _ActionLoopSession:
         self._validity_window = resolve_validity_window(question, business_today())
         self.evidence: dict[str, dict[str, Any]] = {}
         self.retrieved: dict[int, dict[str, Any]] = {}
+        self.unindexed: set[int] = set()
         self.searches = 0
         self.seen_queries: set[str] = set()
         self.sql_attempts = 0
@@ -522,6 +523,7 @@ class _ActionLoopSession:
                 outcome_of_failure(result),
                 code,
             )
+        self.unindexed.update((result.data or {}).get("unindexed_document_ids") or [])
         evidences = (result.data or {}).get("evidences") or []
         for item in evidences:
             chunk_id = item.get("chunk_id")
@@ -584,6 +586,27 @@ class _ActionLoopSession:
     def report_insufficient(self, args: ReportInsufficientArgs) -> ToolReply:
         self.insufficient = args
         return ToolReply({"accepted": True}, "finish")
+
+
+def _history_texts(context: dict[str, Any] | None) -> list[str]:
+    """N-15: "那 8 月呢？" names no table; the conditions still in force and the
+    standing requests do, so table seeding reads them with the question."""
+    context = context or {}
+    state = context.get("conversation_state") or {}
+    texts = [
+        str(c.get("content") or "") for c in context.get("standing_constraints") or []
+    ]
+    # apply_update keys constraints by dimension: {"region": {"value", "quote", ...}}.
+    for dimension, constraint in (state.get("constraints") or {}).items():
+        texts.append(str(dimension))
+        if isinstance(constraint, dict):
+            texts.extend(
+                str(constraint[key])
+                for key in ("value", "quote")
+                if constraint.get(key)
+            )
+    texts.extend(str(e) for e in (state.get("subject") or {}).get("entities") or [])
+    return [text for text in texts if text]
 
 
 class ActionLoopAgent:
@@ -679,7 +702,9 @@ class ActionLoopAgent:
         )
 
         seeded = (
-            select_tables(self._catalog, [question])
+            select_tables(
+                self._catalog, [question, *_history_texts(conversation_context)]
+            )
             if self._catalog is not None
             else set()
         )
@@ -730,6 +755,11 @@ class ActionLoopAgent:
             "searches": session.searches,
             "semantic_review_attempts": session.semantic_review_attempts,
             "trace": loop.trace,
+            **(
+                {"unindexed_document_ids": sorted(session.unindexed)}
+                if session.unindexed
+                else {}
+            ),
         }
         return self._resolve_outcome(question, session, loop, telemetry)
 

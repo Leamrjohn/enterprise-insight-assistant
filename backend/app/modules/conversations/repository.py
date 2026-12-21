@@ -144,7 +144,10 @@ def get_recent_context_messages(
             ConversationMessage.conversation_id == conversation_id,
             ConversationMessage.id < before_message_id,
             ConversationMessage.content.is_not(None),
-            ConversationMessage.status.in_(("completed", "partial")),
+            # N-15: the system's own question is history the user is answering.
+            ConversationMessage.status.in_(
+                ("completed", "partial", "needs_clarification")
+            ),
         )
         .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
         .limit(limit)

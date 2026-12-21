@@ -57,6 +57,7 @@ export function AssistantWorkspacePage({
   conversations,
   routeConversationId,
   refreshConversations,
+  refreshDocuments,
   onUnauthorized,
 }: {
   api: ApiClient;
@@ -66,6 +67,7 @@ export function AssistantWorkspacePage({
   conversations: Conversation[];
   routeConversationId?: number;
   refreshConversations: () => Promise<void>;
+  refreshDocuments?: () => Promise<void>;
   onUnauthorized?: () => void;
 }) {
   const canAnalyze = user.role !== "viewer";
@@ -83,6 +85,21 @@ export function AssistantWorkspacePage({
   const [documentIds, setDocumentIds] = useState<number[]>(() =>
     documents.filter((d) => d.status === "completed").map((d) => d.id),
   );
+  // N-4 (option A): until the user changes the selection, the server decides
+  // the scope from what is searchable now, so a stale list cannot fail a send.
+  const [documentsTouched, setDocumentsTouched] = useState(false);
+  const [documentNotice, setDocumentNotice] = useState("");
+  useEffect(() => {
+    const searchable = documents.filter((d) => d.status === "completed").map((d) => d.id);
+    // A touched selection keeps the user's choice but drops ids that left the
+    // list (review #2097); a hidden id would otherwise fail every later send.
+    setDocumentIds((prev) =>
+      documentsTouched ? prev.filter((id) => searchable.includes(id)) : searchable,
+    );
+  }, [documents, documentsTouched]);
+  useEffect(() => {
+    void refreshDocuments?.().catch(() => undefined);
+  }, [refreshDocuments]);
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [draftMode, setDraftMode] = useState(false);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
@@ -330,6 +347,7 @@ export function AssistantWorkspacePage({
     if (!canAnalyze || !question.trim() || !sourceId) return;
     setSending(true);
     setError("");
+    setDocumentNotice("");
     try {
       let current = conversation;
       if (!current || current.data_source_id !== sourceId) {
@@ -346,8 +364,14 @@ export function AssistantWorkspacePage({
       const accepted = await api.sendMessage(
         current.id,
         question.trim(),
-        documentIds,
+        documentsTouched ? documentIds : undefined,
       );
+      const excluded = accepted.excluded_documents ?? [];
+      if (excluded.length) {
+        setDocumentNotice(`以下资料已停用，本次未使用：${excluded.map((d) => d.name).join("、")}`);
+        setDocumentIds((prev) => prev.filter((id) => !excluded.some((d) => d.id === id)));
+        void refreshDocuments?.().catch(() => undefined);
+      }
       setQuestion("");
       setRetryBlockedTaskId(null);
       setCancelBlockedTaskId(null);
@@ -375,6 +399,8 @@ export function AssistantWorkspacePage({
     } catch (reason) {
       if (handlePossibleAuthError(reason)) return;
       setError(errorMessage(reason));
+      // N-4: a send refused over the document scope may come from a stale list.
+      void refreshDocuments?.().catch(() => undefined);
     } finally {
       setSending(false);
     }
@@ -532,6 +558,11 @@ export function AssistantWorkspacePage({
           {error && (
             <p className="v3-alert-error" role="alert">
               {error}
+            </p>
+          )}
+          {documentNotice && (
+            <p className="notice" role="status">
+              {documentNotice}
             </p>
           )}
 
@@ -742,13 +773,14 @@ export function AssistantWorkspacePage({
                     type="checkbox"
                     checked={documentIds.includes(doc.id)}
                     disabled={!canAnalyze || doc.status !== "completed"}
-                    onChange={() =>
+                    onChange={() => {
+                      setDocumentsTouched(true);
                       setDocumentIds((prev) =>
                         prev.includes(doc.id)
                           ? prev.filter((id) => id !== doc.id)
                           : [...prev, doc.id],
-                      )
-                    }
+                      );
+                    }}
                   />
                   <span>
                     {doc.name}

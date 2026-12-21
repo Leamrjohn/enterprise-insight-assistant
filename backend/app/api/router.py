@@ -11,6 +11,7 @@ from app.modules.observability.platform_api import (
 )
 from app.modules.organizations.api import router as companies_router
 from app.modules.reviews.api import router as review_requests_router
+from app.modules.runtime.writes.api import document_writes_router
 from app.modules.runtime.writes.api import router as write_operations_router
 
 router = APIRouter()
@@ -22,6 +23,7 @@ router.include_router(conversations_router)
 router.include_router(companies_router)
 router.include_router(review_requests_router)
 router.include_router(write_operations_router)
+router.include_router(document_writes_router)
 router.include_router(observability_router)
 router.include_router(platform_observability_router)
 # Upload routers remain unmounted until the stage-10 redesign is accepted.

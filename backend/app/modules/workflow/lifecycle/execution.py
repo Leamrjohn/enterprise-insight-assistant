@@ -25,6 +25,7 @@ from app.modules.workflow.lifecycle.event_fold import (
     OrderedWorkflowEvent,
     build_node_observation_details,
     build_recovery_invalidation_details,
+    canonical_state_patch_sha256,
     fold_workflow_events,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -195,6 +196,58 @@ def _latest_stateful_checkpoint_for_attempt(
         .order_by(WorkflowCheckpoint.id.desc())
         .first()
     )
+
+
+def finished_workflow_state(
+    db: Session, *, task_id: int, excluding_attempt_id: int
+) -> dict | None:
+    """W1-3a: the final graph state of an earlier attempt, when the graph ran
+    to its end and only saving failed; None when there is anything to rerun.
+
+    Only the newest node snapshot counts, from the same frozen task contract,
+    and a state that asked for a retry is never reused.
+    """
+    checkpoint = (
+        db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task_id,
+            TaskExecutionAttempt.id != excluding_attempt_id,
+            WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
+        )
+        .order_by(WorkflowCheckpoint.id.desc())
+        .first()
+    )
+    if (
+        checkpoint is None
+        or checkpoint.next_node is not None
+        or checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
+        or checkpoint.task_input_fingerprint
+        != _task_input_fingerprint(db, task_id=task_id)
+    ):
+        return None
+    state = checkpoint.state_patch.get("workflow_state")
+    if not isinstance(state, dict) or not state.get("final_answer"):
+        return None
+    if (state.get("terminal_result") or {}).get("retryable"):
+        return None
+    # Same integrity check as the event fold (antigravity #2013): when the
+    # snapshot has an observation event, its hash must match.
+    observations = db.query(WorkflowEvent.details).filter(
+        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
+        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+    )
+    for (details,) in observations:
+        if (
+            isinstance(details, dict)
+            and details.get("checkpoint_id") == checkpoint.id
+            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
+        ):
+            return None
+    return dict(state)
 
 
 def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:

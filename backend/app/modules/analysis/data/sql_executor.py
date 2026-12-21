@@ -1,7 +1,9 @@
 """安全的只读SQL执行器"""
 
 import logging
+import math
 import re
+from decimal import Decimal
 from typing import LiteralString, TypedDict, cast
 
 import psycopg
@@ -35,21 +37,50 @@ def _apply_row_limit(sql: str, max_rows: int) -> str:
     return statement.limit(max_rows).sql(dialect="postgres")
 
 
-def _mask_sensitive_rows(rows):
-    """对两个只读执行路径使用同一套展示脱敏规则。"""
-    sensitive_patterns = {
-        "mobile": (re.compile(r"1[3-9]\d{9}"), lambda m: m[0][:3] + "****" + m[0][7:]),
-    }
+# W0-16 (user approved #2031): not inside a longer digit run, so an order
+# number such as 20251213888888888 keeps its digits.
+_MOBILE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
+# An integer is a phone number only in a column named like one: an 11-digit
+# amount must stay a number.
+_PHONE_COLUMN = re.compile(r"手机|电话|mobile|phone|tel", re.IGNORECASE)
 
+
+def _mask_mobile(match: re.Match[str]) -> str:
+    return match[0][:3] + "****" + match[0][7:]
+
+
+def _mask_sensitive_rows(rows, columns=()):
+    """对两个只读执行路径使用同一套展示脱敏规则。
+
+    W0-16: NaN and infinity become None; a database JSON column rejects them.
+    """
+    phone_columns = {
+        index for index, name in enumerate(columns) if _PHONE_COLUMN.search(str(name))
+    }
     masked_rows = []
+    non_finite = 0
     for row in rows:
         masked = list(row)
         for index, value in enumerate(masked):
             if isinstance(value, str):
-                for pattern, mask_func in sensitive_patterns.values():
-                    if pattern.search(value):
-                        masked[index] = pattern.sub(mask_func, value)
+                masked[index] = _MOBILE.sub(_mask_mobile, value)
+            elif (isinstance(value, float) and not math.isfinite(value)) or (
+                isinstance(value, Decimal) and not value.is_finite()
+            ):
+                masked[index] = None
+                non_finite += 1
+            elif (
+                index in phone_columns
+                and isinstance(value, int)
+                and not isinstance(value, bool)
+                and _MOBILE.fullmatch(str(value))
+            ):
+                masked[index] = _MOBILE.sub(_mask_mobile, str(value))
         masked_rows.append(tuple(masked))
+    if non_finite:
+        logger.warning(
+            "Non-finite query values set to null", extra={"count": non_finite}
+        )
     return masked_rows
 
 
@@ -87,7 +118,7 @@ def execute_registered_readonly_query(
             "Registered business query executed",
             extra={"row_count": len(rows), "timeout_ms": timeout_ms},
         )
-        return columns, _mask_sensitive_rows(rows)
+        return columns, _mask_sensitive_rows(rows, columns)
     except Exception:
         logger.exception("Registered business query execution failed")
         raise
@@ -139,7 +170,7 @@ def execute_readonly_sql(
             },
         )
 
-        return columns, _mask_sensitive_rows(rows)
+        return columns, _mask_sensitive_rows(rows, columns)
     except Exception as e:
         logger.error(
             "SQL execution failed",

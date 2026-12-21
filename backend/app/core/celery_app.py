@@ -71,6 +71,10 @@ celery_app.conf.update(
             # A clock time: an interval would restart whenever beat restarts.
             "schedule": crontab(hour=3, minute=0),
         },
+        "recover-stranded-documents": {
+            "task": "app.modules.documents.tasks.recover_stranded_documents",
+            "schedule": 300.0,
+        },
         "publish-pending-artifact-processing-events": {
             "task": "app.modules.input_artifacts.outbox_tasks.publish_pending_artifact_processing_events",
             "schedule": 5.0,

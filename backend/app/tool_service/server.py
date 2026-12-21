@@ -173,11 +173,14 @@ def prepare_sql_query(db: Session, context: RuntimeContext) -> ToolHandler:
 
 
 def prepare_template_query(db: Session, context: RuntimeContext) -> ToolHandler:
+    from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
     from app.modules.analysis.data.template_query import TemplateQueryTool
     from app.modules.analysis.tool_protocol import ToolInput
 
-    source, _catalog = task_data_source(db, context)
-    tool = TemplateQueryTool(data_source=source)
+    source, catalog = task_data_source(db, context)
+    tool = TemplateQueryTool(
+        data_source=source, snapshot_catalog=SnapshotCatalog.from_snapshot(catalog)
+    )
     return lambda arguments: tool.execute(ToolInput(parameters=arguments))
 
 

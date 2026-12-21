@@ -11,6 +11,7 @@ the report states the assumption as a limitation written by code.
 
 from __future__ import annotations
 
+import calendar
 from datetime import date
 from typing import Any
 
@@ -41,12 +42,38 @@ def latest_full_quarter(latest: date) -> tuple[date, date]:
     return date(year, end_month - 2, 1), date(year, end_month, 1)
 
 
+def _covered_until(metric: dict) -> date:
+    """The last day a table's newest row covers.  A monthly table dates each
+    row on the 1st, which stands for the whole month (提前-2)."""
+    latest = date.fromisoformat(str(metric["latest"])[:10])
+    column = str(metric.get("time_column") or "").rsplit(".", 1)[-1]
+    if column == "month":
+        return date(
+            latest.year, latest.month, calendar.monthrange(latest.year, latest.month)[1]
+        )
+    return latest
+
+
+def time_blocker(freshness: Any) -> str | None:
+    """提前-2: why no period can be assumed when a table has no rows, to tell
+    the user with the question instead of asking without a reason."""
+    metrics = freshness.get("metrics") if isinstance(freshness, dict) else None
+    empty = [
+        str(m.get("name") or m.get("time_column"))
+        for m in metrics or []
+        if isinstance(m, dict) and m.get("latest") is None
+    ]
+    if not empty:
+        return None
+    return f"{'、'.join(empty)}的数据暂无记录，无法按数据推断最近的完整季度，请说明要分析的时间范围。"
+
+
 def time_assumption(freshness: Any) -> dict | None:
     """The assumption from a data_freshness result, or None to keep asking."""
     metrics = freshness.get("metrics") if isinstance(freshness, dict) else None
     try:
         # The quarter every table covers in full: the earliest of the latest dates.
-        latest = min(date.fromisoformat(str(m["latest"])[:10]) for m in metrics or [])
+        latest = min(_covered_until(m) for m in metrics or [])
     except (KeyError, TypeError, ValueError):
         return None
     start, end = latest_full_quarter(latest)

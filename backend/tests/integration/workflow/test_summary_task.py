@@ -188,3 +188,27 @@ def test_a_publish_queues_the_summary_only_when_it_may_run(
     tasks._queue_summary(record)  # type: ignore[arg-type]
 
     assert sent == ([{"task_id": 9}] if queued else [])
+
+
+def test_an_empty_answer_keeps_the_old_summary_and_its_progress(db_session) -> None:
+    # N-15: an empty list would wipe what earlier rounds kept.
+    task = _task(db_session, 12)
+    first = _ids(db_session, task)[0]
+    set_tenant_scope(db_session, task.company_id)
+    old = {
+        **empty_summary(),
+        "items": [{"text": "旧要点", "source_message_ids": [first]}],
+        "covered_through": first,
+    }
+    save_summary(
+        db_session,
+        conversation_id=task.conversation_id,
+        company_id=task.company_id,
+        summary=old,
+        expected_version=0,
+    )
+
+    assert run_summary(db_session, task.id, FakeGateway([])) == "empty_kept_old"
+    loaded = load_summary(db_session, task.conversation_id)
+    assert loaded.summary["items"] == old["items"]
+    assert loaded.summary["covered_through"] == first

@@ -13,7 +13,10 @@ from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.modules.analysis.data.data_request import region_code, region_names
-from app.modules.analysis.metrics.metric_validation import equality_filters
+from app.modules.analysis.metrics.metric_validation import (
+    equality_filters,
+    grouping_columns,
+)
 from app.modules.analysis.planner.facts import asks_all_time, extract_question_facts
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
@@ -684,6 +687,8 @@ class MemorySubject:
     period_end: date | None
     # The Planner's wording, used only when the question has no dates ("本月").
     period_text: str | None
+    # M-1: what the rows are grouped by; empty for a single total.
+    grouping: tuple[str, ...] = ()
 
 
 def memory_subject(
@@ -721,6 +726,14 @@ def memory_subject(
     if len(readable) != len(filters):
         return None
     entities = tuple(sorted(set().union(*readable)))
+    groups = [
+        grouping_columns(evidence.sql) if evidence.sql else set()
+        for evidence in report.data_evidence
+        if evidence.metric_assessment is not None
+        and evidence.metric_assessment.metric_definition_ref
+    ]
+    if any(found is None for found in groups):
+        return None
     period_text = evaluation_facts.get("period")
     period_text = period_text if isinstance(period_text, str) else None
     # Dates compare, wording does not: "2026-12" and "2026年12月" are one month.
@@ -733,6 +746,7 @@ def memory_subject(
         period_start=min(start for start, _ in periods) if periods else None,
         period_end=max(end for _, end in periods) if periods else None,
         period_text=None if periods else period_text,
+        grouping=tuple(sorted(set().union(*(found or set() for found in groups)))),
     )
 
 
@@ -746,6 +760,9 @@ def structured_subject_key(company_id: int, subject: MemorySubject) -> str:
         subject.period_end.isoformat() if subject.period_end else None,
         subject.period_text,
     ]
+    if subject.grouping:
+        # Only grouped subjects gain a part, so keys of plain totals are unchanged.
+        parts.append(list(subject.grouping))
     return hashlib.sha256(
         json.dumps(parts, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -829,8 +846,14 @@ def persist_report_memory(
     }
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
     facts = result_data.get("evaluation_facts")
+    # M-1: a follow-up ("华南呢") is read as the Planner completed it.
+    plan = result_data.get("plan")
+    resolved = plan.get("resolved_question") if isinstance(plan, dict) else None
+    question = (
+        resolved if isinstance(resolved, str) and resolved.strip() else task.question
+    )
     subject = memory_subject(
-        task.question or "",
+        question or "",
         facts if isinstance(facts, dict) else {},
         report,
         business_today(),
@@ -838,9 +861,27 @@ def persist_report_memory(
     subject_key = (
         structured_subject_key(company_id, subject)
         if subject is not None
-        else subject_key_for(task.question or "")
+        else subject_key_for(question or "")
     )
-    valid_until = business_valid_until(task.question or "", business_today())
+    forgotten = _forgotten_match(
+        db,
+        company_id=company_id,
+        user_id=task.user_id,
+        key=subject_key,
+        content=content,
+    )
+    if forgotten is not None:
+        # User approved #2047 (option A): a forgotten subject stays forgotten,
+        # whatever value a later report finds, until the forget is undone.
+        _audit(
+            db,
+            forgotten,
+            action="forgotten_kept",
+            actor_kind="system",
+            details={"source_task_id": task.id},
+        )
+        return None
+    valid_until = business_valid_until(question or "", business_today())
     expires_at = datetime.now(timezone.utc) + timedelta(
         days=runtime_settings().memory_retrieval_visible_days
     )
@@ -945,6 +986,42 @@ def persist_report_memory(
             },
         )
     return memory
+
+
+def _forgotten_match(
+    db: Session, *, company_id: int, user_id: int, key: str, content: dict
+) -> AnalysisMemory | None:
+    """A memory this user forgot on the same subject, or with the same facts.
+
+    Only a user's forget counts: a reviewer's revoke says the facts were wrong,
+    and an undone write was never confirmed, so neither blocks a new report.
+    """
+    revoked = (
+        db.query(AnalysisMemory)
+        .filter(
+            AnalysisMemory.company_id == company_id,
+            AnalysisMemory.user_id == user_id,
+            AnalysisMemory.status == "revoked",
+        )
+        .order_by(AnalysisMemory.id.desc())
+        .all()
+    )
+    for memory in revoked:
+        if memory.subject_key != key and not _same_facts(memory.content, content):
+            continue
+        last = (
+            db.query(MemoryAuditEvent.action)
+            .filter(
+                MemoryAuditEvent.memory_id == memory.id,
+                MemoryAuditEvent.action != "forgotten_kept",
+            )
+            .order_by(MemoryAuditEvent.id.desc())
+            .limit(1)
+            .scalar()
+        )
+        if last == "forgotten":
+            return memory
+    return None
 
 
 def _started_later(db: Session, previous: AnalysisMemory, task) -> bool:

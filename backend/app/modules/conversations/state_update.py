@@ -34,6 +34,11 @@ NOT_USER_MESSAGE = "not_user_message"
 QUOTE_NOT_IN_MESSAGE = "quote_not_in_message"
 QUOTE_TOO_LONG = "quote_too_long"
 VALUE_NOT_IN_QUOTE = "value_not_in_quote"
+# W0-11: a field of the wrong type rejects only its own item.
+MALFORMED = "malformed"
+# W0-11: message ids grow with time, so an item quoting an older message than
+# the one behind the current value of its dimension never overwrites it.
+OLDER_THAN_CURRENT = "older_than_current"
 
 
 class Message(Protocol):
@@ -58,6 +63,12 @@ def apply_update(
     5. ``quote`` has at most MAX_QUOTE_CHARS       else QUOTE_TOO_LONG
     6. for include / exclude: ``value`` is non-empty
        and appears verbatim in ``quote``           else VALUE_NOT_IN_QUOTE
+    7. the dimension's current value does not come
+       from a newer message                        else OLDER_THAN_CURRENT
+
+    An item that is not a dict, whose ``dimension`` / ``op`` / ``quote`` /
+    ``value`` is not a string, or whose ``source_message_id`` is a boolean, is
+    rejected as MALFORMED before any of these.
 
     An accepted include / exclude replaces whatever that dimension held, as
     ``{"op", "value", "source_message_id", "quote"}`` under
@@ -71,6 +82,17 @@ def apply_update(
     by_id = {message.id: message for message in messages}
     rejected: list[dict] = []
     for index, update in enumerate(updates):
+        if (
+            not isinstance(update, dict)
+            or not all(
+                isinstance(update.get(key), str | None)
+                for key in ("dimension", "op", "quote", "value")
+            )
+            # True == 1: a boolean must not pass for message 1.
+            or isinstance(update.get("source_message_id"), bool)
+        ):
+            rejected.append({"index": index, "reason": MALFORMED})
+            continue
         dimension, op = update.get("dimension"), update.get("op")
         quote, value = update.get("quote") or "", update.get("value")
         source_id = update.get("source_message_id")
@@ -87,6 +109,8 @@ def apply_update(
             reason = QUOTE_TOO_LONG
         elif op != "clear" and (not value or value not in quote):
             reason = VALUE_NOT_IN_QUOTE
+        elif _newer_than(new_state["constraints"].get(dimension), source.id):
+            reason = OLDER_THAN_CURRENT
         else:
             reason = None
         if reason is not None:
@@ -102,6 +126,13 @@ def apply_update(
                 "quote": quote,
             }
     return new_state, rejected
+
+
+def _newer_than(current: object, source_id: int) -> bool:
+    if not isinstance(current, dict):
+        return False
+    held = current.get("source_message_id")
+    return isinstance(held, int) and held > source_id
 
 
 def set_subject(state: dict, entities: list[str], period: str | None) -> dict:

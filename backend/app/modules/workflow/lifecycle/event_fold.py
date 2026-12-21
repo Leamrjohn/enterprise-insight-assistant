@@ -23,6 +23,7 @@ from app.modules.workflow.lifecycle.checkpoint import (
     WorkflowCheckpoint,
 )
 from app.modules.workflow.lifecycle.recovery import (
+    RESUME_STATE_KEYS,
     apply_recovery_decision,
     recovery_decision_for_node,
 )
@@ -36,39 +37,9 @@ FOLDABLE_EVENT_TYPES = (
     EVENT_TYPE_RECOVERY_INVALIDATION,
 )
 
-# Exact same allow-list as workflow/orchestration/graph.py:267-294.
 # Frozen scope fields (company_id, document_ids, tool_runtime, etc.) can never
 # be introduced or overwritten by event folding.
-ALLOWED_RESUME_STATE_KEYS = frozenset(
-    {
-        "conversation_state",
-        "state_extraction",
-        "plan",
-        "planner_result",
-        "planner_failure",
-        "planner_outcome",
-        "semantic_review_outcome",
-        "data_result",
-        "confirmed_facts",
-        "knowledge_result",
-        "data_outcome",
-        "knowledge_outcome",
-        "review_result",
-        "reviewer_outcome",
-        "terminal_result",
-        "final_answer",
-        "error",
-        "scope_fingerprint",
-        "external_retry_count",
-        "routing_action",
-        "routing_feedback",
-        "retry_context",
-        "recovery_decision",
-        "loop_stop_reason",
-        "loop_history",
-        "empty_result_replanned",
-    }
-)
+ALLOWED_RESUME_STATE_KEYS = frozenset(RESUME_STATE_KEYS)
 
 
 @dataclass(frozen=True)

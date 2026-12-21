@@ -37,6 +37,7 @@ from app.modules.documents.versioning import register_document_version
 from app.modules.memory.core_blocks import (
     CoreMemoryError,
     apply_core_memory_edit,
+    get_core_memory_block,
     hmac_sha256_text,
     restore_core_memory_content,
     scrub_core_memory_write_operations,
@@ -183,17 +184,30 @@ def _enqueue_indexing(document_id: int, company_id: int) -> None:
     cast(Any, process_document_task).delay(document_id, company_id)
 
 
+_PENDING_INDEXING_KEY = "pending_document_indexing"
+
+
 def _index_after_commit(db: Session, document: Documents) -> None:
     """Chunk and embed in the worker once the row is committed, never inline."""
     document_id, company_id = document.id, document.company_id
     assert company_id is not None
-    # A rolled-back write still enqueues; the task finds no pending row and stops.
-    event.listen(
-        db,
-        "after_commit",
-        lambda _session: _enqueue_indexing(document_id, company_id),
-        once=True,
-    )
+    db.info.setdefault(_PENDING_INDEXING_KEY, []).append((document_id, company_id))
+
+
+@event.listens_for(Session, "after_commit")
+def _dispatch_pending_indexing(session: Session) -> None:
+    # W0-12 (antigravity #2009): releasing the write's savepoint fires this
+    # too, before the outer transaction commits and the worker can see the row.
+    if session.in_nested_transaction():
+        return
+    for document_id, company_id in session.info.pop(_PENDING_INDEXING_KEY, None) or []:
+        _enqueue_indexing(document_id, company_id)
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_pending_indexing(session: Session) -> None:
+    if not session.in_nested_transaction():
+        session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
 def _imported_document(
@@ -263,7 +277,19 @@ def ingest_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
         file_name=operation.arguments["file_name"],
         min_view_role=min_view_role,
     )
-    return {"document_id": document.id}
+    # N-1: what undo compares against, so it never retires an edited document.
+    written = {field: _plain(getattr(document, field)) for field in _DOCUMENT_FIELDS}
+    return {"document_id": document.id, "written": written}
+
+
+_DOCUMENT_FIELDS = (
+    "name",
+    "min_view_role",
+    "effective_from",
+    "effective_to",
+    "document_kind",
+    "applies_to",
+)
 
 
 def update_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
@@ -274,14 +300,7 @@ def update_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
         return _new_version(db, operation, document)
     changes = {
         field: arguments[field]
-        for field in (
-            "name",
-            "min_view_role",
-            "effective_from",
-            "effective_to",
-            "document_kind",
-            "applies_to",
-        )
+        for field in _DOCUMENT_FIELDS
         if arguments.get(field) is not None
     }
     if document.version_group is not None and _DATE_FIELDS & set(changes):
@@ -358,12 +377,29 @@ def _new_version(
     return {"document_id": new.id, "replaces": replaced}
 
 
+def _changed_since() -> service.WriteConflict:
+    # N-1: undo puts back what was there before the write; when the target moved
+    # on since, that would silently overwrite the later change.
+    return service.WriteConflict("the target changed after this write")
+
+
 def undo_document_update(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
-    document = db.get(Documents, result["document_id"])
+    document = db.get(Documents, result["document_id"], with_for_update=True)
     if document is None:
         return
     if "replaces" in result:
+        newer = (
+            db.query(Documents.id)
+            .filter(
+                Documents.company_id == operation.company_id,
+                Documents.version_group == document.version_group,
+                Documents.version_number > (document.version_number or 0),
+            )
+            .first()
+        )
+        if document.retired_at is not None or newer is not None:
+            raise _changed_since()
         # The new version leaves; the one it replaced gets its dates back.
         document.retired_at = datetime.now(UTC)
         saved = dict(result["replaces"])
@@ -371,6 +407,12 @@ def undo_document_update(db: Session, operation: WriteOperation) -> None:
         if replaced is not None:
             _restore(replaced, saved)
     else:
+        written = operation.arguments
+        if any(
+            _plain(getattr(document, field)) != written.get(field)
+            for field in result["previous"]
+        ):
+            raise _changed_since()
         _restore(document, result["previous"])
 
 
@@ -389,16 +431,98 @@ def retire_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
 
 
 def undo_retire(db: Session, operation: WriteOperation) -> None:
-    """Clear retired_at on the document named in operation.result."""
-    document = db.get(Documents, (operation.result or {})["document_id"])
-    if document is not None:
-        document.retired_at = None
+    """Clear retired_at on the document named in operation.result, unless it
+    was brought back or replaced since (N-1, review #2081)."""
+    document = db.get(
+        Documents, (operation.result or {})["document_id"], with_for_update=True
+    )
+    if document is None:
+        return
+    if document.retired_at is None or document.superseded_by_document_id is not None:
+        raise _changed_since()
+    document.retired_at = None
+
+
+def restore_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """N-4: bring a retired document back (owner / admin, approved).
+
+    The initiator's role is read now, as for every write: only owner or admin,
+    and only a document their role may see.  A version that a newer upload
+    replaced stays retired, or one version group would hold two current ones.
+    """
+    role = _initiator_role(db, operation)
+    if role not in {"owner", "admin"}:
+        raise service.WriteRejected("document_not_writable")
+    document = get_document_for_mutation(
+        db,
+        document_id=operation.arguments["document_id"],
+        company_id=operation.company_id,
+        role=role,
+        actor_user_id=operation.actor_id,
+        include_retired=True,
+    )
+    if document is None or document.retired_at is None:
+        raise service.WriteRejected("document_not_retired")
+    if document.superseded_by_document_id is not None:
+        raise service.WriteRejected("document_superseded")
+    written = {field: _plain(getattr(document, field)) for field in _DOCUMENT_FIELDS}
+    document.retired_at = None
+    db.flush()
+    return {"document_id": document.id, "written": written}
+
+
+def undo_restore(db: Session, operation: WriteOperation) -> None:
+    """Retire it again, unless it changed after the restore (N-1)."""
+    result = operation.result or {}
+    document = db.get(Documents, result["document_id"], with_for_update=True)
+    if document is None:
+        return
+    edited = any(
+        _plain(getattr(document, field)) != value
+        for field, value in (result.get("written") or {}).items()
+    )
+    newer = (
+        document.version_group is not None
+        and db.query(Documents.id)
+        .filter(
+            Documents.company_id == operation.company_id,
+            Documents.version_group == document.version_group,
+            Documents.version_number > (document.version_number or 0),
+        )
+        .first()
+        is not None
+    )
+    if document.retired_at is not None or newer or edited:
+        raise _changed_since()
+    document.retired_at = datetime.now(UTC)
 
 
 def undo_ingest(db: Session, operation: WriteOperation) -> None:
-    document = db.get(Documents, (operation.result or {})["document_id"])
-    if document is not None:
-        document.retired_at = datetime.now(UTC)
+    """Retire the imported document, unless it changed after the import (N-1)."""
+    result = operation.result or {}
+    document = db.get(Documents, result["document_id"], with_for_update=True)
+    if document is None:
+        return
+    newer = (
+        db.query(Documents.id)
+        .filter(
+            Documents.company_id == operation.company_id,
+            Documents.version_group == document.version_group,
+            Documents.version_number > (document.version_number or 0),
+        )
+        .first()
+        if document.version_group is not None
+        else None
+    )
+    # Imports applied before this check recorded no "written": only the
+    # version and retirement checks apply to them.
+    edited = any(
+        _plain(getattr(document, field)) != value
+        for field, value in (result.get("written") or {}).items()
+    )
+    if document.retired_at is not None or newer is not None or edited:
+        raise _changed_since()
+    document.retired_at = datetime.now(UTC)
 
 
 def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
@@ -443,6 +567,8 @@ def undo_write_memory(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
     memory = db.get(AnalysisMemory, result["memory_id"])
     if memory is not None and result.get("created"):
+        if memory.status != "active":
+            raise _changed_since()
         undo_memory_write(
             db,
             memory,
@@ -490,12 +616,15 @@ def undo_forget(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
     memory = db.get(AnalysisMemory, result["memory_id"])
     if memory is not None:
-        restore_forgotten_memory(
-            db,
-            memory,
-            previous_status=result["previous_status"],
-            actor_user_id=operation.actor_id,
-        )
+        try:
+            restore_forgotten_memory(
+                db,
+                memory,
+                previous_status=result["previous_status"],
+                actor_user_id=operation.actor_id,
+            )
+        except MemoryTransitionError as error:
+            raise _changed_since() from error
 
 
 # --- P3-2: user-scoped core memory blocks -----------------------------------
@@ -577,6 +706,16 @@ def undo_core_memory_write(db: Session, operation: WriteOperation) -> None:
         raise service.WriteConflict(
             "deleted core memory cannot be restored after scrub"
         )
+    block = get_core_memory_block(
+        db,
+        company_id=operation.company_id,
+        user_id=operation.actor_id,
+        block_key=result["block_key"],
+    )
+    if block is not None:
+        db.refresh(block, with_for_update=True)  # no edit slips in between
+    if block is None or block.version != result.get("version"):
+        raise _changed_since()
     restore_core_memory_content(
         db,
         company_id=operation.company_id,
@@ -691,6 +830,7 @@ PLATFORM_HANDLERS = {
     "doc_ingest": service.WriteHandler(ingest_document, undo_ingest),
     "doc_update": service.WriteHandler(update_document, undo_document_update),
     "doc_retire": service.WriteHandler(retire_document, undo_retire),
+    "doc_restore": service.WriteHandler(restore_document, undo_restore),
     # Re-indexing changes nothing a person reads, so there is nothing to undo.
     "doc_reindex": service.WriteHandler(reindex_document),
     "memory_write": service.WriteHandler(write_memory, undo_write_memory),

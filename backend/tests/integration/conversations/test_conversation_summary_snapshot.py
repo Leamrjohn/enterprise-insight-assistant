@@ -75,3 +75,68 @@ def test_shadow_freezes_only_items_older_than_the_history(
         "version": 1,
         "items": ["用户只看华东区"],
     }
+
+
+def test_a_request_the_length_budget_pushed_out_still_applies(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    # N-15: by count all three messages fit, but the long ones push the first
+    # out by length; its "只看华东区" must still reach the task.
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    db_session.add_all(
+        [
+            ConversationMessage(
+                conversation_id=conversation.id,
+                role="user",
+                content="以后只看华东区。",
+                status="completed",
+            ),
+            *(
+                ConversationMessage(
+                    conversation_id=conversation.id,
+                    role="user",
+                    content=f"第{i}段材料：" + "数" * 1990,
+                    status="completed",
+                )
+                for i in range(3)
+            ),
+        ]
+    )
+    db_session.flush()
+
+    task, _ = _send(client, db_session, conversation.id, "8月销售额是多少？")
+
+    shown = [m["content"] for m in task.context_snapshot["messages"]]
+    assert "以后只看华东区。" not in shown
+    assert [c["content"] for c in task.context_snapshot["standing_constraints"]] == [
+        "以后只看华东区。"
+    ]
+
+
+def test_the_systems_own_question_is_in_the_history(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    # N-15: "华东" only makes sense next to the question it answers.
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    db_session.add_all(
+        [
+            ConversationMessage(
+                conversation_id=conversation.id,
+                role="user",
+                content="销售额是多少？",
+                status="completed",
+            ),
+            ConversationMessage(
+                conversation_id=conversation.id,
+                role="assistant",
+                content="请问要看哪个地区？",
+                status="needs_clarification",
+            ),
+        ]
+    )
+    db_session.flush()
+
+    task, _ = _send(client, db_session, conversation.id, "华东")
+
+    shown = [m["content"] for m in task.context_snapshot["messages"]]
+    assert "请问要看哪个地区？" in shown

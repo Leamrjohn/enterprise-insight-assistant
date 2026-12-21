@@ -27,6 +27,8 @@ _NUMBER_PATTERN = re.compile(
     r"|(?i:thousands?|millions?|billions?)(?![A-Za-z])))?"
 )
 _UNIT_SCALE = {
+    # 提前-3 (user approved #2029): "5千元" copied from a document is a number.
+    "千": Decimal(10) ** 3,
     "万": Decimal(10) ** 4,
     "十万": Decimal(10) ** 5,
     "百万": Decimal(10) ** 6,
@@ -40,6 +42,9 @@ _UNIT_SCALE = {
     "M": Decimal(10) ** 6,
     "B": Decimal(10) ** 9,
 }
+# N-14 (user chose 5%, #2029): rounding to the shown digits may hide at most
+# this much, so 5000万 is not "1亿" and 0.5 is not "1次"; 1.23亿 is "1.2亿".
+_MAX_ROUNDING_ERROR = Decimal("0.05")
 _PERCENT_COLUMN = re.compile(r"%|百分")
 _RATE_COLUMN = re.compile(r"率|占比|比例")
 
@@ -142,9 +147,14 @@ def _display_matches_source(
         if in_display_units == number.shown:
             return True
         try:
-            if (
-                in_display_units.quantize(precision, rounding=ROUND_HALF_UP)
-                == number.shown
+            if in_display_units.quantize(
+                precision, rounding=ROUND_HALF_UP
+            ) == number.shown and (
+                abs(number.shown - in_display_units)
+                <= abs(in_display_units) * _MAX_ROUNDING_ERROR
+                # 0.0% for 0.04%: a zero written with decimals is off by at
+                # most half its last digit; relative error would be 100%.
+                or (number.shown == 0 and exponent < 0)
             ):
                 return True
         except InvalidOperation:
@@ -196,12 +206,13 @@ def validate_numbers(
         if isinstance(evidence, dict)
         for value in _row_values(evidence)
     ]
-    source_values.extend(
+    document_values = [
         value
         for evidence in knowledge_evidences or []
         if isinstance(evidence, dict)
         for value in _source_values(evidence.get("content"))
-    )
+    ]
+    source_values.extend(document_values)
     if not source_values:
         return False, ["数据源中没有数值，无法校验答案中的数字"]
 
@@ -210,6 +221,11 @@ def validate_numbers(
         f"{number.unit}"
         "，但数据源中未找到精确或同精度舍入匹配值"
         for number in answer_numbers
-        if not _display_matches_source(number, source_values)
+        if not _display_matches_source(
+            number,
+            # A data column may already be in 千元, so 千 only matches text
+            # quoted from documents (提前-3).
+            document_values if number.unit == "千" else source_values,
+        )
     ]
     return not mismatches, mismatches

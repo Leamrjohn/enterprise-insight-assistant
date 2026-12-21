@@ -34,6 +34,7 @@ def retrieve_evidence(
     chunk_strategies: tuple[str, ...] = ("paragraph_v1",),
     validity: ValidityWindow | None = None,
     keyword_tokenizer: str | None = None,
+    unindexed: list[int] | None = None,
 ) -> list[EvidenceRef]:
     """为指定公司内已冻结的文档范围检索证据。"""
     if not question.strip():
@@ -73,8 +74,14 @@ def retrieve_evidence(
                     for strategy in chunk_strategies
                 )
             ]
-            if missing:
+            if missing and len(missing) == len(document_ids):
                 raise ValueError("retrieval chunk strategy index is incomplete")
+            if missing:
+                # W0-12: one document missing its index no longer fails the
+                # whole search; it is left out and the caller says so.
+                document_ids = [d for d in document_ids if d not in missing]
+                if unindexed is not None:
+                    unindexed.extend(missing)
         valid_between = (validity.start, validity.end) if validity else None
         keyword_tokens = (
             TOKENIZERS[keyword_tokenizer](question) if keyword_tokenizer else []

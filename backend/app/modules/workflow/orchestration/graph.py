@@ -7,6 +7,7 @@ from typing import Literal
 from app.core import tracing
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.runtime.tool_runtime import ToolRuntime
+from app.modules.workflow.lifecycle.recovery import RESUME_STATE_KEYS
 from app.modules.workflow.orchestration.nodes import (
     action_loop_node,
     data_node,
@@ -315,34 +316,9 @@ def run_analysis(
         initial_state["core_memory"] = core_memory
     # The persisted patch is selected by the Worker, not supplied by a client.
     # Keep this allow-list tight so a stale/old checkpoint cannot replace scope.
-    for key in (
-        "conversation_state",
-        "state_extraction",
-        "plan",
-        "planner_result",
-        "planner_failure",
-        "planner_outcome",
-        "semantic_review_outcome",
-        "data_result",
-        "confirmed_facts",
-        "knowledge_result",
-        "data_outcome",
-        "knowledge_outcome",
-        "review_result",
-        "reviewer_outcome",
-        "terminal_result",
-        "final_answer",
-        "error",
-        "scope_fingerprint",
-        "external_retry_count",
-        "routing_action",
-        "routing_feedback",
-        "retry_context",
-        "recovery_decision",
-        "loop_stop_reason",
-        "loop_history",
-        "empty_result_replanned",
-    ):
+    for key in RESUME_STATE_KEYS:
+        if key == "suspected_data":
+            continue  # the worker just loaded it fresh; never replace it
         if isinstance(resume_state, dict) and key in resume_state:
             initial_state[key] = resume_state[key]
     return workflow.invoke(initial_state, {"recursion_limit": MAX_GRAPH_STEPS})

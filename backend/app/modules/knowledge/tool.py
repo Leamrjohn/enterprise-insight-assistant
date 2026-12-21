@@ -113,6 +113,7 @@ class RAGTool(Tool):
                 model_name=LOCAL_EMBEDDING_MODEL_NAME,
                 resource_usage={"input_characters": len(question)},
             )
+            unindexed: list[int] = []
             try:
                 evidences = retrieve_evidence(
                     db=db,
@@ -125,6 +126,7 @@ class RAGTool(Tool):
                     chunk_strategies=self._retrieval_policy.chunk_strategies,
                     validity=validity,
                     keyword_tokenizer=self._retrieval_policy.keyword_tokenizer,
+                    unindexed=unindexed,
                 )
             except Exception:
                 record_model_call(
@@ -217,6 +219,9 @@ class RAGTool(Tool):
                         "status": "insufficient_evidence",
                         "answer": "无法回答：资料不足",
                         "evidences": [],
+                        # antigravity #2009: here above all the user must hear
+                        # that a chosen document was not searched.
+                        **({"unindexed_document_ids": unindexed} if unindexed else {}),
                     },
                 )
             # C7: an excerpted chunk carries the words the answer read, so the
@@ -233,6 +238,7 @@ class RAGTool(Tool):
                     "status": "ready",
                     "retrieval_policy_id": self._retrieval_policy.policy_id,
                     **({"degraded": True} if degraded else {}),
+                    **({"unindexed_document_ids": unindexed} if unindexed else {}),
                     "evidences": [
                         {
                             "chunk_id": evidence.chunk_id,

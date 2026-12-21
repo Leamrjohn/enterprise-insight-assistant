@@ -55,6 +55,7 @@ def test_every_model_facing_tool_is_in_the_one_registry():
         "doc_ingest": "runtime",
         "doc_update": "runtime",
         "doc_retire": "runtime",
+        "doc_restore": "runtime",
         "doc_reindex": "runtime",
         "memory_write": "runtime",
         "memory_forget": "runtime",
