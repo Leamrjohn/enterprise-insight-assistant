@@ -60,6 +60,9 @@ def build_data_evidence(data_result: dict) -> list[DataEvidence]:
     return evidence_list
 
 
+FACT_ROWS = 5  # facts render this many rows; the report says so when there are more
+
+
 def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFact]:
     """No LLM is involved: a fact is a bounded rendering of one result row."""
     facts: list[ConfirmedFact] = []
@@ -74,7 +77,7 @@ def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFa
             and evidence.claim_assessment.status in {"refuted", "irrelevant"}
         ):
             continue
-        for row in evidence.rows[:5]:
+        for row in evidence.rows[:FACT_ROWS]:
             if not evidence.columns or len(row) != len(evidence.columns):
                 continue
             facts.append(

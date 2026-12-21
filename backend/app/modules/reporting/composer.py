@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.modules.analysis.metrics.facts import (
+    FACT_ROWS,
     build_confirmed_facts,
     build_data_evidence,
 )
@@ -13,6 +14,7 @@ from app.modules.analysis.metrics.facts import (
     render_evidence_purpose as _render_evidence_purpose,
 )
 from app.modules.reporting.schemas import (
+    NOTE_CODES,
     ConfirmedFact,
     DocumentCitation,
     DocumentFinding,
@@ -61,9 +63,19 @@ def compose_report(
         route=route,
         data_failed=data_failed,
         knowledge_failed=knowledge_failed,
+        truncated=any(
+            isinstance(item, dict) and item.get("truncated")
+            for item in data_result.get("evidence") or []
+        ),
+        rows_listed=FACT_ROWS
+        if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
+        else 0,
     )
     status = (
-        "completed" if (facts or document_findings) and not limitations else "partial"
+        "completed"
+        if (facts or document_findings)
+        and not [item for item in limitations if item.code not in NOTE_CODES]
+        else "partial"
     )
     if not facts and not document_findings and data_failed and not citations:
         status = "failed"
@@ -212,8 +224,28 @@ def _limitations(
     route: str | None,
     data_failed: bool,
     knowledge_failed: bool,
+    truncated: bool = False,
+    rows_listed: int = 0,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if rows_listed:
+        # N-3: a note, not a gap: the facts list only the first rows.
+        limitations.append(
+            Limitation(
+                code="facts_first_rows",
+                message=f"确认事实只列出了查询结果的前 {rows_listed} 行，完整结果见数据证据。",
+                next_step="需要逐行结论时请缩小范围。",
+            )
+        )
+    if truncated:
+        # N-3: only when a system cap really dropped rows.
+        limitations.append(
+            Limitation(
+                code="data_rows_truncated",
+                message="查询结果超过系统上限，只保留了前面一部分行，结论只基于这些行。",
+                next_step="缩小时间范围或增加筛选条件后重试。",
+            )
+        )
     if not facts and route != "knowledge_only":
         limitations.append(
             Limitation(

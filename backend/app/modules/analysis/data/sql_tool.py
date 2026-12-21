@@ -15,6 +15,9 @@ ALLOWED_TABLES = set(BUSINESS_TABLES)
 DEFAULT_STATEMENT_TIMEOUT_MS = 10_000
 
 
+MAX_ROWS = 1000  # the system row cap, as execute_readonly_sql had by default
+
+
 class SQLTool(Tool):
     """基于只读SQL查询经营数据的工具"""
 
@@ -63,7 +66,10 @@ class SQLTool(Tool):
         try:
             if self._snapshot_catalog is None:
                 columns, rows = execute_readonly_sql(
-                    sql, allowed_tables=ALLOWED_TABLES, timeout_ms=timeout_ms
+                    sql,
+                    allowed_tables=ALLOWED_TABLES,
+                    max_rows=MAX_ROWS + 1,
+                    timeout_ms=timeout_ms,
                 )
             else:
                 columns, rows = execute_readonly_sql(
@@ -71,9 +77,16 @@ class SQLTool(Tool):
                     allowed_tables=set(self._snapshot_catalog.tables),
                     catalog=self._snapshot_catalog,
                     data_source=self._data_source,
+                    max_rows=MAX_ROWS + 1,
                     timeout_ms=timeout_ms,
                 )
-            return ToolOutput(success=True, data={"columns": columns, "rows": rows})
+            # N-3: one row past the cap tells whether the cap really dropped rows;
+            # a user's own LIMIT up to the cap, or exactly MAX_ROWS rows, is whole.
+            data: dict = {"columns": columns, "rows": rows[:MAX_ROWS]}
+            if len(rows) > MAX_ROWS:
+                data["truncated"] = True
+                data["row_limit"] = MAX_ROWS
+            return ToolOutput(success=True, data=data)
         except (ConnectionNotAllowed, DataSourcePolicyError):
             # Not the statement's mistake, and the reason names other companies.
             return ToolOutput(
