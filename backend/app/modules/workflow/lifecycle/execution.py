@@ -25,6 +25,7 @@ from app.modules.workflow.lifecycle.event_fold import (
     OrderedWorkflowEvent,
     build_node_observation_details,
     build_recovery_invalidation_details,
+    canonical_state_patch_sha256,
     fold_workflow_events,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -233,6 +234,19 @@ def finished_workflow_state(
         return None
     if (state.get("terminal_result") or {}).get("retryable"):
         return None
+    # Same integrity check as the event fold (antigravity #2013): when the
+    # snapshot has an observation event, its hash must match.
+    observations = db.query(WorkflowEvent.details).filter(
+        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
+        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+    )
+    for (details,) in observations:
+        if (
+            isinstance(details, dict)
+            and details.get("checkpoint_id") == checkpoint.id
+            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
+        ):
+            return None
     return dict(state)
 
 

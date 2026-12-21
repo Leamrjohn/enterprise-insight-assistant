@@ -51,3 +51,30 @@ def test_a_new_plan_drops_the_last_rounds_assumption_and_scope():
 
 def test_one_list_for_checkpoint_fold_and_graph():
     assert event_fold.ALLOWED_RESUME_STATE_KEYS == frozenset(RESUME_STATE_KEYS)
+
+
+def test_a_new_plan_keeps_the_suspected_data_the_worker_loaded():
+    invalidated = recovery_decision_for_node("planner_node").invalidated_state_keys
+    assert "suspected_data" not in invalidated
+
+
+def test_a_resume_never_replaces_the_freshly_loaded_suspected_data(monkeypatch):
+    from app.modules.workflow.orchestration import graph
+
+    seen = {}
+
+    class _Graph:
+        def invoke(self, state, _config):
+            seen.update(state)
+            return state
+
+    monkeypatch.setattr(graph, "workflow", _Graph())
+    fresh = [{"table": "orders", "reason": "重复"}]
+    graph.run_analysis(
+        "销售额",
+        1,
+        suspected_data=fresh,
+        resume_next_node="data_node",
+        resume_state={"suspected_data": None},
+    )
+    assert seen["suspected_data"] == fresh

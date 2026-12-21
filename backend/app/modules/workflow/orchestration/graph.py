@@ -317,6 +317,8 @@ def run_analysis(
     # The persisted patch is selected by the Worker, not supplied by a client.
     # Keep this allow-list tight so a stale/old checkpoint cannot replace scope.
     for key in RESUME_STATE_KEYS:
+        if key == "suspected_data":
+            continue  # the worker just loaded it fresh; never replace it
         if isinstance(resume_state, dict) and key in resume_state:
             initial_state[key] = resume_state[key]
     return workflow.invoke(initial_state, {"recursion_limit": MAX_GRAPH_STEPS})

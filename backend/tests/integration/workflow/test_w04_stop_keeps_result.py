@@ -181,3 +181,42 @@ def test_a_finished_graph_is_saved_again_without_rerunning_it(
     assert calls == ["graph"]
     assert task.status in {"completed", "partial"}
     assert task.result_data["report"]["confirmed_facts"]
+
+
+def test_a_tampered_finished_snapshot_is_run_again(
+    monkeypatch,
+    task_row,  # noqa: F811
+):
+    # antigravity #2013: reuse passes the same hash check as the event fold.
+    from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
+    from sqlalchemy.orm.attributes import flag_modified
+
+    db, task_id = task_row
+    calls = []
+
+    def run(*_a, checkpoint_callback, **_k):
+        calls.append("graph")
+        checkpoint_callback("reviewer_node", None, KEPT)
+        return KEPT
+
+    def broken_save(*_a, **_k):
+        raise ConnectionError("database went away while saving")
+
+    monkeypatch.setattr(analysis_tasks, "run_analysis", run)
+    monkeypatch.setattr(analysis_tasks, "_save_workflow_result", broken_save)
+    with pytest.raises(Exception):  # noqa: B017 - Celery retry or the error itself
+        process_analysis_task.run(task_id=task_id)
+    checkpoint = (
+        db.query(WorkflowCheckpoint)
+        .filter(WorkflowCheckpoint.completed_node == "reviewer_node")
+        .order_by(WorkflowCheckpoint.id.desc())
+        .first()
+    )
+    checkpoint.state_patch["workflow_state"]["final_answer"] = "被改过的回答"
+    flag_modified(checkpoint, "state_patch")
+    task = db.get(AnalysisTask, task_id)
+    task.status = "queued"
+    db.commit()
+    with pytest.raises(Exception):  # noqa: B017
+        process_analysis_task.run(task_id=task_id)
+    assert calls == ["graph", "graph"]

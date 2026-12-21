@@ -68,8 +68,9 @@ _DOWNSTREAM_OF_PLANNING = [
     "error",
     # W1-3a: a new plan starts without the last round's assumption and scope.
     "assumptions",
-    "suspected_data",
     "scope_fingerprint",
+    # Not suspected_data: the worker loads it from the database for the task
+    # (antigravity #2013); clearing it would skip the suspected-data review hold.
 ]
 
 _DECISIONS = {
