@@ -37,6 +37,7 @@ from app.modules.documents.versioning import register_document_version
 from app.modules.memory.core_blocks import (
     CoreMemoryError,
     apply_core_memory_edit,
+    get_core_memory_block,
     hmac_sha256_text,
     restore_core_memory_content,
     scrub_core_memory_write_operations,
@@ -371,12 +372,29 @@ def _new_version(
     return {"document_id": new.id, "replaces": replaced}
 
 
+def _changed_since() -> service.WriteConflict:
+    # N-1: undo puts back what was there before the write; when the target moved
+    # on since, that would silently overwrite the later change.
+    return service.WriteConflict("the target changed after this write")
+
+
 def undo_document_update(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
-    document = db.get(Documents, result["document_id"])
+    document = db.get(Documents, result["document_id"], with_for_update=True)
     if document is None:
         return
     if "replaces" in result:
+        newer = (
+            db.query(Documents.id)
+            .filter(
+                Documents.company_id == operation.company_id,
+                Documents.version_group == document.version_group,
+                Documents.version_number > (document.version_number or 0),
+            )
+            .first()
+        )
+        if document.retired_at is not None or newer is not None:
+            raise _changed_since()
         # The new version leaves; the one it replaced gets its dates back.
         document.retired_at = datetime.now(UTC)
         saved = dict(result["replaces"])
@@ -384,6 +402,12 @@ def undo_document_update(db: Session, operation: WriteOperation) -> None:
         if replaced is not None:
             _restore(replaced, saved)
     else:
+        written = operation.arguments
+        if any(
+            _plain(getattr(document, field)) != written.get(field)
+            for field in result["previous"]
+        ):
+            raise _changed_since()
         _restore(document, result["previous"])
 
 
@@ -456,6 +480,8 @@ def undo_write_memory(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
     memory = db.get(AnalysisMemory, result["memory_id"])
     if memory is not None and result.get("created"):
+        if memory.status != "active":
+            raise _changed_since()
         undo_memory_write(
             db,
             memory,
@@ -503,12 +529,15 @@ def undo_forget(db: Session, operation: WriteOperation) -> None:
     result = operation.result or {}
     memory = db.get(AnalysisMemory, result["memory_id"])
     if memory is not None:
-        restore_forgotten_memory(
-            db,
-            memory,
-            previous_status=result["previous_status"],
-            actor_user_id=operation.actor_id,
-        )
+        try:
+            restore_forgotten_memory(
+                db,
+                memory,
+                previous_status=result["previous_status"],
+                actor_user_id=operation.actor_id,
+            )
+        except MemoryTransitionError as error:
+            raise _changed_since() from error
 
 
 # --- P3-2: user-scoped core memory blocks -----------------------------------
@@ -590,6 +619,16 @@ def undo_core_memory_write(db: Session, operation: WriteOperation) -> None:
         raise service.WriteConflict(
             "deleted core memory cannot be restored after scrub"
         )
+    block = get_core_memory_block(
+        db,
+        company_id=operation.company_id,
+        user_id=operation.actor_id,
+        block_key=result["block_key"],
+    )
+    if block is not None:
+        db.refresh(block, with_for_update=True)  # no edit slips in between
+    if block is None or block.version != result.get("version"):
+        raise _changed_since()
     restore_core_memory_content(
         db,
         company_id=operation.company_id,

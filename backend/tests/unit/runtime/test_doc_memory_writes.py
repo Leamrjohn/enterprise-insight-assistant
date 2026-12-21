@@ -315,3 +315,74 @@ def test_memory_forget_needs_an_admin_and_undo_restores(world):
 
     _undo(world, forgotten)
     assert memory.status == "active"
+
+
+# --- N-1: an undo never overwrites a change made after the write -------------
+
+
+def test_undo_refuses_when_the_document_changed_after_the_update(world):
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=world["own"].id, name="新名字")
+    )
+    world["own"].name = "后来又改的名字"  # someone edited it after the write
+    world["db"].flush()
+
+    with pytest.raises(service.WriteConflict):
+        _undo(world, operation)
+    assert world["own"].name == "后来又改的名字"
+
+
+def test_undo_refuses_when_a_newer_version_followed(world):
+    own = world["own"]
+    first = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name="新制度.txt")
+    )
+    second_doc = world["db"].get(Documents, first.result["document_id"])
+    newer = Documents(
+        uploaded_by_user_id=world["analyst"].id,
+        company_id=world["company"].id,
+        name="第三版.txt",
+        source="test",
+        content="第三版",
+        status="completed",
+        min_view_role="any",
+        version_group=second_doc.version_group,
+        version_number=(second_doc.version_number or 0) + 1,
+    )
+    world["db"].add(newer)
+    world["db"].flush()
+
+    with pytest.raises(service.WriteConflict):
+        _undo(world, first)
+    assert second_doc.retired_at is None
+
+
+def test_undo_of_a_memory_write_refuses_when_the_memory_moved_on(world):
+    task = _finished(world, world["analyst"])
+    operation = _approve(
+        world, _write(world, "memory_write", source_task_id=task.id, reason="记住")
+    )
+    memory = world["db"].get(AnalysisMemory, operation.result["memory_id"])
+    memory.status = "flagged"  # a later review flagged it
+    world["db"].flush()
+
+    with pytest.raises(service.WriteConflict):
+        _undo(world, operation)
+    assert memory.status == "flagged"
+
+
+def test_undo_of_a_forget_refuses_when_the_memory_is_no_longer_forgotten(world):
+    task = _finished(world, world["analyst"])
+    written = _approve(
+        world, _write(world, "memory_write", source_task_id=task.id, reason="r")
+    )
+    memory = world["db"].get(AnalysisMemory, written.result["memory_id"])
+    forgotten = _approve(
+        world, _write(world, "memory_forget", memory_id=memory.id, reason="不对")
+    )
+    memory.status = "active"  # restored another way meanwhile
+    memory.revoked = False
+    world["db"].flush()
+
+    with pytest.raises(service.WriteConflict):
+        _undo(world, forgotten)
