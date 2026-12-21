@@ -3,6 +3,7 @@ same validation and review path; with nothing kept it does not claim otherwise."
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
+from app.modules.conversations.service import _stopped_early
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.tasks import process_analysis_task
@@ -34,39 +35,93 @@ KEPT = {
 }
 
 
-def _stop(*_a, **_k):
-    raise ModelBudgetExceeded("model budget spent")
+CLEARED = {"plan": KEPT["plan"], "external_retry_count": 1}
 
 
 @pytest.fixture
 def stopped(monkeypatch):
-    monkeypatch.setattr(analysis_tasks, "run_analysis", _stop)
+    """The real worker checkpoint callback records the given states, in order,
+    before the model budget runs out."""
 
-    def kept(state):
-        monkeypatch.setattr(
-            analysis_tasks, "latest_workflow_state", lambda *_a, **_k: state
-        )
+    def kept(*states):
+        def run(*_a, checkpoint_callback, **_k):
+            for state in states:
+                checkpoint_callback("reviewer_node", "smart_router_node", state)
+            raise ModelBudgetExceeded("model budget spent")
+
+        monkeypatch.setattr(analysis_tasks, "run_analysis", run)
 
     return kept
 
 
-def test_the_kept_result_publishes_as_partial(stopped, task_row):  # noqa: F811
+def _finish(task_row):  # noqa: F811
     db, task_id = task_row
-    stopped(KEPT)
     process_analysis_task.run(task_id=task_id)
     db.expire_all()
-    task = db.get(AnalysisTask, task_id)
+    return db.get(AnalysisTask, task_id)
+
+
+def test_the_kept_result_publishes_as_partial(stopped, task_row):  # noqa: F811
+    stopped(KEPT)
+    task = _finish(task_row)
     assert task.status == "partial"
     assert task.result_data["report"]["confirmed_facts"]
     assert task.result_data["publication"]["reason_code"] == "model_budget_exhausted"
 
 
+def test_a_retry_that_cleared_the_review_still_finds_the_earlier_one(
+    stopped,
+    task_row,  # noqa: F811
+):
+    # antigravity #2002: the router clears the review before the next round,
+    # so the stop lands after a checkpoint without it.
+    stopped(KEPT, CLEARED)
+    task = _finish(task_row)
+    assert task.result_data["publication"]["reason_code"] == "model_budget_exhausted"
+    assert task.result_data["report"]["confirmed_facts"]
+
+
+def test_a_review_that_failed_its_checks_is_not_kept(stopped, task_row):  # noqa: F811
+    failed = {
+        **KEPT,
+        "review_result": {
+            **KEPT["review_result"],
+            "review_outcome": "validation_failed",
+        },
+    }
+    stopped(failed)
+    task = _finish(task_row)
+    assert task.result_data.get("report") is None
+    assert _stopped_early(task)  # still the budget stop, so still retryable
+    assert "已保留" not in (task.result_summary or "")
+
+
+def test_a_report_the_final_gate_rejects_is_not_kept(stopped, task_row):  # noqa: F811
+    cites_unknown_chunk = {
+        **KEPT,
+        "review_result": {
+            **KEPT["review_result"],
+            "report": {
+                **REPORT,
+                "document_findings": [
+                    {
+                        "finding_id": "d1",
+                        "statement": "资料。",
+                        "citation_chunk_ids": [999999],
+                    }
+                ],
+            },
+        },
+    }
+    stopped(cites_unknown_chunk)
+    task = _finish(task_row)
+    assert task.result_data.get("report") is None
+    assert _stopped_early(task)  # still the budget stop, so still retryable
+
+
 def test_nothing_kept_does_not_claim_a_kept_result(stopped, task_row):  # noqa: F811
-    db, task_id = task_row
-    stopped(None)
-    process_analysis_task.run(task_id=task_id)
-    db.expire_all()
-    task = db.get(AnalysisTask, task_id)
+    stopped()
+    task = _finish(task_row)
     assert task.status == "partial"
     assert "已保留" not in (task.result_summary or "")
 

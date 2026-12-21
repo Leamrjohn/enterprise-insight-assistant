@@ -1,5 +1,6 @@
 """Celery 任务入口：读取已提交任务，执行 LangGraph，并保存图的结果。"""
 
+import copy
 import errno
 import logging
 import random as _random
@@ -87,7 +88,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
-    latest_workflow_state,
+    latest_reviewed_state,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -494,18 +495,23 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     validation, the review hold, cancellation and lease checks all apply, and
     the stop reason makes it partial.  False when nothing reviewed was kept.
     """
-    state = latest_workflow_state(db, attempt_id=execution.attempt.id)
-    review = (state or {}).get("review_result") or {}
-    answer = (state or {}).get("final_answer")
-    if not isinstance(review.get("report"), dict) or not isinstance(answer, str):
-        return False
+    state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
     record = db.get(AnalysisTask, execution.attempt.task_id)
-    if record is None or not answer:
+    if state is None or record is None:
         return False
-    terminal = {**((state or {}).get("terminal_result") or {}), "reason": reason}
+    try:
+        # A report the final gate would reject is no kept result: the stop
+        # keeps its own reason (and stays retryable) instead.
+        validate_report(
+            copy.deepcopy(state["review_result"]["report"]),
+            allowed_chunk_ids=_frozen_allowed_chunk_ids(db, task_id=record.id),
+        )
+    except ReportValidationError:
+        return False
+    terminal = {**(state.get("terminal_result") or {}), "reason": reason}
     try:
         _save_workflow_result(
-            db, record, execution, {**(state or {}), "terminal_result": terminal}
+            db, record, execution, {**state, "terminal_result": terminal}
         )
     except Exception:
         logger.exception("Task %s could not publish its kept result", record.id)
