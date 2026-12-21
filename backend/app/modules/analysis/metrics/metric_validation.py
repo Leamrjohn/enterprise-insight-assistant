@@ -840,51 +840,109 @@ def _scope_time_conditions(
     ]
 
 
+def _condition_months(
+    condition: exp.Expression, aliases: dict[str, str], time_col: str
+) -> set[str]:
+    """First and last months (YYYY-MM) a time condition names; empty if unread."""
+    holder = exp.Where(this=condition.copy())
+    literals = _time_column_literals(holder, aliases, time_col)
+    months = {
+        item.this[:7]
+        for item in literals
+        if item.is_string
+        and not _is_strict_upper_bound(item)
+        and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this)
+    }
+    months |= {
+        _previous_month(item.this[:7])
+        for item in literals
+        if item.is_string
+        and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])-01", item.this)
+        and _is_strict_upper_bound(item)
+    }
+    return (
+        months
+        | _extract_months(holder, aliases, time_col)
+        | _truncated_months(holder, aliases, time_col)
+    )
+
+
+def _splits_out_the_period(
+    select: exp.Select,
+    aliases: dict[str, str],
+    time_col: str,
+    single: tuple[str, str],
+) -> bool:
+    """A wide WHERE (07-01 to 09-01) is fine when the query still separates the
+    planned period: GROUP BY month, or CASE / FILTER naming exactly that period."""
+    for group in select.find_all(exp.Group):
+        if group.find_ancestor(exp.Select) is not select:
+            continue
+        for node in group.find_all(exp.DateTrunc, exp.TimestampTrunc, exp.Extract):
+            unit = (
+                node.args.get("unit")
+                if not isinstance(node, exp.Extract)
+                else node.this
+            )
+            if (
+                unit is not None
+                and unit.name.strip("'\"").lower() == "month"
+                and _expr_references_time_column(node, aliases, time_col)
+            ):
+                return True
+    for projection in select.expressions:
+        for node in projection.find_all(exp.If, exp.Filter):
+            condition = node.this if isinstance(node, exp.If) else node.expression
+            condition = (
+                condition.this if isinstance(condition, exp.Where) else condition
+            )
+            months = _condition_months(condition, aliases, time_col)
+            if months and (min(months), max(months)) == single:
+                return True
+    return False
+
+
 def _single_period_reason(
     metric_scopes: list[tuple[exp.Select, dict[str, str]]],
     time_col: str,
     single: tuple[str, str],
 ) -> str | None:
-    """N-9 (user approved #2038): each metric scope keeps a time condition (in
-    WHERE or JOIN ON), and at least one covers the plan's period; others may
-    hold a comparison month.  A condition in a form not read here (dates,
-    BETWEEN, DATE_TRUNC, EXTRACT) is let through (option A)."""
+    """N-9 (user approved #2038): every metric scope keeps a time condition (in
+    WHERE or JOIN ON), and at least one condition names exactly the plan's
+    period, or encloses it in a query that still splits the period out (month
+    on month: 7 and 8 in one WHERE, then GROUP BY month or CASE per month).
+    A condition in a form not read here is let through (option A)."""
     first, last = single
     shown = first if first == last else f"{first} 至 {last}"
+    scoped = [
+        _scope_time_conditions(select, aliases, time_col)
+        for select, aliases in metric_scopes
+    ]
+    # All scopes first: one scope covering the period must not excuse another
+    # (prev in "cur, prev") that has no time condition at all.
+    if not all(scoped):
+        return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
     read_any = False
-    for select, aliases in metric_scopes:
-        conditions = _scope_time_conditions(select, aliases, time_col)
-        if not conditions:
-            return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
+    for conditions, (select, aliases) in zip(scoped, metric_scopes, strict=True):
         for condition in conditions:
-            holder = exp.Where(this=condition.copy())
-            months = {
-                item.this[:7] if not _is_strict_upper_bound(item) else None
-                for item in _time_column_literals(holder, aliases, time_col)
-                if item.is_string
-                and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this)
-            }
-            uppers = {
-                _previous_month(item.this[:7])
-                for item in _time_column_literals(holder, aliases, time_col)
-                if item.is_string
-                and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])-01", item.this)
-                and _is_strict_upper_bound(item)
-            }
-            seen = {m for m in months if m} | uppers
-            seen |= _extract_months(holder, aliases, time_col)
-            seen |= _truncated_months(holder, aliases, time_col)
+            seen = _condition_months(condition, aliases, time_col)
             if not seen:
                 continue
             read_any = True
+            if not _is_bounded_time_predicate(condition, aliases, time_col):
+                continue
+            if (min(seen), max(seen)) == single:
+                return None
+            # The whole of 2025 merely surrounds an August plan; it counts only
+            # when the query separates August out again.
             if (
                 min(seen) <= first
                 and last <= max(seen)
-                and _is_bounded_time_predicate(condition, aliases, time_col)
+                and _splits_out_the_period(select, aliases, time_col, single)
             ):
                 return None
     if not read_any:
-        return None  # only forms not read here: let it through
+        return None  # only forms not read here: let them through
     return f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。"
 
 

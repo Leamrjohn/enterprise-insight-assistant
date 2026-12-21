@@ -122,3 +122,69 @@ def test_a_replayed_sql_is_checked_against_the_same_period():
     )
     assert result.success is False
     assert tool.inputs == []
+
+
+AUG = "o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'"
+JUL = "o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-08-01'"
+JUL_AUG = "o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-09-01'"
+
+
+def _sql_status(sql: str, period: str = "2025-08") -> str:
+    return assess_metric_query(
+        sql, _revenue_contract(), evaluation_scope={"period": period}
+    ).status
+
+
+@pytest.mark.parametrize(
+    "time",
+    [
+        # Review #2058 3B: the whole year, or months around August, only surround it.
+        "AND EXTRACT(YEAR FROM o.order_date) = 2025",
+        "AND o.order_date >= DATE '2025-01-01' AND o.order_date < DATE '2026-01-01'",
+        "AND EXTRACT(YEAR FROM o.order_date) = 2025 AND EXTRACT(MONTH FROM o.order_date) IN (7, 9)",
+    ],
+)
+def test_a_wider_period_without_august_split_out_is_refused(time):
+    assert _status("2025-08", time) != "supported"
+
+
+def test_a_second_scope_without_any_time_condition_is_refused():
+    # Review #2058 3A: cur covering August must not excuse prev.
+    sql = f"""
+        WITH cur AS (SELECT SUM(o.total_amount) AS v FROM sales_orders o
+                     WHERE o.status = 'delivered' AND {AUG}),
+             prev AS (SELECT SUM(o.total_amount) AS v FROM sales_orders o
+                      WHERE o.status = 'delivered')
+        SELECT cur.v AS "销售额", prev.v FROM cur, prev
+    """
+    assert _sql_status(sql) != "supported"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Month on month as stored real queries write it: July and August in one
+        # WHERE, August split out again by GROUP BY month or CASE.
+        f"""SELECT DATE_TRUNC('month', o.order_date)::date AS "月份",
+                   SUM(o.total_amount) AS "销售额"
+            FROM sales_orders o WHERE o.status = 'delivered' AND {JUL_AUG}
+            GROUP BY DATE_TRUNC('month', o.order_date)::date""",
+        f"""SELECT SUM(CASE WHEN {AUG} THEN o.total_amount END) AS "销售额",
+                   SUM(CASE WHEN {JUL} THEN o.total_amount END) AS "上月销售额"
+            FROM sales_orders o WHERE o.status = 'delivered' AND {JUL_AUG}""",
+        # Two CTEs, one per month.
+        f"""WITH cur AS (SELECT SUM(o.total_amount) AS v FROM sales_orders o
+                         WHERE o.status = 'delivered' AND {AUG}),
+                 prev AS (SELECT SUM(o.total_amount) AS v FROM sales_orders o
+                          WHERE o.status = 'delivered' AND {JUL})
+            SELECT cur.v AS "销售额", prev.v FROM cur, prev""",
+    ],
+)
+def test_month_on_month_forms_pass(sql):
+    assert _sql_status(sql) == "supported"
+
+
+def test_july_and_august_without_splitting_august_out_is_refused():
+    sql = f"""SELECT SUM(o.total_amount) AS "销售额" FROM sales_orders o
+              WHERE o.status = 'delivered' AND {JUL_AUG}"""
+    assert _sql_status(sql) != "supported"
