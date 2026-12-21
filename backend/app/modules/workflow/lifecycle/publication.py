@@ -1,10 +1,27 @@
 """Map workflow completion facts to task status and report-publication state."""
 
+import logging
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, assert_never, cast, get_args
 
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reviews.service import human_review_reason
+
+logger = logging.getLogger(__name__)
+
+# Decision 53 (codex #2169): every end outcome a node writes.  terminal_reason
+# stays free text (the planner passes the model's own words), so only this is closed.
+TerminalOutcome = Literal[
+    "completed",
+    "insufficient_evidence",
+    "failed",
+    "cancelled",
+    "direct_response",
+    "scope_exit",
+    "refuse",
+    "needs_clarification",
+]
+_REGISTERED: frozenset[str] = frozenset(get_args(TerminalOutcome))
 
 PublicationDecision = Literal[
     "published",
@@ -54,7 +71,21 @@ def decide_completion(
     terminal_reason: object = None,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
-    if terminal_outcome == "needs_clarification":
+    outcome = _registered(terminal_outcome)
+    if outcome == "unregistered":
+        # Never published as completed: nobody decided what this outcome means.
+        logger.warning(
+            "Unregistered terminal outcome",
+            extra={"terminal_outcome": repr(terminal_outcome)[:80]},
+        )
+        return CompletionDecision(
+            "failed", "failed", "not_published", "none", "unregistered_terminal_outcome"
+        )
+    if outcome == "cancelled":
+        return CompletionDecision(
+            "cancelled", "cancelled", "not_published", "none", "cancelled"
+        )
+    if outcome == "needs_clarification":
         return CompletionDecision(
             "needs_clarification",
             "completed",
@@ -62,11 +93,7 @@ def decide_completion(
             "none",
             "needs_clarification",
         )
-    if (
-        terminal_outcome == "failed"
-        or not isinstance(final_answer, str)
-        or not final_answer
-    ):
+    if outcome == "failed" or not isinstance(final_answer, str) or not final_answer:
         return CompletionDecision(
             "failed", "failed", "not_published", "none", "workflow_failed"
         )
@@ -126,6 +153,29 @@ def decide_completion(
         return CompletionDecision(
             "completed", "completed", "published", "report", "report_validated"
         )
-    return CompletionDecision(
-        "completed", "completed", "not_applicable", "none", "direct_response"
-    )
+    if outcome == "insufficient_evidence":
+        # Decision 53 B (user #2167): no evidence and no report is not a completed
+        # reply.  shortcut: partial stands in until 42-2 adds the incomplete status.
+        return CompletionDecision(
+            "partial",
+            "partial",
+            "not_published",
+            "none",
+            "insufficient_evidence_without_report",
+        )
+    if outcome in (None, "completed", "direct_response", "scope_exit", "refuse"):
+        return CompletionDecision(
+            "completed", "completed", "not_applicable", "none", "direct_response"
+        )
+    assert_never(outcome)  # failed, cancelled, needs_clarification returned above
+
+
+def _registered(
+    terminal_outcome: object,
+) -> TerminalOutcome | Literal["unregistered"] | None:
+    """The outcome as one of the registered values, before anything branches on it."""
+    if terminal_outcome is None:
+        return None
+    if isinstance(terminal_outcome, str) and terminal_outcome in _REGISTERED:
+        return cast(TerminalOutcome, terminal_outcome)
+    return "unregistered"
