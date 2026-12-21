@@ -156,6 +156,8 @@ class KnowledgeAgent(Agent):
                 attempts=attempts,
             )
         data = result.data or {}
+        if data.get("degraded"):
+            attempts = {**attempts, "degraded": ["rerank"]}
         if data.get("unindexed_document_ids"):
             attempts = {
                 **attempts,
@@ -260,6 +262,8 @@ class KnowledgeAgent(Agent):
     ) -> AgentOutput:
         """Run the support check and keep only what the citations really say."""
         retrieved_evidences = {evidence["chunk_id"]: evidence for evidence in evidences}
+        unverified = False
+        outcome = None
         if self._support_check:
             try:
                 outcome = check_support(
@@ -270,23 +274,15 @@ class KnowledgeAgent(Agent):
                     window=ValidityWindow.from_parameter(validity_window),
                     confirmed_facts=brief.confirmed_fact_statements,
                 )
-            except StructuredOutputError:
-                return AgentOutput(
-                    success=True,
-                    answer="无法根据现有文档形成可引用的原因判断。",
-                    evidence=[],
-                    error_code="knowledge_invalid_output",
-                    attempts=attempts,
+            except (StructuredOutputError, ContextBudgetExceeded) as error:
+                # Decision 55 item 8 (user #2126): the answer and its citations
+                # stay, marked unverified; the report says so and turns partial.
+                logger.warning(
+                    "Knowledge support check could not finish",
+                    extra={"reason": type(error).__name__},
                 )
-            except ContextBudgetExceeded:
-                # 当前分支，只是预算不足，但检索已有结果，有加入报告和保留的价值
-                return AgentOutput(
-                    success=True,
-                    answer="无法根据现有文档形成可引用的原因判断。",
-                    evidence=[],
-                    error_code="knowledge_support_context_budget_exceeded",
-                    attempts=attempts,
-                )
+                unverified = True
+        if self._support_check and outcome is not None:
             removed = sum(not sentence.kept for sentence in outcome.sentences)
             logger.info(
                 "Knowledge support check finished",
@@ -326,5 +322,6 @@ class KnowledgeAgent(Agent):
             success=True,
             answer=answer,
             evidence=cited_evidences,
+            error_code="knowledge_support_unverified" if unverified else None,
             attempts=attempts,
         )

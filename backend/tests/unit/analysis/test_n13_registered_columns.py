@@ -1,6 +1,7 @@
 """N-13: only columns an admin left open ("exposed") may be queried (#2101-#2108)."""
 
 import pytest
+from app.modules.analysis.catalog.schema_discovery import apply_exposure
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_validator import validate_sql
 
@@ -219,3 +220,53 @@ def test_fixed_template_query_runs_only_on_open_columns(
     assert bool(ran) is region_open
     if not region_open:
         assert result.error_code == "template_query_not_registered"
+
+
+# codex #2137 finding 1: a whole-row reference reads every column of the row.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT u FROM users u",
+        "SELECT u::text FROM users u",
+        "SELECT (u).* FROM users u",
+        "SELECT (u).salary FROM users u",
+        "SELECT users FROM users",
+        "SELECT c.name FROM customers c WHERE EXISTS (SELECT 1 FROM users u WHERE u::text LIKE '%9%')",
+    ],
+)
+def test_a_whole_row_of_a_table_with_closed_columns_is_refused(sql: str) -> None:
+    with pytest.raises(ValueError, match="未登记"):
+        validate(sql)
+
+
+def test_a_whole_row_of_a_fully_open_table_still_passes() -> None:
+    validate("SELECT c::text FROM customers c")
+
+
+# codex #2137 finding 2: closing a column later drops its stored values.
+def test_closing_a_column_drops_its_stored_entity_values() -> None:
+    catalog = {
+        "tables": {"customers": [{"name": "name"}, {"name": "salary"}]},
+        "entity_values": {"customers.name": ["华东"], "customers.salary": ["9000"]},
+    }
+    opened, _, _ = apply_exposure(catalog, {"customers": ["name", "salary"]})
+    assert opened["entity_values"]["customers.salary"] == ["9000"]
+    closed, _, _ = apply_exposure(opened, {"customers": ["name"]})
+    assert closed["entity_values"] == {"customers.name": ["华东"]}
+
+
+# codex #2137 finding 3: a closed column must not hide a broken join.
+def test_a_join_to_an_unknown_column_fails_even_beside_a_closed_column() -> None:
+    snapshot = {
+        **SNAPSHOT,
+        "joins": [
+            {
+                "left_table": "payroll",
+                "left_column": "user_id",
+                "right_table": "users",
+                "right_column": "does_not_exist",
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="unknown"):
+        SnapshotCatalog.from_snapshot(snapshot)

@@ -99,7 +99,8 @@ def _rag_tool() -> Any:
     # Built once per process; main() loads its models before the first call.
     from app.modules.knowledge.tool import RAGTool
 
-    return RAGTool()
+    # Decision 55 item 7: a reranker failure keeps the retrieval order.
+    return RAGTool(degrade_on_rerank_failure=True)
 
 
 def warm_up() -> None:

@@ -282,7 +282,10 @@ class _DataToolSession:
         self.attempts: dict = {"model_attempts": 0, "sql_attempts": 0}
         self.evidence: dict[str, dict] = {}
         self.final: AgentOutput | None = None
-        self.last_failure: tuple[str, str] | None = None
+        # Decision 59: user-facing reason per failure code; the final error is
+        # looked up by the code of the event that stopped the loop, so a failure
+        # the model already moved past is never reported as the cause.
+        self.failure_reasons: dict[str, str] = {}
 
     @property
     def handlers(self) -> dict:
@@ -310,7 +313,7 @@ class _DataToolSession:
         )
 
     def _refuse(self, code: str, reason: str, **details) -> ToolReply:
-        self.last_failure = (code, reason)
+        self.failure_reasons[code] = reason
         return ToolReply({"error": reason, **details}, "repairable", code)
 
     def _stop(self, code: str, reason: str, sql: str, purpose: str) -> ToolReply:
@@ -409,7 +412,7 @@ class _DataToolSession:
 
     def _tool_failure(self, result: ToolOutput) -> ToolReply:
         code = result.error_code or "sql_execution_failed"
-        self.last_failure = (code, result.error or "经营数据查询失败。")
+        self.failure_reasons[code] = result.error or "经营数据查询失败。"
         outcome = outcome_of_failure(result)
         detail = (
             result.model_feedback or result.error
@@ -444,7 +447,7 @@ class _DataToolSession:
             metric_assessment=metric_assessment,
         )
         if assessment.status not in ("supported", "no_matching_records"):
-            self.last_failure = (assessment.status, assessment.reason)
+            self.failure_reasons[assessment.status] = assessment.reason
             return ToolReply(
                 {
                     "error": assessment.reason,
@@ -584,7 +587,9 @@ class ToolCallingDataAgent(DataAgent):
             return session.final
         if loop.stop_reason in ("denied", "exhausted", "unavailable"):
             # Same database, same permissions: the fixed route could not do better.
-            code, reason = session.last_failure or (loop.stop_reason, "查询未能完成。")
+            stopping = loop.trace[-1].get("error_code") if loop.trace else None
+            code = stopping or loop.stop_reason
+            reason = session.failure_reasons.get(code, "查询未能完成。")
             return AgentOutput(
                 success=False, attempts=session.attempts, error=reason, error_code=code
             )
