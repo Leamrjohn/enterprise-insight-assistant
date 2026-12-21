@@ -85,13 +85,17 @@ def get_document(
     db: Session,
     company_id: int,
     role: str,
+    *,
+    retired: bool = False,
 ):
     return (
         db.query(Documents)
         .filter(
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(role)),
-            Documents.retired_at.is_(None),  # N-4
+            Documents.retired_at.is_not(None)
+            if retired
+            else Documents.retired_at.is_(None),  # N-4
         )
         .order_by(Documents.id.desc())
         .all()

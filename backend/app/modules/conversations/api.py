@@ -11,6 +11,7 @@ from app.modules.conversations.schemas import (
     ConversationMessageOut,
     ConversationOut,
     ConversationTaskRetryAccepted,
+    ExcludedDocument,
 )
 from app.modules.conversations.service import (
     ConversationDocumentScopeError,
@@ -365,4 +366,7 @@ def create_conversation_message_endpoint(
         assistant_message=ConversationMessageOut.model_validate(
             bundle.assistant_message
         ),
+        excluded_documents=[
+            ExcludedDocument(**item) for item in bundle.excluded_documents
+        ],
     )

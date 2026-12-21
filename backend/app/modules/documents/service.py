@@ -29,8 +29,10 @@ def save_document_service(
     )
 
 
-def get_document_service(db: Session, company_id: int, role: str) -> list[Documents]:
-    return get_document(db, company_id=company_id, role=role)
+def get_document_service(
+    db: Session, company_id: int, role: str, *, retired: bool = False
+) -> list[Documents]:
+    return get_document(db, company_id=company_id, role=role, retired=retired)
 
 
 def get_document_by_id_service(

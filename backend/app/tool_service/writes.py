@@ -431,10 +431,70 @@ def retire_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
 
 
 def undo_retire(db: Session, operation: WriteOperation) -> None:
-    """Clear retired_at on the document named in operation.result."""
-    document = db.get(Documents, (operation.result or {})["document_id"])
-    if document is not None:
-        document.retired_at = None
+    """Clear retired_at on the document named in operation.result, unless it
+    was brought back or replaced since (N-1, review #2081)."""
+    document = db.get(
+        Documents, (operation.result or {})["document_id"], with_for_update=True
+    )
+    if document is None:
+        return
+    if document.retired_at is None or document.superseded_by_document_id is not None:
+        raise _changed_since()
+    document.retired_at = None
+
+
+def restore_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
+    """N-4: bring a retired document back (owner / admin, approved).
+
+    The initiator's role is read now, as for every write: only owner or admin,
+    and only a document their role may see.  A version that a newer upload
+    replaced stays retired, or one version group would hold two current ones.
+    """
+    role = _initiator_role(db, operation)
+    if role not in {"owner", "admin"}:
+        raise service.WriteRejected("document_not_writable")
+    document = get_document_for_mutation(
+        db,
+        document_id=operation.arguments["document_id"],
+        company_id=operation.company_id,
+        role=role,
+        actor_user_id=operation.actor_id,
+        include_retired=True,
+    )
+    if document is None or document.retired_at is None:
+        raise service.WriteRejected("document_not_retired")
+    if document.superseded_by_document_id is not None:
+        raise service.WriteRejected("document_superseded")
+    written = {field: _plain(getattr(document, field)) for field in _DOCUMENT_FIELDS}
+    document.retired_at = None
+    db.flush()
+    return {"document_id": document.id, "written": written}
+
+
+def undo_restore(db: Session, operation: WriteOperation) -> None:
+    """Retire it again, unless it changed after the restore (N-1)."""
+    result = operation.result or {}
+    document = db.get(Documents, result["document_id"], with_for_update=True)
+    if document is None:
+        return
+    edited = any(
+        _plain(getattr(document, field)) != value
+        for field, value in (result.get("written") or {}).items()
+    )
+    newer = (
+        document.version_group is not None
+        and db.query(Documents.id)
+        .filter(
+            Documents.company_id == operation.company_id,
+            Documents.version_group == document.version_group,
+            Documents.version_number > (document.version_number or 0),
+        )
+        .first()
+        is not None
+    )
+    if document.retired_at is not None or newer or edited:
+        raise _changed_since()
+    document.retired_at = datetime.now(UTC)
 
 
 def undo_ingest(db: Session, operation: WriteOperation) -> None:
@@ -770,6 +830,7 @@ PLATFORM_HANDLERS = {
     "doc_ingest": service.WriteHandler(ingest_document, undo_ingest),
     "doc_update": service.WriteHandler(update_document, undo_document_update),
     "doc_retire": service.WriteHandler(retire_document, undo_retire),
+    "doc_restore": service.WriteHandler(restore_document, undo_restore),
     # Re-indexing changes nothing a person reads, so there is nothing to undo.
     "doc_reindex": service.WriteHandler(reindex_document),
     "memory_write": service.WriteHandler(write_memory, undo_write_memory),

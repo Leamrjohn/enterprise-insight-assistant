@@ -1,5 +1,7 @@
 """T11d: document and memory writes through the T13 framework."""
 
+from datetime import date
+
 import pytest
 from app.core.settings import get_settings
 from app.db.session import set_tenant_scope
@@ -428,3 +430,92 @@ def test_undo_of_an_untouched_import_retires_it(world):
     _undo(world, operation)
     document = world["db"].get(Documents, operation.result["document_id"])
     assert document.retired_at is not None
+
+
+# --- N-4: restoring a retired document ----------------------------------------
+
+
+def _admin_write(world, tool, **arguments):
+    return service.propose(
+        world["db"],
+        company_id=world["company"].id,
+        task_id=None,
+        actor_id=world["admin"].id,
+        definition=default_registry().get(tool),
+        arguments=arguments,
+        key_extra=f"test-{tool}-{arguments}",
+    )
+
+
+def _admin_undo(world, operation):
+    return service.undo(
+        world["db"],
+        operation_id=operation.id,
+        company_id=world["company"].id,
+        actor_id=world["admin"].id,
+        actor_role="admin",
+    )
+
+
+def _retired(world, document):
+    _approve(
+        world,
+        _admin_write(world, "doc_retire", document_id=document.id, reason="下线"),
+    )
+    assert document.retired_at is not None
+    return document
+
+
+def test_an_admin_restores_a_retired_document(world):
+    own = _retired(world, world["own"])
+    restored = _approve(
+        world, _admin_write(world, "doc_restore", document_id=own.id, reason="误下线")
+    )
+    assert restored.status == "applied" and own.retired_at is None
+
+
+def test_an_analyst_cannot_restore(world):
+    own = _retired(world, world["own"])
+    operation = _approve(
+        world, _write(world, "doc_restore", document_id=own.id, reason="误下线")
+    )
+    assert (operation.status, operation.error_code) == (
+        "failed",
+        "document_not_writable",
+    )
+    assert own.retired_at is not None
+
+
+def test_a_replaced_version_cannot_be_restored(world):
+    own = _retired(world, world["own"])
+    own.superseded_by_document_id = world["others"].id
+    own.effective_to = date(2025, 12, 31)  # a replaced version always has an end
+    world["db"].flush()
+    operation = _approve(
+        world, _admin_write(world, "doc_restore", document_id=own.id, reason="r")
+    )
+    assert operation.error_code == "document_superseded"
+
+
+def test_undoing_a_restore_refuses_after_the_document_changed(world):
+    own = _retired(world, world["own"])
+    restored = _approve(
+        world, _admin_write(world, "doc_restore", document_id=own.id, reason="r")
+    )
+    own.name = "恢复后改过的名字"
+    world["db"].flush()
+    with pytest.raises(service.WriteConflict):
+        _admin_undo(world, restored)
+    assert own.retired_at is None
+
+
+def test_undoing_a_retire_refuses_once_the_document_is_back(world):
+    # Review #2081: undo_retire had no N-1 check.
+    own = world["own"]
+    retired = _approve(
+        world, _admin_write(world, "doc_retire", document_id=own.id, reason="下线")
+    )
+    own.retired_at = None  # restored another way meanwhile
+    world["db"].flush()
+    with pytest.raises(service.WriteConflict):
+        _admin_undo(world, retired)

@@ -78,10 +78,18 @@ class WriteRejected(Exception):
 
 
 def idempotency_key(
-    *, company_id: int, task_id: int | None, tool_name: str, arguments: dict
+    *,
+    company_id: int,
+    task_id: int | None,
+    tool_name: str,
+    arguments: dict,
+    key_extra: str | None = None,
 ) -> str:
+    # key_extra (N-4): a page request has no task, so it names its round;
+    # None keeps every existing key unchanged.
+    parts = [company_id, task_id, tool_name, arguments]
     canonical = json.dumps(
-        [company_id, task_id, tool_name, arguments],
+        parts if key_extra is None else [*parts, key_extra],
         sort_keys=True,
         ensure_ascii=False,
         separators=(",", ":"),
@@ -113,6 +121,7 @@ def propose(
     definition: ToolDefinition,
     arguments: dict[str, Any],
     now: datetime | None = None,
+    key_extra: str | None = None,
 ) -> WriteOperation:
     assert definition.risk is not None, "the registry requires a write tool's risk"
     key = idempotency_key(
@@ -120,6 +129,7 @@ def propose(
         task_id=task_id,
         tool_name=definition.name,
         arguments=arguments,
+        key_extra=key_extra,
     )
     # ON CONFLICT: two identical requests, even concurrent ones, leave one row.
     inserted = db.execute(

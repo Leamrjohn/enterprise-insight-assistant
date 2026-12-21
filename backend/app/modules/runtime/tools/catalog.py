@@ -9,6 +9,7 @@ from app.modules.runtime.schemas import (
     DocListInputSchema,
     DocReadInputSchema,
     DocReindexInputSchema,
+    DocRestoreInputSchema,
     DocRetireInputSchema,
     DocUpdateInputSchema,
     DocVersionDiffInputSchema,
@@ -354,6 +355,26 @@ TOOLS: tuple[ToolDefinition, ...] = (
             when_not_to_use="文档只是有新版本时，用 doc_update 登记新版本。",
             example={"document_id": 12, "reason": "制度已废止"},
             common_errors=("没有说明原因",),
+        ),
+    ),
+    # N-4: proposed from the documents page only; no toolset offers it to the
+    # model, but approval and undo look every write tool up here.
+    ToolDefinition(
+        name="doc_restore",
+        contract_version="doc_restore/v1",
+        input_model=DocRestoreInputSchema,
+        permission="doc:write",
+        data_class="business_internal",
+        side_effect="write",
+        risk="high",
+        output_model=WriteReceipt,
+        to_evidence=write_receipt_evidence,
+        model_text=ModelText(
+            purpose="恢复启用一份已下线的文档；管理员批准后执行，24 小时内可撤销。",
+            when_to_use="管理员在资料页恢复误下线的文档时。",
+            when_not_to_use="被新版本替代的旧版本不能恢复，应使用现行版本。",
+            example={"document_id": 12, "reason": "误下线"},
+            common_errors=("恢复被新版本替代的旧版本",),
         ),
     ),
     ToolDefinition(

@@ -73,11 +73,19 @@ class ConversationMessageOut(BaseModel):
     updated_at: datetime
 
 
+class ExcludedDocument(BaseModel):
+    id: int
+    name: str
+
+
 class ConversationMessageAccepted(BaseModel):
     task_id: int
     status: Literal["queued"]
     user_message: ConversationMessageOut
     assistant_message: ConversationMessageOut
+    # N-4: selected documents retired since the page loaded, left out of this
+    # question; shown by the page, never written into the answer.
+    excluded_documents: list[ExcludedDocument] = []
 
 
 class ConversationTaskRetryAccepted(BaseModel):

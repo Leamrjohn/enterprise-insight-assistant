@@ -1,7 +1,7 @@
 """Transactional orchestration for conversation APIs."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
@@ -55,6 +55,7 @@ class ConversationTaskBundle:
     outbox_event_id: int
     user_message: ConversationMessage
     assistant_message: ConversationMessage
+    excluded_documents: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,41 @@ def get_conversation_task_service(
 MAX_CONTEXT_MESSAGES = 8
 
 
+def _without_retired(
+    db: Session,
+    *,
+    context: CurrentCompanyContext,
+    selected: list[int],
+    allowed_ids: set[int],
+) -> tuple[list[int], list[dict]]:
+    """N-4 (option A): a page that loaded the list before a document was
+    retired still asks; that document is left out and named.
+
+    Only a document of this company that the user's role may see and that is
+    merely retired is left out this way.  Any other id (another company's,
+    missing, above the role) refuses the question as before and names nothing.
+    """
+    unknown = set(selected) - allowed_ids
+    retired = (
+        db.query(Documents)
+        .filter(
+            Documents.id.in_(sorted(unknown)),
+            Documents.company_id == context.company.id,
+            Documents.min_view_role.in_(allowed_min_view_roles(context.role)),
+            Documents.retired_at.is_not(None),
+        )
+        .order_by(Documents.id)
+        .all()
+    )
+    if {document.id for document in retired} != unknown:
+        raise ConversationDocumentScopeError("所选文档不存在或当前用户无权检索")
+    kept = [document_id for document_id in selected if document_id in allowed_ids]
+    if not kept:
+        names = "、".join(document.name for document in retired)
+        raise ConversationDocumentScopeError(f"所选资料都已停用：{names}。请重新勾选。")
+    return kept, [{"id": d.id, "name": d.name} for d in retired]
+
+
 def create_conversation_task_service(
     db: Session,
     *,
@@ -200,10 +236,16 @@ def create_conversation_task_service(
         .all()
     )
     allowed_ids = {document.id for document in allowed_documents}
+    excluded_documents: list[dict] = []
     if selected_document_ids is None:
         selected_document_ids = sorted(allowed_ids)
     elif not set(selected_document_ids).issubset(allowed_ids):
-        raise ConversationDocumentScopeError("所选文档不存在或当前用户无权检索")
+        selected_document_ids, excluded_documents = _without_retired(
+            db,
+            context=context,
+            selected=selected_document_ids,
+            allowed_ids=allowed_ids,
+        )
 
     selected_artifact_version_ids = _resolve_ready_owned_artifact_version_ids(
         db,
@@ -316,6 +358,7 @@ def create_conversation_task_service(
             outbox_event_id=outbox_event.id,
             user_message=user_message,
             assistant_message=assistant_message,
+            excluded_documents=excluded_documents,
         )
     except Exception:
         db.rollback()

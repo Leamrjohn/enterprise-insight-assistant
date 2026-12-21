@@ -211,6 +211,14 @@ class DocRetireInputSchema(BaseModel):
     reason: str = Field(min_length=1, max_length=500, description="下线原因")
 
 
+class DocRestoreInputSchema(BaseModel):
+    """N-4: bring a retired document back; proposed from the documents page."""
+
+    model_config = ConfigDict(extra="forbid")
+    document_id: int = Field(ge=1, description="要恢复启用的文档编号")
+    reason: str = Field(min_length=1, max_length=500, description="恢复原因")
+
+
 class DocReindexInputSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
     document_id: int = Field(ge=1, description="要重新切块、建索引的文档编号")
