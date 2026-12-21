@@ -303,7 +303,10 @@ class KnowledgeAgent(Agent):
 
         cited_evidences = []
         for chunk_id in cited_chunk_ids:
-            evidence = retrieved_evidences[chunk_id]
+            evidence = retrieved_evidences.get(chunk_id)
+            if evidence is None:
+                # W0-5: a chunk gone since retrieval is skipped; the rest stand.
+                continue
             cited_evidence = {
                 "chunk_id": chunk_id,
                 "document_id": evidence["document_id"],
