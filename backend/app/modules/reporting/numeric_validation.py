@@ -147,11 +147,14 @@ def _display_matches_source(
         if in_display_units == number.shown:
             return True
         try:
-            if (
-                in_display_units.quantize(precision, rounding=ROUND_HALF_UP)
-                == number.shown
-                and abs(number.shown - in_display_units)
+            if in_display_units.quantize(
+                precision, rounding=ROUND_HALF_UP
+            ) == number.shown and (
+                abs(number.shown - in_display_units)
                 <= abs(in_display_units) * _MAX_ROUNDING_ERROR
+                # 0.0% for 0.04%: a zero written with decimals is off by at
+                # most half its last digit; relative error would be 100%.
+                or (number.shown == 0 and exponent < 0)
             ):
                 return True
         except InvalidOperation:

@@ -43,3 +43,26 @@ def test_a_book_title_is_not_a_citation(text):
 @pytest.mark.parametrize("text", ["《来源：12》", "《引用12》"])
 def test_a_marker_inside_book_marks_is_still_caught(text):
     assert has_unparsed_citation(text)
+
+
+@pytest.mark.parametrize(
+    "answer, source",
+    [("增长率为0.0%", "增长率0.04%"), ("差额0.0元", "差额0.04元")],
+)
+def test_a_zero_with_decimals_rounds_like_any_other_number(answer, source):
+    # Review #2058 4A: the relative error of 0.0 against 0.04 is always 100%.
+    assert numbers_backed_by(answer, [source])
+
+
+def test_a_bare_zero_still_needs_the_relative_check():
+    assert not numbers_backed_by("差额0元", ["差额0.4元"])
+
+
+def test_a_marker_anywhere_inside_book_marks_is_caught():
+    # Review #2058 4B.
+    text = "详见《管理办法（来源：12）》"
+    assert has_unparsed_citation(text) or has_loose_citation(text)
+
+
+def test_an_english_title_containing_source_letters_is_a_title():
+    assert not has_loose_citation("参见《Resource Guide 2025》第2版")

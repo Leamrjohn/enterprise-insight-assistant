@@ -46,9 +46,12 @@ _LOOSE_CITATION = re.compile(
 
 
 # 提前-3 (user approved #2029): 《2025年资料管理办法》 is a document title; one
-# that opens with a marker word (《来源：12》) is still a citation in disguise.
+# with a marker word anywhere inside (《来源：12》, 《管理办法（来源：12）》) is
+# still a citation in disguise.  English words keep letter boundaries, so
+# 《Resource Guide》 is a title.
 _BOOK_TITLE = re.compile(
-    r"《(?!\s*(?:来源|來源|引用|出处|出處|source|chunk|ref))[^《》\n]{1,60}》",
+    r"《(?![^《》\n]*?(?:来源|來源|引用|出处|出處"
+    r"|(?<![a-z])(?:sources?|chunks?|ref)(?![a-z])))[^《》\n]{1,60}》",
     re.IGNORECASE,
 )
 
