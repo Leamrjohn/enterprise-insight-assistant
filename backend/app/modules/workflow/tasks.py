@@ -513,14 +513,22 @@ def _save_conversation_state(
     frozen = (record.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
     if not frozen or record.conversation_id is None or record.company_id is None:
         return
-    if not save_state(
-        db,
-        conversation_id=record.conversation_id,
-        company_id=record.company_id,
-        state=conversation_state,
-        expected_version=frozen["version"],
-        task_id=record.id,
-    ):
+    # W0-3: optional, like the report memory: a state that cannot be saved
+    # must not undo the publication it is committed with.
+    try:
+        with db.begin_nested():
+            saved = save_state(
+                db,
+                conversation_id=record.conversation_id,
+                company_id=record.company_id,
+                state=conversation_state,
+                expected_version=frozen["version"],
+                task_id=record.id,
+            )
+    except Exception:
+        logger.exception("Task %s published without its conversation state", record.id)
+        return
+    if not saved:
         logger.info(
             "Task %s kept the newer conversation state of another task", record.id
         )
