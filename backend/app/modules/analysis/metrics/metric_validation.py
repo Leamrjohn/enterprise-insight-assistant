@@ -659,10 +659,15 @@ def _comparison_scope_reason(
         r"(20\d{2})-(0[1-9]|1[0-2])",
         period,
     )
-    if match is None:
+    single = None if match is not None else _single_period_months(period)
+    if match is None and single is None:
         return None
-    current = f"{match.group(1)}-{match.group(2)}"
-    comparison = f"{match.group(3)}-{match.group(4)}"
+    if match is not None:
+        current = f"{match.group(1)}-{match.group(2)}"
+        comparison = f"{match.group(3)}-{match.group(4)}"
+    else:
+        assert single is not None
+        comparison, current = single
     time_col = contract.time_scope_column
     if not time_col:
         return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
@@ -684,6 +689,8 @@ def _comparison_scope_reason(
         metric_scopes.append((statement, _select_table_aliases(statement) or aliases))
 
     matching_wheres: list[tuple[exp.Where, dict[str, str]]] = []
+    if single is not None:
+        return _single_period_reason(metric_scopes, time_col, single)
     for select_node, select_aliases in metric_scopes:
         where = select_node.args.get("where")
         if where is None or not any(
@@ -719,6 +726,175 @@ def _comparison_scope_reason(
     ):
         return None
     return f"候选 SQL 的时间谓词未覆盖冻结的比较月份：{comparison} 与 {current}。"
+
+
+# N-9 (user approved #2038): the single periods the Planner writes.
+_PERIOD_MONTH = re.compile(r"(20\d{2})-(0[1-9]|1[0-2])")
+_PERIOD_RANGE = re.compile(
+    r"(20\d{2})-(0[1-9]|1[0-2])\s*(?:to|至|~|-)\s*(20\d{2})-(0[1-9]|1[0-2])"
+)
+_PERIOD_QUARTER = re.compile(
+    r"(20\d{2})\s*(?:年\s*第?\s*([一二三四1-4])\s*季度|-?\s*[Qq]([1-4]))"
+)
+_PERIOD_HALF = re.compile(r"(20\d{2})\s*年\s*(上|下)半年")
+_PERIOD_YEAR = re.compile(r"(20\d{2})\s*(?:年(?:全年|度)?)?")
+_QUARTER_NUMBER = {"一": 1, "二": 2, "三": 3, "四": 4}
+
+
+def _single_period_months(period: str) -> tuple[str, str] | None:
+    """(first month, last month) of a single period, or None for other wording."""
+    text = period.strip()
+    if match := _PERIOD_RANGE.fullmatch(text):
+        first = f"{match[1]}-{match[2]}"
+        last = f"{match[3]}-{match[4]}"
+        return (first, last) if first <= last else None
+    if match := _PERIOD_MONTH.fullmatch(text):
+        return f"{match[1]}-{match[2]}", f"{match[1]}-{match[2]}"
+    if match := _PERIOD_QUARTER.fullmatch(text):
+        raw = match[2] or match[3]
+        quarter = _QUARTER_NUMBER.get(raw) or int(raw)
+        return f"{match[1]}-{quarter * 3 - 2:02d}", f"{match[1]}-{quarter * 3:02d}"
+    if match := _PERIOD_HALF.fullmatch(text):
+        first, last = ("01", "06") if match[2] == "上" else ("07", "12")
+        return f"{match[1]}-{first}", f"{match[1]}-{last}"
+    if match := _PERIOD_YEAR.fullmatch(text):
+        return f"{match[1]}-01", f"{match[1]}-12"
+    return None
+
+
+def _extract_months(
+    where: exp.Where, aliases: dict[str, str], time_col: str
+) -> set[str]:
+    """Months named by EXTRACT(YEAR/QUARTER/MONTH FROM time_col) = number."""
+    parts: dict[str, set[int]] = {"year": set(), "quarter": set(), "month": set()}
+    for predicate in where.find_all(exp.EQ):
+        for side, other in (
+            (predicate.left, predicate.right),
+            (predicate.right, predicate.left),
+        ):
+            if (
+                isinstance(side, exp.Extract)
+                and _expr_references_time_column(side, aliases, time_col)
+                and isinstance(other, exp.Literal)
+                and not other.is_string
+                and other.this.isdigit()
+            ):
+                unit = side.this.name.lower()
+                if unit in parts:
+                    parts[unit].add(int(other.this))
+    months: set[str] = set()
+    for year in parts["year"]:
+        if parts["month"]:
+            months |= {f"{year}-{m:02d}" for m in parts["month"] if 1 <= m <= 12}
+        elif parts["quarter"]:
+            for q in parts["quarter"]:
+                if 1 <= q <= 4:
+                    months |= {f"{year}-{q * 3 - 2:02d}", f"{year}-{q * 3:02d}"}
+        else:
+            months |= {f"{year}-01", f"{year}-12"}
+    return months
+
+
+def _truncated_months(
+    where: exp.Where, aliases: dict[str, str], time_col: str
+) -> set[str]:
+    """DATE_TRUNC('year' | 'quarter', time_col) = '2025-01-01' covers its last month."""
+    months: set[str] = set()
+    for predicate in where.find_all(exp.EQ):
+        for side, other in (
+            (predicate.left, predicate.right),
+            (predicate.right, predicate.left),
+        ):
+            if not (
+                isinstance(side, (exp.DateTrunc, exp.TimestampTrunc))
+                and _expr_references_time_column(side, aliases, time_col)
+            ):
+                continue
+            unit = str(side.args.get("unit") and side.args["unit"].name).lower()
+            literal = other.find(exp.Literal)
+            if literal is None or not re.fullmatch(r"20\d{2}-\d{2}-01", literal.this):
+                continue
+            start = date.fromisoformat(literal.this)
+            span = {"year": 12, "quarter": 3}.get(unit.strip("'\""))
+            if span is not None:
+                last = start.month + span - 1
+                months.add(f"{start.year + (last - 1) // 12}-{(last - 1) % 12 + 1:02d}")
+    return months
+
+
+def _scope_time_conditions(
+    select: exp.Select, aliases: dict[str, str], time_col: str
+) -> list[exp.Expression]:
+    """WHERE and JOIN ... ON conditions of one scope that use the time column."""
+    where = select.args.get("where")
+    conditions = [where.this] if isinstance(where, exp.Where) else []
+    conditions += [
+        join.args["on"]
+        for join in select.args.get("joins") or []
+        if join.args.get("on")
+    ]
+    return [
+        condition
+        for condition in conditions
+        if _expr_references_time_column(condition, aliases, time_col)
+    ]
+
+
+def _single_period_reason(
+    metric_scopes: list[tuple[exp.Select, dict[str, str]]],
+    time_col: str,
+    single: tuple[str, str],
+) -> str | None:
+    """N-9 (user approved #2038): each metric scope keeps a time condition (in
+    WHERE or JOIN ON), and at least one covers the plan's period; others may
+    hold a comparison month.  A condition in a form not read here (dates,
+    BETWEEN, DATE_TRUNC, EXTRACT) is let through (option A)."""
+    first, last = single
+    shown = first if first == last else f"{first} 至 {last}"
+    read_any = False
+    for select, aliases in metric_scopes:
+        conditions = _scope_time_conditions(select, aliases, time_col)
+        if not conditions:
+            return "候选 SQL 未在 WHERE 条件中使用冻结的业务时间列。"
+        for condition in conditions:
+            holder = exp.Where(this=condition.copy())
+            months = {
+                item.this[:7] if not _is_strict_upper_bound(item) else None
+                for item in _time_column_literals(holder, aliases, time_col)
+                if item.is_string
+                and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])(?:-\d{2})?", item.this)
+            }
+            uppers = {
+                _previous_month(item.this[:7])
+                for item in _time_column_literals(holder, aliases, time_col)
+                if item.is_string
+                and re.fullmatch(r"20\d{2}-(?:0[1-9]|1[0-2])-01", item.this)
+                and _is_strict_upper_bound(item)
+            }
+            seen = {m for m in months if m} | uppers
+            seen |= _extract_months(holder, aliases, time_col)
+            seen |= _truncated_months(holder, aliases, time_col)
+            if not seen:
+                continue
+            read_any = True
+            if (
+                min(seen) <= first
+                and last <= max(seen)
+                and _is_bounded_time_predicate(condition, aliases, time_col)
+            ):
+                return None
+    if not read_any:
+        return None  # only forms not read here: let it through
+    return f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。"
+
+
+def _previous_month(month: str) -> str:
+    value = date.fromisoformat(f"{month}-01")
+    return (
+        f"{value.year - 1}-12"
+        if value.month == 1
+        else f"{value.year}-{value.month - 1:02d}"
+    )
 
 
 def _time_column_literals(
