@@ -349,7 +349,8 @@ def test_reviewer_publishes_a_supported_document_finding_with_a_verbatim_qualifi
     assert "文档不支持只归因于其中任一因素。" in (result.answer or "")
 
 
-def test_document_question_fails_closed_without_semantic_document_support() -> None:
+def test_document_question_without_semantic_review_is_partial_and_says_so() -> None:
+    # B1 (#1987): used to refuse; now answered, never completed, and labelled.
     result = ReviewerAgent(citation_validator=lambda *args, **kwargs: (True, [])).run(
         AgentInput(
             question="有哪些资料支持CUST-0001暂停采购？",
@@ -374,9 +375,12 @@ def test_document_question_fails_closed_without_semantic_document_support() -> N
         )
     )
 
-    assert "合同到期且客户暂停常规采购" not in (result.answer or "")
-    assert result.evidence[0]["report"]["status"] == "partial"
-    assert result.evidence[0]["report"]["document_findings"] == []
+    report = result.evidence[0]["report"]
+    assert "合同到期且客户暂停常规采购" in (result.answer or "")
+    assert report["status"] == "partial"
+    assert "semantic_review_disabled" in [
+        item["code"] for item in report["limitations"]
+    ]
 
 
 def test_reviewer_discards_a_nonverbatim_document_qualification() -> None:

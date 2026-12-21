@@ -522,16 +522,34 @@ class ReviewerAgent(Agent):
                     )
                 ],
             )
+        review_enabled = bool(input.context.get("semantic_review_enabled"))
         if (
-            (
+            not review_enabled
+            and _is_document_question(plan)
+            and report.document_findings
+        ):
+            # B1 (decided 2026-12-20, #1987): with semantic review turned off a
+            # document question is answered, but never as completed, and says
+            # its documents were only checked for real citations.
+            report = report.model_copy(
+                update={
+                    "status": "partial",
+                    "limitations": [
+                        *report.limitations,
+                        Limitation(
+                            code="semantic_review_disabled",
+                            message="资料未经语义复核，只核对了引用确实存在于资料中。",
+                            next_step="开启语义复核后重新提问，可得到经复核的结论。",
+                        ),
+                    ],
+                }
+            )
+        if (
+            review_enabled
+            and (
                 _is_document_question(plan)
-                or (
-                    input.context.get("semantic_review_enabled")
-                    and (
-                        semantic_review is None
-                        or semantic_review.verdict != "supported"
-                    )
-                )
+                or semantic_review is None
+                or semantic_review.verdict != "supported"
             )
             and knowledge_answer
             and citation_chunk_ids
