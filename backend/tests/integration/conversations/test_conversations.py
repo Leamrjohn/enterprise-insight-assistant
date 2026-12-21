@@ -770,3 +770,67 @@ def test_messages_list_shows_a_draft_awaiting_review(
 
     assert response.status_code == 200
     assert response.json()[-1]["status"] == "awaiting_review"
+
+
+def _start_failed_task_with_a_document(client, db_session, test_user, monkeypatch):
+    from app.modules.documents.models import Documents
+
+    source_id = _setup_company_data_source(client, db_session, test_user)
+    company_id = db_session.get(BusinessDataSource, source_id).company_id
+    document = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=company_id,
+        name="差旅制度2025.txt",
+        content="差旅标准",
+        source="test",
+        status="completed",
+        min_view_role="any",
+    )
+    db_session.add(document)
+    db_session.flush()
+    conversation_id = client.post(
+        "/conversations", json={"title": "重试会话", "data_source_id": source_id}
+    ).json()["id"]
+    monkeypatch.setattr(
+        conversations_api, "publish_analysis_task_event", lambda db, *, event_id: True
+    )
+    task_id = client.post(
+        f"/conversations/{conversation_id}/messages",
+        json={"content": "差旅标准是多少", "document_ids": [document.id]},
+    ).json()["task_id"]
+    original = db_session.get(AnalysisTask, task_id)
+    original.status = "failed"
+    original.stage = "completed"
+    db_session.flush()
+    return conversation_id, task_id, document
+
+
+def test_n4_retry_refuses_when_a_document_was_retired_since(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    conversation_id, task_id, document = _start_failed_task_with_a_document(
+        client, db_session, test_user, monkeypatch
+    )
+    document.retired_at = datetime.now(UTC)
+    db_session.flush()
+
+    retried = client.post(f"/conversations/{conversation_id}/tasks/{task_id}/retry")
+
+    assert retried.status_code == 409
+    assert "差旅制度2025.txt" in retried.json()["message"]
+    assert "已停用" in retried.json()["message"]
+    assert db_session.query(AnalysisTask).filter_by(parent_task_id=task_id).count() == 0
+
+
+def test_n4_retry_with_documents_still_in_use_goes_ahead(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    conversation_id, task_id, _document = _start_failed_task_with_a_document(
+        client, db_session, test_user, monkeypatch
+    )
+
+    retried = client.post(f"/conversations/{conversation_id}/tasks/{task_id}/retry")
+
+    assert retried.status_code == 202

@@ -23,7 +23,10 @@ from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
 from app.modules.documents.models import Documents
-from app.modules.documents.repository import allowed_min_view_roles
+from app.modules.documents.repository import (
+    allowed_min_view_roles,
+    visible_document_ids,
+)
 from app.modules.input_artifacts.repository import (
     get_ready_owned_input_artifact_versions,
 )
@@ -398,6 +401,7 @@ def retry_conversation_task_service(
         raise ValueError("task does not have a reusable execution scope")
 
     document_ids = get_task_document_ids(db, task_id=original.id)
+    _require_documents_still_usable(db, context=context, document_ids=document_ids)
     artifact_version_ids = _resolve_ready_owned_artifact_version_ids(
         db,
         context=context,
@@ -445,6 +449,43 @@ def retry_conversation_task_service(
     except Exception:
         db.rollback()
         raise
+
+
+def _require_documents_still_usable(
+    db: Session, *, context: CurrentCompanyContext, document_ids: list[int]
+) -> None:
+    """N-4: a retry re-checks the original task's documents against the user's
+    current role and retirement; it never runs on a document gone since.
+
+    Only retired documents the user may still see are named; one they may no
+    longer see, or that is gone, is not described at all.
+    """
+    if not document_ids:
+        return
+    missing = set(document_ids) - visible_document_ids(
+        db,
+        company_id=context.company.id,
+        user_id=context.user.id,
+        document_ids=document_ids,
+    )
+    if not missing:
+        return
+    retired = [
+        name
+        for (name,) in db.query(Documents.name)
+        .filter(
+            Documents.id.in_(sorted(missing)),
+            Documents.company_id == context.company.id,
+            Documents.min_view_role.in_(allowed_min_view_roles(context.role)),
+            Documents.retired_at.is_not(None),
+        )
+        .order_by(Documents.id)
+        .all()
+    ]
+    parts = [f"原任务用到的资料已停用：{'、'.join(retired)}"] if retired else []
+    if len(retired) < len(missing):
+        parts.append("另有资料已删除或你已无权查看")
+    raise ConversationDocumentScopeError("；".join(parts) + "。无法重试，请重新提问。")
 
 
 def _resolve_ready_owned_artifact_version_ids(
