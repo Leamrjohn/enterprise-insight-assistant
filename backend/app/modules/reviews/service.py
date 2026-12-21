@@ -283,6 +283,11 @@ def reject_review_request(
             "report_location": "report_draft",
             "reason_code": "human_review_rejected",
         },
+        # Decision 42 step 1: literal, so reviews never imports workflow.
+        "answer_result": {
+            "kind": "cannot_answer",
+            "reason_code": "human_review_rejected",
+        },
     }
     message = get_assistant_message_by_task_id(db, task_id=task.id)
     if message is not None:

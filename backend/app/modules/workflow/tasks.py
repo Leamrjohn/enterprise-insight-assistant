@@ -96,7 +96,11 @@ from app.modules.workflow.lifecycle.execution import (
     task_execution_exhaustion_reason,
     transition_execution,
 )
-from app.modules.workflow.lifecycle.publication import decide_completion
+from app.modules.workflow.lifecycle.publication import (
+    CompletionDecision,
+    answer_result,
+    decide_completion,
+)
 from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
     AnalysisTask,
@@ -754,6 +758,13 @@ def _save_workflow_result(
     task_status = decision.task_status
     attempt_status = decision.attempt_status
     result_data["publication"] = decision.publication_record()
+    # Decision 42 step 1: None while a draft waits for review.
+    result_data["answer_result"] = answer_result(
+        decision=decision,
+        outcome=(terminal_result or {}).get("outcome"),
+        report=report,
+        data_result=workflow_result.get("data_result"),
+    )
     error_message = (
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
     )
@@ -845,6 +856,21 @@ def _publish_approved_draft(
         "report_location": "report",
         "reason_code": "human_review_approved",
     }
+    # Decision 42 step 1 (codex #2181): the approved report's own result, not a
+    # rerun of decide_completion, which would hold the draft for review again.
+    approved = CompletionDecision(
+        report.status,
+        report.status,
+        "published" if report.status == "completed" else "published_partial",
+        "report",
+        "report_validated" if report.status == "completed" else "report_partial",
+    )
+    result_data["answer_result"] = answer_result(
+        decision=approved,
+        outcome=(result_data.get("terminal_result") or {}).get("outcome"),
+        report=report,
+        data_result=result_data.get("data_result"),
+    )
     summary = result_data.get("answer") or report.executive_summary
     if not finish_execution(
         db,

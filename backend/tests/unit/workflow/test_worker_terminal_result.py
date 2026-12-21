@@ -148,6 +148,8 @@ def test_worker_saves_langgraph_terminal_result(monkeypatch) -> None:
             "report_location": "none",
             "reason_code": "direct_response",
         },
+        # Decision 42 step 1: added field (needs user approval, #2184).
+        "answer_result": {"kind": "cannot_answer", "reason_code": "out_of_scope"},
         "evaluation_facts": {
             "entities": None,
             "period": None,

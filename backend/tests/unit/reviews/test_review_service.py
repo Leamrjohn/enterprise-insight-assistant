@@ -143,6 +143,11 @@ def test_approval_requeues_then_new_execution_publishes_draft(
     assert "report_draft" not in stored.result_data
     assert stored.result_data["review"]["status"] == "approved"
     assert stored.result_data["publication"]["decision"] == "published"
+    # Decision 42 step 1: approval writes the result the draft did not have.
+    assert stored.result_data["answer_result"] == {
+        "kind": "full_answer",
+        "reason_code": "report_validated",
+    }
 
 
 def test_approved_draft_cannot_publish_outside_frozen_chunk_scope(
@@ -270,6 +275,11 @@ def test_rejection_keeps_draft_unpublished_with_explicit_publication_state(
     assert rejected.result_data["publication"] == {
         "decision": "not_published",
         "report_location": "report_draft",
+        "reason_code": "human_review_rejected",
+    }
+    # Decision 42 step 1: the rejection writes the final answer result itself.
+    assert rejected.result_data["answer_result"] == {
+        "kind": "cannot_answer",
         "reason_code": "human_review_rejected",
     }
 

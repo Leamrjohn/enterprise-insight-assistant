@@ -179,3 +179,68 @@ def _registered(
     if isinstance(terminal_outcome, str) and terminal_outcome in _REGISTERED:
         return cast(TerminalOutcome, terminal_outcome)
     return "unregistered"
+
+
+# Decision 42 step 1: what answer the user got, beside the task status.
+AnswerKind = Literal[
+    "full_answer",
+    "partial_answer",
+    "confirmed_none",
+    "cannot_answer",
+    "needs_clarification",
+    "direct_response",
+]
+
+
+def answer_result(
+    *,
+    decision: CompletionDecision,
+    outcome: object,
+    report: FinalAnalysisReport | None,
+    data_result: dict | None,
+) -> dict | None:
+    """The answer the user received, or None while nothing final reached them.
+
+    Normalises outcome itself: the approval path reads it from stored result data
+    (codex #2183).  Reviewer rejection writes its own value (reviews.service).
+    """
+    registered = _registered(outcome)
+    if registered == "unregistered":
+        logger.warning(
+            "Unregistered terminal outcome for the answer result",
+            extra={"terminal_outcome": repr(outcome)[:80]},
+        )
+        return None
+    if decision.task_status in ("failed", "cancelled"):
+        return None
+    if decision.report_location == "report_draft":
+        return None  # waiting for review: approval or rejection writes the result
+    kind: AnswerKind
+    if registered == "needs_clarification":
+        kind, reason = "needs_clarification", "needs_clarification"
+    elif registered == "scope_exit":
+        kind, reason = "cannot_answer", "out_of_scope"
+    elif registered == "refuse":
+        kind, reason = "cannot_answer", "refused"
+    elif decision.reason_code == "direct_response":
+        kind, reason = "direct_response", "direct_response"
+    elif decision.report_location == "none":
+        kind, reason = "cannot_answer", decision.reason_code
+    elif report is not None and decision.report_location == "report":
+        if (
+            (data_result or {}).get("error_code") == "no_matching_records"
+            and not report.confirmed_facts
+            and not report.document_findings
+        ):
+            kind, reason = "confirmed_none", "no_matching_records"
+        elif decision.task_status == "partial" or report.status == "partial":
+            kind, reason = "partial_answer", decision.reason_code
+        else:
+            kind, reason = "full_answer", "report_validated"
+    else:
+        logger.warning(
+            "Answer result could not be classified",
+            extra={"reason_code": decision.reason_code},
+        )
+        return None
+    return {"kind": kind, "reason_code": reason}
