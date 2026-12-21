@@ -66,3 +66,16 @@ def test_the_same_or_a_newer_message_still_replaces():
     state, _ = apply_update(empty_state(), [_good(1, "华东区", "只看华东区")], MESSAGES)
     state, rejected = apply_update(state, [_good(5, "华南区", "只看华南区")], MESSAGES)
     assert state["constraints"]["region"]["value"] == "华南区" and rejected == []
+
+
+def test_unhashable_fields_and_a_boolean_message_id_are_malformed():
+    # antigravity #2004
+    updates = [
+        {**_good(5, "华南区", "只看华南区"), "dimension": ["region"]},
+        {**_good(5, "华南区", "只看华南区"), "op": {"include": 1}},
+        _good(True, "华东区", "只看华东区"),
+        _good(5, "华南区", "只看华南区"),
+    ]
+    state, rejected = apply_update(empty_state(), updates, MESSAGES)
+    assert state["constraints"]["region"]["value"] == "华南区"
+    assert [item["reason"] for item in rejected] == [MALFORMED] * 3

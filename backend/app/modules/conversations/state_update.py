@@ -66,8 +66,9 @@ def apply_update(
     7. the dimension's current value does not come
        from a newer message                        else OLDER_THAN_CURRENT
 
-    An item that is not a dict, or whose ``quote`` / ``value`` is not a
-    string, is rejected as MALFORMED before any of these.
+    An item that is not a dict, whose ``dimension`` / ``op`` / ``quote`` /
+    ``value`` is not a string, or whose ``source_message_id`` is a boolean, is
+    rejected as MALFORMED before any of these.
 
     An accepted include / exclude replaces whatever that dimension held, as
     ``{"op", "value", "source_message_id", "quote"}`` under
@@ -81,8 +82,14 @@ def apply_update(
     by_id = {message.id: message for message in messages}
     rejected: list[dict] = []
     for index, update in enumerate(updates):
-        if not isinstance(update, dict) or not all(
-            isinstance(update.get(key), str | None) for key in ("quote", "value")
+        if (
+            not isinstance(update, dict)
+            or not all(
+                isinstance(update.get(key), str | None)
+                for key in ("dimension", "op", "quote", "value")
+            )
+            # True == 1: a boolean must not pass for message 1.
+            or isinstance(update.get("source_message_id"), bool)
         ):
             rejected.append({"index": index, "reason": MALFORMED})
             continue
