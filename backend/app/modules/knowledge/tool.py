@@ -32,6 +32,7 @@ from app.modules.runtime.model_governance import (
     record_model_call,
     reserve_local_resource_call,
 )
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
@@ -164,6 +165,8 @@ class RAGTool(Tool):
                         reranker,
                         top_k=settings.rag_rerank_top_k,
                     )
+                except SoftTimeLimitExceeded:
+                    raise  # the task's time is up; not a rerank failure
                 except Exception:
                     record_model_call(
                         rerank_scope,
@@ -256,7 +259,7 @@ class RAGTool(Tool):
                 },
             )
 
-        except (ModelBudgetExceeded, ModelCallCancelled):
+        except (ModelBudgetExceeded, ModelCallCancelled, SoftTimeLimitExceeded):
             # The task is stopping; this is not a search that can be retried.
             raise
 

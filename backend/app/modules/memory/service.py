@@ -34,6 +34,7 @@ from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.models import AnalysisTask
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import event as sa_event
 from sqlalchemy import func, literal_column, or_, text
 from sqlalchemy.orm import Session
@@ -124,6 +125,8 @@ def _embed_query_safely(
                 f"expected {MEMORY_EMBEDDING_DIM}-d embedding, got {len(vector)}"
             )
         return [float(v) for v in vector]
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as exc:  # noqa: BLE001 - keyword search still serves recall
         logger.warning(
             "Archival memory vector query degraded to keyword-only: %s",

@@ -219,6 +219,9 @@ def test_explicitly_empty_document_scope_returns_no_allowed_chunks(monkeypatch) 
         def filter(self, *_args, **_kwargs):
             return self
 
+        def join(self, *_args, **_kwargs):
+            return self
+
         def all(self):
             return []
 

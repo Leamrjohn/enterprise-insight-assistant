@@ -11,6 +11,7 @@ from typing import Any
 
 from app.modules.runtime.tools.context import RuntimeContext, sign
 from app.modules.runtime.tools.wire import decode
+from celery.exceptions import SoftTimeLimitExceeded
 from mcp import Client
 from mcp.server import MCPServer
 from mcp_types import TextContent
@@ -50,6 +51,8 @@ def call_tool(
                 timeout=timeout_seconds,
             )
         )
+    except SoftTimeLimitExceeded:
+        raise  # the task's time is up: no outage to back off and retry
     except Exception:  # noqa: BLE001 - every transport failure is one outage
         return _UNAVAILABLE
 

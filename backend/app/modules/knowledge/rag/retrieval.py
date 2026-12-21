@@ -13,6 +13,7 @@ from app.modules.knowledge.rag.embeddings import EmbeddingProvider
 from app.modules.knowledge.rag.engine import EvidenceRef
 from app.modules.knowledge.rag.validity import ValidityWindow
 from app.utils.document_chunk import SUPPORTED_CHUNK_STRATEGIES
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -46,6 +47,8 @@ def retrieve_evidence(
 
     try:
         embedding = embedder.embed(question)
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:
         raise EmbeddingError("Failed to embed retrieval question") from exc
 
@@ -111,6 +114,8 @@ def retrieve_evidence(
                         ),
                     )
                 )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:
         raise VectorSearchError("Failed to search document vectors") from exc
     if len(routes) == 1:

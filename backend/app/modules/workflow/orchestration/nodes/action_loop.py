@@ -29,6 +29,7 @@ from app.modules.workflow.orchestration.nodes.planner import (
 from app.modules.workflow.orchestration.router import build_scope_fingerprint
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,8 @@ def _frozen_document_titles(state: WorkflowState) -> list[dict[str, Any]]:
             }
             for doc in rows
         ]
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception:
         logger.warning(
             "Could not load frozen document titles for action loop", exc_info=True

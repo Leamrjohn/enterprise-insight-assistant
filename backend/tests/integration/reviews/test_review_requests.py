@@ -1,4 +1,7 @@
 import pytest
+from app.db.session import set_tenant_scope
+from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.models import Documents
 from app.modules.reviews.models import ReviewRequest
 from app.modules.workflow.models import AnalysisTask
 
@@ -61,13 +64,40 @@ def test_admin_can_list_only_current_company_pending_review_requests(
     company = client.post("/companies", json={"name": "审核公司"})
     assert company.status_code == 201
 
+    # The draft cites a real document the admin may read (antigravity #2002:
+    # a citation to a missing document no longer counts as visible).
+    set_tenant_scope(db_session, company.json()["id"])
+    document = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=company.json()["id"],
+        name="续约记录",
+        source="test",
+        status="completed",
+        min_view_role="any",
+    )
+    db_session.add(document)
+    db_session.flush()
+    chunk = DocumentChunk(
+        document_id=document.id,
+        company_id=company.json()["id"],
+        chunk_index=0,
+        content="重点客户续约率下降。",
+        token_count=5,
+    )
+    db_session.add(chunk)
+    db_session.flush()
+    draft = _reviewable_report()
+    for citation in draft["document_citations"]:
+        citation.update(chunk_id=chunk.id, document_id=document.id)
+    for item in draft.get("hypotheses") or []:
+        item["citation_chunk_ids"] = [chunk.id]
     task = AnalysisTask(
         user_id=test_user.id,
         company_id=company.json()["id"],
         question="华东销售为何下降",
         status="awaiting_review",
         stage="awaiting_review",
-        result_data={"report_draft": _reviewable_report()},
+        result_data={"report_draft": draft},
     )
     db_session.add(task)
     db_session.flush()
@@ -91,7 +121,7 @@ def test_admin_can_list_only_current_company_pending_review_requests(
     assert payload[0]["reason_code"] == "causal_hypothesis_requires_human_review"
     assert payload[0]["report_draft"]["schema_version"] == "1.2"
     assert payload[0]["report_draft"]["confirmed_facts"][0]["fact_id"] == "fact-1"
-    assert payload[0]["report_draft"]["document_citations"][0]["chunk_id"] == 101
+    assert payload[0]["report_draft"]["document_citations"][0]["chunk_id"] == chunk.id
     assert payload[0]["draft_error"] is None
     assert payload[0]["created_at"]
 

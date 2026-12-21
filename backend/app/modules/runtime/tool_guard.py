@@ -17,6 +17,7 @@ from typing import Literal, Protocol, cast
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.runtime.tool_loop import Outcome
 from app.modules.runtime.tools.errors import ErrorClass, classify
+from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,8 @@ class CircuitBreaker:
     def _safely(self, action: Callable[[], object], fallback: object) -> object:
         try:
             return action()
+        except SoftTimeLimitExceeded:
+            raise  # the task is out of time, not this step
         except Exception:
             logger.warning("Circuit breaker store unavailable", exc_info=True)
             return fallback

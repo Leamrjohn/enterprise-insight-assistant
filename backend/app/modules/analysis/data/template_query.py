@@ -7,6 +7,7 @@ from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.organizations.connections import ConnectionNotAllowed
 from app.modules.organizations.data_source_policy import DataSourcePolicyError
 from app.modules.organizations.models import BusinessDataSource
+from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import ValidationError
 
 
@@ -57,6 +58,8 @@ class TemplateQueryTool(Tool):
                 error="当前数据源不可用。",
                 error_code="data_source_not_allowed",
             )
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:  # noqa: BLE001 - Keep driver details out of the tool response.
             return ToolOutput(
                 success=False,
