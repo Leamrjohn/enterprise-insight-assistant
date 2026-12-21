@@ -13,6 +13,7 @@ from app.modules.analysis.metrics.facts import (
 from app.modules.analysis.metrics.facts import (
     render_evidence_purpose as _render_evidence_purpose,
 )
+from app.modules.knowledge.rag.support import split_sentences
 from app.modules.reporting.schemas import (
     NOTE_CODES,
     ConfirmedFact,
@@ -118,10 +119,11 @@ def apply_reviewed_hypothesis(
             ),
         ]
         status = "failed" if report.status == "failed" else "partial"
+        findings = _uncontradicted_findings(report, semantic_review, knowledge_answer)
         summary = _summary(
             status,
             report.confirmed_facts,
-            [],
+            findings,
             [],
             limitations,
         )
@@ -130,9 +132,8 @@ def apply_reviewed_hypothesis(
                 "status": status,
                 "executive_summary": summary,
                 "hypotheses": [],
-                # shortcut: 原因被推翻时，文档里不涉及因果的事实也一起丢弃；后续按句级引用保留非因果文档结论。
-                "document_findings": [],
-                "document_citations": [],
+                "document_findings": findings,
+                "document_citations": report.document_citations if findings else [],
                 "limitations": limitations,
             }
         )
@@ -192,6 +193,33 @@ def _document_citations(
             )
         )
     return citations
+
+
+def _uncontradicted_findings(
+    report: FinalAnalysisReport,
+    semantic_review: EvidenceSemanticReview,
+    knowledge_answer: object,
+) -> list[DocumentFinding]:
+    """A1 (#1987): drop only the answer sentences the review says the data
+    contradicts.  Nothing marked, an unknown mark, or nothing left: drop all."""
+    refs = set(semantic_review.contradicted_answer_refs)
+    if (
+        not refs
+        or not report.document_findings
+        or not isinstance(knowledge_answer, str)
+    ):
+        return []
+    sentences = split_sentences(knowledge_answer)
+    known = {f"A{index}" for index in range(1, len(sentences) + 1)}
+    if not refs <= known:
+        return []
+    kept = [
+        text for index, text in enumerate(sentences, start=1) if f"A{index}" not in refs
+    ]
+    if not kept:
+        return []
+    finding = report.document_findings[0]
+    return [finding.model_copy(update={"statement": "".join(kept).strip()})]
 
 
 def _document_findings(

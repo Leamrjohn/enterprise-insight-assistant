@@ -24,6 +24,7 @@ from app.modules.analysis.data.query_contract import ClarificationSlot
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import metric_contract_lines
 from app.modules.analysis.planner.planner_decision import PlannerDecision
+from app.modules.knowledge.rag.support import split_sentences
 from app.modules.reporting.qualification import with_numbered_sentences
 from app.modules.reporting.semantic_review import (
     EvidenceSemanticReview,
@@ -477,6 +478,17 @@ class SemanticReviewService:
                 "evidences": with_numbered_sentences(
                     knowledge_result.get("evidences") or []
                 ),
+            }
+        answer = knowledge_result.get("answer")
+        if isinstance(answer, str) and answer.strip():
+            # A1: number the answer sentences so the review can name the ones
+            # the data contradicts (the same split the composer uses).
+            knowledge_result = {
+                **knowledge_result,
+                "answer_sentences": [
+                    {"ref": f"A{index}", "text": text}
+                    for index, text in enumerate(split_sentences(answer), start=1)
+                ],
             }
         system_prompt = get_prompt_registry().render(
             "review.evidence_system",

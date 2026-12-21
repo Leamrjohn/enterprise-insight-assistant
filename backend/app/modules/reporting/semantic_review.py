@@ -41,4 +41,8 @@ class EvidenceSemanticReview(BaseModel):
     )
     # shortcut: 候选假设扩展为多条时改为按 hypothesis_id 的列表。
     hypothesis_verdict: HypothesisVerdict = "none"
+    # A1 (#1987): with a contradicted hypothesis, which sentences of the
+    # document answer ("A" plus their number) conflict with the data; the others
+    # stay as document findings.
+    contradicted_answer_refs: list[str] = Field(default_factory=list, max_length=16)
     hypothesis_support_level: HypothesisSupportLevel = "low"

@@ -478,12 +478,21 @@ class ReviewerAgent(Agent):
                 f"{data_summary}\n"
                 "文档中的原因说明与已确认经营数据存在冲突，未将其作为可能原因发布。"
             )
+            if report.document_findings:
+                # A1: the document sentences the data does not contradict stay.
+                finding = report.document_findings[0]
+                kept_citations = " ".join(
+                    f"[引用:{chunk_id}]" for chunk_id in finding.citation_chunk_ids
+                )
+                answer += f"\n文档说明：{finding.statement}\n文档引用：{kept_citations}"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
                 user_id=input.user_id,
                 data_result=data_result,
-                knowledge_evidences=[],
+                knowledge_evidences=knowledge_evidences
+                if report.document_findings
+                else [],
                 citation_validator=self._citation_validator,
             )
             if not valid:
@@ -512,8 +521,12 @@ class ReviewerAgent(Agent):
                         report,
                         review_status="partial",
                         data_available=True,
-                        knowledge_available=False,
-                        citation_chunk_ids=[],
+                        knowledge_available=bool(report.document_findings),
+                        citation_chunk_ids=[
+                            chunk_id
+                            for finding in report.document_findings
+                            for chunk_id in finding.citation_chunk_ids
+                        ],
                         limitations=[
                             limitation.message for limitation in report.limitations
                         ],
