@@ -15,27 +15,68 @@ class RecoveryDecision(BaseModel):
     invalidated_state_keys: list[str]
 
 
+# W1-3a: the one list of graph outputs a checkpoint keeps and a resume
+# restores (node_runner, event_fold and graph used to keep three copies).
+RESUME_STATE_KEYS: tuple[str, ...] = (
+    "conversation_state",
+    "state_extraction",
+    "plan",
+    "planner_result",
+    "planner_failure",
+    "planner_outcome",
+    "semantic_review_outcome",
+    "data_result",
+    "confirmed_facts",
+    "knowledge_result",
+    "data_outcome",
+    "knowledge_outcome",
+    "review_result",
+    "reviewer_outcome",
+    "terminal_result",
+    "final_answer",
+    "error",
+    "scope_fingerprint",
+    "external_retry_count",
+    "routing_action",
+    "routing_feedback",
+    "retry_context",
+    "recovery_decision",
+    "loop_stop_reason",
+    "loop_history",
+    "empty_result_replanned",
+    # W1-3a: the "time assumed by the system" note and suspected data
+    # survive a resume; before, they were lost and the report dropped them.
+    "assumptions",
+    "suspected_data",
+)
+
+_DOWNSTREAM_OF_PLANNING = [
+    "plan",
+    "planner_result",
+    "planner_failure",
+    "planner_outcome",
+    "semantic_review_outcome",
+    "data_result",
+    "confirmed_facts",
+    "knowledge_result",
+    "data_outcome",
+    "knowledge_outcome",
+    "review_result",
+    "reviewer_outcome",
+    "terminal_result",
+    "final_answer",
+    "error",
+    # W1-3a: a new plan starts without the last round's assumption and scope.
+    "assumptions",
+    "suspected_data",
+    "scope_fingerprint",
+]
+
 _DECISIONS = {
     "planner_node": RecoveryDecision(
         mode="rerun_downstream",
         resume_node="planner_node",
-        invalidated_state_keys=[
-            "plan",
-            "planner_result",
-            "planner_failure",
-            "planner_outcome",
-            "semantic_review_outcome",
-            "data_result",
-            "confirmed_facts",
-            "knowledge_result",
-            "data_outcome",
-            "knowledge_outcome",
-            "review_result",
-            "reviewer_outcome",
-            "terminal_result",
-            "final_answer",
-            "error",
-        ],
+        invalidated_state_keys=list(_DOWNSTREAM_OF_PLANNING),
     ),
     "planner_semantic_review_node": RecoveryDecision(
         mode="rerun_downstream",
@@ -93,6 +134,36 @@ _DECISIONS = {
             "final_answer",
             "error",
         ],
+    ),
+    # W1-3a: every graph node has a decision, so a retry never guesses.
+    "state_extract_node": RecoveryDecision(
+        mode="rerun_downstream",
+        resume_node="state_extract_node",
+        invalidated_state_keys=[
+            "conversation_state",
+            "state_extraction",
+            *_DOWNSTREAM_OF_PLANNING,
+        ],
+    ),
+    "action_loop_node": RecoveryDecision(
+        mode="rerun_downstream",
+        resume_node="action_loop_node",
+        invalidated_state_keys=[*_DOWNSTREAM_OF_PLANNING, "loop_stop_reason"],
+    ),
+    "smart_router_node": RecoveryDecision(
+        mode="retry_node",
+        resume_node="smart_router_node",
+        invalidated_state_keys=["routing_action", "routing_feedback"],
+    ),
+    "planner_terminal_node": RecoveryDecision(
+        mode="retry_node",
+        resume_node="planner_terminal_node",
+        invalidated_state_keys=["terminal_result", "final_answer", "error"],
+    ),
+    "planning_failure_node": RecoveryDecision(
+        mode="retry_node",
+        resume_node="planning_failure_node",
+        invalidated_state_keys=["terminal_result", "final_answer", "error"],
     ),
 }
 

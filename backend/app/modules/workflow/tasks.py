@@ -88,6 +88,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
+    finished_workflow_state,
     latest_reviewed_state,
     renew_execution_lease,
     retry_resume_node,
@@ -1097,39 +1098,47 @@ def process_analysis_task(self, task_id: int):
             workflow_kwargs["suspected_data"] = open_suspicions(
                 db, company_id=source.company_id, data_source_id=source.id
             )
-        with (
-            model_call_scope(
-                db,
-                task=record,
-                attempt=execution.attempt,
-                node_name="workflow",
-                prompt_version=get_prompt_registry().prompt_set_version,
-            ),
-            _maintain_execution_lease(execution),
-        ):
-            workflow_record = record
-            workflow_result = run_analysis(
-                workflow_record.question,
-                workflow_record.user_id,
-                company_id=workflow_record.company_id,
-                stage_callback=lambda stage, node_name=None: _update_stage(
-                    db, workflow_record, execution, stage, node_name
+        finished = finished_workflow_state(
+            db, task_id=record.id, excluding_attempt_id=execution.attempt.id
+        )
+        if finished is not None:
+            # W1-3a: the graph finished in an earlier attempt and only saving
+            # failed; save again without running the model nodes a second time.
+            workflow_result = finished
+        else:
+            with (
+                model_call_scope(
+                    db,
+                    task=record,
+                    attempt=execution.attempt,
+                    node_name="workflow",
+                    prompt_version=get_prompt_registry().prompt_set_version,
                 ),
-                checkpoint_callback=lambda completed_node, next_node, patch: (
-                    _checkpoint_workflow_node(
-                        db,
-                        workflow_record,
-                        execution,
-                        completed_node,
-                        next_node,
-                        patch,
-                    )
-                ),
-                cancel_check=lambda: _is_cancelled(db, workflow_record),
-                resume_next_node=execution.resume_next_node,
-                resume_state=execution.resume_state,
-                **workflow_kwargs,
-            )
+                _maintain_execution_lease(execution),
+            ):
+                workflow_record = record
+                workflow_result = run_analysis(
+                    workflow_record.question,
+                    workflow_record.user_id,
+                    company_id=workflow_record.company_id,
+                    stage_callback=lambda stage, node_name=None: _update_stage(
+                        db, workflow_record, execution, stage, node_name
+                    ),
+                    checkpoint_callback=lambda completed_node, next_node, patch: (
+                        _checkpoint_workflow_node(
+                            db,
+                            workflow_record,
+                            execution,
+                            completed_node,
+                            next_node,
+                            patch,
+                        )
+                    ),
+                    cancel_check=lambda: _is_cancelled(db, workflow_record),
+                    resume_next_node=execution.resume_next_node,
+                    resume_state=execution.resume_state,
+                    **workflow_kwargs,
+                )
 
         terminal_result = workflow_result.get("terminal_result") or {}
         if terminal_result.get("retryable"):

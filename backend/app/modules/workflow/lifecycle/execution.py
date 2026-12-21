@@ -197,6 +197,45 @@ def _latest_stateful_checkpoint_for_attempt(
     )
 
 
+def finished_workflow_state(
+    db: Session, *, task_id: int, excluding_attempt_id: int
+) -> dict | None:
+    """W1-3a: the final graph state of an earlier attempt, when the graph ran
+    to its end and only saving failed; None when there is anything to rerun.
+
+    Only the newest node snapshot counts, from the same frozen task contract,
+    and a state that asked for a retry is never reused.
+    """
+    checkpoint = (
+        db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task_id,
+            TaskExecutionAttempt.id != excluding_attempt_id,
+            WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
+        )
+        .order_by(WorkflowCheckpoint.id.desc())
+        .first()
+    )
+    if (
+        checkpoint is None
+        or checkpoint.next_node is not None
+        or checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
+        or checkpoint.task_input_fingerprint
+        != _task_input_fingerprint(db, task_id=task_id)
+    ):
+        return None
+    state = checkpoint.state_patch.get("workflow_state")
+    if not isinstance(state, dict) or not state.get("final_answer"):
+        return None
+    if (state.get("terminal_result") or {}).get("retryable"):
+        return None
+    return dict(state)
+
+
 def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
     """W0-4: the newest graph state of this attempt holding a reviewed report
     that passed the reviewer's checks, to publish on a budget or time stop.
