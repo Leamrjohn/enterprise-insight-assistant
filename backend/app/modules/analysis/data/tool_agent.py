@@ -591,6 +591,10 @@ class ToolCallingDataAgent(DataAgent):
         if session.evidence:
             latest = session.evidence[max(session.evidence, key=lambda k: int(k[1:]))]
             return session.output_for(latest)
+        if loop.stop_reason == "model_retryable_error":
+            # W0-7 (antigravity #2002): the gateway already spent its retries;
+            # the fixed route would hit it again at once.  The task retries.
+            raise RetryableModelError("tool loop model call failed transiently")
         # Lost its way without a result: switch to the fixed route for this question.
         output = super().run(input)
         output.attempts = {

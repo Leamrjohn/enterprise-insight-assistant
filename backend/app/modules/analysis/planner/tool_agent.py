@@ -9,6 +9,7 @@ lookup costs one model call, as before.  Feedback and retries stay on the fixed
 route, and a loop that ends without a plan falls back to it.
 """
 
+from app.core.exceptions import RetryableModelError
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.planner.planner_agent import PlannerAgent, planning_kwargs
 from app.modules.analysis.planner.planner_decision import PlannerDecision
@@ -128,6 +129,10 @@ class ToolCallingPlannerAgent(PlannerAgent):
                 plan=session.plan.model_dump(),
                 attempts={"model_attempts": loop.rounds, "tool_loop": tool_loop},
             )
+        if loop.stop_reason == "model_retryable_error":
+            # W0-7 (antigravity #2002): the gateway already spent its retries;
+            # the fixed route would hit it again at once.  The task retries.
+            raise RetryableModelError("tool loop model call failed transiently")
         # Lost its way without a plan: the fixed route plans this question.
         output = super().run(input)
         output.attempts = {
