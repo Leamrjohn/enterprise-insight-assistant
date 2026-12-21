@@ -187,7 +187,10 @@ def task(snapshot: dict | None) -> SimpleNamespace:
 def test_publish_saves_with_the_frozen_version(monkeypatch):
     calls: list[dict] = []
     monkeypatch.setattr(tasks, "save_state", lambda db, **kw: calls.append(kw) or True)
-    tasks._save_conversation_state(None, task(context()), frozen_state())
+    from unittest.mock import MagicMock
+
+    # W0-3: the save runs inside a savepoint of the publishing session.
+    tasks._save_conversation_state(MagicMock(), task(context()), frozen_state())
 
     assert calls == [
         {
