@@ -88,14 +88,19 @@ def test_an_exclude_is_kept_as_an_exclude():
 
 
 def test_clear_removes_only_its_dimension_and_clearing_nothing_is_fine():
+    # W0-11: the clear must come from a message newer than the one it clears.
+    messages = [
+        *MESSAGES,
+        SimpleNamespace(id=8, role="user", content="客户类型不用再限定了"),
+    ]
     tier = item("customer_tier", "include", "战略", 7, "只看战略客户")
-    state, _ = apply_update(empty_state(), [EAST, tier], MESSAGES)
-    clear = item("customer_tier", "clear", None, 4, "客户类型不用再限定了")
-    state, rejected = apply_update(state, [clear], MESSAGES)
+    state, _ = apply_update(empty_state(), [EAST, tier], messages)
+    clear = item("customer_tier", "clear", None, 8, "客户类型不用再限定了")
+    state, rejected = apply_update(state, [clear], messages)
 
     assert rejected == []
     assert set(state["constraints"]) == {"region"}
-    again, rejected = apply_update(state, [clear], MESSAGES)
+    again, rejected = apply_update(state, [clear], messages)
     assert rejected == []
     assert again["constraints"] == state["constraints"]
 
