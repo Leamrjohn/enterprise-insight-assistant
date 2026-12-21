@@ -380,6 +380,8 @@ def build_planning_repair_prompt(
         "重新输出完整的九字段 JSON 对象（包括 clarification、intent 和 evaluation_scope）；不要解释，不要 Markdown。\n"
         f"<question>\n{inside_tag('question', question)}\n</question>\n"
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
+        # N-15: the repair keeps the earlier requests the first prompt explained.
+        f"{_standing_constraints_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_history_summary_block(history_summary)}"
         f"{_core_memory_block(core_memory)}"

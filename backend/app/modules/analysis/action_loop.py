@@ -588,6 +588,25 @@ class _ActionLoopSession:
         return ToolReply({"accepted": True}, "finish")
 
 
+def _history_texts(context: dict[str, Any] | None) -> list[str]:
+    """N-15: "那 8 月呢？" names no table; the conditions still in force and the
+    standing requests do, so table seeding reads them with the question."""
+    context = context or {}
+    state = context.get("conversation_state") or {}
+    texts = [
+        str(c.get("content") or "") for c in context.get("standing_constraints") or []
+    ]
+    for constraint in state.get("constraints") or []:
+        if isinstance(constraint, dict):
+            texts.extend(
+                str(constraint[key])
+                for key in ("dimension", "value", "quote")
+                if constraint.get(key)
+            )
+    texts.extend(str(e) for e in (state.get("subject") or {}).get("entities") or [])
+    return [text for text in texts if text]
+
+
 class ActionLoopAgent:
     """Runs the cross-source action-observation loop under task-carved hard limits."""
 
@@ -681,7 +700,9 @@ class ActionLoopAgent:
         )
 
         seeded = (
-            select_tables(self._catalog, [question])
+            select_tables(
+                self._catalog, [question, *_history_texts(conversation_context)]
+            )
             if self._catalog is not None
             else set()
         )

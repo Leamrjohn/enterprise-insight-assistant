@@ -40,6 +40,7 @@ from app.modules.conversations.repository import (
 )
 from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
+from app.modules.conversations.state_update import set_subject
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
 from app.modules.documents.chunks import DocumentChunk
@@ -542,6 +543,20 @@ def _record_lease_lost(db, attempt, operation: str) -> None:
     db.commit()
 
 
+def _state_with_subject(workflow_result: dict) -> dict | None:
+    """N-15 (user chose B, #2028): the scope this analysis covered becomes the
+    subject a later "this region" or "same period" refers to."""
+    state = workflow_result.get("conversation_state")
+    if state is None:
+        return None
+    scope = (workflow_result.get("plan") or {}).get("evaluation_scope") or {}
+    entities = [str(e) for e in scope.get("entities") or [] if e]
+    period = scope.get("period") or None
+    if not entities and not period:
+        return state
+    return set_subject(state, entities, period)
+
+
 def _save_conversation_state(
     db, record: AnalysisTask, conversation_state: dict | None
 ) -> None:
@@ -766,7 +781,7 @@ def _save_workflow_result(
         # antigravity #2002: the user's own constraints this round are kept
         # and saved when the draft is approved (a rejection drops them).
         if workflow_result.get("conversation_state") is not None:
-            result_data[HELD_STATE_KEY] = workflow_result["conversation_state"]
+            result_data[HELD_STATE_KEY] = _state_with_subject(workflow_result)
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -787,7 +802,7 @@ def _save_workflow_result(
     if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
     if task_status != "failed" and not held:
-        _save_conversation_state(db, record, workflow_result.get("conversation_state"))
+        _save_conversation_state(db, record, _state_with_subject(workflow_result))
     if task_status == "needs_clarification":
         record.clarification_status = "waiting"
         record.clarification_missing_fields = (terminal_result or {}).get(

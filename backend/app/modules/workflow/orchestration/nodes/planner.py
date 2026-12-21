@@ -255,6 +255,8 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 proposed_plan=plan,
                 catalog=catalog,
                 conversation_context=_planner_conversation_context(state),
+                history_summary=_planner_history_summary(state),
+                assumptions=state.get("assumptions"),
             )
             reviewed_plan = enforce_explicit_document_evidence_contract(
                 state["question"], reviewed_plan
