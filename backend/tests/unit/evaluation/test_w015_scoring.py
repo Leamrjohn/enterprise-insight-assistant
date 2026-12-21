@@ -76,3 +76,25 @@ def test_the_summary_counts_pending_cases_beside_scored_ones():
     summary = run_scoreboard.summarize(rows)
     assert (summary["total_cases"], summary["scored_cases"]) == (2, 1)
     assert summary["pending_judge_cases"] == 1
+
+
+@pytest.mark.parametrize("status", ["unknown", "failed"])
+def test_an_unvalidated_answer_is_a_failure_not_unknown(status):
+    result = evaluate_case(
+        _case(), _observation(deterministic_validation_status=status)
+    )
+    assert "deterministic_validation_passed" in result.violations
+    assert "deterministic_validation_passed" not in result.unknown_checks
+
+
+def test_multi_turn_answers_are_counted_apart_from_kept_constraints():
+    rows = [
+        {"group": "multi_turn", "passed": True, "answer_outcome_correct": True},
+        {"group": "multi_turn", "passed": True, "answer_outcome_correct": False},
+        {"group": "multi_turn", "passed": False, "answer_outcome_correct": True},
+    ]
+    assert run_scoreboard.summarize(rows)["multi_turn"] == {
+        "cases": 3,
+        "constraint_kept": 2,
+        "constraint_kept_and_answered": 1,
+    }

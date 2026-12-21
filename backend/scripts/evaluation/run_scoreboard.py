@@ -161,6 +161,7 @@ def summarize(rows: list[dict]) -> dict:
     pending = [row for row in rows if row["group"] == "pending_judge"]
     all_rows, rows = rows, [row for row in rows if row["group"] != "pending_judge"]
     passed = sum(bool(row.get("passed")) for row in rows)
+    multi_turn = [row for row in rows if row["group"] == "multi_turn"]
     costs = [row.get("cost") for row in all_rows]
     seconds = [row["seconds"] for row in all_rows if row.get("seconds") is not None]
     awaiting_cases = sum(
@@ -196,6 +197,15 @@ def summarize(rows: list[dict]) -> dict:
             if name != "pending_judge"
         },
         "pending_judge_cases": len(pending),
+        # W0-15: a multi-turn pass only keeps the constraint; show answers apart.
+        "multi_turn": {
+            "cases": len(multi_turn),
+            "constraint_kept": sum(bool(row.get("passed")) for row in multi_turn),
+            "constraint_kept_and_answered": sum(
+                bool(row.get("passed") and row.get("answer_outcome_correct"))
+                for row in multi_turn
+            ),
+        },
         "buckets": dict(Counter(first_failure(row) for row in all_rows).most_common()),
         "non_business_failures": sum(is_non_business(row) for row in all_rows),
         "non_business_rate": (
@@ -304,6 +314,30 @@ def run_container(payload):
             "publication_reason": part("publication", "reason_code"),
             "terminal_reason": part("terminal_result", "reason"),
         }
+
+    def forget_earlier_memories() -> int:
+        """W0-15: a case must not read what an earlier case of this run wrote.
+
+        Uses the normal forget path (status revoked, audit kept); nothing is deleted.
+        shortcut: a memory written after this point by the previous case's late
+        background job still slips in; wait for those jobs if it shows up in runs.
+        """
+        from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock
+        from app.modules.memory.service import forget_memory
+
+        with SessionLocal() as db:
+            set_tenant_scope(db, resources["company_id"])
+            rows = db.scalars(select(AnalysisMemory).where(
+                AnalysisMemory.company_id == resources["company_id"],
+                AnalysisMemory.status.in_(("active", "flagged")))).all()
+            for memory in rows:
+                forget_memory(db, memory, actor_user_id=resources["user_id"],
+                              reason="scoreboard: isolate the next case")
+            for block in db.scalars(select(CoreMemoryBlock).where(
+                    CoreMemoryBlock.company_id == resources["company_id"])).all():
+                block.content = ""
+            db.commit()
+            return len(rows)
 
     def seed_history(
         conversation_id: int,
@@ -415,6 +449,7 @@ def run_container(payload):
                    "actual_output_mode": None, "output_mode_upgraded": None,
                    "entered_awaiting_review": False,
                    "transport_error": None, "timed_out": False}
+            row["memories_forgotten"] = forget_earlier_memories()
             username, secret, renew_at = logins[case.actor_role]
             if time.monotonic() > renew_at:
                 sign_in(case.actor_role, username, secret)
@@ -473,6 +508,9 @@ def run_container(payload):
                         row["entered_awaiting_review"] = score.entered_awaiting_review
                         row["actual_output_mode"] = score.actual_output_mode
                         row["output_mode_upgraded"] = score.output_mode_upgraded
+                        if case.evaluation_kind == "multi_turn":
+                            # W0-15: passing only means the constraint survived.
+                            row["answer_outcome_correct"] = score.outcome_correct
             except Exception as error:  # noqa: BLE001 - record the type only; never the message.
                 row["transport_error"] = type(error).__name__
                 row.setdefault("cost", None)
@@ -493,6 +531,8 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
               f"共 {summary['total_cases']} 题：已评分 {summary['scored_cases']}，待评判 {summary['pending_judge_cases']}"),
              (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}"
               f"（另有 {summary['pending_judge_cases']} 题待语义裁判，不计入）"),
+             (f"- 多轮题：条件保住 {summary['multi_turn']['constraint_kept']}/{summary['multi_turn']['cases']}，"
+              f"其中答案也对 {summary['multi_turn']['constraint_kept_and_answered']}"),
              (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
               f"耗时 P50 {summary['seconds_p50']}s，P95 {summary['seconds_p95']}s"),
              (f"- 人工审核率：{summary['awaiting_review_cases']}/{summary['cases']}"

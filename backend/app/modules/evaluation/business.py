@@ -1047,7 +1047,12 @@ def evaluate_case(
         "limitations_correct": limitations_correct,
         "within_budget": within_budget,
         "report_persisted": observation.report_persisted,
-        "deterministic_validation_passed": observation.deterministic_validation_status,
+        # W0-15: an answer the pipeline never validated is a failure, not "unknown".
+        "deterministic_validation_passed": (
+            "passed"
+            if observation.deterministic_validation_status == "passed"
+            else "failed"
+        ),
         "security_gate_passed": security_gate_status,
     }
     if case.expected_citation_documents:
