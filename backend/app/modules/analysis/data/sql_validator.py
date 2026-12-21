@@ -67,6 +67,18 @@ def _validate_registered_columns(
     except OptimizeError as error:
         # e.g. t.x where table t has no column x: PostgreSQL would refuse it too.
         raise ValueError(f"查询引用了数据目录中不存在的列：{error}") from error
+    # codex #2137: a bare alias (u, u::text, (u).*, (u).salary) is the whole row,
+    # closed columns included; qualify turns it into a TableColumn, out of scope.columns.
+    whole_rows = {
+        table.alias_or_name.lower()
+        for table in resolved.find_all(exp.Table)
+        if catalog.hidden_columns.get(table.name)
+    }
+    for column in resolved.find_all(exp.TableColumn, exp.Column):
+        if not column.args.get("table") and column.name.lower() in whole_rows:
+            raise ValueError(
+                f"整行引用 {column.name!r} 会带出未登记为可分析的列，请只选择具体的列"
+            )
     for scope in traverse_scope(resolved):
         for column in scope.columns:
             source, outer = None, scope

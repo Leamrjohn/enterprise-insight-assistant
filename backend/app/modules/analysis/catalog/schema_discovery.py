@@ -156,7 +156,11 @@ def mark_exposure(catalog: dict, previous: dict | None) -> None:
             column["exposed"] = before.get(
                 (table, name), default
             ) and not CREDENTIAL_COLUMN.search(name)
-    # Values of a closed column must not be stored for the planner either.
+    _drop_closed_values(catalog)
+
+
+def _drop_closed_values(catalog: dict) -> None:
+    """Values of a closed column must not be stored for the planner either."""
     values = catalog.get("entity_values") or {}
     for qualified in list(values):
         table, _, name = qualified.partition(".")
@@ -200,6 +204,7 @@ def apply_exposure(
         for column in columns:
             if isinstance(column, dict):
                 column["exposed"] = column.get("name") in wanted
+    _drop_closed_values(updated)  # codex #2137: closing later drops them too
     return updated, _opened(catalog), _opened(updated)
 
 

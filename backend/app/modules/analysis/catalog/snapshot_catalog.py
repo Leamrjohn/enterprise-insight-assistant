@@ -97,7 +97,10 @@ class SnapshotCatalog:
                 and isinstance(right_column, str)
             ):
                 raise ValueError("Schema snapshot contains invalid join metadata")  # noqa: TRY004
-            if is_open(left_table, left_column) and is_open(right_table, right_column):
+            # Both ends checked first: a closed left end must not hide a bad right one.
+            left_open = is_open(left_table, left_column)
+            right_open = is_open(right_table, right_column)
+            if left_open and right_open:
                 joins.add((left_table, left_column, right_table, right_column))
 
         unique_columns: set[tuple[str, str]] = set()
