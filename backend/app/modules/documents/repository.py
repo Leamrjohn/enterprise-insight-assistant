@@ -17,7 +17,12 @@ def allowed_min_view_roles(role: str) -> tuple[str, ...]:
 
 
 def visible_document_ids(
-    db: Session, *, company_id: int, user_id: int, document_ids: Collection[int]
+    db: Session,
+    *,
+    company_id: int,
+    user_id: int,
+    document_ids: Collection[int],
+    include_retired: bool = False,
 ) -> set[int]:
     """The only document-visibility rule (audit 4): of these ids, the ones the
     user may see now.
@@ -25,7 +30,9 @@ def visible_document_ids(
     Visible: the user is an approved member of company_id, and the document
     belongs to company_id, its min_view_role is allowed for the member's current
     role, and it is not retired.  The role is read now, not from a signed context:
-    it may have been lowered since.
+    it may have been lowered since.  ``include_retired`` keeps the role rule
+    but also counts retired documents: a reviewer who may read a retired
+    document must still be able to see and reject a draft citing it.
     """
     membership = (
         db.query(CompanyMember)
@@ -44,7 +51,7 @@ def visible_document_ids(
             Documents.id.in_(list(document_ids)),
             Documents.company_id == company_id,
             Documents.min_view_role.in_(allowed_min_view_roles(membership.role)),
-            Documents.retired_at.is_(None),
+            True if include_retired else Documents.retired_at.is_(None),
         )
         .all()
     }

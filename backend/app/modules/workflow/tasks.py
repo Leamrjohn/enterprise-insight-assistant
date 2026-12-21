@@ -43,7 +43,7 @@ from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.models import Documents  # noqa: F401
+from app.modules.documents.models import Documents
 from app.modules.evaluation.result_fingerprint import (
     result_fingerprint_from_data_result,
     revenue_month_comparison_fingerprint_from_data_result,
@@ -133,7 +133,12 @@ def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
         row[0]
         for row in (
             db.query(DocumentChunk.id)
-            .filter(DocumentChunk.document_id.in_(document_ids))
+            .join(Documents, Documents.id == DocumentChunk.document_id)
+            .filter(
+                DocumentChunk.document_id.in_(document_ids),
+                # A document retired after approval is not published from.
+                Documents.retired_at.is_(None),
+            )
             .all()
         )
     }
