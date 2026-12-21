@@ -182,6 +182,8 @@ export class ApiClient {
   snapshots = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot[]>(`/company/data-sources/${sourceId}/schema-snapshots`, signal ? { signal } : {});
   currentSnapshot = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/current`, signal ? { signal } : {});
   discover = (sourceId: number, signal?: AbortSignal) => this.request<Snapshot>(`/company/data-sources/${sourceId}/discover-schema`, { method: "POST", ...(signal ? { signal } : {}) });
+  // N-13: the full set of open columns per table; tables left out are closed.
+  setSnapshotExposure = (sourceId: number, snapshotId: number, open_columns: Record<string, string[]>) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/${snapshotId}/exposure`, { method: "PUT", body: JSON.stringify({ open_columns }) });
   activateSnapshot = (sourceId: number, snapshotId: number) => this.request<Snapshot>(`/company/data-sources/${sourceId}/schema-snapshots/${snapshotId}/activate`, { method: "POST" });
   createDataSource = (payload: object) => this.request<DataSource>("/company/data-sources", { method: "POST", body: JSON.stringify(payload) });
   members = () => this.request<CompanyMember[]>("/company/members");
