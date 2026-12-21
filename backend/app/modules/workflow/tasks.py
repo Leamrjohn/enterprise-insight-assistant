@@ -87,6 +87,7 @@ from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     execution_heartbeat_interval_seconds,
     finish_execution,
+    latest_workflow_state,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -484,6 +485,33 @@ def _maintain_execution_lease(execution: ClaimedExecution):
         thread.join(timeout=1)
         if thread.is_alive():
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
+
+
+def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
+    """W0-4: on a budget or time stop, publish the last reviewed result.
+
+    It goes through the same save path as a normal finish: deterministic
+    validation, the review hold, cancellation and lease checks all apply, and
+    the stop reason makes it partial.  False when nothing reviewed was kept.
+    """
+    state = latest_workflow_state(db, attempt_id=execution.attempt.id)
+    review = (state or {}).get("review_result") or {}
+    answer = (state or {}).get("final_answer")
+    if not isinstance(review.get("report"), dict) or not isinstance(answer, str):
+        return False
+    record = db.get(AnalysisTask, execution.attempt.task_id)
+    if record is None or not answer:
+        return False
+    terminal = {**((state or {}).get("terminal_result") or {}), "reason": reason}
+    try:
+        _save_workflow_result(
+            db, record, execution, {**(state or {}), "terminal_result": terminal}
+        )
+    except Exception:
+        logger.exception("Task %s could not publish its kept result", record.id)
+        db.rollback()
+        return False
+    return True
 
 
 def _record_lease_lost(db, attempt, operation: str) -> None:
@@ -1148,6 +1176,8 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
+        if _publish_kept_result(db, execution, "model_budget_exhausted"):
+            return
         record = transition_execution(
             db,
             attempt=execution.attempt,
@@ -1162,7 +1192,8 @@ def process_analysis_task(self, task_id: int):
         if record is None:
             return
         record.duration_ms = _duration_ms(db, record)
-        record.result_summary = "模型调用预算已耗尽，已保留当前可用结果与限制。"
+        # W0-4: nothing reviewed was kept, so do not say it was.
+        record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
         record.result_data = {
             "type": "model_budget_exhausted",
             "error_code": exc.code,
@@ -1181,6 +1212,8 @@ def process_analysis_task(self, task_id: int):
         db.rollback()
         db.expire_all()
         if execution is None:
+            return
+        if _publish_kept_result(db, execution, "task_deadline_exceeded"):
             return
         max_wall = get_settings().analysis_task_max_wall_seconds
         _fail_exhausted(
