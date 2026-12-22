@@ -1,6 +1,7 @@
 """Decision 42 step 1 (codex #2185): approving a partial draft records a partial
 answer, while the publication record still says a reviewer approved it."""
 
+import pytest
 from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
@@ -12,8 +13,30 @@ from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
 from app.modules.workflow.tasks import _publish_approved_draft
 from tests.unit.reviews.test_review_service import _completed_draft
 
+_NOTHING = {
+    "confirmed_facts": [],
+    "hypotheses": [],
+    "recommendations": [],
+    "data_evidence": [],
+    "document_citations": [],
+}
 
-def test_an_approved_partial_draft_is_a_partial_answer(db_session, test_user) -> None:
+
+@pytest.mark.parametrize(
+    ("content", "status", "answer"),
+    [
+        ({}, "completed", ("partial_answer", "report_partial")),
+        # Codex #2241: approving a report without an answer does not make it one.
+        (
+            _NOTHING,
+            "incomplete",
+            ("cannot_answer", "insufficient_evidence_empty_report"),
+        ),
+    ],
+)
+def test_an_approved_partial_draft_is_a_partial_answer(
+    db_session, test_user, content, status, answer
+) -> None:
     company = Company(name="review-partial-company")
     db_session.add(company)
     db_session.flush()
@@ -43,6 +66,7 @@ def test_an_approved_partial_draft_is_a_partial_answer(db_session, test_user) ->
     db_session.flush()
     draft = {
         **_completed_draft(chunk_id=chunk.id),
+        **content,
         "status": "partial",
         "limitations": [
             {
@@ -91,13 +115,13 @@ def test_an_approved_partial_draft_is_a_partial_answer(db_session, test_user) ->
     db_session.expire_all()
     stored = db_session.get(AnalysisTask, task.id)
     assert stored is not None
-    assert stored.status == "completed"  # 2a-2: answer_result says partial
+    assert stored.status == status  # 2a-2: answer_result says partial
     assert stored.result_data["publication"] == {
         "decision": "published_partial",
         "report_location": "report",
         "reason_code": "human_review_approved",
     }
     assert stored.result_data["answer_result"] == {
-        "kind": "partial_answer",
-        "reason_code": "report_partial",
+        "kind": answer[0],
+        "reason_code": answer[1],
     }
