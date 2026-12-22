@@ -100,6 +100,7 @@ from app.modules.workflow.lifecycle.publication import (
     CompletionDecision,
     answer_result,
     decide_completion,
+    report_has_answer,
 )
 from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
@@ -754,6 +755,7 @@ def _save_workflow_result(
         review_policy=review_policy,
         render_mode=render_mode,
         suspected_data_present=suspected_data_present,
+        data_result=workflow_result.get("data_result"),
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -858,10 +860,16 @@ def _publish_approved_draft(
     }
     # Decision 42 step 1 (codex #2181): the approved report's own result, not a
     # rerun of decide_completion, which would hold the draft for review again.
-    # Step 2a-2: completed either way; answer_result says if it is partial.
+    # Step 2a-2: completed even if partial (answer_result says so), but approving a
+    # report without an answer does not make it one.
+    ended = (
+        "completed"
+        if report_has_answer(report, result_data.get("data_result"))
+        else "incomplete"
+    )
     approved = CompletionDecision(
-        "completed",
-        "completed",
+        ended,
+        ended,
         "published" if report.status == "completed" else "published_partial",
         "report",
         "report_validated" if report.status == "completed" else "report_partial",

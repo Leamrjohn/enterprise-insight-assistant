@@ -1,7 +1,7 @@
 """The report composer must preserve evidence links and uncertainty boundaries."""
 
 from app.modules.analysis.agent_protocol import AgentInput
-from app.modules.reporting import reviewer_agent
+from app.modules.reporting import composer, reviewer_agent
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 
@@ -246,3 +246,10 @@ def test_data_only_answer_that_fails_validation_is_reported_as_partial(
 
     assert result.evidence[0]["answer_validation"]["numbers_valid"] is False
     assert result.evidence[0]["report"]["status"] == "partial"
+
+
+def test_a_partial_summary_claims_evidence_only_when_there_is_some() -> None:
+    assert composer._summary("partial", [], [], [], []) == (
+        "未获得可确认的证据，无法形成答案。"
+    )
+    assert "已保留可确认的证据" in composer._summary("partial", [object()], [], [], [])

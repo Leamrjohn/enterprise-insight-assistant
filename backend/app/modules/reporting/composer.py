@@ -353,6 +353,8 @@ def _summary(
 ) -> str:
     if status == "failed":
         return "本次未能取得可确认的经营数据，无法形成经营结论。"
+    if status == "partial" and not (facts or document_findings or hypotheses):
+        return "未获得可确认的证据，无法形成答案。"
     if status == "partial":
         return "已保留可确认的证据，但资料不足或执行受限，未作确定性归因。"
     if hypotheses:

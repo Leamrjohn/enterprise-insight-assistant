@@ -126,6 +126,59 @@ def test_zero_confirmed_rows_is_a_confirmed_none() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("terminal_reason", "data_result", "status", "decision_reason", "answer"),
+    [
+        (
+            None,
+            None,
+            "incomplete",
+            "insufficient_evidence_empty_report",
+            ("cannot_answer", "insufficient_evidence_empty_report"),
+        ),
+        # The retry button reads the stop reason, so the decision keeps it.
+        (
+            "model_budget_exhausted",
+            None,
+            "incomplete",
+            "model_budget_exhausted",
+            ("cannot_answer", "insufficient_evidence_empty_report"),
+        ),
+        # Confirming that no record matches is an answer.
+        (
+            None,
+            EMPTY,
+            "completed",
+            "report_partial",
+            ("confirmed_none", "no_matching_records"),
+        ),
+    ],
+)
+def test_a_report_with_only_limitations_is_no_answer(
+    terminal_reason, data_result, status, decision_reason, answer
+) -> None:
+    """Codex #2241: it was called a partial answer, but answers nothing."""
+    report = _empty_report()
+    decision = decide_completion(
+        final_answer="回答",
+        terminal_outcome="insufficient_evidence",
+        terminal_reason=terminal_reason,
+        review_status="partial",
+        report=report,
+        company_id=None,
+        data_result=data_result,
+    )
+    assert (decision.task_status, decision.attempt_status) == (status, status)
+    assert decision.reason_code == decision_reason
+    assert decision.report_location == "report"  # still readable
+    assert answer_result(
+        decision=decision,
+        outcome="insufficient_evidence",
+        report=report,
+        data_result=data_result,
+    ) == dict(zip(("kind", "reason_code"), answer, strict=True))
+
+
 def test_zero_rows_beside_facts_is_not_a_confirmed_none() -> None:
     assert _kind(None, report=_report(), data_result=EMPTY)["kind"] == "full_answer"
 

@@ -226,6 +226,8 @@ export function ReportView({
     ["建议行动", "recommendations", report.recommendations],
   ];
 
+  // The report is kept only for its limitations: it holds no answer.
+  const unanswered = task.status === "incomplete";
   const kickerText =
     task.status === "awaiting_review"
       ? "待审核草稿"
@@ -233,8 +235,11 @@ export function ReportView({
         ? "部分完成"
         : partialAnswer
           ? "部分回答"
-          : "已完成";
-  const limitationsFirst = task.status === "partial" || partialAnswer;
+          : unanswered
+            ? "未完成"
+            : "已完成";
+  const limitationsFirst =
+    task.status === "partial" || partialAnswer || unanswered;
 
   return (
     <section className="v3-report-card">
@@ -258,7 +263,9 @@ export function ReportView({
           <strong>
             {partialAnswer
               ? "本次只回答了一部分，请先留意局限："
-              : "本次分析为部分完成，请先留意局限："}
+              : unanswered
+                ? "本次没有得到答案，原因如下："
+                : "本次分析为部分完成，请先留意局限："}
           </strong>
           <ul>
             {report.limitations.map((item, idx) => (

@@ -84,6 +84,22 @@ describe("ReportView render mode (P0.5)", () => {
     expect(screen.queryByRole("heading", { name: "资料限制" })).toBeNull();
   });
 
+  it("says an incomplete task with an empty report got no answer (codex #2241)", async () => {
+    const empty = task({
+      status: "incomplete", render_mode: "answer",
+      report: { ...report, confirmed_facts: [], limitations: [{ message: "未检索到证据。" }] },
+      answer_result: { kind: "cannot_answer", reason_code: "insufficient_evidence_empty_report" },
+    });
+    render(<ReportView report={empty.report} task={empty} />);
+    await userEvent.click(screen.getByRole("button", { name: "展开完整报告" }));
+
+    const banner = screen.getByRole("status").textContent;
+    expect(banner).toContain("本次没有得到答案");
+    expect(banner).toContain("未检索到证据。");
+    expect(screen.queryByText("已完成")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "资料限制" })).toBeNull();
+  });
+
   it("shows why a report was rejected, not the draft", () => {
     render(<ReportView report={null} task={task({
       status: "partial", report: null,

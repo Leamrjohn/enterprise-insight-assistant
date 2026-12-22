@@ -57,6 +57,25 @@ class CompletionDecision:
         }
 
 
+EMPTY_REPORT_REASON = "insufficient_evidence_empty_report"
+
+
+def _confirmed_none(report: FinalAnalysisReport, data_result: dict | None) -> bool:
+    return (
+        (data_result or {}).get("error_code") == "no_matching_records"
+        and not report.confirmed_facts
+        and not report.document_findings
+    )
+
+
+def report_has_answer(report: FinalAnalysisReport, data_result: dict | None) -> bool:
+    """False for a report that only lists limitations (codex #2241).  Confirming
+    that no record matches is an answer."""
+    return bool(
+        report.confirmed_facts or report.document_findings or report.hypotheses
+    ) or _confirmed_none(report, data_result)
+
+
 def decide_completion(
     *,
     final_answer: object,
@@ -69,6 +88,7 @@ def decide_completion(
     render_mode: str = "answer",
     suspected_data_present: bool = False,
     terminal_reason: object = None,
+    data_result: dict | None = None,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
     outcome = _registered(terminal_outcome)
@@ -132,16 +152,29 @@ def decide_completion(
     # ran out of model budget or time with a reviewed result (W0-4).  Never a
     # full answer; checked after the deterministic gate and the review hold so a
     # stop never publishes what they would not (W0-4).
+    empty_report = report is not None and not report_has_answer(report, data_result)
     if terminal_reason in STOPPED_EARLY_REASONS:
-        # Decision 42 step 2a: incomplete without a report; with one the task is
-        # completed and answer_result says the answer is partial.
-        stopped = "completed" if report is not None else "incomplete"
+        # Decision 42 step 2a: incomplete without an answer; with one the task is
+        # completed and answer_result says the answer is partial.  The stop reason
+        # stays here: the retry button reads it.
+        stopped = (
+            "completed" if report is not None and not empty_report else "incomplete"
+        )
         return CompletionDecision(
             stopped,
             stopped,
             "published_partial" if report is not None else "not_published",
             "report" if report is not None else "none",
             str(terminal_reason),
+        )
+    if empty_report:
+        # Nothing was answered; the report stays readable for its limitations.
+        return CompletionDecision(
+            "incomplete",
+            "incomplete",
+            "published_partial",
+            "report",
+            EMPTY_REPORT_REASON,
         )
     if review_status == "partial" or (
         report is not None and report.status == "partial"
@@ -236,12 +269,10 @@ def answer_result(
     elif decision.report_location == "none":
         kind, reason = "cannot_answer", decision.reason_code
     elif report is not None and decision.report_location == "report":
-        if (
-            (data_result or {}).get("error_code") == "no_matching_records"
-            and not report.confirmed_facts
-            and not report.document_findings
-        ):
+        if _confirmed_none(report, data_result):
             kind, reason = "confirmed_none", "no_matching_records"
+        elif not report_has_answer(report, data_result):
+            kind, reason = "cannot_answer", EMPTY_REPORT_REASON
         elif decision.publication == "published_partial":
             kind, reason = "partial_answer", decision.reason_code
         else:
