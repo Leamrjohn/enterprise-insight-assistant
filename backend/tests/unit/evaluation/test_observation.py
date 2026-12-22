@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
+from typing import get_args
 
 import pytest
 from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.evaluation.observation import (
+    _ANSWER_OUTCOMES,
+    _NO_ANSWER_OUTCOMES,
     _answer_path,
     _persisted_data_status,
     observation_from_duplicate_delivery,
@@ -22,6 +25,11 @@ from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
+from app.modules.workflow.lifecycle.publication import (
+    EMPTY_REPORT_REASON,
+    STOPPED_EARLY_REASONS,
+    AnswerKind,
+)
 from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
 
 
@@ -935,17 +943,22 @@ def test_case_limits_follow_the_task_frozen_review_allowance(budget, expected) -
     assert [call.node_name for call in _answer_path(calls, task)] == expected
 
 
+def test_every_answer_the_worker_records_has_an_outcome() -> None:
+    assert set(_ANSWER_OUTCOMES) | {"cannot_answer"} == set(get_args(AnswerKind))
+    assert {EMPTY_REPORT_REASON, *STOPPED_EARLY_REASONS} <= set(_NO_ANSWER_OUTCOMES)
+
+
 @pytest.mark.parametrize(
     ("result_data", "outcome"),
     [
         ({"answer_result": {"kind": "partial_answer"}}, "partial"),
-        # A partial report that confirmed there are no records scored as partial too.
+        # Confirming there are no records is what the question bank expects here.
         (
             {
                 "answer_result": {"kind": "confirmed_none"},
                 "publication": {"decision": "published_partial"},
             },
-            "partial",
+            "insufficient_evidence",
         ),
         (
             {
@@ -954,9 +967,51 @@ def test_case_limits_follow_the_task_frozen_review_allowance(budget, expected) -
             },
             "completed",
         ),
+        *(
+            ({"answer_result": {"kind": kind, "reason_code": kind}}, outcome)
+            for kind, outcome in (
+                ("needs_clarification", "needs_clarification"),
+                ("direct_response", "completed"),
+            )
+        ),
+        *(
+            ({"answer_result": {"kind": "cannot_answer", "reason_code": r}}, outcome)
+            for r, outcome in (
+                ("out_of_scope", "completed"),
+                ("refused", "completed"),
+                ("insufficient_evidence_without_report", "insufficient_evidence"),
+                ("insufficient_evidence_empty_report", "insufficient_evidence"),
+                ("deterministic_validation_failed", "incomplete"),
+                ("human_review_rejected", "incomplete"),
+                ("model_budget_exhausted", "incomplete"),
+                ("task_deadline_exceeded", "incomplete"),
+                ("retry_budget_insufficient", "incomplete"),
+                ("external_retry_budget_exhausted", "incomplete"),
+                # Unknown or malformed: failed, never a guess.
+                ("made_up", "failed"),
+                (None, "failed"),
+            )
+        ),
+        ({"answer_result": {"kind": "made_up"}}, "failed"),
+        ({"answer_result": "partial_answer"}, "failed"),
+        ({"answer_result": {}}, "failed"),
+        # The recorded answer wins over the older signals.
+        (
+            {
+                "answer_result": {"kind": "partial_answer"},
+                "terminal_result": {"outcome": "insufficient_evidence"},
+            },
+            "partial",
+        ),
+        # Older tasks recorded no answer result.
+        ({"answer_result": None}, "completed"),
+        (
+            {"terminal_result": {"outcome": "insufficient_evidence"}},
+            "insufficient_evidence",
+        ),
     ],
 )
-def test_observation_scores_a_partial_answer_as_partial_until_53_2(
+def test_observation_scores_the_recorded_answer(
     db_session, test_user, result_data, outcome
 ) -> None:
     task = AnalysisTask(
