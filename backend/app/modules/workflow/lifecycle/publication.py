@@ -1,10 +1,27 @@
 """Map workflow completion facts to task status and report-publication state."""
 
+import logging
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, assert_never, cast, get_args
 
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reviews.service import human_review_reason
+
+logger = logging.getLogger(__name__)
+
+# Decision 53 (codex #2169): every end outcome a node writes.  terminal_reason
+# stays free text (the planner passes the model's own words), so only this is closed.
+TerminalOutcome = Literal[
+    "completed",
+    "insufficient_evidence",
+    "failed",
+    "cancelled",
+    "direct_response",
+    "scope_exit",
+    "refuse",
+    "needs_clarification",
+]
+_REGISTERED: frozenset[str] = frozenset(get_args(TerminalOutcome))
 
 PublicationDecision = Literal[
     "published",
@@ -54,7 +71,21 @@ def decide_completion(
     terminal_reason: object = None,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
-    if terminal_outcome == "needs_clarification":
+    outcome = _registered(terminal_outcome)
+    if outcome == "unregistered":
+        # Never published as completed: nobody decided what this outcome means.
+        logger.warning(
+            "Unregistered terminal outcome",
+            extra={"terminal_outcome": repr(terminal_outcome)[:80]},
+        )
+        return CompletionDecision(
+            "failed", "failed", "not_published", "none", "unregistered_terminal_outcome"
+        )
+    if outcome == "cancelled":
+        return CompletionDecision(
+            "cancelled", "cancelled", "not_published", "none", "cancelled"
+        )
+    if outcome == "needs_clarification":
         return CompletionDecision(
             "needs_clarification",
             "completed",
@@ -62,11 +93,7 @@ def decide_completion(
             "none",
             "needs_clarification",
         )
-    if (
-        terminal_outcome == "failed"
-        or not isinstance(final_answer, str)
-        or not final_answer
-    ):
+    if outcome == "failed" or not isinstance(final_answer, str) or not final_answer:
         return CompletionDecision(
             "failed", "failed", "not_published", "none", "workflow_failed"
         )
@@ -126,6 +153,94 @@ def decide_completion(
         return CompletionDecision(
             "completed", "completed", "published", "report", "report_validated"
         )
-    return CompletionDecision(
-        "completed", "completed", "not_applicable", "none", "direct_response"
-    )
+    if outcome == "insufficient_evidence":
+        # Decision 53 B (user #2167): no evidence and no report is not a completed
+        # reply.  shortcut: partial stands in until 42-2 adds the incomplete status.
+        return CompletionDecision(
+            "partial",
+            "partial",
+            "not_published",
+            "none",
+            "insufficient_evidence_without_report",
+        )
+    if outcome in (None, "completed", "direct_response", "scope_exit", "refuse"):
+        return CompletionDecision(
+            "completed", "completed", "not_applicable", "none", "direct_response"
+        )
+    assert_never(outcome)  # failed, cancelled, needs_clarification returned above
+
+
+def _registered(
+    terminal_outcome: object,
+) -> TerminalOutcome | Literal["unregistered"] | None:
+    """The outcome as one of the registered values, before anything branches on it."""
+    if terminal_outcome is None:
+        return None
+    if isinstance(terminal_outcome, str) and terminal_outcome in _REGISTERED:
+        return cast(TerminalOutcome, terminal_outcome)
+    return "unregistered"
+
+
+# Decision 42 step 1: what answer the user got, beside the task status.
+AnswerKind = Literal[
+    "full_answer",
+    "partial_answer",
+    "confirmed_none",
+    "cannot_answer",
+    "needs_clarification",
+    "direct_response",
+]
+
+
+def answer_result(
+    *,
+    decision: CompletionDecision,
+    outcome: object,
+    report: FinalAnalysisReport | None,
+    data_result: dict | None,
+) -> dict | None:
+    """The answer the user received, or None while nothing final reached them.
+
+    Normalises outcome itself: the approval path reads it from stored result data
+    (codex #2183).  Reviewer rejection writes its own value (reviews.service).
+    """
+    registered = _registered(outcome)
+    if registered == "unregistered":
+        logger.warning(
+            "Unregistered terminal outcome for the answer result",
+            extra={"terminal_outcome": repr(outcome)[:80]},
+        )
+        return None
+    if decision.task_status in ("failed", "cancelled"):
+        return None
+    if decision.report_location == "report_draft":
+        return None  # waiting for review: approval or rejection writes the result
+    kind: AnswerKind
+    if registered == "needs_clarification":
+        kind, reason = "needs_clarification", "needs_clarification"
+    elif registered == "scope_exit":
+        kind, reason = "cannot_answer", "out_of_scope"
+    elif registered == "refuse":
+        kind, reason = "cannot_answer", "refused"
+    elif decision.reason_code == "direct_response":
+        kind, reason = "direct_response", "direct_response"
+    elif decision.report_location == "none":
+        kind, reason = "cannot_answer", decision.reason_code
+    elif report is not None and decision.report_location == "report":
+        if (
+            (data_result or {}).get("error_code") == "no_matching_records"
+            and not report.confirmed_facts
+            and not report.document_findings
+        ):
+            kind, reason = "confirmed_none", "no_matching_records"
+        elif decision.task_status == "partial" or report.status == "partial":
+            kind, reason = "partial_answer", decision.reason_code
+        else:
+            kind, reason = "full_answer", "report_validated"
+    else:
+        logger.warning(
+            "Answer result could not be classified",
+            extra={"reason_code": decision.reason_code},
+        )
+        return None
+    return {"kind": kind, "reason_code": reason}

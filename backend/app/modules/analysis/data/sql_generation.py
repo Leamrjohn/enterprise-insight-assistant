@@ -41,6 +41,7 @@ _REPAIR_GUIDANCE = {
     "sql_generation_retryable_error": "上一次 SQL 生成服务暂时不可用。",
     "sql_validation_error": "上一次 SQL 未通过受控业务目录和只读查询契约校验。",
     "sql_semantic_error": "上一次 SQL 的聚合、字段或关联语义不正确。",
+    "sql_statement_rejected": "上一次 SQL 执行时被数据库拒绝，语句本身有误（取值格式、列名、表名或函数）。",
     "metric_contract_insufficient": (
         "上一次候选没有满足登记指标的聚合、固定筛选或血缘列要求。"
         "必须严格采用指标口径中的聚合、固定筛选和业务时间列，"
