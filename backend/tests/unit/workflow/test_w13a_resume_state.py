@@ -1,12 +1,24 @@
 """W1-3a: what a resume restores is what the run last had."""
 
+from datetime import datetime, timedelta, timezone
+
 from app.modules.workflow.lifecycle import event_fold
+from app.modules.workflow.lifecycle.execution import (
+    checkpoint_workflow_state,
+    claim_execution,
+    recover_expired_executions,
+)
 from app.modules.workflow.lifecycle.recovery import (
     RESUME_STATE_KEYS,
     recovery_decision_for_node,
 )
+from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.orchestration.graph import build_workflow
-from app.modules.workflow.orchestration.node_runner import _checkpoint
+from app.modules.workflow.orchestration.node_runner import (
+    NodeStep,
+    _checkpoint,
+    run_node,
+)
 
 
 def _snapshot(state, update):
@@ -99,3 +111,70 @@ def test_a_stored_field_the_code_no_longer_keeps_is_ignored(monkeypatch):
     )
     assert seen["plan"] == {"action": "analyze"}
     assert "dropped_field" not in seen
+
+
+def test_a_crash_after_a_retry_decision_does_not_bring_the_old_review_back(
+    db_session, test_user, monkeypatch
+):
+    """Nodes -> database -> expired lease -> new claim -> the graph's first state."""
+    from app.modules.workflow.orchestration import graph
+
+    task = AnalysisTask(user_id=test_user.id, question="分析华东区销售额")
+    db_session.add(task)
+    db_session.commit()
+    first = claim_execution(
+        db_session, task_id=task.id, celery_task_id="a1", worker_id="w1"
+    )
+    assert first is not None
+
+    def save(completed_node, next_node, patch):
+        assert checkpoint_workflow_state(
+            db_session,
+            attempt=first.attempt,
+            stage="composing_report",
+            completed_node=completed_node,
+            next_node=next_node,
+            workflow_state=patch,
+        )
+
+    assumption = [{"slot": "time_range", "message": "按最近一个完整季度分析。"}]
+    state = {
+        "plan": {"action": "analyze", "route": "hybrid"},
+        "assumptions": assumption,
+        "checkpoint_callback": save,
+    }
+    for name, step in (
+        (
+            "reviewer_node",
+            NodeStep("smart_router_node", {"review_result": {"status": "旧审核"}}),
+        ),
+        ("smart_router_node", NodeStep("knowledge_node", {"review_result": None})),
+    ):
+        state |= run_node(name, None, lambda _state, step=step: step)(state)
+
+    first.attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.commit()
+    assert recover_expired_executions(db_session) == [task.id]
+    second = claim_execution(
+        db_session, task_id=task.id, celery_task_id="a2", worker_id="w2"
+    )
+    assert second is not None
+    assert second.resume_next_node == "knowledge_node"
+
+    seen = {}
+
+    class _Graph:
+        def invoke(self, state, _config):
+            seen.update(state)
+            return state
+
+    monkeypatch.setattr(graph, "workflow", _Graph())
+    graph.run_analysis(
+        task.question,
+        test_user.id,
+        resume_next_node=second.resume_next_node,
+        resume_state=second.resume_state,
+    )
+    assert seen["review_result"] is None
+    assert seen["assumptions"] == assumption
+    assert seen["plan"] == state["plan"]
