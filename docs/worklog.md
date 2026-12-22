@@ -1622,3 +1622,8 @@
 - 做了什么：用永不应答的假上游接主备两个模型，临时 litellm 容器（同 digest，端口 4001，不碰业务栈）每次测量后删除，a/b/c 三组各 6 次。发现 router_settings.num_retries 同时作用于 analysis-fallback，主备都卡时约 74s 才失败。修复：analysis-fallback 单独设 num_retries: 0，配置测试按备用模型实际重试次数计算最坏耗时（PR #169，e611373）。
 - 验证：main 原配置 74.2～74.3s，客户端 60s 先超时；备用不重试 57.2s，客户端在 57.9～58.0s 收到代理 408；全局不重试 35.2s（仅对照）。配置测试改前失败、改后通过，CI 26/26。P1 总门关闭：故障切换 ≤60s、非业务失败率 1.99% ≤2%、超预算 0。
 - 遗留：余量约 2s，任一超时参数变更后须重跑演练；litellm 代理在单独 profile，修改在下次启动代理时生效。
+
+## 2026-12-22 依赖审计：parse5 升级，Pillow、transformers 临时例外（PR #203）
+- 做了什么：parse5 升到 8.1.1（连带 entities 9.0.0）；Pillow 13.0.0 的 GHSA-rr9w-vmjp-9cg9、transformers 5.14.1 的 GHSA-p9cj-vqc4-6qf6 加例外，都在 2027-01-05 到期（用户 #2212、#2216）。
+- 验证：本地 npm 审计通过；后端审计以 PR CI 为准。
+- 遗留 / 待办：到期前评估 torch 与 transformers（≥5.25.0）一起升级，并重测检索；Pillow 出修复版后升级；orjson 例外已续到 2027-01-05（用户 #2223，仍无修复版），同日复查。
