@@ -97,7 +97,7 @@ def test_earlier_gates_keep_their_priority() -> None:
     stopped = _decide(
         "insufficient_evidence", report=report, terminal_reason="model_budget_exhausted"
     )
-    assert stopped[:3] == ("partial", "partial", "published_partial")
+    assert stopped[:3] == ("completed", "completed", "published_partial")
     gated = _decide(
         "insufficient_evidence",
         report=report,

@@ -27,8 +27,10 @@ def evaluate_company_workflows(db: Session, *, company_id: int) -> WorkflowEvalu
         )
         .all()
     )
+    # Decision 42 step 2a-2: partial answers stay out of the completed count.
+    shown = ["partial" if task.answered_partially else task.status for task in terminal]
     counts = {
-        status: sum(task.status == status for task in terminal)
+        status: shown.count(status)
         for status in ("completed", "partial", "incomplete", "failed", "cancelled")
     }
     durations = [task.duration_ms for task in terminal if task.duration_ms is not None]

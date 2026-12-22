@@ -933,3 +933,44 @@ def test_case_limits_follow_the_task_frozen_review_allowance(budget, expected) -
     ]
     task = AnalysisTask(model_budget_snapshot=budget)
     assert [call.node_name for call in _answer_path(calls, task)] == expected
+
+
+@pytest.mark.parametrize(
+    ("result_data", "outcome"),
+    [
+        ({"answer_result": {"kind": "partial_answer"}}, "partial"),
+        # A partial report that confirmed there are no records scored as partial too.
+        (
+            {
+                "answer_result": {"kind": "confirmed_none"},
+                "publication": {"decision": "published_partial"},
+            },
+            "partial",
+        ),
+        (
+            {
+                "answer_result": {"kind": "full_answer"},
+                "publication": {"decision": "published"},
+            },
+            "completed",
+        ),
+    ],
+)
+def test_observation_scores_a_partial_answer_as_partial_until_53_2(
+    db_session, test_user, result_data, outcome
+) -> None:
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="销售额为什么下降？",
+        status="completed",
+        stage="completed",
+        result_data=result_data,
+    )
+    db_session.add(task)
+    db_session.flush()
+
+    observation = observation_from_persisted_task(
+        db_session, case_id="partial-answer", task_id=task.id
+    )
+
+    assert observation.actual_outcome == outcome

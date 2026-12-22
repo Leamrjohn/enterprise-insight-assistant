@@ -77,6 +77,8 @@ class ConversationTaskOut(BaseModel):
     # P0.5: code-decided display; None for tasks finished before P0.5.
     render_mode: Literal["answer", "report"] | None = None
     render_reason: str | None = None
+    # Decision 42: what answer the user got; None for older or open tasks.
+    answer_result: dict[str, Any] | None = None
     review: ConversationTaskReviewOut | None = None
     observability: dict[str, Any] | None = None
     created_at: datetime | None

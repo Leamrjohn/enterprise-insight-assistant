@@ -1,8 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from app.modules.evaluation.workflow import evaluate_company_workflows
 from app.modules.observability import service as obs_service
-from app.modules.observability.service import get_company_task_metrics
+from app.modules.observability.platform_service import get_platform_companies
+from app.modules.observability.service import (
+    get_company_task_metrics,
+    list_company_tasks,
+)
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -496,3 +501,47 @@ def test_tasks_list_trace_whitelist_isolation_validation_and_truncation(
         "duration_ms",
         "created_at",
     }
+
+
+def test_partial_answers_stay_out_of_the_completed_count(db_session, test_user) -> None:
+    """Decision 42 step 2a-2: counts, list and filter agree on what is partial."""
+    company = Company(name="partial-answer-metrics-company")
+    db_session.add(company)
+    db_session.flush()
+    for status, kind in (
+        ("partial", None),  # finished before 2a-2
+        ("completed", "partial_answer"),
+        ("completed", "full_answer"),
+        ("completed", None),
+    ):
+        db_session.add(
+            AnalysisTask(
+                user_id=test_user.id,
+                company_id=company.id,
+                question="q",
+                status=status,
+                stage="completed",
+                result_data={"answer_result": {"kind": kind}} if kind else None,
+            )
+        )
+    db_session.commit()
+
+    metrics = get_company_task_metrics(db_session, company_id=company.id, days=7)
+    partial = list_company_tasks(db_session, company_id=company.id, status="partial")
+    completed = list_company_tasks(
+        db_session, company_id=company.id, status="completed"
+    )
+
+    assert (metrics.completed_tasks, metrics.partial_tasks) == (2, 2)
+    assert metrics.completion_rate == 0.5
+    assert sum(day.partial_tasks for day in metrics.daily) == 2
+    assert [item.status for item in partial.items] == ["partial"] * 2
+    assert [item.status for item in completed.items] == ["completed"] * 2
+    workflows = evaluate_company_workflows(db_session, company_id=company.id)
+    assert (workflows.completed_runs, workflows.partial_runs) == (2, 2)
+    (platform,) = [
+        row
+        for row in get_platform_companies(db_session.connection()).items
+        if row.company_id == company.id
+    ]
+    assert (platform.completed_tasks, platform.partial_tasks) == (2, 2)

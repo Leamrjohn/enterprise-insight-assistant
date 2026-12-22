@@ -795,7 +795,7 @@ def test_worker_syncs_partial_assistant_message(monkeypatch) -> None:
         db.expire_all()
         stored_assistant = db.get(ConversationMessage, assistant_id)
         assert stored_assistant is not None
-        assert stored_assistant.status == "partial"
+        assert stored_assistant.status == "completed"
         assert stored_assistant.content == "销售额已下降，但资料不足以确认原因。"
     finally:
         _delete_created_records(db, task_id, user_id)
@@ -905,7 +905,8 @@ def test_worker_persists_partial_workflow_result(monkeypatch) -> None:
         db.expire_all()
         stored_task = db.get(AnalysisTask, task_id)
         assert stored_task is not None
-        assert stored_task.status == "partial"
+        assert stored_task.status == "completed"
+        assert stored_task.answered_partially
         assert stored_task.stage == "completed"
         assert stored_task.result_data["review_result"]["review_status"] == "partial"
     finally:

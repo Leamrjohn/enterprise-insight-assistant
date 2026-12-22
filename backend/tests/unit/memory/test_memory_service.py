@@ -993,3 +993,37 @@ def test_a_question_naming_the_region_differently_still_recalls_it(
     )
 
     assert [m["memory_id"] for m in selected] == [west.id]
+
+
+@pytest.mark.parametrize(
+    ("report_status", "remembered"), [("partial", True), ("completed", False)]
+)
+def test_a_partial_answer_keeps_its_memory_rule_on_a_completed_task(
+    db_session, test_user, report_status, remembered
+) -> None:
+    """Decision 42 step 2a-2: a partial report is still remembered, a complete one
+    cut short by a stop still is not, as when these tasks had status partial."""
+    company = Company(name=f"partial-answer-{report_status}")
+    db_session.add(company)
+    db_session.flush()
+    set_tenant_scope(db_session, company.id)
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="销售分析",
+        status="completed",
+        stage="completed",
+        result_data={"answer_result": {"kind": "partial_answer"}},
+    )
+    db_session.add_all(
+        [
+            CompanyMember(company_id=company.id, user_id=test_user.id, role="analyst"),
+            task,
+        ]
+    )
+    db_session.flush()
+    report = _partial_report().model_copy(update={"status": report_status})
+
+    memory = persist_report_memory(db_session, task=task, report=report)
+
+    assert (memory is not None) is remembered

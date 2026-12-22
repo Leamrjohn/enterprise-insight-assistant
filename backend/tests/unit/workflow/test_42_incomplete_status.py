@@ -65,14 +65,26 @@ def test_a_task_that_delivered_nothing_is_incomplete(name, kwargs) -> None:
     ],
     ids=["stopped_early_with_report", "review_partial_with_report"],
 )
-def test_a_partial_report_stays_partial_until_step_2a2(kwargs) -> None:
-    assert _decide(report=_report(), **kwargs) == ("partial", "partial", "report")
+def test_a_partial_report_is_a_completed_task_with_a_partial_answer(kwargs) -> None:
+    # Step 2a-2.  The report itself is complete: the stop or the review makes the
+    # answer partial, so it must not read as a full answer.
+    report = _report()
+    decision = _decision(report=report, **kwargs)
+    assert (decision.task_status, decision.attempt_status) == ("completed", "completed")
+    assert (decision.publication, decision.report_location) == (
+        "published_partial",
+        "report",
+    )
+    result = answer_result(
+        decision=decision, outcome="completed", report=report, data_result=None
+    )
+    assert result is not None and result["kind"] == "partial_answer"
 
 
 def test_a_reviewed_partial_reply_without_a_report_is_a_partial_answer() -> None:
     # Codex #2202: the user saw a partial written answer, so it is not incomplete.
     decision = _decision(review_status="partial")
-    assert (decision.task_status, decision.report_location) == ("partial", "none")
+    assert (decision.task_status, decision.report_location) == ("completed", "none")
     assert answer_result(
         decision=decision, outcome="completed", report=None, data_result=None
     ) == {"kind": "partial_answer", "reason_code": "review_partial_without_report"}
@@ -114,6 +126,9 @@ def test_an_incomplete_task_is_never_saved_to_memory() -> None:
         ("incomplete", "model_budget_exhausted", True),
         ("incomplete", "task_deadline_exceeded", True),
         ("partial", "model_budget_exhausted", True),
+        ("completed", "model_budget_exhausted", True),
+        ("completed", "report_partial", False),
+        ("completed", "report_validated", False),
         ("incomplete", "deterministic_validation_failed", False),
         ("failed", "model_budget_exhausted", False),
     ],

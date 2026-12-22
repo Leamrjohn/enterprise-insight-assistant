@@ -526,7 +526,7 @@ def test_router_stops_a_rejected_round_the_budget_cannot_retry(
 
 
 @pytest.mark.parametrize("rejected_by", list(_REJECTED_ROUNDS))
-def test_a_budget_stopped_round_never_publishes_as_completed(
+def test_a_budget_stopped_round_never_publishes_a_full_answer(
     monkeypatch, rejected_by
 ) -> None:
     from app.modules.reporting.schemas import FinalAnalysisReport
@@ -554,7 +554,7 @@ def test_a_budget_stopped_round_never_publishes_as_completed(
             ],
         }
     )
-    # Even a validated, completed-looking report stays partial.
+    # Even a validated, completed-looking report is a partial answer.
     decision = decide_completion(
         final_answer="销售额为 100。",
         terminal_outcome=terminal.get("outcome"),
@@ -565,7 +565,8 @@ def test_a_budget_stopped_round_never_publishes_as_completed(
         deterministic_validation={"status": "passed"},
     )
 
-    assert decision.task_status == "partial"
+    assert decision.task_status == "completed"
+    assert decision.publication == "published_partial"
     assert decision.reason_code == "retry_budget_insufficient"
 
 

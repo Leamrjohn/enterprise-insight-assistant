@@ -129,13 +129,13 @@ def decide_completion(
             review_reason,
         )
     # The router stopped a rejected round it could not retry (P1), or the task
-    # ran out of model budget or time with a reviewed result (W0-4).  Never
-    # completed; checked after the deterministic gate and the review hold so a
+    # ran out of model budget or time with a reviewed result (W0-4).  Never a
+    # full answer; checked after the deterministic gate and the review hold so a
     # stop never publishes what they would not (W0-4).
     if terminal_reason in STOPPED_EARLY_REASONS:
-        # Decision 42 step 2a-1: incomplete without a report; partial with one
-        # until 2a-2 makes that completed with a partial answer.
-        stopped = "partial" if report is not None else "incomplete"
+        # Decision 42 step 2a: incomplete without a report; with one the task is
+        # completed and answer_result says the answer is partial.
+        stopped = "completed" if report is not None else "incomplete"
         return CompletionDecision(
             stopped,
             stopped,
@@ -147,10 +147,10 @@ def decide_completion(
         report is not None and report.status == "partial"
     ):
         # Codex #2202: a reviewed partial reply delivered an answer even without
-        # a report, so it stays partial (2a-2 turns it into a partial_answer).
+        # a report.  Decision 42 step 2a-2: completed, with a partial answer.
         return CompletionDecision(
-            "partial",
-            "partial",
+            "completed",
+            "completed",
             "published_partial" if report is not None else "not_published",
             "report" if report is not None else "none",
             "report_partial" if report is not None else "review_partial_without_report",
@@ -242,7 +242,7 @@ def answer_result(
             and not report.document_findings
         ):
             kind, reason = "confirmed_none", "no_matching_records"
-        elif decision.task_status == "partial" or report.status == "partial":
+        elif decision.publication == "published_partial":
             kind, reason = "partial_answer", decision.reason_code
         else:
             kind, reason = "full_answer", "report_validated"

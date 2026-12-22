@@ -20,11 +20,18 @@ from sqlalchemy.orm import Session
 
 TRACE_RECORD_LIMIT = 500
 
-_METRICS_TASK_SELECT = """
+# Decision 42 step 2a-2: a partial answer is a completed task.  Statistics, the
+# task list and its filter keep showing it as partial, like tasks from before.
+SHOWN_STATUS = """CASE
+    WHEN t.status = 'completed'
+     AND t.result_data->'answer_result'->>'kind' = 'partial_answer'
+    THEN 'partial' ELSE t.status END"""
+
+_METRICS_TASK_SELECT = f"""
     SELECT
         COUNT(*) AS total_tasks,
-        COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
-        COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+        COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'completed') AS completed_tasks,
+        COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'partial') AS partial_tasks,
         COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
         COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
         COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks,
@@ -63,11 +70,11 @@ _METRICS_TASK_SELECT = """
     FROM analysis_tasks t
 """
 
-_TASK_ITEM_SELECT = """
+_TASK_ITEM_SELECT = f"""
     SELECT
         t.id, t.conversation_id, t.data_source_id,
         ds.name AS data_source_name,
-        t.status, t.stage, t.error_type, t.attempt_count, t.duration_ms,
+        {SHOWN_STATUS} AS status, t.stage, t.error_type, t.attempt_count, t.duration_ms,
         COALESCE(m.model_calls, 0) AS model_calls,
         COALESCE(m.model_tokens, 0) AS model_tokens,
         COALESCE(m.model_cost, 0) AS model_cost,
@@ -115,7 +122,7 @@ def get_company_task_metrics(
     completed, partial = int(agg.completed_tasks), int(agg.partial_tasks)
     incomplete = int(agg.incomplete_tasks)
     failed, cancelled = int(agg.failed_tasks), int(agg.cancelled_tasks)
-    # Decision 42 step 2a-1: incomplete is terminal; partial_rate counts partial only.
+    # Decision 42: incomplete is terminal; partial_rate counts partial answers only.
     terminal = completed + partial + incomplete + failed + cancelled
 
     mc = db.execute(
@@ -155,8 +162,8 @@ def get_company_task_metrics(
                 f"""
                 SELECT (t.created_at AT TIME ZONE 'UTC')::date AS day,
                        COUNT(*) AS total_tasks,
-                       COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
-                       COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+                       COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'completed') AS completed_tasks,
+                       COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'partial') AS partial_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks
@@ -235,7 +242,7 @@ def list_company_tasks(
     conditions = ["t.company_id = :company_id"]
     params: dict[str, Any] = {"company_id": company_id, "fetch_limit": limit + 1}
     filters: list[tuple[str, str, Any]] = [
-        ("status", "t.status = :status", status),
+        ("status", f"{SHOWN_STATUS} = :status", status),
         ("data_source_id", "t.data_source_id = :data_source_id", data_source_id),
         ("since", "t.created_at >= :since", as_utc(since) if since else None),
         ("until", "t.created_at < :until", as_utc(until) if until else None),

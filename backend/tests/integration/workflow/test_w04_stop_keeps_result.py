@@ -61,10 +61,12 @@ def _finish(task_row):  # noqa: F811
     return db.get(AnalysisTask, task_id)
 
 
-def test_the_kept_result_publishes_as_partial(stopped, task_row):  # noqa: F811
+def test_the_kept_result_publishes_as_a_partial_answer(stopped, task_row):  # noqa: F811
     stopped(KEPT)
     task = _finish(task_row)
-    assert task.status == "partial"
+    assert task.status == "completed"
+    assert task.answered_partially
+    assert _stopped_early(task)  # still retryable
     assert task.result_data["report"]["confirmed_facts"]
     assert task.result_data["publication"]["reason_code"] == "model_budget_exhausted"
 

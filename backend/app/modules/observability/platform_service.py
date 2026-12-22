@@ -40,7 +40,7 @@ from app.modules.observability.platform_schemas import (
     PlatformEvalsOut,
     PlatformOverviewOut,
 )
-from app.modules.observability.service import as_utc
+from app.modules.observability.service import SHOWN_STATUS, as_utc
 from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
@@ -132,8 +132,8 @@ def get_platform_companies(
                 SELECT
                     t.company_id,
                     COUNT(*) AS total_tasks,
-                    COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
-                    COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+                    COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'completed') AS completed_tasks,
+                    COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'partial') AS partial_tasks,
                     COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
                     COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
                     COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks,

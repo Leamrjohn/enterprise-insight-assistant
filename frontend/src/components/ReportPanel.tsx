@@ -85,6 +85,10 @@ export function ReportView({
   }
 
   const meta = TASK_STATUS_META[task.status];
+  // Decision 42: a partial answer is a completed task; older ones have status partial.
+  const partialAnswer =
+    task.status === "completed" && task.answer_result?.kind === "partial_answer";
+  const endedLabel = partialAnswer ? "部分回答" : meta.label;
 
   if (!TERMINAL_STATUSES.has(task.status)) {
     return (
@@ -158,7 +162,7 @@ export function ReportView({
     return (
       <section className="v3-report-card v3-report-empty">
         <div className="v3-report-head">
-          <p className="v3-eyebrow-dark">{meta.label}</p>
+          <p className="v3-eyebrow-dark">{endedLabel}</p>
           <TaskStatusBadge status={task.status} />
         </div>
         <h3>{task.result_summary || "分析已结束"}</h3>
@@ -180,7 +184,7 @@ export function ReportView({
       <section className="v3-report-card">
         <header className="v3-report-head">
           <div>
-            <p className="v3-eyebrow-dark">{meta.label}</p>
+            <p className="v3-eyebrow-dark">{endedLabel}</p>
             <h3>回答</h3>
           </div>
           <TaskStatusBadge status={task.status} />
@@ -227,7 +231,10 @@ export function ReportView({
       ? "待审核草稿"
       : task.status === "partial"
         ? "部分完成"
-        : "已完成";
+        : partialAnswer
+          ? "部分回答"
+          : "已完成";
+  const limitationsFirst = task.status === "partial" || partialAnswer;
 
   return (
     <section className="v3-report-card">
@@ -246,9 +253,13 @@ export function ReportView({
         </p>
       )}
 
-      {task.status === "partial" && report.limitations?.length ? (
+      {limitationsFirst && report.limitations?.length ? (
         <div className="v3-report-limitation-banner" role="status">
-          <strong>本次分析为部分完成，请先留意局限：</strong>
+          <strong>
+            {partialAnswer
+              ? "本次只回答了一部分，请先留意局限："
+              : "本次分析为部分完成，请先留意局限："}
+          </strong>
           <ul>
             {report.limitations.map((item, idx) => (
               <li key={idx}>
@@ -357,7 +368,7 @@ export function ReportView({
         </section>
       ) : null}
 
-      {report.limitations?.length && task.status !== "partial" ? (
+      {report.limitations?.length && !limitationsFirst ? (
         <section className="v3-report-group v3-report-limitation">
           <h4>资料限制</h4>
           <ul>
