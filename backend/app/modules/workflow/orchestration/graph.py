@@ -284,7 +284,6 @@ def run_analysis(
         "reviewer_outcome": None,
         "terminal_result": None,
         "final_answer": None,
-        "error": None,
         "conversation_context": conversation_context,
         "conversation_state": None,
         "state_extraction": None,

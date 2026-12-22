@@ -33,7 +33,6 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "reviewer_outcome",
     "terminal_result",
     "final_answer",
-    "error",
     "scope_fingerprint",
     "external_retry_count",
     "routing_action",
@@ -62,7 +61,6 @@ _DOWNSTREAM_OF_PLANNING = [
     "reviewer_outcome",
     "terminal_result",
     "final_answer",
-    "error",
     # W1-3a: a new plan starts without the last round's assumption and scope.
     "assumptions",
     "scope_fingerprint",
@@ -89,7 +87,6 @@ _DECISIONS = {
             "reviewer_outcome",
             "terminal_result",
             "final_answer",
-            "error",
         ],
     ),
     "data_node": RecoveryDecision(
@@ -105,7 +102,6 @@ _DECISIONS = {
             "reviewer_outcome",
             "terminal_result",
             "final_answer",
-            "error",
         ],
     ),
     "knowledge_node": RecoveryDecision(
@@ -118,7 +114,6 @@ _DECISIONS = {
             "reviewer_outcome",
             "terminal_result",
             "final_answer",
-            "error",
         ],
     ),
     "reviewer_node": RecoveryDecision(
@@ -129,7 +124,6 @@ _DECISIONS = {
             "reviewer_outcome",
             "terminal_result",
             "final_answer",
-            "error",
         ],
     ),
     # W1-3a: every graph node has a decision, so a retry never guesses.
@@ -155,12 +149,12 @@ _DECISIONS = {
     "planner_terminal_node": RecoveryDecision(
         mode="retry_node",
         resume_node="planner_terminal_node",
-        invalidated_state_keys=["terminal_result", "final_answer", "error"],
+        invalidated_state_keys=["terminal_result", "final_answer"],
     ),
     "planning_failure_node": RecoveryDecision(
         mode="retry_node",
         resume_node="planning_failure_node",
-        invalidated_state_keys=["terminal_result", "final_answer", "error"],
+        invalidated_state_keys=["terminal_result", "final_answer"],
     ),
 }
 

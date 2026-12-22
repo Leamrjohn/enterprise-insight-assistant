@@ -288,7 +288,6 @@ def _data_node(state: WorkflowState) -> NodeStep:
             retry_hint="retry" if retryable else "stop",
             checkpoint_patch=checkpoint_patch,
         ).model_dump(),
-        "error": result.error,
     }
     return NodeStep(
         next_node=(

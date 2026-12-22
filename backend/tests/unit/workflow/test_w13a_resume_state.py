@@ -29,7 +29,7 @@ def test_a_field_the_node_cleared_is_saved_as_cleared():
 
 
 def test_an_untouched_empty_field_is_still_left_out():
-    assert "error" not in _snapshot({"error": None}, {})
+    assert "final_answer" not in _snapshot({"final_answer": None}, {})
 
 
 def test_the_assumption_note_survives_a_resume():

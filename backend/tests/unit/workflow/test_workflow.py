@@ -573,6 +573,7 @@ def test_a_plan_review_that_broke_is_a_failure_not_a_question(
 
     assert result["plan"] is None
     assert _route_after_planner(result) == "planning_failure_node"
+    assert result["planner_failure"]["message"] == f"Planner 语义复核失败: {error}"
     assert workflow_nodes.planning_failure_node(result) == {
         "terminal_result": {
             "outcome": "failed",
@@ -581,7 +582,6 @@ def test_a_plan_review_that_broke_is_a_failure_not_a_question(
             "retryable": False,
         },
         "final_answer": "本次分析暂未完成，请稍后重试。",
-        "error": f"Planner 语义复核失败: {error}",
     }
 
 
@@ -754,7 +754,6 @@ def test_data_node_records_agent_failure(monkeypatch) -> None:
     }
     assert result["data_outcome"]["status"] == "retryable_error"
     assert result["data_outcome"]["retry_hint"] == "retry"
-    assert result["error"] == "模型输出不符合契约"
 
 
 def test_data_node_builds_agent_with_company_source_and_snapshot(monkeypatch) -> None:

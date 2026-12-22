@@ -213,7 +213,6 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             update=update,
         )
     update = {
-        "error": result.error,
         "plan": None,
         "planner_result": {
             "status": "failed",
@@ -295,7 +294,6 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                     },
                 },
                 "planner_failure": failure,
-                "error": message,
             },
         )
     if reviewed_plan.action == "analyze" and reviewed_plan.intent is None:
@@ -308,7 +306,6 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 "message": message,
                 "retryable": False,
             },
-            "error": message,
             "planner_result": {
                 "status": "intent_contract_missing",
                 "attempts": {
@@ -370,7 +367,6 @@ def _planning_failure_node(state: WorkflowState) -> dict:
     """Stop safely when the Planner model call or JSON validation failed."""
     failure = state.get("planner_failure") or {}
     retryable = bool(failure.get("retryable"))
-    message = failure.get("message") or "Planner 未能生成有效决策"
     answer = failure.get("answer") or "本次分析暂未完成，请稍后重试。"
 
     return {
@@ -381,7 +377,6 @@ def _planning_failure_node(state: WorkflowState) -> dict:
             "retryable": retryable,
         },
         "final_answer": answer,
-        "error": message,
     }
 
 
