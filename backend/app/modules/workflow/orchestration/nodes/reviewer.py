@@ -124,7 +124,6 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
     return NodeStep(
         next_node="smart_router_node",
         update={
-            "error": result.error,
             "final_answer": None,
             "reviewer_outcome": NodeOutcome(
                 status=(

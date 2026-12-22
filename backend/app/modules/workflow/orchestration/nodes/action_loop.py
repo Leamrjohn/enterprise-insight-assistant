@@ -213,11 +213,6 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
             },
             "final_answer": outcome.terminal_message
             or "本次分析未能获取足够证据，请稍后重试。",
-            "error": (
-                outcome.terminal_message
-                if (outcome.terminal_outcome or "failed") == "failed"
-                else None
-            ),
         },
     )
 

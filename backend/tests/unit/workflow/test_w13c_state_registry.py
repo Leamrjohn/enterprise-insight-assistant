@@ -1,5 +1,5 @@
 """W1-3c (decision 57): every workflow state field has a real writer and a real
-reader in the running code, or is listed here as waiting to be deleted.
+reader in the running code.
 
 Counted as a write: a node's update, and an input run_analysis was given.
 Counted as a read: ``state.get("x")`` / ``state["x"]`` in the graph's code, and the
@@ -24,12 +24,6 @@ SOURCES = [
     ),
     WORKFLOW / "tasks.py",
 ]
-
-# Nobody reads these.  The list may only get shorter: W1-3d deletes them.
-PENDING_DELETION = {
-    # Each *_outcome, planner_failure and terminal_result carry the error code.
-    "error",
-}
 
 # Read under a computed key, which the scan cannot see; tested below.
 DYNAMIC_READS = {
@@ -152,9 +146,7 @@ def test_every_state_field_is_written_and_read() -> None:
 
     assert set(DYNAMIC_READS) <= fields
     assert fields - written == set(), "nothing writes these"
-    # Fails for a new field nobody reads, and for a listed one that is now read or
-    # gone: take it off the list.
-    assert fields - read == PENDING_DELETION
+    assert fields - read == set(), "nothing reads these"
 
 
 @pytest.mark.parametrize("name", ["data", "knowledge", "reviewer"])

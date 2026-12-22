@@ -126,7 +126,6 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
             retry_hint="retry" if outcome_status == "retryable_error" else "stop",
             checkpoint_patch={"stage": "retrieving_knowledge"},
         ).model_dump(),
-        "error": result.error,
     }
     return NodeStep(
         next_node="reviewer_node",

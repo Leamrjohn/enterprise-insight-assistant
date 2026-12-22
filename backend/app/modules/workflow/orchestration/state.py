@@ -27,7 +27,6 @@ class WorkflowState(TypedDict):
     reviewer_outcome: dict | None
     terminal_result: dict | None  # 无需业务 Agent 或规划失败时的终态信息
     final_answer: str | None  # 最终回答
-    error: str | None  # 错误信息
     conversation_context: dict | None
     # M7: the state after this message's checked proposals, and what happened.
     conversation_state: NotRequired[dict | None]
