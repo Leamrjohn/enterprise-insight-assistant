@@ -285,6 +285,48 @@ def test_plan_semantic_reviewer_keeps_planner_scope_when_rewrite_omits_it() -> N
     assert decision.evaluation_scope.model_dump() == proposed_plan["evaluation_scope"]
 
 
+_INTENT = {
+    "kind": "business_metric",
+    "required_capabilities": ["订单总数"],
+    "specified_slots": ["metric"],
+}
+_NEW_INTENT = {**_INTENT, "required_capabilities": ["合同资料"]}
+
+
+@pytest.mark.parametrize(
+    "proposed_intent,reviewed_route,reviewed_intent,expected",
+    [
+        (_INTENT, "data_only", None, ["订单总数"]),
+        # The old capabilities were written for the old route.
+        (_INTENT, "hybrid", None, None),
+        (None, "data_only", None, None),
+        (_INTENT, "hybrid", _NEW_INTENT, ["合同资料"]),
+    ],
+)
+def test_plan_review_keeps_an_omitted_intent_only_on_the_same_route(
+    proposed_intent, reviewed_route, reviewed_intent, expected
+) -> None:
+    plan = {
+        "action": "analyze",
+        "route": "data_only",
+        "reason": "查询订单总数。",
+        "clarification_question": None,
+        "response_message": None,
+        "resolved_question": "当前订单总数是多少？",
+    }
+    gateway = FakeGateway({**plan, "route": reviewed_route, "intent": reviewed_intent})
+
+    decision = SemanticReviewService(gateway=gateway).review_plan(
+        question="当前订单总数是多少？",
+        proposed_plan={**plan, "intent": proposed_intent},
+        catalog=None,
+    )
+
+    assert decision.route == reviewed_route
+    kept = decision.intent.required_capabilities if decision.intent else None
+    assert kept == expected
+
+
 def test_evidence_semantic_reviewer_marks_unrelated_data_as_unsupported() -> None:
     gateway = FakeGateway(
         {

@@ -306,20 +306,16 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             },
         )
     if reviewed_plan.action == "analyze" and reviewed_plan.intent is None:
+        # Our own output is incomplete: a failure, never a question to the user.
+        message = "规划结果未说明需要哪些业务证据，未进入数据查询。"
         update = {
-            "plan": {
-                "action": "needs_clarification",
-                "route": None,
-                "reason": "规划结果未说明需要哪些业务证据，未进入数据查询。",
-                "clarification_question": "请补充需要确认的经营指标、对象和时间范围。",
-                "response_message": None,
-                "resolved_question": None,
-                "clarification": {
-                    "missing_slots": ["metric", "time_range"],
-                    "examples": [],
-                },
-                "intent": None,
+            "plan": None,
+            "planner_failure": {
+                "code": "planner_intent_contract_missing",
+                "message": message,
+                "retryable": False,
             },
+            "error": message,
             "planner_result": {
                 "status": "intent_contract_missing",
                 "attempts": {
@@ -336,7 +332,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             ).model_dump(),
         }
         return NodeStep(
-            next_node="planner_terminal_node",
+            next_node="planning_failure_node",
             update=update,
         )
     update = {

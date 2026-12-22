@@ -442,8 +442,13 @@ def test_planner_semantic_review_stops_analysis_without_structured_intent(
         }
     )
 
-    assert result["plan"]["action"] == "needs_clarification"
+    assert result["plan"] is None
     assert result["planner_result"]["status"] == "intent_contract_missing"
+    assert _route_after_planner(result) == "planning_failure_node"
+    ended = workflow_nodes.planning_failure_node(result)["terminal_result"]
+    assert ended["outcome"] == "failed"
+    assert ended["error_code"] == "planner_intent_contract_missing"
+    assert ended["retryable"] is False
 
 
 def test_planner_semantic_review_keeps_its_hybrid_for_document_evidence(

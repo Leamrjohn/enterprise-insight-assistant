@@ -362,6 +362,13 @@ class SemanticReviewService:
         ):
             original_plan = PlannerDecision.model_validate(proposed_plan)
             preserved: dict[str, Any] = {}
+            # Not across a route change: its capabilities were for the old route.
+            if (
+                reviewed_plan.intent is None
+                and original_plan.intent is not None
+                and reviewed_plan.route == original_plan.route
+            ):
+                preserved["intent"] = original_plan.intent
             if (
                 reviewed_plan.evaluation_scope is None
                 and original_plan.evaluation_scope is not None
