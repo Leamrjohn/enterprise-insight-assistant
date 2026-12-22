@@ -15,6 +15,7 @@ from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
     CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
+    checkpoint_rejection_reason,
 )
 from app.modules.workflow.lifecycle.event_fold import (
     EVENT_TYPE_FOLD_MISMATCH,
@@ -133,7 +134,7 @@ def _latest_resume_checkpoint(
 ) -> WorkflowCheckpoint | None:
     """Return only a completed-node snapshot, never an enter-stage marker."""
     expected_fingerprint = _task_input_fingerprint(db, task_id=task_id)
-    return (
+    candidates = (
         db.query(WorkflowCheckpoint)
         .join(
             TaskExecutionAttempt,
@@ -144,11 +145,19 @@ def _latest_resume_checkpoint(
             TaskExecutionAttempt.id != excluding_attempt_id,
             WorkflowCheckpoint.next_node.is_not(None),
             WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
-            WorkflowCheckpoint.schema_version == CHECKPOINT_SCHEMA_VERSION,
-            WorkflowCheckpoint.task_input_fingerprint == expected_fingerprint,
         )
         .order_by(WorkflowCheckpoint.id.desc())
-        .first()
+    )
+    return next(
+        (
+            checkpoint
+            for checkpoint in candidates
+            if checkpoint_rejection_reason(
+                checkpoint, expected_fingerprint=expected_fingerprint
+            )
+            is None
+        ),
+        None,
     )
 
 
@@ -173,13 +182,23 @@ def _resume_checkpoint_rejection_reason(
     )
     if checkpoint is None:
         return None
-    if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION:
-        return "checkpoint_schema_version_incompatible"
-    if checkpoint.task_input_fingerprint != _task_input_fingerprint(
-        db, task_id=task_id
-    ):
-        return "checkpoint_input_contract_changed"
-    return None
+    return checkpoint_rejection_reason(
+        checkpoint, expected_fingerprint=_task_input_fingerprint(db, task_id=task_id)
+    )
+
+
+def _record_resume_rejected(
+    db: Session, *, task: AnalysisTask, attempt: TaskExecutionAttempt, reason: str
+) -> None:
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id,
+        event_type="checkpoint_resume_rejected",
+        status="running",
+        details={"reason": reason},
+    )
+    db.commit()
 
 
 def _latest_stateful_checkpoint_for_attempt(
@@ -224,9 +243,11 @@ def finished_workflow_state(
     if (
         checkpoint is None
         or checkpoint.next_node is not None
-        or checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
-        or checkpoint.task_input_fingerprint
-        != _task_input_fingerprint(db, task_id=task_id)
+        or checkpoint_rejection_reason(
+            checkpoint,
+            expected_fingerprint=_task_input_fingerprint(db, task_id=task_id),
+        )
+        is not None
     ):
         return None
     state = checkpoint.state_patch.get("workflow_state")
@@ -317,12 +338,16 @@ def retry_resume_node(db: Session, *, attempt: TaskExecutionAttempt) -> str | No
 def _retry_resume_state(
     db: Session,
     *,
+    task_id: int,
     failed_attempt_id: int,
     failed_node: str,
     error_code: str,
     retry_number: int,
-) -> dict | None:
-    """Recover before one failed node, retaining only earlier trusted state."""
+) -> tuple[dict | None, str | None]:
+    """Recover before one failed node, retaining only earlier trusted state.
+
+    Returns the state, or None and why its snapshot may not be resumed.
+    """
     latest = _latest_stateful_checkpoint_for_attempt(db, attempt_id=failed_attempt_id)
     source = latest
     if latest is not None and latest.completed_node == failed_node:
@@ -331,6 +356,14 @@ def _retry_resume_state(
             attempt_id=failed_attempt_id,
             before_checkpoint_id=latest.id,
         )
+    expected_fingerprint = _task_input_fingerprint(db, task_id=task_id)
+    for snapshot in (latest, source):
+        if snapshot is not None:
+            reason = checkpoint_rejection_reason(
+                snapshot, expected_fingerprint=expected_fingerprint
+            )
+            if reason is not None:
+                return None, reason
     state = source.state_patch.get("workflow_state") if source is not None else None
     resume_state = dict(state) if isinstance(state, dict) else {}
     persisted_decision = resume_state.get("recovery_decision")
@@ -349,7 +382,7 @@ def _retry_resume_state(
         "retry_number": retry_number,
         "recovery_mode": decision.mode if decision is not None else "retry_node",
     }
-    return resume_state
+    return resume_state, None
 
 
 def _settle_redelivered_events(db: Session, *, task: AnalysisTask) -> None:
@@ -714,13 +747,19 @@ def claim_execution(
             or "retryable_execution_error"
         )
         if isinstance(failed_node, str):
-            resume_state = _retry_resume_state(
+            resume_state, rejection_reason = _retry_resume_state(
                 db,
+                task_id=task.id,
                 failed_attempt_id=previous_checkpoint.execution_attempt_id,
                 failed_node=failed_node,
                 error_code=error_code,
                 retry_number=attempt.retry_number,
             )
+            if rejection_reason is not None:
+                _record_resume_rejected(
+                    db, task=task, attempt=attempt, reason=rejection_reason
+                )
+                return ClaimedExecution(task=task, attempt=attempt)
             # Frozen scope and budget are reloaded from AnalysisTask.  The graph
             # restarts only the failed node, with outputs from earlier nodes intact.
             return ClaimedExecution(
@@ -740,15 +779,9 @@ def claim_execution(
             db, task_id=task.id, excluding_attempt_id=attempt.id
         )
         if rejection_reason is not None:
-            append_workflow_event(
-                db,
-                attempt=attempt,
-                company_id=task.company_id,
-                event_type="checkpoint_resume_rejected",
-                status="running",
-                details={"reason": rejection_reason},
+            _record_resume_rejected(
+                db, task=task, attempt=attempt, reason=rejection_reason
             )
-            db.commit()
     resume_state = (
         checkpoint.state_patch.get("workflow_state")
         if checkpoint is not None and isinstance(checkpoint.state_patch, dict)
