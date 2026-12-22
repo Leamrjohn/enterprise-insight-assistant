@@ -20,6 +20,7 @@ from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
 )
+from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
@@ -269,51 +270,40 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
         ContextBudgetExceeded,
     ) as error:
         retryable = isinstance(error, RetryableModelError)
-        update = {
-            "plan": {
-                "action": "needs_clarification",
-                "route": None,
-                "reason": "无法完成问题语义复核，未进入数据查询。",
-                "clarification_question": "请稍后重试，或补充更明确的经营指标、范围和时间条件。",
-                "response_message": None,
-                "resolved_question": None,
-                "clarification": {
-                    "missing_slots": ["metric", "time_range"],
-                    "examples": [],
-                },
-            },
-            "planner_result": {
-                "status": "semantic_review_failed",
-                "attempts": {
-                    **((state.get("planner_result") or {}).get("attempts") or {}),
-                    "semantic_review_attempts": service.model_attempts,
-                },
-            },
-            "error": f"Planner 语义复核失败: {error}",
-            "semantic_review_outcome": NodeOutcome(
-                status="retryable_error" if retryable else "repairable_error",
-                output={},
-                error_code="semantic_review_failed",
-                retry_hint="retry" if retryable else "repair",
-                checkpoint_patch={"stage": "planning"},
-            ).model_dump(),
+        message = f"Planner 语义复核失败: {error}"
+        # Decision 33 (W1-1): a technical failure, never a question back to the
+        # user.  Clearing the old analyze plan is essential: the graph's
+        # conditional edge otherwise would keep following it into Data.  A
+        # retryable failure lets the next attempt resume this exact node.
+        failure = {
+            "code": "semantic_review_failed",
+            "message": message,
+            "retryable": retryable,
         }
-        if retryable:
-            # This is a technical failure, not a user clarification.  Route it
-            # through planning_failure_node so the Worker records a retryable
-            # terminal result and the next attempt can resume this exact node.
-            # Clearing the old analyze plan is also essential: the graph's
-            # conditional edge otherwise would keep following that stale plan
-            # into Data instead of taking the planning-failure branch.
-            update["plan"] = None
-            update["planner_failure"] = {
-                "code": "semantic_review_failed",
-                "message": f"Planner 语义复核失败: {error}",
-                "retryable": True,
-            }
+        if isinstance(error, ContextBudgetExceeded):
+            # Trying again cannot help; say what would.
+            failure["answer"] = CONTEXT_TOO_LONG_TEXT
         return NodeStep(
-            next_node="planning_failure_node" if retryable else "planner_terminal_node",
-            update=update,
+            next_node="planning_failure_node",
+            update={
+                "plan": None,
+                "planner_result": {
+                    "status": "semantic_review_failed",
+                    "attempts": {
+                        **((state.get("planner_result") or {}).get("attempts") or {}),
+                        "semantic_review_attempts": service.model_attempts,
+                    },
+                },
+                "planner_failure": failure,
+                "error": message,
+                "semantic_review_outcome": NodeOutcome(
+                    status="retryable_error" if retryable else "repairable_error",
+                    output={},
+                    error_code="semantic_review_failed",
+                    retry_hint="retry" if retryable else "repair",
+                    checkpoint_patch={"stage": "planning"},
+                ).model_dump(),
+            },
         )
     if reviewed_plan.action == "analyze" and reviewed_plan.intent is None:
         update = {
@@ -404,7 +394,7 @@ def _planning_failure_node(state: WorkflowState) -> dict:
     failure = state.get("planner_failure") or {}
     retryable = bool(failure.get("retryable"))
     message = failure.get("message") or "Planner 未能生成有效决策"
-    answer = "本次分析暂未完成，请稍后重试。"
+    answer = failure.get("answer") or "本次分析暂未完成，请稍后重试。"
 
     return {
         "terminal_result": {

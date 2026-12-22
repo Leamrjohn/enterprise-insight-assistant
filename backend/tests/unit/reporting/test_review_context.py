@@ -200,7 +200,7 @@ def test_data_agent_stops_when_the_sql_review_cannot_fit():
     assert result.error_code == "sql_review_context_budget_exceeded"
 
 
-def test_plan_review_that_cannot_fit_asks_back_without_retrying(monkeypatch):
+def test_plan_review_that_cannot_fit_fails_without_retrying(monkeypatch):
     monkeypatch.setattr(
         workflow_nodes.planner, "SemanticReviewService", _RefusingReviewer
     )
@@ -213,7 +213,11 @@ def test_plan_review_that_cannot_fit_asks_back_without_retrying(monkeypatch):
             "checkpoint_callback": lambda *_: None,
         }
     )
-    # Same path as an unparseable review: ask back, and do not retry.
+    # Decision 33 (W1-1): a failure that says what would help, never a question.
     assert result["semantic_review_outcome"]["status"] == "repairable_error"
     assert result["semantic_review_outcome"]["error_code"] == "semantic_review_failed"
-    assert result["plan"]["action"] == "needs_clarification"
+    assert result["plan"] is None
+    assert result["planner_failure"]["retryable"] is False
+    ended = workflow_nodes.planning_failure_node(result)
+    assert ended["terminal_result"]["outcome"] == "failed"
+    assert ended["final_answer"] == "问题或对话太长，请缩小范围后再问。"

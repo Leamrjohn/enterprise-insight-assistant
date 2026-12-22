@@ -1,7 +1,11 @@
 """工作流节点的数据流测试，不调用真实模型或数据库。"""
 
 import pytest
-from app.core.exceptions import RetryableModelError
+from app.core.exceptions import (
+    PermanentModelError,
+    RetryableModelError,
+    StructuredOutputError,
+)
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.tool_protocol import ToolOutput
@@ -534,6 +538,47 @@ def test_retryable_semantic_review_failure_enters_the_worker_retry_path(
         "planner_semantic_review_node",
         "planning_failure_node",
     )
+
+
+@pytest.mark.parametrize(
+    "error", [PermanentModelError("rejected"), StructuredOutputError("not json")]
+)
+def test_a_plan_review_that_broke_is_a_failure_not_a_question(
+    monkeypatch, error
+) -> None:
+    """Decision 33 (W1-1): the user is not asked for a metric they already gave."""
+
+    class FakeSemanticReviewService:
+        model_attempts = 1
+
+        def review_plan(self, **kwargs):
+            raise error
+
+    monkeypatch.setattr(
+        workflow_nodes.planner, "SemanticReviewService", FakeSemanticReviewService
+    )
+
+    result = workflow_nodes.planner_semantic_review_node(
+        {
+            "question": "华东区2025年8月销售额是多少？",
+            "semantic_review_enabled": True,
+            "plan": {"action": "analyze", "route": "data_only"},
+            "planner_result": {"attempts": {"model_attempts": 1}},
+        }
+    )
+
+    assert result["plan"] is None
+    assert _route_after_planner(result) == "planning_failure_node"
+    assert workflow_nodes.planning_failure_node(result) == {
+        "terminal_result": {
+            "outcome": "failed",
+            "stage": "planning",
+            "error_code": "semantic_review_failed",
+            "retryable": False,
+        },
+        "final_answer": "本次分析暂未完成，请稍后重试。",
+        "error": f"Planner 语义复核失败: {error}",
+    }
 
 
 def test_data_node_maps_semantic_schema_gap_to_insufficient_evidence(
