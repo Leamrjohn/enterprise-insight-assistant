@@ -236,6 +236,9 @@ def finalize_decision(question: str, decision: PlannerDecision) -> PlannerDecisi
     return enforce_explicit_document_evidence_contract(question, decision)
 
 
+CONTEXT_TOO_LONG_TEXT = "问题或对话太长，请缩小范围后再问。"
+
+
 def context_too_long_decision() -> PlannerDecision:
     """Asked back without calling the model: nothing is reserved or charged."""
     return PlannerDecision.model_validate(
@@ -243,7 +246,7 @@ def context_too_long_decision() -> PlannerDecision:
             "action": "needs_clarification",
             "route": None,
             "reason": "context_budget_exceeded",
-            "clarification_question": "问题或对话太长，请缩小范围后再问。",
+            "clarification_question": CONTEXT_TOO_LONG_TEXT,
             "response_message": None,
             "resolved_question": None,
             "clarification": {"missing_slots": ["object"]},
