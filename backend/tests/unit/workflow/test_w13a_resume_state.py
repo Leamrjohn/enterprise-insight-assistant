@@ -78,3 +78,24 @@ def test_a_resume_never_replaces_the_freshly_loaded_suspected_data(monkeypatch):
         resume_state={"suspected_data": None},
     )
     assert seen["suspected_data"] == fresh
+
+
+def test_a_stored_field_the_code_no_longer_keeps_is_ignored(monkeypatch):
+    from app.modules.workflow.orchestration import graph
+
+    seen = {}
+
+    class _Graph:
+        def invoke(self, state, _config):
+            seen.update(state)
+            return state
+
+    monkeypatch.setattr(graph, "workflow", _Graph())
+    graph.run_analysis(
+        "销售额",
+        1,
+        resume_next_node="data_node",
+        resume_state={"plan": {"action": "analyze"}, "dropped_field": 1},
+    )
+    assert seen["plan"] == {"action": "analyze"}
+    assert "dropped_field" not in seen

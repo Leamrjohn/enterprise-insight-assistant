@@ -19,8 +19,8 @@ from typing import Any
 
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.lifecycle.checkpoint import (
-    CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
+    checkpoint_rejection_reason,
 )
 from app.modules.workflow.lifecycle.recovery import (
     RESUME_STATE_KEYS,
@@ -193,28 +193,22 @@ def fold_workflow_events(
                     mismatch_event_id=event.id,
                     mismatch_checkpoint_id=checkpoint_id,
                 )
-            if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION:
-                return FoldResult(
-                    has_v2_events=True,
-                    resume_next_node=None,
-                    resume_state=None,
-                    last_event_id=last_event_id,
-                    rejection_event_type="checkpoint_resume_rejected",
-                    rejection_reason="checkpoint_schema_version_incompatible",
-                    mismatch_event_id=event.id,
-                    mismatch_checkpoint_id=checkpoint_id,
-                )
+            rejection_reason = checkpoint_rejection_reason(
+                checkpoint, expected_fingerprint=expected_fingerprint
+            )
             if (
-                details.get("task_input_fingerprint") != expected_fingerprint
-                or checkpoint.task_input_fingerprint != expected_fingerprint
+                rejection_reason is None
+                and details.get("task_input_fingerprint") != expected_fingerprint
             ):
+                rejection_reason = "checkpoint_input_contract_changed"
+            if rejection_reason is not None:
                 return FoldResult(
                     has_v2_events=True,
                     resume_next_node=None,
                     resume_state=None,
                     last_event_id=last_event_id,
                     rejection_event_type="checkpoint_resume_rejected",
-                    rejection_reason="checkpoint_input_contract_changed",
+                    rejection_reason=rejection_reason,
                     mismatch_event_id=event.id,
                     mismatch_checkpoint_id=checkpoint_id,
                 )

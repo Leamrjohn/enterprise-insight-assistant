@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import app.modules.workflow.lifecycle.execution as execution_module
+import pytest
 from app.db.clock import database_now
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -905,3 +906,149 @@ def test_crashed_attempt_recovered_ten_minutes_late_still_retries(
         assert task.error_type == "ExecutionLeaseExpired"
     finally:
         get_settings.cache_clear()
+
+
+def _claim_after_a_retry(db_session, user_id: int, *, spoil=None):
+    """Planning succeeded, Data failed, the task retries; spoil(newest snapshot,
+    the one before it, task) edits what was stored in between.  The events are
+    removed, so the claim takes the path for tasks without them."""
+    task = _task(db_session, user_id)
+    old = claim_execution(
+        db_session, task_id=task.id, celery_task_id="old", worker_id="w1"
+    )
+    assert old is not None
+    plan = {"action": "analyze", "route": "data_only"}
+    for completed, following, state in (
+        ("planner_node", "data_node", {"plan": plan}),
+        ("data_node", "reviewer_node", {"plan": plan, "data_result": {"rows": []}}),
+    ):
+        assert checkpoint_workflow_state(
+            db_session,
+            attempt=old.attempt,
+            stage="querying_data",
+            completed_node=completed,
+            next_node=following,
+            workflow_state=state,
+        )
+    assert transition_execution(
+        db_session,
+        attempt=old.attempt,
+        task_status="retrying",
+        stage="retrying",
+        attempt_status="retrying",
+        error_type="RetryableAnalysisTaskError",
+        error_message="temporary outage",
+        recovery_instruction="retry_same_execution_scope",
+        next_node="data_node",
+        retry_error_code="business_db_execution_failed",
+    )
+    db_session.query(WorkflowEvent).filter_by(task_id=task.id).delete()
+    snapshots = {
+        row.completed_node: row
+        for row in db_session.query(WorkflowCheckpoint)
+        .filter(
+            WorkflowCheckpoint.execution_attempt_id == old.attempt.id,
+            WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
+        )
+        .all()
+    }
+    if spoil is not None:
+        spoil(snapshots["data_node"], snapshots["planner_node"], task)
+    db_session.commit()
+    claimed = claim_execution(
+        db_session, task_id=task.id, celery_task_id="new", worker_id="w2"
+    )
+    assert claimed is not None
+    return claimed
+
+
+def test_a_retry_without_events_resumes_at_the_failed_node(
+    db_session, test_user
+) -> None:
+    claimed = _claim_after_a_retry(db_session, test_user.id)
+    assert claimed.resume_next_node == "data_node"
+    assert claimed.resume_state["plan"]["route"] == "data_only"
+    assert claimed.resume_state["retry_context"]["failed_node"] == "data_node"
+
+
+def _unknown_version(row) -> None:
+    row.schema_version = "workflow-checkpoint/v999"
+
+
+def _other_input(row) -> None:
+    row.task_input_fingerprint = "0" * 64
+
+
+@pytest.mark.parametrize(
+    ("spoil", "reason"),
+    [
+        (
+            lambda newest, before, task: _unknown_version(newest),
+            "checkpoint_schema_version_incompatible",
+        ),
+        # The newest snapshot is fine, but the state would come from the one before.
+        (
+            lambda newest, before, task: _unknown_version(before),
+            "checkpoint_schema_version_incompatible",
+        ),
+        (
+            lambda newest, before, task: _other_input(before),
+            "checkpoint_input_contract_changed",
+        ),
+        (
+            lambda newest, before, task: setattr(task, "question", "another question"),
+            "checkpoint_input_contract_changed",
+        ),
+    ],
+)
+def test_a_retry_without_events_starts_over_when_its_snapshot_is_unusable(
+    db_session, test_user, spoil, reason
+) -> None:
+    """W1-3b: this path reused any stored state, whatever wrote it."""
+    claimed = _claim_after_a_retry(db_session, test_user.id, spoil=spoil)
+    assert claimed.resume_next_node is None
+    assert claimed.resume_state is None
+    event = (
+        db_session.query(WorkflowEvent)
+        .filter_by(
+            execution_attempt_id=claimed.attempt.id,
+            event_type="checkpoint_resume_rejected",
+        )
+        .one()
+    )
+    assert event.details == {"reason": reason}
+
+
+@pytest.mark.parametrize(
+    ("spoil", "reused"),
+    [(None, True), (_unknown_version, False), (_other_input, False)],
+)
+def test_a_finished_graph_is_saved_again_only_from_a_usable_snapshot(
+    db_session, test_user, spoil, reused
+) -> None:
+    task = _task(db_session, test_user.id)
+    old = claim_execution(
+        db_session, task_id=task.id, celery_task_id="old", worker_id="w1"
+    )
+    assert old is not None
+    assert checkpoint_workflow_state(
+        db_session,
+        attempt=old.attempt,
+        stage="composing_report",
+        completed_node="smart_router_node",
+        next_node=None,
+        workflow_state={"final_answer": "销售额 100。"},
+    )
+    if spoil is not None:
+        spoil(
+            db_session.query(WorkflowCheckpoint)
+            .filter_by(
+                execution_attempt_id=old.attempt.id, completed_node="smart_router_node"
+            )
+            .one()
+        )
+        db_session.commit()
+    state = execution_module.finished_workflow_state(
+        db_session, task_id=task.id, excluding_attempt_id=old.attempt.id + 1
+    )
+    assert (state is not None) is reused

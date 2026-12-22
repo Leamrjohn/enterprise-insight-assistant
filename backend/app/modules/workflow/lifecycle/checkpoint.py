@@ -9,6 +9,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 CHECKPOINT_SCHEMA_VERSION = "workflow-checkpoint/v1"
+# W1-3b: every version a resume may read; any other is refused.  Before writing a
+# new version, add the old one here with its conversion and a real old snapshot
+# as a test fixture (codex #2257).
+READABLE_CHECKPOINT_VERSIONS = frozenset({CHECKPOINT_SCHEMA_VERSION})
 
 if TYPE_CHECKING:
     from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -49,3 +53,14 @@ class WorkflowCheckpoint(Base):
         back_populates="checkpoints",
         foreign_keys=[execution_attempt_id],
     )
+
+
+def checkpoint_rejection_reason(
+    checkpoint: WorkflowCheckpoint, *, expected_fingerprint: str
+) -> str | None:
+    """Why this snapshot may not be resumed, or None; every resume path asks here."""
+    if checkpoint.schema_version not in READABLE_CHECKPOINT_VERSIONS:
+        return "checkpoint_schema_version_incompatible"
+    if checkpoint.task_input_fingerprint != expected_fingerprint:
+        return "checkpoint_input_contract_changed"
+    return None
