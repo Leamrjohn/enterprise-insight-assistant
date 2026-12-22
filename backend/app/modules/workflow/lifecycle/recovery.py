@@ -40,7 +40,6 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "routing_action",
     "routing_feedback",
     "retry_context",
-    "recovery_decision",
     "loop_stop_reason",
     "loop_history",
     "empty_result_replanned",
@@ -179,5 +178,4 @@ def apply_recovery_decision(state: dict, decision: RecoveryDecision) -> dict:
     resumed = dict(state)
     for key in decision.invalidated_state_keys:
         resumed.pop(key, None)
-    resumed["recovery_decision"] = decision.model_dump(mode="json")
     return resumed

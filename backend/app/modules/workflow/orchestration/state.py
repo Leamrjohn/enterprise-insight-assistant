@@ -53,7 +53,6 @@ class WorkflowState(TypedDict):
     retry_context: (
         dict | None
     )  # Bounded prior-attempt failure metadata, never business fact.
-    recovery_decision: dict | None
     loop_stop_reason: str | None
     loop_history: list[dict]
     empty_result_replanned: bool

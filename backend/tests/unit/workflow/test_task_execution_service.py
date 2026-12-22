@@ -512,7 +512,6 @@ def test_retryable_planner_failure_restarts_node_and_preserves_trusted_state(
     }
     assert "data_result" not in replacement.resume_state
     assert "knowledge_result" not in replacement.resume_state
-    assert replacement.resume_state["recovery_decision"]["mode"] == "rerun_downstream"
     assert replacement.resume_state["retry_context"] == {
         "failed_node": "planner_node",
         "error_code": "planner_model_retryable_error",
@@ -576,7 +575,6 @@ def test_retryable_sql_failure_restarts_data_and_keeps_planner_state(
     assert replacement.resume_state["plan"] == plan
     assert replacement.resume_state["scope_fingerprint"] == "frozen-scope"
     assert "knowledge_result" not in replacement.resume_state
-    assert replacement.resume_state["recovery_decision"]["invalidated_state_keys"]
     assert replacement.resume_state["retry_context"] == {
         "failed_node": "data_node",
         "error_code": "business_db_execution_failed",

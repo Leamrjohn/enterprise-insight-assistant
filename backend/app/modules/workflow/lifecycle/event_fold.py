@@ -252,7 +252,6 @@ def fold_workflow_events(
                 and "retry_context" not in workflow_state
             ):
                 state.pop("retry_context", None)
-                state.pop("recovery_decision", None)
             for key, value in workflow_state.items():
                 if key in ALLOWED_RESUME_STATE_KEYS:
                     state[key] = value
