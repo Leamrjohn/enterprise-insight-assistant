@@ -1,6 +1,7 @@
 """Normalize persisted task facts into a business-evaluation observation."""
 
 import json
+import logging
 import re
 from collections import Counter
 from decimal import Decimal
@@ -36,14 +37,54 @@ from sqlalchemy.orm import Session
 _TERMINAL_OUTCOMES: dict[str, Outcome] = {
     "completed": "completed",
     "partial": "partial",
-    # Decision 42 step 2a-1 (user #2200 A): scored as before until 53-2.
-    # shortcut: incomplete reads as partial here; 53-2 gives it its own meaning.
-    "incomplete": "partial",
+    "incomplete": "incomplete",
     "failed": "failed",
     "needs_clarification": "needs_clarification",
 }
 
+# Decision 53 step 2: the outcome is the answer the task recorded.
+_ANSWER_OUTCOMES: dict[str, Outcome] = {
+    "full_answer": "completed",
+    "partial_answer": "partial",
+    "confirmed_none": "insufficient_evidence",
+    "needs_clarification": "needs_clarification",
+    "direct_response": "completed",
+}
+_NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
+    "out_of_scope": "completed",
+    "refused": "completed",
+    "insufficient_evidence_without_report": "insufficient_evidence",
+    "insufficient_evidence_empty_report": "insufficient_evidence",
+    "deterministic_validation_failed": "incomplete",
+    "human_review_rejected": "incomplete",
+    # The stops of workflow.lifecycle.publication; a test keeps the two in step.
+    "retry_budget_insufficient": "incomplete",
+    "external_retry_budget_exhausted": "incomplete",
+    "model_budget_exhausted": "incomplete",
+    "task_deadline_exceeded": "incomplete",
+}
+
+logger = logging.getLogger(__name__)
+
 _COST_QUANTUM = Decimal("0.000001")
+
+
+def _answer_outcome(answer: object, *, task_id: int) -> Outcome:
+    """An answer result nobody mapped counts as failed, never as a guess."""
+    kind = answer.get("kind") if isinstance(answer, dict) else None
+    reason = answer.get("reason_code") if isinstance(answer, dict) else None
+    outcome = (
+        _NO_ANSWER_OUTCOMES.get(str(reason))
+        if kind == "cannot_answer"
+        else _ANSWER_OUTCOMES.get(str(kind))
+    )
+    if outcome is None:
+        logger.warning(
+            "Unknown answer result scored as failed",
+            extra={"task_id": task_id, "answer_result": repr(answer)[:120]},
+        )
+        return "failed"
+    return outcome
 
 
 def _execution_timing_ms(db: Session, *, task: AnalysisTask) -> int | None:
@@ -332,18 +373,13 @@ def observation_from_persisted_task(
             raise ValueError(
                 f"analysis task {task_id} is not in an evaluable terminal state"
             )
-        outcome = resolved_outcome
-        # Decision 42 step 2a-2: a partial report still scores as partial, until
-        # 53-2 redefines the outcomes.
-        publication = result_data.get("publication")
-        if outcome == "completed" and (
-            task.answered_partially
-            or (
-                isinstance(publication, dict)
-                and publication.get("decision") == "published_partial"
-            )
-        ):
-            outcome = "partial"
+        # Tasks from before decision 42 recorded no answer result.
+        answer = result_data.get("answer_result")
+        outcome = (
+            resolved_outcome
+            if answer is None
+            else _answer_outcome(answer, task_id=task.id)
+        )
 
     calls = list(
         db.scalars(
@@ -361,7 +397,8 @@ def observation_from_persisted_task(
         tool_calls = 0
     terminal_result = result_data.get("terminal_result")
     if (
-        isinstance(terminal_result, dict)
+        result_data.get("answer_result") is None
+        and isinstance(terminal_result, dict)
         and terminal_result.get("outcome") == "insufficient_evidence"
     ):
         outcome = "insufficient_evidence"
