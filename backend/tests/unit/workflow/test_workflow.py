@@ -530,7 +530,6 @@ def test_retryable_semantic_review_failure_enters_the_worker_retry_path(
         }
     )
 
-    assert result["semantic_review_outcome"]["status"] == "retryable_error"
     assert result["plan"] is None
     assert _route_after_planner(result) == "planning_failure_node"
     assert result["planner_failure"] == {

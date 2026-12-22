@@ -214,8 +214,7 @@ def test_plan_review_that_cannot_fit_fails_without_retrying(monkeypatch):
         }
     )
     # Decision 33 (W1-1): a failure that says what would help, never a question.
-    assert result["semantic_review_outcome"]["status"] == "repairable_error"
-    assert result["semantic_review_outcome"]["error_code"] == "semantic_review_failed"
+    assert result["planner_failure"]["code"] == "semantic_review_failed"
     assert result["plan"] is None
     assert result["planner_failure"]["retryable"] is False
     ended = workflow_nodes.planning_failure_node(result)

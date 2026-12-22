@@ -24,7 +24,6 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "planner_result",
     "planner_failure",
     "planner_outcome",
-    "semantic_review_outcome",
     "data_result",
     "confirmed_facts",
     "knowledge_result",
@@ -54,7 +53,6 @@ _DOWNSTREAM_OF_PLANNING = [
     "planner_result",
     "planner_failure",
     "planner_outcome",
-    "semantic_review_outcome",
     "data_result",
     "confirmed_facts",
     "knowledge_result",
@@ -82,7 +80,6 @@ _DECISIONS = {
         mode="rerun_downstream",
         resume_node="planner_semantic_review_node",
         invalidated_state_keys=[
-            "semantic_review_outcome",
             "data_result",
             "confirmed_facts",
             "knowledge_result",

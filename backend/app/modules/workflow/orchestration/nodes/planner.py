@@ -296,13 +296,6 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 },
                 "planner_failure": failure,
                 "error": message,
-                "semantic_review_outcome": NodeOutcome(
-                    status="retryable_error" if retryable else "repairable_error",
-                    output={},
-                    error_code="semantic_review_failed",
-                    retry_hint="retry" if retryable else "repair",
-                    checkpoint_patch={"stage": "planning"},
-                ).model_dump(),
             },
         )
     if reviewed_plan.action == "analyze" and reviewed_plan.intent is None:
@@ -323,13 +316,6 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                     "semantic_review_attempts": service.model_attempts,
                 },
             },
-            "semantic_review_outcome": NodeOutcome(
-                status="repairable_error",
-                output={},
-                error_code="planner_intent_contract_missing",
-                retry_hint="repair",
-                checkpoint_patch={"stage": "planning"},
-            ).model_dump(),
         }
         return NodeStep(
             next_node="planning_failure_node",
@@ -345,11 +331,6 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 "semantic_review_attempts": service.model_attempts,
             },
         },
-        "semantic_review_outcome": NodeOutcome(
-            status="succeeded",
-            output={"plan": reviewed_plan.model_dump()},
-            checkpoint_patch={"stage": "planning"},
-        ).model_dump(),
     }
     return NodeStep(
         next_node=_next_after_plan(update["plan"]),
