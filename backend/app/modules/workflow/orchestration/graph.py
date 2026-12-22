@@ -302,7 +302,6 @@ def run_analysis(
         "routing_action": None,
         "routing_feedback": None,
         "retry_context": None,
-        "recovery_decision": None,
         "loop_stop_reason": None,
         "loop_history": [],
         "empty_result_replanned": False,

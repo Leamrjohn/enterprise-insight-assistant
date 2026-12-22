@@ -366,14 +366,7 @@ def _retry_resume_state(
                 return None, reason
     state = source.state_patch.get("workflow_state") if source is not None else None
     resume_state = dict(state) if isinstance(state, dict) else {}
-    persisted_decision = resume_state.get("recovery_decision")
     decision = recovery_decision_for_node(failed_node)
-    if isinstance(persisted_decision, dict):
-        candidate = recovery_decision_for_node(
-            str(persisted_decision.get("resume_node"))
-        )
-        if candidate is not None and candidate.resume_node == failed_node:
-            decision = candidate
     if decision is not None:
         resume_state = apply_recovery_decision(resume_state, decision)
     resume_state["retry_context"] = {

@@ -1652,3 +1652,8 @@
 - 做了什么：新增 `test_w13c_state_registry.py`，用语法树检查 `WorkflowState` 每个字段都有真实写入和读取；动态读取的 4 个 `*_outcome` 单独登记并测试（codex #2261）。
 - 验证：工作流测试 409 通过；临时加一个没人读的字段、临时读一个待删除字段，测试都会失败。
 - 遗留 / 待办：待删除名单 3 个：`semantic_review_outcome`、`error`、`recovery_decision`（读了但不影响结果），W1-3d 删，先请用户批准。
+
+## 2026-12-22 W1-3d-1：删除没用的状态字段 recovery_decision
+- 做了什么：删字段、写入、恢复名单条目和 `_retry_resume_state` 里读旧值的分支；恢复决定仍按失败节点现查恢复表，恢复行为不变。
+- 验证：后端 3905 通过、2 失败（`test_check_pins`、`test_tool_context`，本机环境问题）；类型、分层检查通过。经用户批准（#2265）删 2 行断言。
+- 遗留 / 待办：W1-3d-2 删 `semantic_review_outcome`，W1-3d-3 删顶层 `error`（约 11 个文件，要先请用户批准）。

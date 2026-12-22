@@ -11,7 +11,6 @@ import ast
 from pathlib import Path
 
 import pytest
-from app.modules.workflow.lifecycle.recovery import _DECISIONS
 from app.modules.workflow.orchestration import router
 from app.modules.workflow.orchestration.nodes import smart_router
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -32,9 +31,6 @@ PENDING_DELETION = {
     "semantic_review_outcome",
     # Each *_outcome, planner_failure and terminal_result carry the error code.
     "error",
-    # execution._retry_resume_state looks at it, but every node's decision resumes at
-    # that node, so it only ever picks the decision it already had.
-    "recovery_decision",
 }
 
 # Read under a computed key, which the scan cannot see; tested below.
@@ -148,11 +144,6 @@ NodeStep(next_node=None, update={"stepped": 1})
     assert writes_in(tree) == {
         *("given", "late", "written", "maybe", "added", "returned", "stepped")
     }
-
-
-def test_a_stored_recovery_decision_never_changes_the_choice() -> None:
-    # If this fails, recovery_decision has a real reader: take it off the list.
-    assert all(node == each.resume_node for node, each in _DECISIONS.items())
 
 
 def test_every_state_field_is_written_and_read() -> None:

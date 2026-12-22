@@ -169,7 +169,6 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
     updates = {
         "routing_action": action,
         "routing_feedback": feedback,
-        "recovery_decision": decision.model_dump(mode="json"),
         "retry_context": {
             "failed_node": failed_node,
             "error_code": error_code,
