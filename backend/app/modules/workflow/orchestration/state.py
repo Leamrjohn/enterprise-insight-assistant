@@ -18,7 +18,6 @@ class WorkflowState(TypedDict):
     planner_result: dict | None  # Planner 实际模型调用次数与状态
     planner_failure: dict | None  # Planner 调用或结构化校验失败信息
     planner_outcome: dict | None
-    semantic_review_outcome: dict | None
     data_result: dict | None  # DataAgent返回的结果
     confirmed_facts: list[dict] | None  # Fact Builder 从受控数据生成
     knowledge_result: dict | None  # KnowledgeAgent返回的结果

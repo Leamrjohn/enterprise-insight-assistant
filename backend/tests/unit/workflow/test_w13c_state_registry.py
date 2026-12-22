@@ -27,8 +27,6 @@ SOURCES = [
 
 # Nobody reads these.  The list may only get shorter: W1-3d deletes them.
 PENDING_DELETION = {
-    # planner_failure, planner_result and terminal_result already say it.
-    "semantic_review_outcome",
     # Each *_outcome, planner_failure and terminal_result carry the error code.
     "error",
 }

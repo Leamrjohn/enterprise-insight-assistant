@@ -1657,3 +1657,8 @@
 - 做了什么：删字段、写入、恢复名单条目和 `_retry_resume_state` 里读旧值的分支；恢复决定仍按失败节点现查恢复表，恢复行为不变。
 - 验证：后端 3905 通过、2 失败（`test_check_pins`、`test_tool_context`，本机环境问题）；类型、分层检查通过。经用户批准（#2265）删 2 行断言。
 - 遗留 / 待办：W1-3d-2 删 `semantic_review_outcome`，W1-3d-3 删顶层 `error`（约 11 个文件，要先请用户批准）。
+
+## 2026-12-22 W1-3d-2：删除没人读的状态字段 semantic_review_outcome
+- 做了什么：删字段、`planner.py` 的 3 处写入和恢复名单条目；复核失败仍由 `planner_failure` 决定去向和能否重试。
+- 验证：后端 3905 通过、2 失败（`test_check_pins`、`test_tool_context`，本机环境问题）；类型、分层检查通过。经用户批准（#2275）改 3 行测试期望。
+- 遗留 / 待办：W1-3d-3 删顶层 `error`（12 个文件，用户已批准）。

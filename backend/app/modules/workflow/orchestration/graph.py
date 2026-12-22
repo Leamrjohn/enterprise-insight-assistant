@@ -275,7 +275,6 @@ def run_analysis(
         "planner_result": None,
         "planner_failure": None,
         "planner_outcome": None,
-        "semantic_review_outcome": None,
         "data_result": None,
         "confirmed_facts": None,
         "knowledge_result": None,
