@@ -173,7 +173,7 @@ def test_failed_and_partial_paths_do_not_claim_completed_publication() -> None:
     )
 
     assert failed.publication == "not_published"
-    assert partial.task_status == "partial"
+    assert partial.task_status == "completed"  # 42-2a-2: a partial answer
     assert partial.publication == "not_published"
 
 
@@ -191,11 +191,11 @@ def test_failed_deterministic_validation_is_never_published_as_completed() -> No
     )
 
     assert decision.publication != "published"
-    assert decision.task_status == "partial"
+    assert decision.task_status == "incomplete"
 
 
-def test_a_round_stopped_for_retry_budget_is_never_completed() -> None:
-    # Even with a validated, completed-looking report the stop stays partial.
+def test_a_round_stopped_for_retry_budget_is_never_fully_published() -> None:
+    # Even with a validated, completed-looking report the answer stays partial.
     decision = decide_completion(
         final_answer="销售额为 100。",
         terminal_outcome="insufficient_evidence",
@@ -206,7 +206,7 @@ def test_a_round_stopped_for_retry_budget_is_never_completed() -> None:
         deterministic_validation={"status": "passed"},
     )
 
-    assert decision.task_status == "partial"
+    assert decision.task_status == "completed"
     assert decision.publication == "published_partial"
     assert decision.reason_code == "retry_budget_insufficient"
 
@@ -243,4 +243,4 @@ def test_a_stop_never_bypasses_the_gate_or_the_review_hold(reason) -> None:
         report=_report(),
         company_id=1,
     )
-    assert (kept.task_status, kept.publication) == ("partial", "published_partial")
+    assert (kept.task_status, kept.publication) == ("completed", "published_partial")

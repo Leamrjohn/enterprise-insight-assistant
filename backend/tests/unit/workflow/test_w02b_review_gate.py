@@ -25,7 +25,7 @@ def test_a_report_that_failed_validation_is_never_published(policy):
         deterministic_validation={"status": "failed", "checks": {}},
         review_policy=policy,
     )
-    assert (decision.task_status, decision.report_location) == ("partial", "none")
+    assert (decision.task_status, decision.report_location) == ("incomplete", "none")
     assert decision.publication == "not_published"
 
 
@@ -76,7 +76,7 @@ def test_the_worker_keeps_no_copy_of_a_report_that_failed_validation(monkeypatch
         },
         monkeypatch,
     )
-    assert record.status == "partial"
+    assert record.status == "incomplete"
     assert record.result_data["report"] is None
     assert "report" not in record.result_data["review_result"]
     assert "1亿" not in str(record.result_data["review_result"])

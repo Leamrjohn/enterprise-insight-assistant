@@ -63,7 +63,7 @@ def test_a_report_rejected_before_saving_is_not_published(monkeypatch, task_row)
     process_analysis_task.run(task_id=task_id)
     db.expire_all()
     task = db.get(AnalysisTask, task_id)
-    assert task.status == "partial"
+    assert task.status == "incomplete"
     assert task.result_data["report"] is None
     assert task.result_data["publication"]["reason_code"] == (
         "deterministic_validation_failed"

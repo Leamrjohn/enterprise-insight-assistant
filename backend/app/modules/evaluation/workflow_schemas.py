@@ -7,6 +7,7 @@ class WorkflowEvaluation(BaseModel):
     total_terminal_runs: int
     completed_runs: int
     partial_runs: int
+    incomplete_runs: int
     failed_runs: int
     cancelled_runs: int
     completion_rate: float

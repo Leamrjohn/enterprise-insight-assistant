@@ -21,13 +21,17 @@ def evaluate_company_workflows(db: Session, *, company_id: int) -> WorkflowEvalu
         db.query(AnalysisTask)
         .filter(
             AnalysisTask.company_id == company_id,
-            AnalysisTask.status.in_(("completed", "partial", "failed", "cancelled")),
+            AnalysisTask.status.in_(
+                ("completed", "partial", "incomplete", "failed", "cancelled")
+            ),
         )
         .all()
     )
+    # Decision 42 step 2a-2: partial answers stay out of the completed count.
+    shown = ["partial" if task.answered_partially else task.status for task in terminal]
     counts = {
-        status: sum(task.status == status for task in terminal)
-        for status in ("completed", "partial", "failed", "cancelled")
+        status: shown.count(status)
+        for status in ("completed", "partial", "incomplete", "failed", "cancelled")
     }
     durations = [task.duration_ms for task in terminal if task.duration_ms is not None]
     tool_total, tool_denied = (
@@ -46,6 +50,7 @@ def evaluate_company_workflows(db: Session, *, company_id: int) -> WorkflowEvalu
         total_terminal_runs=total,
         completed_runs=counts["completed"],
         partial_runs=counts["partial"],
+        incomplete_runs=counts["incomplete"],
         failed_runs=counts["failed"],
         cancelled_runs=counts["cancelled"],
         completion_rate=counts["completed"] / total if total else 0.0,

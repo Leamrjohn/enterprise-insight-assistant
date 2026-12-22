@@ -40,7 +40,7 @@ from app.modules.observability.platform_schemas import (
     PlatformEvalsOut,
     PlatformOverviewOut,
 )
-from app.modules.observability.service import as_utc
+from app.modules.observability.service import SHOWN_STATUS, as_utc
 from fastapi import HTTPException
 from sqlalchemy import Connection, Engine, text
 
@@ -132,8 +132,9 @@ def get_platform_companies(
                 SELECT
                     t.company_id,
                     COUNT(*) AS total_tasks,
-                    COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
-                    COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+                    COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'completed') AS completed_tasks,
+                    COUNT(*) FILTER (WHERE {SHOWN_STATUS} = 'partial') AS partial_tasks,
+                    COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
                     COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
                     COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks,
                     PERCENTILE_DISC(0.95) WITHIN GROUP (ORDER BY t.duration_ms)
@@ -157,6 +158,7 @@ def get_platform_companies(
                 COALESCE(ta.total_tasks, 0) AS total_tasks,
                 COALESCE(ta.completed_tasks, 0) AS completed_tasks,
                 COALESCE(ta.partial_tasks, 0) AS partial_tasks,
+                COALESCE(ta.incomplete_tasks, 0) AS incomplete_tasks,
                 COALESCE(ta.failed_tasks, 0) AS failed_tasks,
                 COALESCE(ta.cancelled_tasks, 0) AS cancelled_tasks,
                 ta.duration_p95_ms,
@@ -173,8 +175,9 @@ def get_platform_companies(
     items: list[PlatformCompanyMetricOut] = []
     for row in rows:
         comp, part = int(row.completed_tasks), int(row.partial_tasks)
+        inc = int(row.incomplete_tasks)
         fail, canc = int(row.failed_tasks), int(row.cancelled_tasks)
-        terminal = comp + part + fail + canc
+        terminal = comp + part + inc + fail + canc
         items.append(
             PlatformCompanyMetricOut(
                 company_id=int(row.company_id),
@@ -182,6 +185,7 @@ def get_platform_companies(
                 total_tasks=int(row.total_tasks),
                 completed_tasks=comp,
                 partial_tasks=part,
+                incomplete_tasks=inc,
                 failed_tasks=fail,
                 cancelled_tasks=canc,
                 completion_rate=(comp / terminal if terminal else 0.0),

@@ -263,7 +263,7 @@ def test_worker_marks_planner_failure_as_failed(monkeypatch) -> None:
     assert record.result_data["planner_result"] == workflow_result["planner_result"]
 
 
-def test_worker_marks_partial_review_as_partial(monkeypatch) -> None:
+def test_worker_marks_partial_review_as_a_partial_answer(monkeypatch) -> None:
     db = FakeDb()
     record = FakeTaskRecord()
     workflow_result = {
@@ -293,7 +293,8 @@ def test_worker_marks_partial_review_as_partial(monkeypatch) -> None:
 
     _save(db, record, workflow_result, monkeypatch)
 
-    assert record.status == "partial"
+    assert record.status == "completed"
+    assert record.result_data["answer_result"]["kind"] == "partial_answer"
     assert record.stage == "completed"
     assert record.error_message is None
     assert record.result_summary == "销售额已下降，但现有资料不足以确认原因。"

@@ -54,7 +54,7 @@ class ConversationMessage(Base):
         CheckConstraint(
             "status IN ("
             "'queued', 'running', 'awaiting_review', 'completed', 'partial', "
-            "'failed', 'cancelled', 'needs_clarification'"
+            "'failed', 'cancelled', 'needs_clarification', 'incomplete'"
             ")",
             name="status_values",
         ),

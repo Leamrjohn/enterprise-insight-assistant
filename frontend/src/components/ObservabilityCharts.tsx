@@ -224,6 +224,7 @@ export function DailyTrendChart({
               <th>总数</th>
               <th>完成</th>
               <th>部分</th>
+              <th>未完成</th>
               <th>失败</th>
               <th>取消</th>
               <th>完成率</th>
@@ -236,6 +237,7 @@ export function DailyTrendChart({
                 <td>{row.total_tasks}</td>
                 <td>{row.completed_tasks}</td>
                 <td>{row.partial_tasks}</td>
+                <td>{row.incomplete_tasks}</td>
                 <td>{row.failed_tasks}</td>
                 <td>{row.cancelled_tasks}</td>
                 <td>{fmtPct(row.completion_rate)}</td>

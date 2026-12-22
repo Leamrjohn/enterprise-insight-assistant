@@ -68,6 +68,22 @@ describe("ReportView render mode (P0.5)", () => {
     expect(notice.textContent?.match(/正式结论发布/g)?.length).toBe(1);
   });
 
+  it("says a completed task answered only partly, in both views (decision 42)", async () => {
+    const partial = task({
+      render_mode: "answer",
+      report: { ...report, limitations: [{ message: "缺少原因资料。" }] },
+      answer_result: { kind: "partial_answer", reason_code: "report_partial" },
+    });
+    render(<ReportView report={partial.report} task={partial} />);
+    expect(screen.getByText("部分回答")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "展开完整报告" }));
+
+    expect(screen.getByText("部分回答")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("缺少原因资料。");
+    expect(screen.queryByRole("heading", { name: "资料限制" })).toBeNull();
+  });
+
   it("shows why a report was rejected, not the draft", () => {
     render(<ReportView report={null} task={task({
       status: "partial", report: null,

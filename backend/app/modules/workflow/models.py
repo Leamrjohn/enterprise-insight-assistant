@@ -32,7 +32,7 @@ class AnalysisTask(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN "
-            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification')",
+            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification','incomplete')",
             name="analysistask_status_values",
         ),
         CheckConstraint(
@@ -230,6 +230,23 @@ class AnalysisTask(Base):
             return None
         report = self.result_data.get("report")
         return report if isinstance(report, dict) else None
+
+    @property
+    def answer_result(self) -> dict[str, Any] | None:
+        """What answer the user got (decision 42); None for older or open tasks."""
+        if not isinstance(self.result_data, dict):
+            return None
+        result = self.result_data.get("answer_result")
+        return result if isinstance(result, dict) else None
+
+    @property
+    def answered_partially(self) -> bool:
+        """A finished task with a partial answer: completed since decision 42 step
+        2a-2, status partial before it."""
+        return self.status == "partial" or (
+            self.status == "completed"
+            and (self.answer_result or {}).get("kind") == "partial_answer"
+        )
 
 
 class AnalysisTaskDocument(Base):

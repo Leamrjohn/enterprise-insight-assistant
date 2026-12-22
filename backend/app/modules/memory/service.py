@@ -817,11 +817,14 @@ def persist_report_memory(
     same thing only extends the old memory's retention.
     """
     company_id = getattr(task, "company_id", None)
+    # Decision 42 step 2a-2: a partial answer is a completed task.  A complete
+    # report cut short by a stop still differs here, so it is not remembered.
+    answered = "partial" if task.answered_partially else task.status
     if (
         company_id is None
         or task.status not in PERSISTABLE_MEMORY_STATUSES
         or task.stage != "completed"
-        or report.status != task.status
+        or report.status != answered
         or not report.confirmed_facts
     ):
         return None

@@ -22,6 +22,7 @@ import time
 STOP = {
     "completed",
     "partial",
+    "incomplete",
     "failed",
     "cancelled",
     "needs_clarification",

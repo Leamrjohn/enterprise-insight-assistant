@@ -267,8 +267,9 @@ def reject_review_request(
     request.reviewer_id = reviewer.id
     request.decision_note = note
     request.reviewed_at = now
-    require_task_transition(task.status, "partial")
-    task.status = "partial"
+    # Decision 42 step 2a-1: a rejected draft delivered nothing, so incomplete.
+    require_task_transition(task.status, "incomplete")
+    task.status = "incomplete"
     task.stage = "completed"
     task.completed_at = now
     task.error_type = "human_review_rejected"
@@ -291,7 +292,7 @@ def reject_review_request(
     }
     message = get_assistant_message_by_task_id(db, task_id=task.id)
     if message is not None:
-        message.status = "partial"
+        message.status = "incomplete"
         message.content = task.result_summary
     db.commit()
     db.refresh(task)

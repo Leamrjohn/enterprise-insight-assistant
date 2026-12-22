@@ -36,6 +36,9 @@ from sqlalchemy.orm import Session
 _TERMINAL_OUTCOMES: dict[str, Outcome] = {
     "completed": "completed",
     "partial": "partial",
+    # Decision 42 step 2a-1 (user #2200 A): scored as before until 53-2.
+    # shortcut: incomplete reads as partial here; 53-2 gives it its own meaning.
+    "incomplete": "partial",
     "failed": "failed",
     "needs_clarification": "needs_clarification",
 }
@@ -330,6 +333,17 @@ def observation_from_persisted_task(
                 f"analysis task {task_id} is not in an evaluable terminal state"
             )
         outcome = resolved_outcome
+        # Decision 42 step 2a-2: a partial report still scores as partial, until
+        # 53-2 redefines the outcomes.
+        publication = result_data.get("publication")
+        if outcome == "completed" and (
+            task.answered_partially
+            or (
+                isinstance(publication, dict)
+                and publication.get("decision") == "published_partial"
+            )
+        ):
+            outcome = "partial"
 
     calls = list(
         db.scalars(

@@ -760,7 +760,7 @@ export function PlatformObservabilityPage({
                       <tr>
                         <th>公司</th>
                         <th>任务总数</th>
-                        <th>完成 / 部分 / 失败 / 取消</th>
+                        <th>完成 / 部分 / 未完成 / 失败 / 取消</th>
                         <th>完成率</th>
                         <th>P95 耗时</th>
                         <th>模型费用</th>
@@ -775,6 +775,7 @@ export function PlatformObservabilityPage({
                           <td>{row.total_tasks}</td>
                           <td>
                             {row.completed_tasks} / {row.partial_tasks} /{" "}
+                            {row.incomplete_tasks} /{" "}
                             {row.failed_tasks} / {row.cancelled_tasks}
                           </td>
                           <td>{fmtPct(row.completion_rate)}</td>

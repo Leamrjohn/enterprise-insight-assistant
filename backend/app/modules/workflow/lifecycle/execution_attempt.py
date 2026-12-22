@@ -18,7 +18,7 @@ class TaskExecutionAttempt(Base):
     __tablename__ = "task_execution_attempts"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('running','retrying','completed','partial','failed','cancelled','expired','superseded')",
+            "status IN ('running','retrying','completed','partial','failed','cancelled','expired','superseded','incomplete')",
             name="task_execution_attempt_status_values",
         ),
     )

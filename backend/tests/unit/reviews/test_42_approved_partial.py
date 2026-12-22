@@ -91,7 +91,7 @@ def test_an_approved_partial_draft_is_a_partial_answer(db_session, test_user) ->
     db_session.expire_all()
     stored = db_session.get(AnalysisTask, task.id)
     assert stored is not None
-    assert stored.status == "partial"
+    assert stored.status == "completed"  # 2a-2: answer_result says partial
     assert stored.result_data["publication"] == {
         "decision": "published_partial",
         "report_location": "report",

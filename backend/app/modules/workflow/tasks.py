@@ -118,7 +118,7 @@ from sqlalchemy.orm import Session
 register_platform_writes()
 
 logger = logging.getLogger(__name__)
-TERMINAL_TASK_STATUSES = {"completed", "partial", "failed", "cancelled"}
+TERMINAL_TASK_STATUSES = {"completed", "partial", "incomplete", "failed", "cancelled"}
 GENERIC_WORKER_FAILURE_MESSAGE = "分析任务执行失败，请稍后重试。"
 RETRYING_WORKER_MESSAGE = "分析服务暂时不可用，正在自动重试。"
 
@@ -506,7 +506,7 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
 
     It goes through the same save path as a normal finish: deterministic
     validation, the review hold, cancellation and lease checks all apply, and
-    the stop reason makes it partial.  False when nothing reviewed was kept.
+    the stop reason makes the answer partial.  False when nothing reviewed was kept.
     """
     state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
     record = db.get(AnalysisTask, execution.attempt.task_id)
@@ -858,9 +858,10 @@ def _publish_approved_draft(
     }
     # Decision 42 step 1 (codex #2181): the approved report's own result, not a
     # rerun of decide_completion, which would hold the draft for review again.
+    # Step 2a-2: completed either way; answer_result says if it is partial.
     approved = CompletionDecision(
-        report.status,
-        report.status,
+        "completed",
+        "completed",
         "published" if report.status == "completed" else "published_partial",
         "report",
         "report_validated" if report.status == "completed" else "report_partial",
@@ -875,8 +876,8 @@ def _publish_approved_draft(
     if not finish_execution(
         db,
         attempt=execution.attempt,
-        task_status=report.status,
-        attempt_status=report.status,
+        task_status=approved.task_status,
+        attempt_status=approved.attempt_status,
         result_summary=summary,
         result_data=result_data,
         error_message=None,
@@ -890,7 +891,7 @@ def _publish_approved_draft(
     _remember_report(db, record, report)
     _save_conversation_state(db, record, held_state)
     record.duration_ms = _duration_ms(db, record)
-    _sync_assistant_message(db, record, status=report.status, content=summary)
+    _sync_assistant_message(db, record, status=approved.task_status, content=summary)
     db.commit()
     _queue_summary(record)  # held drafts were kept out of the summary until now
 
@@ -1250,9 +1251,10 @@ def process_analysis_task(self, task_id: int):
         record = transition_execution(
             db,
             attempt=execution.attempt,
-            task_status="partial",
+            # Decision 42 step 2a-1: nothing reviewed was kept, so incomplete.
+            task_status="incomplete",
             stage="completed",
-            attempt_status="partial",
+            attempt_status="incomplete",
             error_type=exc.code,
             error_message="模型调用预算已耗尽，未继续生成或修复内容。",
             recovery_instruction="model_budget_exhausted_stop",
@@ -1267,11 +1269,15 @@ def process_analysis_task(self, task_id: int):
             "type": "model_budget_exhausted",
             "error_code": exc.code,
             "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
+            "answer_result": {
+                "kind": "cannot_answer",
+                "reason_code": "model_budget_exhausted",
+            },
         }
         _sync_assistant_message(
             db,
             record,
-            status="partial",
+            status="incomplete",
             content=record.result_summary,
         )
         db.commit()

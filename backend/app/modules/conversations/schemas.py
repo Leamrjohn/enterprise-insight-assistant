@@ -13,6 +13,8 @@ MessageStatus = Literal[
     "awaiting_review",
     "completed",
     "partial",
+    # Decision 42 step 2a-1: ended without delivering a report or answer.
+    "incomplete",
     "failed",
     "cancelled",
     "needs_clarification",
