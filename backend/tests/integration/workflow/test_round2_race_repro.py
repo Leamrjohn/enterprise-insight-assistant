@@ -241,7 +241,7 @@ def test_approve_and_reject_have_one_winner(rows, monkeypatch, first):
 
     other = "reject" if first == "approve" else "approve"
     second = _Second(company_id, decide(other))
-    pause_at = "queued" if first == "approve" else "partial"
+    pause_at = "queued" if first == "approve" else "incomplete"
     real = reviews.require_task_transition
 
     def transition(current, target):
@@ -265,7 +265,7 @@ def test_approve_and_reject_have_one_winner(rows, monkeypatch, first):
     assert state == (
         ("approved", "queued", "queued", 1)
         if won["approve"]
-        else ("rejected", "partial", "partial", 0)
+        else ("rejected", "incomplete", "incomplete", 0)
     )
 
 

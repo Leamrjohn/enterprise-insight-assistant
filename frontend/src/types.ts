@@ -1,5 +1,5 @@
 export type Role = "owner" | "admin" | "analyst" | "viewer";
-export type TaskStatus = "queued" | "running" | "retrying" | "awaiting_review" | "completed" | "partial" | "failed" | "cancelled" | "needs_clarification";
+export type TaskStatus = "queued" | "running" | "retrying" | "awaiting_review" | "completed" | "partial" | "incomplete" | "failed" | "cancelled" | "needs_clarification";
 
 export type OutputMode = "auto" | "answer" | "report";
 export type ReviewPolicy = "off" | "auto" | "strict";
@@ -178,6 +178,7 @@ export interface DailyTaskMetric {
   total_tasks: number;
   completed_tasks: number;
   partial_tasks: number;
+  incomplete_tasks: number;
   failed_tasks: number;
   cancelled_tasks: number;
   completion_rate: number;
@@ -193,6 +194,7 @@ export interface TaskMetrics {
   terminal_tasks: number;
   completed_tasks: number;
   partial_tasks: number;
+  incomplete_tasks: number;
   failed_tasks: number;
   cancelled_tasks: number;
   completion_rate: number;
@@ -309,6 +311,7 @@ export interface PlatformCompanyMetric {
   total_tasks: number;
   completed_tasks: number;
   partial_tasks: number;
+  incomplete_tasks: number;
   failed_tasks: number;
   cancelled_tasks: number;
   completion_rate: number;

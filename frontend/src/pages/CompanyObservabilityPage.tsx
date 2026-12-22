@@ -30,6 +30,7 @@ export const TASK_STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = 
   { value: "awaiting_review", label: "等待人工审核" },
   { value: "completed", label: "已完成" },
   { value: "partial", label: "部分完成" },
+  { value: "incomplete", label: "未完成" },
   { value: "failed", label: "处理失败" },
   { value: "cancelled", label: "已取消" },
   { value: "needs_clarification", label: "请补充信息" },
@@ -298,6 +299,11 @@ export function CompanyObservabilityPage({
             {
               label: "部分完成",
               value: metrics.partial_tasks,
+              colorVar: "var(--v3-warning)",
+            },
+            {
+              label: "未完成",
+              value: metrics.incomplete_tasks,
               colorVar: "var(--v3-warning)",
             },
             {

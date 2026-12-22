@@ -107,6 +107,14 @@ def test_recent_context_messages_are_scoped_filtered_and_ordered(
         content="不应进入上下文的失败消息",
         status="failed",
     )
+    # Decision 42 step 2a-1: an incomplete reply delivered no answer to build on.
+    conversation_repository.create_message(
+        db_session,
+        conversation_id=conversation.id,
+        role="assistant",
+        content="不应进入上下文的未完成消息",
+        status="incomplete",
+    )
     current_user = conversation_repository.create_message(
         db_session,
         conversation_id=conversation.id,

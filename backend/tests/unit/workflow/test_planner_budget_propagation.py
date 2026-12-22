@@ -79,7 +79,7 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
     monkeypatch.setattr(tasks, "run_analysis", run)
     tasks.process_analysis_task.run(1)
     assert transition.call_count == 1
-    assert transition.call_args.kwargs["task_status"] == "partial"
+    assert transition.call_args.kwargs["task_status"] == "incomplete"
     assert transition.call_args.kwargs["error_type"] == "model_budget_exhausted"
     assert (
         transition.call_args.kwargs["recovery_instruction"]

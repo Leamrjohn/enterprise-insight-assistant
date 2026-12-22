@@ -118,7 +118,7 @@ from sqlalchemy.orm import Session
 register_platform_writes()
 
 logger = logging.getLogger(__name__)
-TERMINAL_TASK_STATUSES = {"completed", "partial", "failed", "cancelled"}
+TERMINAL_TASK_STATUSES = {"completed", "partial", "incomplete", "failed", "cancelled"}
 GENERIC_WORKER_FAILURE_MESSAGE = "分析任务执行失败，请稍后重试。"
 RETRYING_WORKER_MESSAGE = "分析服务暂时不可用，正在自动重试。"
 
@@ -1250,9 +1250,10 @@ def process_analysis_task(self, task_id: int):
         record = transition_execution(
             db,
             attempt=execution.attempt,
-            task_status="partial",
+            # Decision 42 step 2a-1: nothing reviewed was kept, so incomplete.
+            task_status="incomplete",
             stage="completed",
-            attempt_status="partial",
+            attempt_status="incomplete",
             error_type=exc.code,
             error_message="模型调用预算已耗尽，未继续生成或修复内容。",
             recovery_instruction="model_budget_exhausted_stop",
@@ -1267,11 +1268,15 @@ def process_analysis_task(self, task_id: int):
             "type": "model_budget_exhausted",
             "error_code": exc.code,
             "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
+            "answer_result": {
+                "kind": "cannot_answer",
+                "reason_code": "model_budget_exhausted",
+            },
         }
         _sync_assistant_message(
             db,
             record,
-            status="partial",
+            status="incomplete",
             content=record.result_summary,
         )
         db.commit()

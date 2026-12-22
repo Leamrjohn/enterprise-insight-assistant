@@ -651,4 +651,48 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
     expect(taskFn).toHaveBeenCalledTimes(2);
     expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
   });
+
+  it("stops polling once a task ends incomplete (decision 42 step 2a-1)", async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const taskFn = vi.fn().mockImplementation(async () => {
+      calls += 1;
+      return makeTask({
+        status: calls === 1 ? "running" : "incomplete",
+        report: null,
+      });
+    });
+    const api = makeMockApi({
+      messages: vi.fn().mockResolvedValue(makeMessages(1, 11, "running")),
+      task: taskFn,
+    });
+
+    render(
+      <AssistantWorkspacePage
+        api={api}
+        user={makeUser("analyst")}
+        sources={sampleSources}
+        documents={sampleDocs}
+        conversations={[sampleConversations[0]]}
+        refreshConversations={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(taskFn).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_BACKOFF_MS[0]);
+    });
+    expect(taskFn).toHaveBeenCalledTimes(2);
+
+    // incomplete is terminal: no further polls, even after the slow review interval
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 2);
+    });
+    expect(taskFn).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByText("未完成").length).toBeGreaterThan(0);
+  });
 });

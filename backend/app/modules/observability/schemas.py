@@ -12,6 +12,8 @@ TaskStatusFilter = Literal[
     "awaiting_review",
     "completed",
     "partial",
+    # Decision 42 step 2a-1: ended without delivering a report or answer.
+    "incomplete",
     "failed",
     "cancelled",
     "needs_clarification",
@@ -23,6 +25,7 @@ class DailyTaskMetricOut(BaseModel):
     total_tasks: int
     completed_tasks: int
     partial_tasks: int
+    incomplete_tasks: int
     failed_tasks: int
     cancelled_tasks: int
     completion_rate: float
@@ -38,6 +41,7 @@ class TaskMetricsOut(BaseModel):
     terminal_tasks: int
     completed_tasks: int
     partial_tasks: int
+    incomplete_tasks: int
     failed_tasks: int
     cancelled_tasks: int
     completion_rate: float

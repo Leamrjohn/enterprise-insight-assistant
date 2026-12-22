@@ -49,12 +49,13 @@ PUBLISHED = ("completed", "completed", "published", "report", "report_validated"
             ),
         ),
         ("failed", ("failed", "failed", "not_published", "none", "workflow_failed")),
-        # Changed: no evidence and no report is not a completed direct reply.
+        # Changed: no evidence and no report is not a completed direct reply;
+        # decision 42 step 2a-1 makes it incomplete (was partial in 53-1).
         (
             "insufficient_evidence",
             (
-                "partial",
-                "partial",
+                "incomplete",
+                "incomplete",
                 "not_published",
                 "none",
                 "insufficient_evidence_without_report",

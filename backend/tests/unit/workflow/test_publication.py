@@ -191,7 +191,7 @@ def test_failed_deterministic_validation_is_never_published_as_completed() -> No
     )
 
     assert decision.publication != "published"
-    assert decision.task_status == "partial"
+    assert decision.task_status == "incomplete"
 
 
 def test_a_round_stopped_for_retry_budget_is_never_completed() -> None:

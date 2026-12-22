@@ -31,6 +31,7 @@ class PlatformCompanyMetricOut(BaseModel):
     total_tasks: int
     completed_tasks: int
     partial_tasks: int
+    incomplete_tasks: int
     failed_tasks: int
     cancelled_tasks: int
     completion_rate: float

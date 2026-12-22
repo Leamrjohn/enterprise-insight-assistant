@@ -16,6 +16,7 @@ export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
   awaiting_review: { icon: "◐", label: "等待人工审核", tone: "warning" },
   completed: { icon: "✓", label: "已完成", tone: "success" },
   partial: { icon: "△", label: "部分完成", tone: "warning" },
+  incomplete: { icon: "◌", label: "未完成", tone: "warning" },
   needs_clarification: { icon: "?", label: "请补充信息", tone: "info" },
   failed: { icon: "✕", label: "处理失败", tone: "danger" },
   cancelled: { icon: "⊘", label: "已取消", tone: "neutral" },
@@ -24,6 +25,7 @@ export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
 export const TERMINAL_STATUSES = new Set<TaskStatus>([
   "completed",
   "partial",
+  "incomplete",
   "failed",
   "cancelled",
   "needs_clarification",

@@ -122,7 +122,7 @@ def test_a_report_the_final_gate_rejects_is_not_kept(stopped, task_row):  # noqa
 def test_nothing_kept_does_not_claim_a_kept_result(stopped, task_row):  # noqa: F811
     stopped()
     task = _finish(task_row)
-    assert task.status == "partial"
+    assert task.status == "incomplete"
     assert "已保留" not in (task.result_summary or "")
 
 

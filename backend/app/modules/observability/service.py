@@ -25,6 +25,7 @@ _METRICS_TASK_SELECT = """
         COUNT(*) AS total_tasks,
         COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
         COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+        COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
         COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
         COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks,
         COALESCE(SUM(GREATEST(t.attempt_count - 1, 0)), 0) AS retry_count,
@@ -112,8 +113,10 @@ def get_company_task_metrics(
 
     agg = db.execute(text(f"{_METRICS_TASK_SELECT} {where_sql}"), params).one()
     completed, partial = int(agg.completed_tasks), int(agg.partial_tasks)
+    incomplete = int(agg.incomplete_tasks)
     failed, cancelled = int(agg.failed_tasks), int(agg.cancelled_tasks)
-    terminal = completed + partial + failed + cancelled
+    # Decision 42 step 2a-1: incomplete is terminal; partial_rate counts partial only.
+    terminal = completed + partial + incomplete + failed + cancelled
 
     mc = db.execute(
         text(
@@ -154,6 +157,7 @@ def get_company_task_metrics(
                        COUNT(*) AS total_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'completed') AS completed_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'partial') AS partial_tasks,
+                       COUNT(*) FILTER (WHERE t.status = 'incomplete') AS incomplete_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'failed') AS failed_tasks,
                        COUNT(*) FILTER (WHERE t.status = 'cancelled') AS cancelled_tasks
                 FROM analysis_tasks t
@@ -168,15 +172,17 @@ def get_company_task_metrics(
             row = by_day.get(day)
             d_comp = int(row.completed_tasks) if row else 0
             d_part = int(row.partial_tasks) if row else 0
+            d_inc = int(row.incomplete_tasks) if row else 0
             d_fail = int(row.failed_tasks) if row else 0
             d_canc = int(row.cancelled_tasks) if row else 0
-            d_term = d_comp + d_part + d_fail + d_canc
+            d_term = d_comp + d_part + d_inc + d_fail + d_canc
             daily.append(
                 DailyTaskMetricOut(
                     date=day.isoformat(),
                     total_tasks=int(row.total_tasks) if row else 0,
                     completed_tasks=d_comp,
                     partial_tasks=d_part,
+                    incomplete_tasks=d_inc,
                     failed_tasks=d_fail,
                     cancelled_tasks=d_canc,
                     completion_rate=(d_comp / d_term if d_term else 0.0),
@@ -189,6 +195,7 @@ def get_company_task_metrics(
         terminal_tasks=terminal,
         completed_tasks=completed,
         partial_tasks=partial,
+        incomplete_tasks=incomplete,
         failed_tasks=failed,
         cancelled_tasks=cancelled,
         completion_rate=(completed / terminal if terminal else 0.0),

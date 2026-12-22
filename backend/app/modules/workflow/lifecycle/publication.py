@@ -101,9 +101,10 @@ def decide_completion(
     # W0-2b: a report that failed it is never published nor kept, whatever the
     # review policy.
     if (deterministic_validation or {}).get("status") == "failed":
+        # Decision 42 step 2a-1: nothing was delivered, so incomplete.
         return CompletionDecision(
-            "partial",
-            "partial",
+            "incomplete",
+            "incomplete",
             "not_published",
             "none",
             "deterministic_validation_failed",
@@ -132,9 +133,12 @@ def decide_completion(
     # completed; checked after the deterministic gate and the review hold so a
     # stop never publishes what they would not (W0-4).
     if terminal_reason in STOPPED_EARLY_REASONS:
+        # Decision 42 step 2a-1: incomplete without a report; partial with one
+        # until 2a-2 makes that completed with a partial answer.
+        stopped = "partial" if report is not None else "incomplete"
         return CompletionDecision(
-            "partial",
-            "partial",
+            stopped,
+            stopped,
             "published_partial" if report is not None else "not_published",
             "report" if report is not None else "none",
             str(terminal_reason),
@@ -142,6 +146,8 @@ def decide_completion(
     if review_status == "partial" or (
         report is not None and report.status == "partial"
     ):
+        # Codex #2202: a reviewed partial reply delivered an answer even without
+        # a report, so it stays partial (2a-2 turns it into a partial_answer).
         return CompletionDecision(
             "partial",
             "partial",
@@ -155,10 +161,10 @@ def decide_completion(
         )
     if outcome == "insufficient_evidence":
         # Decision 53 B (user #2167): no evidence and no report is not a completed
-        # reply.  shortcut: partial stands in until 42-2 adds the incomplete status.
+        # reply; decision 42 step 2a-1 gives it the incomplete status.
         return CompletionDecision(
-            "partial",
-            "partial",
+            "incomplete",
+            "incomplete",
             "not_published",
             "none",
             "insufficient_evidence_without_report",
@@ -224,6 +230,9 @@ def answer_result(
         kind, reason = "cannot_answer", "refused"
     elif decision.reason_code == "direct_response":
         kind, reason = "direct_response", "direct_response"
+    elif decision.reason_code == "review_partial_without_report":
+        # The reviewer accepted a partial written answer; no report came with it.
+        kind, reason = "partial_answer", decision.reason_code
     elif decision.report_location == "none":
         kind, reason = "cannot_answer", decision.reason_code
     elif report is not None and decision.report_location == "report":

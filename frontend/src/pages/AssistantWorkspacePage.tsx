@@ -25,6 +25,7 @@ export const MAX_POLL_ERRORS = 3;
 const POLL_STOP_STATUSES = new Set([
   "completed",
   "partial",
+  "incomplete",
   "failed",
   "cancelled",
   "needs_clarification",

@@ -321,6 +321,7 @@ def test_platform_overview_companies_and_evals_whitelist_and_heldout_isolation(
         "total_tasks",
         "completed_tasks",
         "partial_tasks",
+        "incomplete_tasks",
         "failed_tasks",
         "cancelled_tasks",
         "completion_rate",

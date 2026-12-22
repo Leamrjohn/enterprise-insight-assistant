@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 STOP_POLLING = {
     "completed",
     "partial",
+    "incomplete",
     "failed",
     "cancelled",
     "needs_clarification",

@@ -36,7 +36,7 @@ from pathlib import Path
 
 CASE_SECONDS = 180
 WORKER = "agent-worker-1"
-STOP_POLLING = {"completed", "partial", "failed", "cancelled", "needs_clarification", "awaiting_review"}
+STOP_POLLING = {"completed", "partial", "incomplete", "failed", "cancelled", "needs_clarification", "awaiting_review"}
 
 
 CONTAINER_SCRIPT = "/tmp/run_scoreboard.py"

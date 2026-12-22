@@ -650,7 +650,7 @@ def test_a_round_out_of_retries_never_publishes_as_completed() -> None:
         company_id=1,
         deterministic_validation={"status": "passed"},
     )
-    assert decision.task_status == "partial"
+    assert decision.task_status == "incomplete"
 
 
 @pytest.mark.parametrize(

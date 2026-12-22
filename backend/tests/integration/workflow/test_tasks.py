@@ -1641,7 +1641,7 @@ def test_worker_resumes_from_database_checkpoint(monkeypatch) -> None:
         _delete_created_records(db, task_id, user_id)
 
 
-def test_worker_marks_model_budget_exhaustion_as_partial_without_retry(
+def test_worker_marks_model_budget_exhaustion_as_incomplete_without_retry(
     monkeypatch,
 ) -> None:
     db = SessionLocal()
@@ -1672,8 +1672,14 @@ def test_worker_marks_model_budget_exhaustion_as_partial_without_retry(
         db.expire_all()
         stored = db.get(AnalysisTask, task.id)
         assert stored is not None
-        assert stored.status == "partial"
+        assert stored.status == "incomplete"
         assert stored.error_type == "model_budget_exhausted"
         assert stored.result_data["type"] == "model_budget_exhausted"
+        assert stored.result_data["answer_result"] == {
+            "kind": "cannot_answer",
+            "reason_code": "model_budget_exhausted",
+        }
+        attempt = db.query(TaskExecutionAttempt).filter_by(task_id=task.id).one()
+        assert attempt.status == "incomplete"
     finally:
         _delete_created_records(db, task_id, user_id)

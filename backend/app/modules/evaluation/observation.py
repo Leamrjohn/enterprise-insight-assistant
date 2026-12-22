@@ -36,6 +36,9 @@ from sqlalchemy.orm import Session
 _TERMINAL_OUTCOMES: dict[str, Outcome] = {
     "completed": "completed",
     "partial": "partial",
+    # Decision 42 step 2a-1 (user #2200 A): scored as before until 53-2.
+    # shortcut: incomplete reads as partial here; 53-2 gives it its own meaning.
+    "incomplete": "partial",
     "failed": "failed",
     "needs_clarification": "needs_clarification",
 }

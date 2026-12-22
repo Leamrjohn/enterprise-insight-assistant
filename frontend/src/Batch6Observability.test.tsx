@@ -43,6 +43,7 @@ function makeMetrics(overrides: Partial<TaskMetrics> = {}): TaskMetrics {
     terminal_tasks: 10,
     completed_tasks: 7,
     partial_tasks: 1,
+    incomplete_tasks: 0,
     failed_tasks: 1,
     cancelled_tasks: 1,
     completion_rate: 0.7,
@@ -61,6 +62,7 @@ function makeMetrics(overrides: Partial<TaskMetrics> = {}): TaskMetrics {
         total_tasks: 0,
         completed_tasks: 0,
         partial_tasks: 0,
+        incomplete_tasks: 0,
         failed_tasks: 0,
         cancelled_tasks: 0,
         completion_rate: 0,
@@ -70,6 +72,7 @@ function makeMetrics(overrides: Partial<TaskMetrics> = {}): TaskMetrics {
         total_tasks: 5,
         completed_tasks: 4,
         partial_tasks: 0,
+        incomplete_tasks: 0,
         failed_tasks: 1,
         cancelled_tasks: 0,
         completion_rate: 0.8,
@@ -136,6 +139,7 @@ describe("Batch 6: Zero-dependency SVG charts", () => {
             total_tasks: 0,
             completed_tasks: 0,
             partial_tasks: 0,
+            incomplete_tasks: 0,
             failed_tasks: 0,
             cancelled_tasks: 0,
             completion_rate: 0,
@@ -321,7 +325,8 @@ describe("Batch 6: CompanyObservabilityPage", () => {
     // Exactly 9 backend statuses (+ "全部状态")
     const statusSelect = screen.getByLabelText("任务状态") as HTMLSelectElement;
     expect(statusSelect.options.length).toBe(TASK_STATUS_OPTIONS.length + 1);
-    expect(TASK_STATUS_OPTIONS.length).toBe(9);
+    // Decision 42 step 2a-1 adds incomplete (user approval, see #2201).
+    expect(TASK_STATUS_OPTIONS.length).toBe(10);
 
     // Switch to 30 days and then "全部" (must pass undefined, omitting days)
     await user.click(screen.getByRole("button", { name: "近 30 天" }));
@@ -441,6 +446,7 @@ describe("Batch 6: PlatformObservabilityPage", () => {
           total_tasks: 20,
           completed_tasks: 18,
           partial_tasks: 1,
+          incomplete_tasks: 0,
           failed_tasks: 1,
           cancelled_tasks: 0,
           completion_rate: 0.9,

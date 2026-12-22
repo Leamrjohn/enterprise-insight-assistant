@@ -112,6 +112,40 @@ def test_company_task_metrics_are_scoped_and_aggregate_persisted_values(
     assert metrics.citation_failure_rate == 0.5
 
 
+def test_incomplete_tasks_are_terminal_but_not_partial(db_session, test_user) -> None:
+    """Decision 42 step 2a-1: incomplete joins the terminal denominator only."""
+    company = Company(name="incomplete-metrics-company")
+    db_session.add(company)
+    db_session.flush()
+    for status, error_type in (
+        ("completed", None),
+        ("partial", None),
+        ("incomplete", "model_budget_exhausted"),
+        ("failed", "sql_failed"),
+    ):
+        db_session.add(
+            AnalysisTask(
+                user_id=test_user.id,
+                company_id=company.id,
+                question=status,
+                status=status,
+                stage="completed",
+                error_type=error_type,
+            )
+        )
+    db_session.commit()
+
+    metrics = get_company_task_metrics(db_session, company_id=company.id, days=7)
+
+    assert metrics.terminal_tasks == 4
+    assert metrics.incomplete_tasks == 1
+    assert metrics.partial_tasks == 1
+    assert metrics.completion_rate == 0.25
+    assert metrics.partial_rate == 0.25
+    assert [r.reason for r in metrics.failure_reasons] == ["sql_failed"]
+    assert sum(day.incomplete_tasks for day in metrics.daily) == 1
+
+
 def test_metrics_jsonb_edges_days_window_and_failure_reasons(
     db_session, test_user
 ) -> None:
