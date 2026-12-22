@@ -112,8 +112,9 @@ def test_incomplete_is_a_registered_terminal_status_everywhere() -> None:
         require_task_transition("incomplete", "completed")
 
 
-def test_evaluation_scores_incomplete_exactly_as_partial_until_53_2() -> None:
-    assert _TERMINAL_OUTCOMES["incomplete"] == _TERMINAL_OUTCOMES["partial"]
+def test_evaluation_scores_incomplete_as_incomplete_after_53_2() -> None:
+    assert _TERMINAL_OUTCOMES["incomplete"] == "incomplete"
+    assert _TERMINAL_OUTCOMES["incomplete"] != _TERMINAL_OUTCOMES["partial"]
 
 
 def test_an_incomplete_task_is_never_saved_to_memory() -> None:

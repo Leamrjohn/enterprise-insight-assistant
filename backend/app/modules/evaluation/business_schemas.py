@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 Outcome = Literal[
     "completed",
     "partial",
+    "incomplete",
     "failed",
     "cancelled",
     "insufficient_evidence",
