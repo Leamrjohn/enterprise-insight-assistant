@@ -1626,4 +1626,4 @@
 ## 2026-12-22 依赖审计：parse5 升级，Pillow、transformers 临时例外（PR #203）
 - 做了什么：parse5 升到 8.1.1（连带 entities 9.0.0）；Pillow 13.0.0 的 GHSA-rr9w-vmjp-9cg9、transformers 5.14.1 的 GHSA-p9cj-vqc4-6qf6 加例外，都在 2027-01-05 到期（用户 #2212、#2216）。
 - 验证：本地 npm 审计通过；后端审计以 PR CI 为准。
-- 遗留 / 待办：到期前评估 torch 与 transformers（≥5.25.0）一起升级，并重测检索；Pillow 出修复版后升级；orjson 例外 2026-12-27 到期，需复查。
+- 遗留 / 待办：到期前评估 torch 与 transformers（≥5.25.0）一起升级，并重测检索；Pillow 出修复版后升级；orjson 例外已续到 2027-01-05（用户 #2223，仍无修复版），同日复查。
