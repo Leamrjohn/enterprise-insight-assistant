@@ -1,9 +1,24 @@
 """工作流节点共用的阶段、检查点和开关。"""
 
+from typing import Literal
+
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import (  # noqa: F401 - re-exported for nodes
+    action_loop_enabled,
     model_tools_enabled,
 )
+
+
+def _route_after_state_extract(
+    state: WorkflowState,
+) -> Literal["action_loop_node", "planner_node"]:
+    """P2a rollout gate: uses ONLY the server-authenticated company_id."""
+    if (
+        action_loop_enabled(state.get("company_id"))
+        and state.get("routing_feedback") is None
+    ):
+        return "action_loop_node"
+    return "planner_node"
 
 
 def _next_after_plan(plan: dict | None) -> str:

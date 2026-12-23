@@ -20,8 +20,10 @@ from app.modules.workflow.orchestration.nodes import (
     smart_router_node,
     state_extract_node,
 )
+from app.modules.workflow.orchestration.nodes._common import (
+    _route_after_state_extract,
+)
 from app.modules.workflow.orchestration.state import WorkflowState
-from app.modules.workflow.orchestration.toolsets import action_loop_enabled
 from langgraph.graph import END, START, StateGraph
 
 _RESUMABLE_NODES = frozenset(
@@ -56,18 +58,6 @@ def _route_from_start(state: WorkflowState) -> str:
     """Resume only an allow-listed graph node from a database checkpoint."""
     next_node = state.get("resume_next_node")
     return next_node if next_node in _RESUMABLE_NODES else "state_extract_node"
-
-
-def _route_after_state_extract(
-    state: WorkflowState,
-) -> Literal["action_loop_node", "planner_node"]:
-    """P2a rollout gate: uses ONLY the server-authenticated company_id."""
-    if (
-        action_loop_enabled(state.get("company_id"))
-        and state.get("routing_feedback") is None
-    ):
-        return "action_loop_node"
-    return "planner_node"
 
 
 def _route_after_action_loop(

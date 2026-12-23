@@ -13,7 +13,6 @@ from app.modules.analysis.metrics.facts import (
 from app.modules.analysis.planner.facts import (
     asks_all_time,
     limits_time,
-    mentions_time,
 )
 from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.model_governance import model_node_scope
@@ -28,6 +27,9 @@ from app.modules.workflow.orchestration.dispatch import (
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import _effective_question
+from app.modules.workflow.orchestration.nodes.planning_context import (
+    remembers_a_period,
+)
 from app.modules.workflow.orchestration.router import RETRYABLE_DATA_CODES
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
@@ -71,20 +73,11 @@ def _asks_all_time(state: WorkflowState) -> bool:
     The plan and the conversation may carry a period the question leaves out.
     """
     plan = state.get("plan") or {}
-    context = state.get("conversation_context") or {}
-    conversation_state = (
-        state.get("conversation_state") or context.get("conversation_state") or {}
-    )
     return (
         asks_all_time(state["question"])
         and not limits_time(plan.get("resolved_question") or "")
         and not (plan.get("evaluation_scope") or {}).get("period")
-        and "period" not in (conversation_state.get("constraints") or {})
-        and not any(
-            # "以后只看华东" says when the rule starts, not which data to read.
-            mentions_time(item["content"].replace("以后", "").replace("今后", ""))
-            for item in context.get("standing_constraints") or []
-        )
+        and not remembers_a_period(state)
     )
 
 
