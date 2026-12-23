@@ -627,7 +627,7 @@ def keep_extracted_state(db: Session, *, task: AnalysisTask) -> None:
         raise  # the task is out of time, not this step
     except Exception as exc:
         if is_transient_database_error(exc):
-            raise  # the ending cannot commit either; recovery ends the task again
+            raise  # roll the ending back; recovery or redelivery ends the task again
         logger.exception("Task %s ended without its conversation state", task.id)
 
 

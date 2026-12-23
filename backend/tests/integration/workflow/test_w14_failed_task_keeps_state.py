@@ -14,6 +14,7 @@ from app.modules.conversations.state import (
     load_state,
     save_state,
 )
+from app.modules.conversations.state_update import set_subject
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company
 from app.modules.runtime.model_governance import ModelBudgetExceeded
@@ -22,6 +23,7 @@ from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttemp
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.tasks import process_analysis_task
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import text
 from tests.integration.workflow.test_tasks import (
     _delete_created_records,
     create_company_context,
@@ -213,13 +215,36 @@ def test_the_newer_state_of_another_task_is_kept(monkeypatch, frozen_task):
     assert loaded.state == _with_region("华南")
 
 
+def test_a_failed_retry_keeps_the_newer_subject(monkeypatch, frozen_task):
+    db, task_id = frozen_task
+    task, _ = _stored(db, task_id)
+    # The original published July; its retry was frozen with August as subject.
+    assert save_state(
+        db,
+        conversation_id=task.conversation_id,
+        company_id=task.company_id,
+        state=set_subject(empty_state(), ["华东"], "2025-07"),
+        expected_version=0,
+    )
+    before = set_subject(empty_state(), ["华东"], "2025-08")
+    task.context_snapshot = {
+        STATE_SNAPSHOT_KEY: {"state": before, "version": 1, "message_id": 1}
+    }
+    db.commit()
+    extracted = {**before, "constraints": EXTRACTED["constraints"]}
+    _run(monkeypatch, task_id, RuntimeError("boom"), state=extracted)
+    _, loaded = _stored(db, task_id)
+    assert loaded.version == 2
+    assert loaded.state == set_subject(EXTRACTED, ["华东"], "2025-07")
+
+
 def test_a_state_that_cannot_be_saved_does_not_undo_the_failure(
     monkeypatch, frozen_task
 ):
     db, task_id = frozen_task
 
-    def broken(*_a, **_k):
-        raise RuntimeError("state store broken")
+    def broken(db, **_k):
+        db.execute(text("select 1/0"))  # aborts the transaction it runs in
 
     monkeypatch.setattr(execution, "save_state", broken)
     _run(monkeypatch, task_id, RuntimeError("boom"))
