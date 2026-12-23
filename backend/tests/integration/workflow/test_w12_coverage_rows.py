@@ -5,7 +5,7 @@ import pytest
 from app.db.session import set_tenant_scope
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reviews.models import ReviewRequest
-from app.modules.reviews.service import reject_review_request
+from app.modules.reviews.service import approve_review_request, reject_review_request
 from app.modules.workflow.lifecycle.coverage import TaskCoveragePoint
 from app.modules.workflow.lifecycle.execution import claim_execution
 from app.modules.workflow.models import AnalysisTask
@@ -13,7 +13,7 @@ from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.nodes.reviewer import reviewer_node
 from app.modules.workflow.orchestration.nodes.smart_router import smart_router_node
 from sqlalchemy import text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 
 DATA = {
     "status": "ready",
@@ -85,29 +85,48 @@ def test_a_fully_covered_question_is_a_full_answer(db_session, test_user) -> Non
     assert task.answer_result["kind"] == "full_answer"
 
 
+def _review(db, user, task, decide):
+    db.add(
+        CompanyMember(
+            company_id=task.company_id, user_id=user.id, role="admin", status="approved"
+        )
+    )
+    db.flush()
+    request = db.query(ReviewRequest).filter_by(task_id=task.id).one()
+    decide(
+        db,
+        request_id=request.id,
+        company_id=task.company_id,
+        reviewer=user,
+        note=None,
+    )
+    db.refresh(task)
+
+
+def test_an_approved_draft_does_not_write_its_rows_again(
+    db_session, test_user, caplog
+) -> None:
+    task = _save(db_session, test_user, "coverage-approved", review_policy="strict")
+    before = _rows(db_session)
+    assert len(before) == 2
+    _review(db_session, test_user, task, approve_review_request)
+    execution = claim_execution(
+        db_session, task_id=task.id, celery_task_id="p", worker_id="w"
+    )
+    analysis_tasks._publish_approved_draft(db_session, execution.task, execution)
+    db_session.refresh(task)
+    assert task.status == "completed"
+    assert _rows(db_session) == before
+    # A second write would only be logged: its key is taken.
+    assert "without its coverage" not in caplog.text
+
+
 def test_a_rejected_draft_keeps_what_was_found(db_session, test_user) -> None:
     task = _save(db_session, test_user, "coverage-rejected", review_policy="strict")
     assert task.status == "awaiting_review"
     before = _rows(db_session)
     assert [row[2] for row in before] == ["evidence", "unavailable"]
-    db_session.add(
-        CompanyMember(
-            company_id=task.company_id,
-            user_id=test_user.id,
-            role="admin",
-            status="approved",
-        )
-    )
-    db_session.flush()
-    request = db_session.query(ReviewRequest).filter_by(task_id=task.id).one()
-    reject_review_request(
-        db_session,
-        request_id=request.id,
-        company_id=task.company_id,
-        reviewer=test_user,
-        note=None,
-    )
-    db_session.refresh(task)
+    _review(db_session, test_user, task, reject_review_request)
     # The rows say what was found; what the user got is answer_result's to say.
     assert _rows(db_session) == before
     assert task.answer_result["kind"] == "cannot_answer"
@@ -154,3 +173,14 @@ def test_rows_that_cannot_be_saved_do_not_undo_the_answer(
     assert task.status == "completed"
     assert task.report is not None
     assert _rows(db_session) == []
+
+
+def test_a_lost_connection_is_left_to_the_task_retry(
+    db_session, test_user, monkeypatch
+) -> None:
+    def lost(**_kwargs):
+        raise OperationalError("INSERT", {}, Exception("server closed"))
+
+    monkeypatch.setattr(analysis_tasks, "coverage_points", lost)
+    with pytest.raises(OperationalError):
+        _save(db_session, test_user, "coverage-lost")
