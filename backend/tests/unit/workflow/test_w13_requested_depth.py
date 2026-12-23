@@ -96,6 +96,6 @@ def test_the_worker_reads_the_switch_from_the_task(
 
 def test_the_switch_never_reaches_a_prompt() -> None:
     context = {"messages": [], DEPTH_SNAPSHOT_KEY: "diagnostic"}
-    assert nodes.planner._planner_conversation_context(
+    assert nodes.planning_context._conversation(
         {"conversation_context": context}  # type: ignore[typeddict-item]
     ) == {"messages": []}

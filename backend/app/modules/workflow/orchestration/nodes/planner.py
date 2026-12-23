@@ -2,7 +2,6 @@
 
 import re
 
-from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -22,8 +21,6 @@ from app.modules.analysis.planner.planner_decision import (
 )
 from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
-from app.modules.conversations.state import DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY
-from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
@@ -33,6 +30,9 @@ from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import (
     _next_after_plan,
     model_tools_enabled,
+)
+from app.modules.workflow.orchestration.nodes.planning_context import (
+    planning_context,
 )
 from app.modules.workflow.orchestration.router import (
     build_scope_fingerprint,
@@ -72,47 +72,6 @@ def _render_clarification(plan: dict) -> str:
     return "请补充" + "、".join(labels) + example_text + "。"
 
 
-_FROZEN_KEYS = frozenset({DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY, SUMMARY_SNAPSHOT_KEY})
-
-
-def _planner_conversation_context(state: WorkflowState) -> dict | None:
-    """The history the Planner reads; the frozen state and summary are never part of it.
-
-    enforce swaps the regex constraints for the extracted state, as the
-    long-conversation evaluation does; shadow and off leave them as they were.
-    Regex constraints said before the state started tracking (history imported,
-    or older than the mode) are not in the state, so they stay beside it.
-    """
-    context = state.get("conversation_context")
-    if not context or not _FROZEN_KEYS.intersection(context):
-        return context
-    # A snapshot frozen before this field existed: the state saw everything.
-    since = (context.get(STATE_SNAPSHOT_KEY) or {}).get("tracked_since_message_id", 0)
-    context = {k: v for k, v in context.items() if k not in _FROZEN_KEYS}
-    extracted = state.get("conversation_state")
-    if (
-        runtime_settings().conversation_state_mode == "enforce"
-        and extracted is not None
-    ):
-        untracked = [
-            c
-            for c in context.pop("standing_constraints", None) or []
-            if c["id"] < since
-        ]
-        if untracked:
-            context["standing_constraints"] = untracked
-        context["conversation_state"] = extracted
-    return context
-
-
-def _planner_history_summary(state: WorkflowState) -> list[str] | None:
-    """C9c: the summary frozen at task creation, sent only in enforce."""
-    if runtime_settings().conversation_summary_mode != "enforce":
-        return None
-    frozen = (state.get("conversation_context") or {}).get(SUMMARY_SNAPSHOT_KEY)
-    return (frozen or {}).get("items") or None
-
-
 def _time_assumption(
     state: WorkflowState, plan: dict | None
 ) -> tuple[dict | None, str | None]:
@@ -142,16 +101,16 @@ def _planner_node(state: WorkflowState) -> NodeStep:
         and model_tools_enabled(state.get("company_id"))
         else PlannerAgent()
     )
-    history_summary = _planner_history_summary(state)
+    memory = planning_context(state)
     context = {
-        "conversation_context": _planner_conversation_context(state),
-        **({"history_summary": history_summary} if history_summary else {}),
+        "conversation_context": memory.conversation_context,
         **(
-            {"planner_memory": state["planner_memory"]}
-            if state.get("planner_memory")
+            {"history_summary": memory.history_summary}
+            if memory.history_summary
             else {}
         ),
-        **({"core_memory": core} if (core := state.get("core_memory")) else {}),
+        **({"planner_memory": memory.planner_memory} if memory.planner_memory else {}),
+        **({"core_memory": memory.core_memory} if memory.core_memory else {}),
         **(
             {"attachment_context": state["attachment_context"]}
             if state.get("attachment_context")
@@ -250,6 +209,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
         if isinstance(catalog_data, dict)
         else None
     )
+    memory = planning_context(state)
     service = SemanticReviewService()
     try:
         with model_node_scope("semantic_review"):
@@ -257,8 +217,9 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 question=state["question"],
                 proposed_plan=plan,
                 catalog=catalog,
-                conversation_context=_planner_conversation_context(state),
-                history_summary=_planner_history_summary(state),
+                # What the user said, never long-term memory: this is a check.
+                conversation_context=memory.conversation_context,
+                history_summary=memory.history_summary,
                 assumptions=state.get("assumptions"),
             )
             reviewed_plan = enforce_explicit_document_evidence_contract(
