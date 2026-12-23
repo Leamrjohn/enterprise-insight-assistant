@@ -14,6 +14,7 @@ from app.modules.conversations.state import (
     load_state,
     save_state,
 )
+from app.modules.conversations.state_update import set_subject
 from app.modules.identity.models import User
 from app.modules.workflow import tasks
 from app.modules.workflow.models import AnalysisTask
@@ -126,3 +127,55 @@ def test_a_stale_publish_keeps_the_newer_state(
     publish(1, _with_region("华南"))
     loaded = load_state(db_session, conversation.id)
     assert (loaded.version, loaded.state) == (2, _with_region("华南"))
+
+
+def _retry(client, db_session, task: AnalysisTask) -> AnalysisTask:
+    task.status = "failed"
+    db_session.commit()
+    sent = client.post(f"/conversations/{task.conversation_id}/tasks/{task.id}/retry")
+    assert sent.status_code == 202
+    retry = db_session.get(AnalysisTask, sent.json()["task_id"])
+    assert retry is not None
+    return retry
+
+
+def test_a_retry_can_save_over_what_its_original_saved(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    """W1-4: a task that kept its scope and is retried must not lock the retry out."""
+    monkeypatch.setattr(get_settings(), "conversation_state_mode", "shadow")
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    original, message = _send(client, db_session, conversation.id, "以后只看华东区。")
+    before = dict(original.context_snapshot[STATE_SNAPSHOT_KEY])
+    # The original published a partial answer: scope kept, subject moved on.
+    saved = set_subject(_with_region("华东"), ["华东"], "2025-07")
+    tasks._save_conversation_state(db_session, original, saved)
+
+    retry = _retry(client, db_session, original)
+    frozen = retry.context_snapshot[STATE_SNAPSHOT_KEY]
+    assert (frozen["version"], frozen["message_id"]) == (1, message)
+    # "上一期" still refers to what came before the question, not to its answer.
+    assert frozen["state"] == _with_region("华东")
+    db_session.refresh(original)
+    assert original.context_snapshot[STATE_SNAPSHOT_KEY] == before
+
+    done = set_subject(frozen["state"], ["华东"], "2025-08")
+    tasks._save_conversation_state(db_session, retry, done)
+    loaded = load_state(db_session, conversation.id)
+    assert (loaded.version, loaded.state) == (2, done)
+
+
+def test_a_retry_does_not_save_over_another_tasks_state(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "conversation_state_mode", "shadow")
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    original, _ = _send(client, db_session, conversation.id, "以后只看华东区。")
+    newer, _ = _send(client, db_session, conversation.id, "后面都看华南区。")
+    tasks._save_conversation_state(db_session, newer, _with_region("华南"))
+
+    retry = _retry(client, db_session, original)
+    assert retry.context_snapshot == original.context_snapshot
+    tasks._save_conversation_state(db_session, retry, _with_region("华东"))
+    loaded = load_state(db_session, conversation.id)
+    assert (loaded.version, loaded.state) == (1, _with_region("华南"))

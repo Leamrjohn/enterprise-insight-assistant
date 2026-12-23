@@ -99,8 +99,8 @@ class ConversationMessage(Base):
 class ConversationState(Base):
     """Standing constraints and current subject of one conversation (C6).
 
-    Written only by code after a task is published; ``version`` is the
-    optimistic lock, so a stale writer updates nothing.
+    Written only by code when a task is published or ends without a result;
+    ``version`` is the optimistic lock, so a stale writer updates nothing.
     """
 
     __tablename__ = "conversation_states"

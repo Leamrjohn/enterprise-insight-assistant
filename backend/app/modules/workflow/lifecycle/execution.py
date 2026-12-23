@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -10,6 +11,13 @@ from uuid import uuid4
 
 from app.core.settings import EXECUTION_LEASE_SECONDS, get_settings
 from app.db.clock import database_now
+from app.db.errors import is_transient_database_error
+from app.db.session import set_tenant_scope
+from app.modules.conversations.state import (
+    STATE_SNAPSHOT_KEY,
+    load_state,
+    save_state,
+)
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -42,8 +50,11 @@ from app.modules.workflow.models import (
     AnalysisTaskDocument,
     AnalysisTaskInputArtifactVersion,
 )
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 LEASE_SECONDS = EXECUTION_LEASE_SECONDS
 
@@ -531,6 +542,95 @@ def task_execution_exhaustion_reason(
     return None
 
 
+def _extracted_constraints(db: Session, *, task: AnalysisTask) -> dict | None:
+    """The standing scope the task's newest checkpoint holds, if it is trusted."""
+    saved = WorkflowCheckpoint.state_patch["workflow_state"]["conversation_state"]
+    checkpoint = (
+        db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task.id,
+            func.jsonb_typeof(saved) == "object",
+        )
+        .order_by(WorkflowCheckpoint.id.desc())
+        .first()
+    )
+    if checkpoint is None:
+        return None
+    state = _trusted_workflow_state(
+        db,
+        checkpoint,
+        expected_fingerprint=_task_input_fingerprint(db, task_id=task.id),
+    )
+    return state["conversation_state"].get("constraints") if state else None
+
+
+def _another_task_may_save_state(
+    db: Session, *, task: AnalysisTask, message_id: int
+) -> bool:
+    """Whether a newer question, or an unfinished one, froze this state too.
+
+    A failed task saving first would make that task's own save a stale one.
+    Compared by message: a retry has a newer task id but answers the old message.
+    """
+    asked = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, "message_id")]
+    others = db.query(AnalysisTask.id).filter(
+        AnalysisTask.conversation_id == task.conversation_id,
+        AnalysisTask.id != task.id,
+        AnalysisTask.context_snapshot.has_key(STATE_SNAPSHOT_KEY),
+        or_(
+            asked.as_integer() > message_id,
+            AnalysisTask.status.in_(
+                ("queued", "running", "retrying", "awaiting_review")
+            ),
+        ),
+    )
+    return bool(db.query(others.exists()).scalar())
+
+
+def keep_extracted_state(db: Session, *, task: AnalysisTask) -> None:
+    """W1-4: a task that ends without a result keeps the scope its user set.
+
+    Only the constraints: the subject is the last finished analysis, and this
+    is none.  Runs in the transaction that ends the task, before its assistant
+    message is synced: a publish locks the state row and then the conversation.
+    """
+    frozen = (task.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
+    if not frozen or task.conversation_id is None or task.company_id is None:
+        return
+    # The ending's own writes must not be flushed, and fail, inside the try.
+    db.flush()
+    try:
+        # conversation_states has forced RLS; the maintenance jobs set no scope.
+        set_tenant_scope(db, task.company_id)
+        with db.begin_nested():
+            constraints = _extracted_constraints(db, task=task)
+            if constraints is None or constraints == frozen["state"]["constraints"]:
+                return
+            if _another_task_may_save_state(
+                db, task=task, message_id=frozen["message_id"]
+            ):
+                return
+            current = load_state(db, task.conversation_id)
+            save_state(
+                db,
+                conversation_id=task.conversation_id,
+                company_id=task.company_id,
+                state={**current.state, "constraints": constraints},
+                expected_version=frozen["version"],
+                task_id=task.id,
+            )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # roll the ending back; recovery or redelivery ends the task again
+        logger.exception("Task %s ended without its conversation state", task.id)
+
+
 def _sync_failed_assistant_message(db: Session, task: AnalysisTask) -> None:
     """Keep the conversation message consistent when execution fails without a Worker."""
     if getattr(task, "conversation_id", None) is None:
@@ -661,6 +761,7 @@ def claim_execution(
             candidate.active_execution_id = None
             candidate.error_type = error_type
             candidate.error_message = error_message
+            keep_extracted_state(db, task=candidate)
             _sync_failed_assistant_message(db, candidate)
             db.commit()
             _settle_redelivered_events(db, task=candidate)
@@ -1300,6 +1401,7 @@ def recover_expired_executions(
                 task.active_execution_id = None
                 task.error_type = error_type
                 task.error_message = error_message
+                keep_extracted_state(db, task=task)
                 _sync_failed_assistant_message(db, task)
                 append_workflow_event(
                     db,
@@ -1318,6 +1420,8 @@ def recover_expired_executions(
                 task.error_type = "ExecutionLeaseExpired"
                 task.error_message = "执行租约已过期，正在恢复。"
                 task_ids.append(attempt.task_id)
+        # One commit per task: no lock on one conversation waits for another.
+        db.commit()
     db.commit()
     return task_ids
 
@@ -1411,6 +1515,7 @@ def settle_stranded_task(
     task.completed_at = current
     task.error_type = "DeliveryExhausted"
     task.error_message = "任务多次投递失败，已停止重试。"
+    keep_extracted_state(db, task=task)
     if attempt is not None:
         append_workflow_event(
             db,
