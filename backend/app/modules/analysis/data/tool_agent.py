@@ -427,7 +427,11 @@ class _DataToolSession:
         columns = result.data.get("columns") if result.data else []
         rows = result.data.get("rows") if result.data else []
         assessment = assess_query_result(
-            columns=columns, rows=rows, contract=candidate.query_contract
+            sql=candidate.sql,
+            columns=columns,
+            rows=rows,
+            contract=candidate.query_contract,
+            catalog=self._catalog,
         )
         claim_assessment = assess_numeric_assertion(
             _contract(candidate).numeric_assertion,
@@ -593,7 +597,8 @@ class ToolCallingDataAgent(DataAgent):
             return AgentOutput(
                 success=False, attempts=session.attempts, error=reason, error_code=code
             )
-        if session.evidence:
+        # W2-1: once a result could not be judged, "no records" needs the model to submit it.
+        if session.evidence and "invalid_result_shape" not in session.failure_reasons:
             latest = session.evidence[max(session.evidence, key=lambda k: int(k[1:]))]
             return session.output_for(latest)
         if loop.stop_reason == "model_retryable_error":
