@@ -1,9 +1,10 @@
 """Summarize the messages that left a conversation's context window (C9).
 
-Queued after a task is published, outside its transaction.  A summary that
-fails, or is never delivered, is caught up by the next publish: covered_through
-only moves when a summary is saved.  The call is charged to the task that
-queued it, from that task's own summary allowance.
+Requested through the outbox in the transaction that publishes the task, so a
+crash or a broker failure redelivers it.  A model call is never repeated: when
+it fails, or the worker dies after reserving it, the next publish catches up,
+because covered_through only moves when a summary is saved.  The call is charged
+to the task that requested it, from that task's own summary allowance.
 """
 
 import logging
@@ -26,6 +27,10 @@ from app.modules.conversations.summary_update import (
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import model_call_scope
 from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.workflow.delivery.outbox import (
+    claim_conversation_summary_event,
+    settle_conversation_summary_event,
+)
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
 from sqlalchemy import select
@@ -145,10 +150,17 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
 
 @celery_app.task(name="app.modules.workflow.summary_tasks.summarize_conversation")
 def summarize_conversation(task_id: int) -> str:
-    if get_settings().conversation_summary_mode == "off":
-        return "off"
     db = SessionLocal()
     try:
-        return run_summary(db, task_id, get_model_gateway())
+        execution_id = claim_conversation_summary_event(db, task_id=task_id)
+        if execution_id is None:
+            return "no_event"
+        if get_settings().conversation_summary_mode == "off":
+            outcome = "off"
+        else:
+            outcome = run_summary(db, task_id, get_model_gateway())
+        # Not reached after a crash or an exception: the event is redelivered.
+        settle_conversation_summary_event(db, execution_id=execution_id)
+        return outcome
     finally:
         db.close()

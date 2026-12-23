@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, cast
+from uuid import uuid4
 
 from app.db.clock import database_now
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
@@ -16,8 +17,11 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 ANALYSIS_TASK_CREATED = "analysis_task.created"
+CONVERSATION_SUMMARY_REQUESTED = "conversation.summary_requested"
 PUBLISH_LEASE_SECONDS = 30
 DELIVERY_LEASE_SECONDS = 120
+# A summary that crashes this many times is dropped; the next publish catches up.
+MAX_SUMMARY_RUNS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +30,7 @@ class ClaimedAnalysisTaskPublication:
     task_id: int
     execution_id: str
     generation: int
+    event_type: str
 
 
 def create_analysis_task_event(db: Session, *, task_id: int) -> AnalysisTaskOutboxEvent:
@@ -40,6 +45,19 @@ def create_analysis_task_event(db: Session, *, task_id: int) -> AnalysisTaskOutb
     return event
 
 
+def create_conversation_summary_event(db: Session, *, task_id: int) -> None:
+    """Request the summary in the transaction that publishes the task."""
+    db.add(
+        AnalysisTaskOutboxEvent(
+            task_id=task_id,
+            event_type=CONVERSATION_SUMMARY_REQUESTED,
+            payload={"task_id": task_id},
+            status="pending",
+        )
+    )
+    db.flush()
+
+
 def publish_analysis_task_event(
     db: Session,
     *,
@@ -52,7 +70,7 @@ def publish_analysis_task_event(
         return False
     event = db.get(AnalysisTaskOutboxEvent, claim.event_id)
     assert event is not None
-    if event.event_type != ANALYSIS_TASK_CREATED:
+    if event.event_type not in (ANALYSIS_TASK_CREATED, CONVERSATION_SUMMARY_REQUESTED):
         raise ValueError(f"unsupported outbox event type: {event.event_type}")
 
     task_id = event.payload.get("task_id")
@@ -62,10 +80,17 @@ def publish_analysis_task_event(
     enqueue_task = enqueue
     if enqueue_task is None:
         # Import lazily to avoid a service <-> Celery module import cycle.
+        from app.modules.workflow.summary_tasks import summarize_conversation
         from app.modules.workflow.tasks import process_analysis_task
 
+        job = (
+            summarize_conversation
+            if event.event_type == CONVERSATION_SUMMARY_REQUESTED
+            else process_analysis_task
+        )
+
         def _enqueue(value: int) -> object:
-            return cast(Any, process_analysis_task).delay(task_id=value)
+            return cast(Any, job).delay(task_id=value)
 
         enqueue_task = _enqueue
 
@@ -128,8 +153,6 @@ def claim_analysis_task_event_for_publication(
     db: Session, *, event_id: int, lease_seconds: int = PUBLISH_LEASE_SECONDS
 ) -> ClaimedAnalysisTaskPublication | None:
     now = database_now(db)
-    from uuid import uuid4
-
     execution_id = str(uuid4())
     event = (
         db.execute(
@@ -153,12 +176,15 @@ def claim_analysis_task_event_for_publication(
                 publish_generation=AnalysisTaskOutboxEvent.publish_generation + 1,
                 publish_execution_id=execution_id,
                 publish_lease_expires_at=now + timedelta(seconds=lease_seconds),
+                # A summary worker that died must not block its redelivery.
+                worker_execution_id=None,
                 last_error=None,
             )
             .returning(
                 AnalysisTaskOutboxEvent.id,
                 AnalysisTaskOutboxEvent.task_id,
                 AnalysisTaskOutboxEvent.publish_generation,
+                AnalysisTaskOutboxEvent.event_type,
             )
         )
         .mappings()
@@ -169,7 +195,11 @@ def claim_analysis_task_event_for_publication(
         return None
     db.commit()
     return ClaimedAnalysisTaskPublication(
-        event["id"], event["task_id"], execution_id, event["publish_generation"]
+        event["id"],
+        event["task_id"],
+        execution_id,
+        event["publish_generation"],
+        event["event_type"],
     )
 
 
@@ -180,7 +210,12 @@ def mark_analysis_task_event_broker_accepted(
 
     # A Worker's claim locks the task and then this event. Taking them in the same
     # order means the two wait for each other instead of deadlocking.
-    task = db.get(AnalysisTask, claim.task_id, with_for_update=True)
+    # A summary's delivery is not the task's, so it leaves the task alone.
+    task = (
+        db.get(AnalysisTask, claim.task_id, with_for_update=True)
+        if claim.event_type == ANALYSIS_TASK_CREATED
+        else None
+    )
     now = database_now(db)
     updated = db.scalar(
         update(AnalysisTaskOutboxEvent)
@@ -250,6 +285,7 @@ def mark_analysis_task_event_worker_claimed(
         update(AnalysisTaskOutboxEvent)
         .where(
             AnalysisTaskOutboxEvent.task_id == task_id,
+            AnalysisTaskOutboxEvent.event_type == ANALYSIS_TASK_CREATED,
             AnalysisTaskOutboxEvent.status.in_(_UNCLAIMED_EVENT_STATUSES),
         )
         .values(
@@ -285,6 +321,7 @@ def settle_redelivered_analysis_task_events(
         update(AnalysisTaskOutboxEvent)
         .where(
             AnalysisTaskOutboxEvent.task_id == task_id,
+            AnalysisTaskOutboxEvent.event_type == ANALYSIS_TASK_CREATED,
             AnalysisTaskOutboxEvent.status.in_(_UNCLAIMED_EVENT_STATUSES),
         )
         .values(publish_execution_id=None, publish_lease_expires_at=None, **values)
@@ -299,6 +336,7 @@ def cancel_unclaimed_analysis_task_event(db: Session, *, task_id: int) -> bool:
         update(AnalysisTaskOutboxEvent)
         .where(
             AnalysisTaskOutboxEvent.task_id == task_id,
+            AnalysisTaskOutboxEvent.event_type == ANALYSIS_TASK_CREATED,
             AnalysisTaskOutboxEvent.status.in_(
                 ("pending", "publishing", "broker_accepted")
             ),
@@ -312,6 +350,71 @@ def cancel_unclaimed_analysis_task_event(db: Session, *, task_id: int) -> bool:
         .returning(AnalysisTaskOutboxEvent.id)
     )
     return updated is not None
+
+
+def claim_conversation_summary_event(db: Session, *, task_id: int) -> str | None:
+    """Lease the task's open summary event to this worker; None if it may not run.
+
+    The event stays open until it is settled, so the publisher delivers it again
+    once the lease of a worker that died has ended.
+    """
+    event = db.scalar(
+        select(AnalysisTaskOutboxEvent)
+        .where(
+            AnalysisTaskOutboxEvent.task_id == task_id,
+            AnalysisTaskOutboxEvent.event_type == CONVERSATION_SUMMARY_REQUESTED,
+            AnalysisTaskOutboxEvent.status.in_(_UNCLAIMED_EVENT_STATUSES),
+        )
+        .order_by(AnalysisTaskOutboxEvent.id)
+        .limit(1)
+        .with_for_update()
+    )
+    now = database_now(db)
+    if event is None or (
+        event.worker_execution_id is not None
+        and event.publish_lease_expires_at is not None
+        and event.publish_lease_expires_at > now
+    ):
+        db.rollback()
+        return None
+    runs = event.payload.get("runs", 0)
+    event.publish_execution_id = None
+    if runs >= MAX_SUMMARY_RUNS:
+        event.status = "cancelled"
+        event.publish_lease_expires_at = None
+        event.last_error = "summary_runs_exhausted"
+        db.commit()
+        logger.error(
+            "Conversation summary crashed too often; event dropped",
+            extra={"task_id": task_id, "error_code": "summary_runs_exhausted"},
+        )
+        return None
+    execution_id = str(uuid4())
+    # Also takes the event from a publisher that has not recorded acceptance yet.
+    event.status = "broker_accepted"
+    event.worker_execution_id = execution_id
+    event.publish_lease_expires_at = now + timedelta(seconds=DELIVERY_LEASE_SECONDS)
+    event.payload = {**event.payload, "runs": runs + 1}
+    db.commit()
+    return execution_id
+
+
+def settle_conversation_summary_event(db: Session, *, execution_id: str) -> None:
+    """Close the event this worker still owns; a later owner closes its own."""
+    db.execute(
+        update(AnalysisTaskOutboxEvent)
+        .where(
+            AnalysisTaskOutboxEvent.worker_execution_id == execution_id,
+            AnalysisTaskOutboxEvent.event_type == CONVERSATION_SUMMARY_REQUESTED,
+            AnalysisTaskOutboxEvent.status == "broker_accepted",
+        )
+        .values(
+            status="worker_claimed",
+            worker_claimed_at=database_now(db),
+            publish_lease_expires_at=None,
+        )
+    )
+    db.commit()
 
 
 def reconcile_unclaimed_broker_accepted_events(
