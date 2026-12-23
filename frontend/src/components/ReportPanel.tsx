@@ -352,6 +352,19 @@ export function ReportView({
         </section>
       ) : null}
 
+      {report.document_findings?.length ? (
+        <section className="v3-report-group">
+          <h4>资料结论</h4>
+          <ol>
+            {report.document_findings.map((finding, idx) => (
+              <li key={idx}>
+                {finding.statement}（引用 {finding.citation_chunk_ids.join("、")}）
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
+
       {report.document_citations?.length ? (
         <section className="v3-report-group">
           <h4>文档引用</h4>
