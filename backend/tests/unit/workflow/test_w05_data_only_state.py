@@ -16,17 +16,15 @@ STATE = {
 }
 
 
-def _kept(monkeypatch, resume_state, *, saved=None, suspicions=()):
+def _kept(monkeypatch, saved):
     monkeypatch.setattr(
-        analysis_tasks, "latest_workflow_state", lambda _db, attempt_id: saved
-    )
-    monkeypatch.setattr(
-        analysis_tasks, "open_suspicions", lambda _db, **_k: list(suspicions)
+        analysis_tasks, "latest_workflow_state", lambda _db, task_id: saved
     )
     return analysis_tasks._data_only_state(
         None,
-        SimpleNamespace(question="销售额？", user_id=1, company_id=3, data_source_id=5),
-        SimpleNamespace(attempt=SimpleNamespace(id=1), resume_state=resume_state),
+        SimpleNamespace(
+            id=1, question="销售额？", user_id=1, company_id=3, data_source_id=5
+        ),
     )
 
 
@@ -44,11 +42,6 @@ def test_ready_data_is_reported_with_the_document_side_failed(monkeypatch):
 def test_confirmed_no_records_is_kept_too(monkeypatch):
     none = {"status": "insufficient_evidence", "error_code": "no_matching_records"}
     assert _kept(monkeypatch, {**STATE, "data_result": none}) is not None
-
-
-def test_this_attempts_own_state_wins_over_the_resumed_one(monkeypatch):
-    # A replan in this attempt cleared the data the attempt resumed with.
-    assert _kept(monkeypatch, STATE, saved={**STATE, "data_result": None}) is None
 
 
 @pytest.mark.parametrize(
@@ -79,8 +72,3 @@ def test_a_report_that_fails_its_checks_is_not_kept(monkeypatch):
     }
     monkeypatch.setattr(analysis_tasks, "reviewer_node", lambda _state: rejected)
     assert _kept(monkeypatch, STATE) is None
-
-
-def test_a_suspicion_raised_since_the_checkpoint_is_read_again(monkeypatch):
-    mark = {"table": "orders", "key_column": "id", "key_value": "1", "note": "错"}
-    assert _kept(monkeypatch, STATE, suspicions=[mark])["suspected_data"] == [mark]
