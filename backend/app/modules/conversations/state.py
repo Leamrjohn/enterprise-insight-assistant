@@ -21,6 +21,9 @@ STATE_SCHEMA = "conversation-state/v1"
 # The key under which a task's context snapshot freezes the state (M7).  The
 # Planner never sees it: the workflow hands it the state the extractor made.
 STATE_SNAPSHOT_KEY = "conversation_state_snapshot"
+# Decision 57: the user turned on deep analysis for this question.  Only
+# "diagnostic" is stored; code reads it, no prompt does.
+DEPTH_SNAPSHOT_KEY = "requested_analysis_depth"
 
 
 def empty_state() -> dict:

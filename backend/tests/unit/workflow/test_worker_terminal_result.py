@@ -32,6 +32,7 @@ class FakeTaskRecord:
         self.attempt_count = 1
         self.result_summary = None
         self.result_data = None
+        self.context_snapshot = None
         self.error_message = None
         self.created_at = datetime.now(timezone.utc)
         self.updated_at = datetime.now(timezone.utc)

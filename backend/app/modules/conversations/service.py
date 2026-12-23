@@ -19,7 +19,11 @@ from app.modules.conversations.repository import (
     touch_conversation,
 )
 from app.modules.conversations.review_hold import held_in_conversation, without_held
-from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
+from app.modules.conversations.state import (
+    DEPTH_SNAPSHOT_KEY,
+    STATE_SNAPSHOT_KEY,
+    freeze_state,
+)
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
 from app.modules.documents.models import Documents
@@ -214,6 +218,7 @@ def create_conversation_task_service(
     content: str,
     document_ids: list[int] | None = None,
     artifact_version_ids: list[int] | None = None,
+    analysis_depth: str = "point",
     request_id: str | None = None,
 ) -> ConversationTaskBundle | None:
     conversation = get_conversation_service(
@@ -306,6 +311,13 @@ def create_conversation_task_service(
                     window_start_id=history_start,
                 ),
             }
+        if analysis_depth == "diagnostic":
+            conversation_context_snapshot[DEPTH_SNAPSHOT_KEY] = analysis_depth
+        missing_fields = _pending_missing_fields(db, conversation.id)
+        if missing_fields:
+            conversation_context_snapshot["clarification_missing_fields"] = (
+                missing_fields
+            )
         # W0-2a: no held draft reaches the Planner, in history or summary.
         conversation_context_snapshot = without_held(
             conversation_context_snapshot, held_in_conversation(db, conversation.id)
@@ -577,6 +589,26 @@ MAX_STANDING_CONSTRAINT_CHARS = 200
 _STANDING_CONSTRAINT = re.compile(
     r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
 )
+
+
+def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | None:
+    """What the system's question still lacks, when that question is unanswered.
+
+    A failed or cancelled task did not use the user's answer, so it is skipped;
+    any other later task means the question was already dealt with.
+    """
+    latest = (
+        db.query(AnalysisTask.status, AnalysisTask.clarification_missing_fields)
+        .filter(
+            AnalysisTask.conversation_id == conversation_id,
+            AnalysisTask.status.not_in(("failed", "cancelled")),
+        )
+        .order_by(AnalysisTask.id.desc())
+        .first()
+    )
+    if latest is None or latest.status != "needs_clarification":
+        return None
+    return latest.clarification_missing_fields
 
 
 def _state_tracked_since(db: Session, conversation_id: int) -> int | None:
