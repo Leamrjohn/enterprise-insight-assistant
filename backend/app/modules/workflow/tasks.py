@@ -9,12 +9,12 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from threading import Event, Thread
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 from app.core import tracing
 from app.core.celery_app import celery_app
 from app.core.config.snapshot import runtime_settings, task_config_scope
-from app.core.exceptions import RetryableModelError
+from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.logging import (
     execution_attempt_id_context,
     request_id_context,
@@ -92,6 +92,7 @@ from app.modules.workflow.lifecycle.execution import (
     finish_execution,
     finished_workflow_state,
     latest_reviewed_state,
+    latest_workflow_state,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -110,6 +111,8 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.modules.workflow.orchestration.graph import run_analysis
+from app.modules.workflow.orchestration.nodes.reviewer import reviewer_node
+from app.modules.workflow.orchestration.state import WorkflowState
 from app.tool_service.writes import register_platform_writes
 from celery.exceptions import SoftTimeLimitExceeded
 from fastapi.encoders import jsonable_encoder
@@ -502,16 +505,81 @@ def _maintain_execution_lease(execution: ClaimedExecution):
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
 
 
+def _data_only_state(
+    db, record: AnalysisTask, execution: ClaimedExecution
+) -> dict | None:
+    """W0-5: a mixed question stopped before any review keeps the data it already
+    has, reported with the document side as failed.
+
+    The report comes from the same Reviewer, without its semantic review (a model
+    call), so numbers are checked and nothing from the documents is published.
+    """
+    state = (
+        latest_workflow_state(db, attempt_id=execution.attempt.id)
+        or execution.resume_state
+        or {}
+    )
+    data = state.get("data_result") or {}
+    history = state.get("loop_history") or [{}]
+    if (
+        (state.get("plan") or {}).get("route") != "hybrid"
+        # A review that already ran has decided on this data; never go around it.
+        # A document retry clears that review but keeps the data.
+        or state.get("review_result")
+        or history[-1].get("action") == "retry_knowledge"
+        or (
+            data.get("status") != "ready"
+            and data.get("error_code") != "no_matching_records"
+        )
+    ):
+        return None
+    state = {
+        **state,
+        "question": record.question,
+        "user_id": record.user_id,
+        "company_id": record.company_id,
+        "knowledge_result": {
+            "status": "failed",
+            "error_code": "knowledge_stopped_early",
+        },
+        "semantic_review_enabled": False,
+    }
+    if record.company_id is not None and record.data_source_id is not None:
+        # Read again, as a resumed graph does: a mark made since the checkpoint
+        # must still show in the report and hold it for review.
+        state["suspected_data"] = open_suspicions(
+            db, company_id=record.company_id, data_source_id=record.data_source_id
+        )
+    state.update(reviewer_node(cast(WorkflowState, state)))
+    review = state.get("review_result") or {}
+    if not review.get("report") or review.get("review_outcome") == "validation_failed":
+        return None
+    review["semantic_review_error"] = "任务提前停止，未执行证据语义复核。"
+    return state
+
+
 def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
-    """W0-4: on a budget or time stop, publish the last reviewed result.
+    """W0-4: on a budget, time or model service stop, publish the last reviewed
+    result, or (W0-5) the data a mixed question already has.
 
     It goes through the same save path as a normal finish: deterministic
     validation, the review hold, cancellation and lease checks all apply, and
-    the stop reason makes the answer partial.  False when nothing reviewed was kept.
+    the stop reason makes the answer partial.  False when nothing was kept.
     """
-    state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
     record = db.get(AnalysisTask, execution.attempt.task_id)
-    if state is None or record is None:
+    if record is None:
+        return False
+    state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
+    report = state["review_result"]["report"] if state else {}
+    if not (report.get("confirmed_facts") or report.get("document_findings")):
+        # Nothing reviewed, or a review without an answer that a replan followed.
+        try:
+            state = _data_only_state(db, record, execution) or state
+        except Exception:
+            # Called while the task is stopping: the stop must still be recorded.
+            logger.exception("Task %s could not report its kept data", record.id)
+            db.rollback()
+    if state is None:
         return False
     try:
         # A report the final gate would reject is no kept result: the stop
@@ -1326,6 +1394,13 @@ def process_analysis_task(self, task_id: int):
             # W0-6: a spent retry budget is a stop reason too; it must not fall
             # through to the generic "failed without retry" path below.
             if exhausted is not None:
+                if isinstance(exc, RetryableModelError) and _publish_kept_result(
+                    db, execution, "model_service_unavailable"
+                ):
+                    logger.warning(
+                        "Task %s published what it had", task_id, exc_info=True
+                    )
+                    return
                 _fail_exhausted(db, execution, exhausted)
                 return
             if exhausted is None:
@@ -1358,6 +1433,11 @@ def process_analysis_task(self, task_id: int):
         db.rollback()
         db.expire_all()
         if execution is None:
+            return
+        if isinstance(exc, PermanentModelError) and _publish_kept_result(
+            db, execution, "model_service_unavailable"
+        ):
+            logger.warning("Task %s published what it had", task_id, exc_info=True)
             return
         logger.exception("Task %s failed without retry", task_id)
 
