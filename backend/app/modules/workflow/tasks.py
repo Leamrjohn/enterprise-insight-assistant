@@ -99,6 +99,7 @@ from app.modules.workflow.lifecycle.execution import (
     execution_heartbeat_interval_seconds,
     finish_execution,
     finished_workflow_state,
+    keep_extracted_state,
     latest_reviewed_state,
     latest_workflow_state,
     renew_execution_lease,
@@ -952,7 +953,9 @@ def _save_workflow_result(
     )
     if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
-    if task_status != "failed" and not held:
+    if task_status == "failed":
+        keep_extracted_state(db, task=record)
+    elif not held:
         _save_conversation_state(db, record, _state_with_subject(workflow_result))
     if task_status == "waiting_user":
         record.clarification_status = "waiting"
@@ -1092,6 +1095,7 @@ def _finish_exhausted(
     )
     if record is None:
         return False
+    keep_extracted_state(db, task=record)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(
         db,
@@ -1437,6 +1441,7 @@ def process_analysis_task(self, task_id: int):
         )
         if record is None:
             return
+        keep_extracted_state(db, task=record)
         record.duration_ms = _duration_ms(db, record)
         # W0-4: nothing reviewed was kept, so do not say it was.
         record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
@@ -1555,6 +1560,7 @@ def process_analysis_task(self, task_id: int):
             logger.info("Task %s was cancelled while handling an error", task_id)
             return
 
+        keep_extracted_state(db, task=record)
         record.duration_ms = _duration_ms(db, record)
         _sync_assistant_message(
             db,

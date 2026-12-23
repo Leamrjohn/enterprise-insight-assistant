@@ -2,8 +2,9 @@
 
 The state replaces the regex-found standing constraints: what the user asked to
 keep applying, one value per dimension, plus the subject of the last analysis.
-Only code writes it, after a task is published; how a Planner proposal becomes
-a new state is decided in ``state_update.apply_update`` (C6b).
+Only code writes it, when a task is published or ends without a result; how a
+Planner proposal becomes a new state is decided in ``state_update.apply_update``
+(C6b).
 """
 
 from __future__ import annotations
@@ -40,6 +41,8 @@ class LoadedState:
     state: dict
     # 0: the conversation has no row yet, so the first save inserts one.
     version: int
+    # The task that saved this version.
+    last_task_id: int | None = None
 
 
 def load_state(db: Session, conversation_id: int) -> LoadedState:
@@ -50,7 +53,7 @@ def load_state(db: Session, conversation_id: int) -> LoadedState:
     ).scalar_one_or_none()
     if row is None:
         return LoadedState(empty_state(), 0)
-    return LoadedState(copy.deepcopy(row.state), row.version)
+    return LoadedState(copy.deepcopy(row.state), row.version, row.last_task_id)
 
 
 def freeze_state(db: Session, *, conversation_id: int, message_id: int) -> dict:
@@ -58,6 +61,29 @@ def freeze_state(db: Session, *, conversation_id: int, message_id: int) -> dict:
     for the save at publish, and the id of the message the task answers."""
     loaded = load_state(db, conversation_id)
     return {"state": loaded.state, "version": loaded.version, "message_id": message_id}
+
+
+def refreeze_for_retry(
+    db: Session, snapshot: dict | None, *, conversation_id: int, original_task_id: int
+) -> dict | None:
+    """W1-4: a copy of a task's context snapshot whose state its retry can save.
+
+    When the original saved the current version itself, the retry starts from
+    that version and its constraints; the version frozen before it would make
+    the retry's own save a stale one.  The subject stays the one the question
+    was asked about, not what the original made of it.
+    """
+    frozen = (snapshot or {}).get(STATE_SNAPSHOT_KEY)
+    if not snapshot or not frozen:
+        return snapshot
+    current = load_state(db, conversation_id)
+    if current.last_task_id != original_task_id:
+        return snapshot
+    state = {**frozen["state"], "constraints": current.state["constraints"]}
+    return {
+        **snapshot,
+        STATE_SNAPSHOT_KEY: {**frozen, "state": state, "version": current.version},
+    }
 
 
 def save_state(

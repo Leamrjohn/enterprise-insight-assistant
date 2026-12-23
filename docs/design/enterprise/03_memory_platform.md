@@ -44,7 +44,7 @@
 | 层 | 存储 | 作用域 | 写入方式 | 读取方 | 寿命 |
 |---|---|---|---|---|---|
 | 工作记忆 | 工作流状态和检查点（已有） | 任务 | 工作流 | 主链节点 | 随任务审计 |
-| 会话记忆 | `conversation_states`（见上下文设计） | 会话 | 发布事务内由代码更新 | Planner | 随会话 |
+| 会话记忆 | `conversation_states`（见上下文设计） | 会话 | 发布事务内由代码更新；没有结果就结束的任务只存用户提出的约束 | Planner | 随会话 |
 | 情景记忆 | `analysis_memories`（扩展） | 公司 + 用户 | 发布事务内由代码写入 | Planner、证据复核 | TTL + 业务有效期 |
 | 语义记忆 | `company_glossary_terms`（新表） | 公司 | 管理员写入，审批后生效 | Planner、SQL、Knowledge | 版本化 |
 | 偏好记忆 | `user_preferences`（新表） | 用户 | 用户本人通过 API | Planner、报告 | 用户删除前 |
