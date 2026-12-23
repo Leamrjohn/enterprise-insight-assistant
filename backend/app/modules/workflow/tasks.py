@@ -917,7 +917,7 @@ def _save_workflow_result(
         keep_extracted_state(db, task=record)
     elif not held:
         _save_conversation_state(db, record, _state_with_subject(workflow_result))
-    if task_status == "needs_clarification":
+    if task_status == "waiting_user":
         record.clarification_status = "waiting"
         record.clarification_missing_fields = (terminal_result or {}).get(
             "missing_fields"

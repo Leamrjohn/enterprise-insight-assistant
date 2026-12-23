@@ -26,6 +26,7 @@ STOP = {
     "failed",
     "cancelled",
     "needs_clarification",
+    "waiting_user",
     "awaiting_review",
 }
 QUESTION = "华东区2025年8月已交付订单销售额是多少？"

@@ -37,15 +37,15 @@ LONG_DOCUMENT_SELECTION = {
     "file": "../evaluation_smoke/long_documents_v1.json",
     "purpose": "长文档检索：在多份相近文档中找到正确片段",
 }
-STOP_POLLING = {"completed", "partial", "incomplete", "failed", "cancelled", "needs_clarification", "awaiting_review"}
+STOP_POLLING = {"completed", "partial", "incomplete", "failed", "cancelled", "needs_clarification", "waiting_user", "awaiting_review"}
 
 
 def classify(status, passed, timed_out=False):
     if timed_out:
         return "无响应"
-    if passed and status in {"completed", "partial", "incomplete", "needs_clarification"}:
+    if passed and status in {"completed", "partial", "incomplete", "needs_clarification", "waiting_user"}:
         return "成功"
-    return "结果错误" if status in {"completed", "partial", "incomplete", "needs_clarification"} else "失败"
+    return "结果错误" if status in {"completed", "partial", "incomplete", "needs_clarification", "waiting_user"} else "失败"
 
 
 def emit(event, **fields):
@@ -303,9 +303,10 @@ if __name__ == "__main__":
         assert classify("partial", False) == "结果错误"
         assert classify("incomplete", False) == "结果错误"
         assert classify("needs_clarification", True) == "成功"
+        assert classify("waiting_user", True) == "成功"
         assert classify("failed", False) == "失败"
         assert classify("running", False, True) == "无响应"
-        print("6 classification assertions passed")
+        print("7 classification assertions passed")
     elif "--container" in sys.argv:
         try:
             run_container(json.load(sys.stdin))

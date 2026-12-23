@@ -40,6 +40,7 @@ _TERMINAL_OUTCOMES: dict[str, Outcome] = {
     "incomplete": "incomplete",
     "failed": "failed",
     "needs_clarification": "needs_clarification",
+    "waiting_user": "needs_clarification",
 }
 
 # Decision 53 step 2: the outcome is the answer the task recorded.

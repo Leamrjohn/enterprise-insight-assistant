@@ -33,7 +33,7 @@ export const TASK_STATUS_OPTIONS: Array<{ value: TaskStatus; label: string }> = 
   { value: "incomplete", label: "未完成" },
   { value: "failed", label: "处理失败" },
   { value: "cancelled", label: "已取消" },
-  { value: "needs_clarification", label: "请补充信息" },
+  { value: "waiting_user", label: "请补充信息" },
 ];
 
 const STATUS_LABEL_MAP: Record<string, string> = Object.fromEntries(

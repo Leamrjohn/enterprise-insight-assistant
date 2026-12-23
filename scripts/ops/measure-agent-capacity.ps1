@@ -66,7 +66,7 @@ try {
     $workerStartedAt = (docker inspect -f '{{.State.StartedAt}}' $WorkerContainer).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Could not read Worker start time." }
 
-    $terminal = @("completed", "partial", "incomplete", "failed", "cancelled", "needs_clarification")
+    $terminal = @("completed", "partial", "incomplete", "failed", "cancelled", "needs_clarification", "waiting_user")
     $samples = @()
     $deadline = (Get-Date).ToUniversalTime().AddSeconds($TimeoutSeconds)
     do {

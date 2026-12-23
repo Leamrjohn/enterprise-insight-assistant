@@ -9,6 +9,10 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+# The task asked the user something and waits for the answer, which starts a new
+# task.  needs_clarification is the same state in rows from before waiting_user.
+WAITING_FOR_USER = ("waiting_user", "needs_clarification")
+
 
 class Conversation(Base):
     __tablename__ = "conversations"
@@ -54,7 +58,8 @@ class ConversationMessage(Base):
         CheckConstraint(
             "status IN ("
             "'queued', 'running', 'awaiting_review', 'completed', 'partial', "
-            "'failed', 'cancelled', 'needs_clarification', 'incomplete'"
+            "'failed', 'cancelled', 'needs_clarification', 'incomplete', "
+            "'waiting_user'"
             ")",
             name="status_values",
         ),
