@@ -184,6 +184,10 @@ def test_the_memory_rerank_does_not_swallow_it():
             "create_conversation_summary_event",
             lambda db, record: tasks._queue_summary(db, record),
         ),
+        (
+            "coverage_points",
+            lambda db, record: tasks._save_coverage(db, record, {}, None),
+        ),
     ],
 )
 def test_an_optional_step_of_the_task_does_not_swallow_it(
@@ -201,7 +205,7 @@ def test_an_optional_step_of_the_task_does_not_swallow_it(
         context_snapshot={tasks.STATE_SNAPSHOT_KEY: {"version": 1}},
         model_budget_snapshot={"summary_max_calls": 1},
     )
-    db = SimpleNamespace(begin_nested=nullcontext, flush=lambda: None)
+    db = SimpleNamespace(begin_nested=nullcontext, flush=lambda: None, add_all=list)
     with pytest.raises(SoftTimeLimitExceeded):
         step(db, record)
 

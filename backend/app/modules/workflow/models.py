@@ -289,6 +289,7 @@ from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
     WorkflowCheckpoint,  # noqa: F401
 )
+from app.modules.workflow.lifecycle.coverage import TaskCoveragePoint  # noqa: F401
 from app.modules.workflow.lifecycle.execution_attempt import (
     TaskExecutionAttempt,
 )

@@ -20,6 +20,12 @@ class FakeDb:
     def begin_nested(self):
         return nullcontext()
 
+    def flush(self) -> None:
+        return None
+
+    def add_all(self, rows) -> None:
+        list(rows)
+
 
 class FakeTaskRecord:
     def __init__(self) -> None:
