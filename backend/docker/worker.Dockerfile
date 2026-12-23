@@ -24,6 +24,9 @@ RUN pip install --require-hashes -r requirements/base-linux-py312.lock \
     && pip install --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu \
         -r requirements/ml-linux-py312.lock
 
+# transformers must not download and run compute kernels from the Hub at runtime.
+ENV USE_HUB_KERNELS=0
+
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --create-home --shell /usr/sbin/nologin app \
     && mkdir -p /app/logs /app/storage /heartbeat \
