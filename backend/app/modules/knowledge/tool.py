@@ -277,6 +277,16 @@ class RAGTool(Tool):
                             "effective_from": evidence.effective_from,
                             "effective_to": evidence.effective_to,
                             "applies_to": evidence.applies_to,
+                            # W2-2: what the report's citation freezes.
+                            "source": {
+                                "document_name": evidence.document_name,
+                                "version_number": evidence.version_number,
+                                "page_number": evidence.page_number,
+                                "effective_from": evidence.effective_from,
+                                "effective_to": evidence.effective_to,
+                                "document_sha256": evidence.document_sha256,
+                                "content_sha256": evidence.content_sha256,
+                            },
                         }
                         for evidence in evidences
                     ],

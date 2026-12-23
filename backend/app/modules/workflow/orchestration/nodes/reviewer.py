@@ -55,7 +55,11 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
     agent = ReviewerAgent()
     if hasattr(agent, "set_citation_validator"):
         agent.set_citation_validator(
-            partial(validate_citations, company_id=state.get("company_id"))
+            partial(
+                validate_citations,
+                company_id=state.get("company_id"),
+                evidences=(state.get("knowledge_result") or {}).get("evidences") or (),
+            )
         )
     reviewer_context = {
         "plan": state.get("plan") or {},

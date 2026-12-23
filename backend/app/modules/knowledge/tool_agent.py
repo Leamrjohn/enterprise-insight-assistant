@@ -259,7 +259,7 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
             return super().run(input)
         gateway = self._gateway or get_model_gateway()
         session = _KnowledgeToolSession(self, input, gateway)
-        first = session.search(session.brief.render_query())
+        first = session.search(session.brief.question)
         if not first.success:
             return AgentOutput(
                 success=False,

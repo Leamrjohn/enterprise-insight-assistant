@@ -29,6 +29,9 @@ class EvidenceRef:
     effective_from: str | None = None
     effective_to: str | None = None
     applies_to: str | None = None
+    version_number: int | None = None
+    document_sha256: str | None = None
+    content_sha256: str | None = None  # of the whole chunk, also when excerpted
 
 
 @dataclass

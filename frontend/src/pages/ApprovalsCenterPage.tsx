@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { citationSource } from "../components/ReportPanel";
 import type {
   CurrentUser,
   ReviewRequest,
@@ -365,7 +366,7 @@ export function ApprovalsCenterPage({
                       <DraftSection title="引用资料">
                         {req.report_draft.document_citations?.map((c) => (
                           <li key={c.chunk_id}>
-                            [{c.chunk_id}] {c.excerpt}
+                            [{c.chunk_id}] {citationSource(c)}：{c.excerpt}
                           </li>
                         ))}
                       </DraftSection>

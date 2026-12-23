@@ -1,7 +1,20 @@
 /** Structured report & evidence panel with icon+text status badges and strict draft isolation. */
 
 import { useState } from "react";
-import type { Report, Task, TaskStatus } from "../types";
+import type { DocumentCitation, Report, Task, TaskStatus } from "../types";
+
+/** The cited document as it was when retrieved: name, version, page, validity. */
+export function citationSource({ document_id, source }: DocumentCitation): string {
+  return [
+    source?.document_name ?? `文档 #${document_id ?? "未知"}`,
+    source?.version_number && `第 ${source.version_number} 版`,
+    source?.page_number && `第 ${source.page_number} 页`,
+    (source?.effective_from || source?.effective_to) &&
+      `有效期${source.effective_from ? ` ${source.effective_from} ` : ""}至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export interface TaskStatusMeta {
   icon: string;
@@ -380,7 +393,7 @@ export function ReportView({
               <article className="v3-evidence-item" key={cit.chunk_id}>
                 <div className="v3-evidence-head">
                   <strong>
-                    文档 #{cit.document_id ?? "未知"} · 分块 #{cit.chunk_id}
+                    {citationSource(cit)} · 分块 #{cit.chunk_id}
                   </strong>
                   {cit.score !== null && (
                     <small className="v3-tabular">

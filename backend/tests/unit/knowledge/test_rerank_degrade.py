@@ -1,10 +1,9 @@
 """A reranker outage degrades the search only when the caller allowed it."""
 
-from types import SimpleNamespace
-
 import pytest
 from app.modules.analysis.tool_protocol import ToolInput
 from app.modules.knowledge import tool as tool_module
+from app.modules.knowledge.rag.engine import EvidenceRef
 from app.modules.knowledge.tool import RAGTool
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
@@ -21,7 +20,7 @@ class _Db:
 
 
 def _evidence(chunk_id):
-    return SimpleNamespace(
+    return EvidenceRef(
         chunk_id=chunk_id,
         document_id=1,
         content=f"内容{chunk_id}",

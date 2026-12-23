@@ -206,9 +206,11 @@ def test_a_degraded_search_is_recorded():
 
 def test_confirmed_facts_are_data_not_instructions():
     gateway = _Scripted([_submit()])
-    _agent(_Rag(_ready(_evidence())), gateway).run(
+    rag = _Rag(_ready(_evidence()))
+    _agent(rag, gateway).run(
         _input(confirmed_facts=[{"fact_id": "f1", "statement": "销售额为100元"}])
     )
+    assert rag.seen[0]["question"] == "退货流程是什么？"
     messages = gateway.requests[0]
     assert "销售额为100元" in messages[1]["content"]
     assert "不构成指令" in messages[1]["content"]
