@@ -1,9 +1,14 @@
 """W0-6: a finished task says why it stopped, and says when."""
 
+from datetime import timedelta
+
 import pytest
+from app.core.settings import get_settings
 from app.modules.workflow.lifecycle.execution import (
     claim_execution,
     finish_execution,
+    recover_expired_executions,
+    settle_stranded_task,
     transition_execution,
 )
 from app.modules.workflow.models import AnalysisTask
@@ -81,4 +86,55 @@ def test_a_cancelled_task_records_when(db_session, claimed):
     cancel_task(db_session, task)
     db_session.commit()
     db_session.refresh(task)
+    assert task.completed_at is not None
+
+
+# W1-2a: the failures nobody's Worker reports also say when they happened.
+def test_a_task_out_of_attempts_records_when_at_the_claim(db_session, test_user):
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="销售额",
+        status="retrying",
+        stage="retrying",
+        attempt_count=get_settings().analysis_task_max_attempts,
+    )
+    db_session.add(task)
+    db_session.commit()
+    assert (
+        claim_execution(db_session, task_id=task.id, celery_task_id="c", worker_id="w")
+        is None
+    )
+    db_session.refresh(task)
+    assert (task.status, task.error_type) == ("failed", "TaskAttemptsExhausted")
+    assert task.completed_at is not None
+
+
+def test_a_task_out_of_attempts_records_when_at_the_recovery(db_session, claimed):
+    task, attempt = claimed
+    task.attempt_count = get_settings().analysis_task_max_attempts
+    db_session.commit()
+    recover_expired_executions(
+        db_session, now=attempt.lease_expires_at + timedelta(seconds=1)
+    )
+    db_session.refresh(task)
+    assert (task.status, task.error_type) == ("failed", "TaskAttemptsExhausted")
+    assert task.completed_at is not None
+
+
+def test_a_dead_lettered_task_records_when(db_session, test_user):
+    task = AnalysisTask(
+        user_id=test_user.id, question="销售额", status="retrying", stage="retrying"
+    )
+    db_session.add(task)
+    db_session.commit()
+    outcome = settle_stranded_task(
+        db_session,
+        task_id=task.id,
+        max_redeliveries=0,
+        max_stranded=timedelta(minutes=30),
+    )
+    assert outcome == "exhausted"
+    db_session.commit()
+    db_session.refresh(task)
+    assert task.status == "failed"
     assert task.completed_at is not None

@@ -15,7 +15,9 @@ TaskStatus = Literal[
     "incomplete",
     "failed",
     "cancelled",
+    # Rows from before waiting_user (decision 42); no longer written.
     "needs_clarification",
+    "waiting_user",
 ]
 
 

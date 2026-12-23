@@ -18,6 +18,7 @@ export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
   partial: { icon: "△", label: "部分完成", tone: "warning" },
   incomplete: { icon: "◌", label: "未完成", tone: "warning" },
   needs_clarification: { icon: "?", label: "请补充信息", tone: "info" },
+  waiting_user: { icon: "?", label: "请补充信息", tone: "info" },
   failed: { icon: "✕", label: "处理失败", tone: "danger" },
   cancelled: { icon: "⊘", label: "已取消", tone: "neutral" },
 };
@@ -29,8 +30,14 @@ export const TERMINAL_STATUSES = new Set<TaskStatus>([
   "failed",
   "cancelled",
   "needs_clarification",
+  "waiting_user",
   "awaiting_review",
 ]);
+
+/** needs_clarification is waiting_user in tasks from before that status. */
+export function isWaitingForUser(status?: TaskStatus): boolean {
+  return status === "waiting_user" || status === "needs_clarification";
+}
 
 export function TaskStatusBadge({ status }: { status: TaskStatus }) {
   const meta = TASK_STATUS_META[status] ?? {
@@ -116,7 +123,7 @@ export function ReportView({
     );
   }
 
-  if (task.status === "needs_clarification") {
+  if (isWaitingForUser(task.status)) {
     return (
       <section className="v3-report-card v3-report-clarify" role="status">
         <div className="v3-report-head">

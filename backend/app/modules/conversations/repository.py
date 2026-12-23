@@ -1,6 +1,10 @@
 """Database operations for conversations and their display messages."""
 
-from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.conversations.models import (
+    WAITING_FOR_USER,
+    Conversation,
+    ConversationMessage,
+)
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -145,9 +149,7 @@ def get_recent_context_messages(
             ConversationMessage.id < before_message_id,
             ConversationMessage.content.is_not(None),
             # N-15: the system's own question is history the user is answering.
-            ConversationMessage.status.in_(
-                ("completed", "partial", "needs_clarification")
-            ),
+            ConversationMessage.status.in_(("completed", "partial", *WAITING_FOR_USER)),
         )
         .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
         .limit(limit)
