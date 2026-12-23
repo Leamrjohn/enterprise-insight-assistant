@@ -279,23 +279,43 @@ def test_a_later_decision_is_not_hidden_by_an_older_round(
     assert task.result_data.get("report") is None
 
 
-@pytest.mark.parametrize("reviewed", [True, False], ids=["reviewed", "data-only"])
-def test_a_mark_made_since_the_checkpoint_holds_the_kept_report(
-    monkeypatch, company_task, reviewed
-):
-    db = company_task.db
-    task = _task(company_task)
+def _give_it_a_data_source(ct) -> dict:
+    task = _task(ct)
     source = BusinessDataSource(
         company_id=task.company_id,
         name="w04",
         connection_config={"host": "db", "database": "b", "user": "readonly"},
         credential_env_var="BUSINESS_DATABASE_PASSWORD",
     )
-    db.add(source)
-    db.flush()
+    ct.db.add(source)
+    ct.db.flush()
     task.data_source_id = source.id
-    asked_for = {"company_id": task.company_id, "data_source_id": source.id}
-    db.commit()
+    scope = {"company_id": task.company_id, "data_source_id": source.id}
+    ct.db.commit()
+    return scope
+
+
+def test_a_kept_report_that_cannot_be_published_still_ends_the_task(
+    monkeypatch, company_task
+):
+    _give_it_a_data_source(company_task)
+
+    def broken(_db, **_scope):
+        raise ValueError("bug")
+
+    monkeypatch.setattr(analysis_tasks, "open_suspicions", broken)
+    _graph(monkeypatch, _review_then(ModelBudgetExceeded("spent"), company_task.kept))
+    task = _work(company_task)
+    assert task.status == "incomplete"
+    assert task.result_data.get("report") is None
+    assert _stopped_early(task)
+
+
+@pytest.mark.parametrize("reviewed", [True, False], ids=["reviewed", "data-only"])
+def test_a_mark_made_since_the_checkpoint_holds_the_kept_report(
+    monkeypatch, company_task, reviewed
+):
+    asked_for = _give_it_a_data_source(company_task)
 
     def marks(_db, **scope):
         assert scope == asked_for
