@@ -26,6 +26,7 @@ def test_task_state_accepts_only_documented_legal_edges(
         ("awaiting_review", "completed"),
         ("partial", "queued"),
         ("needs_clarification", "completed"),
+        ("waiting_user", "completed"),
         ("unknown", "running"),
     ],
 )

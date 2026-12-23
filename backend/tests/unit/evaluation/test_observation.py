@@ -580,13 +580,14 @@ def test_observation_separates_worker_execution_from_human_review_wait(
     assert observation.human_review_wait_ms == 53000
 
 
+@pytest.mark.parametrize("status", ["waiting_user", "needs_clarification"])
 def test_observation_preserves_needs_clarification_as_a_terminal_outcome(
-    db_session, test_user
+    db_session, test_user, status
 ) -> None:
     task = AnalysisTask(
         user_id=test_user.id,
         question="请分析最近经营情况",
-        status="needs_clarification",
+        status=status,
         stage="completed",
         clarification_status="waiting",
         clarification_missing_fields=["time_range", "region"],

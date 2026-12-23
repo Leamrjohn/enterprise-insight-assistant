@@ -87,6 +87,10 @@ from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.delivery.outbox import create_conversation_summary_event
+from app.modules.workflow.lifecycle.coverage import (
+    TaskCoveragePoint,
+    coverage_points,
+)
 from app.modules.workflow.lifecycle.execution import (
     ClaimedExecution,
     checkpoint_stage,
@@ -719,6 +723,36 @@ def _queue_summary(db, record: AnalysisTask) -> None:
         logger.exception("Task %s published without its summary event", record.id)
 
 
+def _save_coverage(
+    db,
+    record: AnalysisTask,
+    workflow_result: dict[str, Any],
+    report: FinalAnalysisReport | None,
+) -> None:
+    """W1-2a: optional like the summary: missing rows must not cost the answer."""
+    company_id = getattr(record, "company_id", None)
+    if company_id is None:
+        return
+    # The publication's own writes must not be flushed, and fail, inside the try.
+    db.flush()
+    try:
+        with db.begin_nested():
+            db.add_all(
+                TaskCoveragePoint(task_id=record.id, company_id=company_id, **point)
+                for point in coverage_points(
+                    question=record.question,
+                    workflow_result=workflow_result,
+                    report=report,
+                )
+            )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # the publish cannot commit either; the task retry saves it again
+        logger.exception("Task %s published without its coverage", record.id)
+
+
 def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
     """P0.5: the user's display preference and the company's review policy.
 
@@ -910,6 +944,12 @@ def _save_workflow_result(
         logger.info("Task %s execution lost ownership before final publish", record.id)
         return
     db.refresh(record)
+    _save_coverage(
+        db,
+        record,
+        workflow_result,
+        report if decision.report_location != "none" else None,
+    )
     if report is not None and decision.report_location == "report":
         _remember_report(db, record, report)
     if task_status != "failed" and not held:
