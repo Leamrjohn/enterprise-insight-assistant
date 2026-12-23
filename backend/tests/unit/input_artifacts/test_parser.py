@@ -13,6 +13,7 @@ from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
 from openpyxl import Workbook
 from PIL import Image
 from pypdf import PdfWriter
+from pypdf.generic import NameObject, StreamObject
 
 
 def test_parser_normalizes_utf8_text_and_records_document_facts(tmp_path: Path) -> None:
@@ -169,6 +170,26 @@ def test_parser_rejects_encrypted_or_over_page_budget_pdf(tmp_path: Path) -> Non
             original_filename="two-pages.pdf",
             output_directory=tmp_path / "two-pages-result",
             pdf_limits=PdfParseLimits(max_pages=1),
+        )
+
+
+def test_parser_rejects_a_pdf_whose_cmap_exceeds_pypdf_limits(tmp_path: Path) -> None:
+    plain = tmp_path / "plain.pdf"
+    _write_text_pdf(plain, "Quarterly revenue")
+    writer = PdfWriter(clone_from=plain)
+    cmap = StreamObject()
+    cmap.set_data(b"1 beginbfrange\n<000000> <0fffff> <0000>\nendbfrange\n")
+    font = writer.pages[0]["/Resources"]["/Font"]["/F1"]
+    font[NameObject("/ToUnicode")] = writer._add_object(cmap)
+    source = tmp_path / "oversized-cmap.pdf"
+    with source.open("wb") as target:
+        writer.write(target)
+
+    with pytest.raises(InputArtifactParseError, match="pdf_structure_invalid"):
+        parse_input_artifact_file(
+            source_path=source,
+            original_filename="oversized-cmap.pdf",
+            output_directory=tmp_path / "result",
         )
 
 

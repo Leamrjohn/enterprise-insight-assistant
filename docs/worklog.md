@@ -1672,3 +1672,8 @@
 - 做了什么：`test_w13a_resume_state.py` 加 1 条测试，走真实数据库、租约过期、重新认领到流程启动；检查已清空的旧审核不会回来，时间假设和计划还在。
 - 验证：后端 3906 通过、2 失败（`test_check_pins`、`test_tool_context`，本机环境问题）；首轮 2 个计时测试超时，单独重跑通过。放回两个旧 bug，新测试都会失败。
 - 遗留 / 待办：没有真的杀掉运行中的容器。W1-3 还剩：删 3 个数据库列、Planner 读 `clarification_missing_fields`、`analysis_depth` 传递。
+
+## 2026-12-23 pypdf 高危漏洞：6.21.4 升到 7.4.2（分支 fix/pypdf-cmap-dos）
+- 做了什么：升级 `pypdf`，CI 锁和 base 锁用 `update_locks.sh` 的对应步骤重新生成（ML 锁不含它，没重跑）；`parser.py` 改为捕获 `PyPdfError`，恶意 PDF 触发资源上限时记为 `pdf_structure_invalid`，不再让解析任务直接报异常。
+- 验证：新测试在修复前失败、修复后通过；PDF 解析和渲染测试 20 通过；ruff、pyright、check_pins 通过。全量测试和依赖审计交给 CI。
+- 遗留 / 待办：解析结果里的 `parser_version` 写死为 6.18.1，早已和实际版本不符，应改为读取安装版本。PDF 的 `/Filter` 值未知或为 Brotli 时，`pypdf` 抛的 `NotImplementedError`、`DependencyError` 仍没接住（升级前就有）。

@@ -359,7 +359,7 @@ def _parse_pdf(
     try:
         from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
         from pypdf import PdfReader
-        from pypdf.errors import PdfReadError
+        from pypdf.errors import PyPdfError
     except ImportError as exc:
         raise InputArtifactParseError("parser_dependency_unavailable") from exc
 
@@ -460,7 +460,8 @@ def _parse_pdf(
         raise
     except PdfPageRenderError as exc:
         raise InputArtifactParseError(exc.error_code) from exc
-    except (PdfReadError, OSError, ValueError) as exc:
+    # PyPdfError also covers LimitReachedError, raised for resource-exhaustion PDFs.
+    except (PyPdfError, OSError, ValueError) as exc:
         raise InputArtifactParseError("pdf_structure_invalid") from exc
 
     final_empty_page_count = sum(

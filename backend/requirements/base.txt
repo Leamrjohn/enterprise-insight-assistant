@@ -16,7 +16,7 @@ PyJWT>=2.10,<3.0
 argon2-cffi>=23.1,<26.0
 boto3>=1.35,<2.0
 openpyxl==3.1.5
-pypdf==6.21.4
+pypdf==7.4.2
 jieba==0.42.1
 # O2a metrics exporter (app.modules.observability.metrics_exporter).
 prometheus-client==0.22.1
