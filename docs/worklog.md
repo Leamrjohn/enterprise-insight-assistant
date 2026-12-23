@@ -1682,4 +1682,4 @@
 - 做了什么：`parser.py` 接住 `/Filter` 未知（记 `pdf_structure_invalid`）和缺 Brotli（记 `parser_dependency_unavailable`）两类异常；PDF 的 `parser_version` 改读实际安装版本。
 - 验证：3 个新断言修改前失败、修改后通过；本机解析测试、ruff、pyright 通过，全量交给 CI。
 - 遗留 / 待办：XLSX 的 `parser_version` 仍写死 `3.1.5`（目前与锁定版本一致）。
-
+- PR：https://github.com/Leamrjohn/enterprise-insight-assistant/pull/219
