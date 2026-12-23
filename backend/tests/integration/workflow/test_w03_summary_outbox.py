@@ -28,6 +28,8 @@ def published(monkeypatch, task_row):  # noqa: F811
     db, task_id = task_row
     monkeypatch.setattr(get_settings(), "conversation_summary_mode", "shadow")
     monkeypatch.setattr(analysis_tasks, "run_analysis", lambda *_a, **_k: KEPT)
+    # These tests replace run_summary; building a real gateway needs a model key.
+    monkeypatch.setattr(summary_tasks, "get_model_gateway", lambda: None)
     task = db.get(AnalysisTask, task_id)
     conversation = Conversation(user_id=task.user_id)
     db.add(conversation)
