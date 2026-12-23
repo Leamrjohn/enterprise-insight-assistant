@@ -95,7 +95,7 @@ Set-Location frontend; $env:VITE_PROXY_TARGET='http://127.0.0.1:8001'; npm run d
 docker stop agent-test-pg agent-test-redis
 ```
 
-Windows 上有 5 个评测夹具哈希测试会失败（`test_thresholds.py` 4 个、`test_business_evaluation.py` 1 个），原因是 Git 把换行符转成了 CRLF，CI 上能过。除此之外的失败都要当真查。
+评测测试按夹具文件的字节算哈希，`.gitattributes` 让 `backend/tests/fixtures/` 下的 JSON 一律以 LF 检出。这条规则之前就有的检出，Git 不会自动重写旧文件：先确认 `git status --short backend/tests/fixtures` 没有输出，再运行 `git ls-files backend/tests/fixtures | ForEach-Object { Remove-Item -LiteralPath $_ }; git checkout -- backend/tests/fixtures`。
 
 上面的本地运行没有 Worker，只能看界面和接口，不能跑分析任务。完整服务的启停见 README；运维脚本只能在启动那组容器的检出目录里用。
 
