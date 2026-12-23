@@ -463,9 +463,11 @@ def test_a_failed_reviewer_stops_as_failed_even_when_evidence_is_ready() -> None
     }
 
 
+# The reviewer writes an answer in both rounds, so the state carries one.
 _REJECTED_ROUNDS = {
     # Reviewer's validation rejected the answer: replan.
     "validation_failure": {
+        "final_answer": "销售额为 100。",
         "data_result": {"status": "ready"},
         "review_result": {
             "answer_validation": {
@@ -477,6 +479,7 @@ _REJECTED_ROUNDS = {
     },
     # Data asked for a repair: replan.
     "data_repairable_error": {
+        "final_answer": "可用数据不足以回答该问题。",
         "data_outcome": {
             "status": "repairable_error",
             "output": {},

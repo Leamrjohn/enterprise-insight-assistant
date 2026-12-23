@@ -107,6 +107,7 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
             # This round was rejected; never let it publish as completed.
             # Data that asked for a repair is insufficient evidence; a failed
             # validation keeps its outcome and decide_completion makes it partial.
+            # Without any answer the outcome below is failed, as decide_completion says.
             existing_terminal = {
                 **existing_terminal,
                 "reason": reason,
@@ -127,6 +128,7 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
             else "failed"
             if reason == "non_retryable_or_unknown_failure"
             or reason.endswith(("_denied", "_failed"))
+            or (reason in BLOCKED_RETRY_REASONS and not state.get("final_answer"))
             else "completed"
         )
         return NodeStep(
