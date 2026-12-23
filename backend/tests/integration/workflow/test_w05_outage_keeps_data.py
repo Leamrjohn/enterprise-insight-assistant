@@ -21,6 +21,7 @@ from app.modules.organizations.models import Company
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.orchestration import nodes
 from app.modules.workflow.tasks import process_analysis_task
+from celery.exceptions import SoftTimeLimitExceeded
 from openai import APIConnectionError, BadRequestError
 from pydantic import SecretStr
 from tests.integration.workflow.test_round2_race_repro import (  # noqa: F401
@@ -64,7 +65,7 @@ def outage(monkeypatch):
     """Start the task as if the data node had just finished; the provider then
     answers with the given script, its last entry repeated."""
 
-    def start(*script, route="hybrid", data=READY):
+    def start(*script, route="hybrid", data=READY, before=()):
         calls = []
 
         def create(**_kwargs):
@@ -114,6 +115,10 @@ def outage(monkeypatch):
 
         def run(*args, resume_next_node=None, resume_state=None, **kwargs):
             if resume_next_node is None:
+                for state in before:
+                    kwargs["checkpoint_callback"](
+                        "reviewer_node", "smart_router_node", state
+                    )
                 kwargs["checkpoint_callback"]("data_node", "knowledge_node", after_data)
                 resume_next_node, resume_state = "knowledge_node", after_data
             return real(
@@ -200,6 +205,31 @@ def test_an_outage_that_eats_the_budget_publishes_the_ready_data(outage, worker)
     assert len(calls) == 4
 
 
+def test_the_time_limit_publishes_the_ready_data(outage, worker):
+    outage(SoftTimeLimitExceeded())
+    _assert_data_published(worker.run(), "task_deadline_exceeded")
+
+
+def test_data_found_after_a_replan_wins_over_the_empty_first_round(outage, worker):
+    empty_round = {
+        "plan": {"action": "analyze", "route": "hybrid"},
+        "final_answer": "数据不足。",
+        "review_result": {
+            "review_status": "partial",
+            "review_outcome": "partial",
+            "report": {
+                "status": "partial",
+                "executive_summary": "数据不足。",
+                "limitations": [
+                    {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}
+                ],
+            },
+        },
+    }
+    outage(REFUSED, before=[empty_round])
+    _assert_data_published(worker.run(), "model_service_unavailable")
+
+
 def test_confirmed_no_records_is_published(outage, worker):
     outage(REFUSED, data=NO_RECORDS)
     task = worker.run()
@@ -209,7 +239,11 @@ def test_confirmed_no_records_is_published(outage, worker):
 
 def test_an_outage_in_the_support_check_keeps_the_answer(outage, worker):
     outage(WRITTEN, REFUSED)
-    knowledge = worker.run().result_data["knowledge_result"]
+    task = worker.run()
+    assert task.status == "completed"
+    assert task.answered_partially
+    assert task.result_data["report"]["confirmed_facts"]
+    knowledge = task.result_data["knowledge_result"]
     assert knowledge["error_code"] == "knowledge_support_unverified"
     assert [item["chunk_id"] for item in knowledge["evidences"]] == [7]
 

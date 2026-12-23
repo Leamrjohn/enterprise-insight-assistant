@@ -520,10 +520,13 @@ def _data_only_state(
         or {}
     )
     data = state.get("data_result") or {}
+    history = state.get("loop_history") or [{}]
     if (
         (state.get("plan") or {}).get("route") != "hybrid"
-        # A review that already ran has decided; never go around it.
+        # A review that already ran has decided on this data; never go around it.
+        # A document retry clears that review but keeps the data.
         or state.get("review_result")
+        or history[-1].get("action") == "retry_knowledge"
         or (
             data.get("status") != "ready"
             and data.get("error_code") != "no_matching_records"
@@ -537,7 +540,7 @@ def _data_only_state(
         "company_id": record.company_id,
         "knowledge_result": {
             "status": "failed",
-            "error_code": "knowledge_model_unavailable",
+            "error_code": "knowledge_stopped_early",
         },
         "semantic_review_enabled": False,
     }
@@ -567,14 +570,15 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     if record is None:
         return False
     state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
-    if state is None:
+    report = state["review_result"]["report"] if state else {}
+    if not (report.get("confirmed_facts") or report.get("document_findings")):
+        # Nothing reviewed, or a review without an answer that a replan followed.
         try:
-            state = _data_only_state(db, record, execution)
+            state = _data_only_state(db, record, execution) or state
         except Exception:
             # Called while the task is stopping: the stop must still be recorded.
             logger.exception("Task %s could not report its kept data", record.id)
             db.rollback()
-            return False
     if state is None:
         return False
     try:
@@ -1393,6 +1397,9 @@ def process_analysis_task(self, task_id: int):
                 if isinstance(exc, RetryableModelError) and _publish_kept_result(
                     db, execution, "model_service_unavailable"
                 ):
+                    logger.warning(
+                        "Task %s published what it had", task_id, exc_info=True
+                    )
                     return
                 _fail_exhausted(db, execution, exhausted)
                 return
@@ -1430,6 +1437,7 @@ def process_analysis_task(self, task_id: int):
         if isinstance(exc, PermanentModelError) and _publish_kept_result(
             db, execution, "model_service_unavailable"
         ):
+            logger.warning("Task %s published what it had", task_id, exc_info=True)
             return
         logger.exception("Task %s failed without retry", task_id)
 
