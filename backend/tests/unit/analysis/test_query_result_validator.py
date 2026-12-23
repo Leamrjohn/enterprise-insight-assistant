@@ -155,6 +155,11 @@ def test_a_labelled_empty_total_of_a_not_null_column_is_no_records(kind, measure
         LABELLED.format("SUM(o.total_amount) FILTER (WHERE o.id > 1)"),
         LABELLED.format("SUM(CASE WHEN o.id > 1 THEN o.total_amount END)"),
         LABELLED.format("SUM(o.total_amount) OVER ()"),
+        LABELLED.format("SUM(o.total_amount) / COUNT(*) OVER ()"),
+        LABELLED.format(
+            "(SELECT x.s FROM (SELECT SUM(total_amount) AS s, ROW_NUMBER() OVER "
+            "(ORDER BY id) AS rn FROM sales_orders GROUP BY id) x WHERE x.rn = 1)"
+        ),
         GROUPED,
         # The measure is found through a CTE, a subquery, a star and a scalar subquery.
         (

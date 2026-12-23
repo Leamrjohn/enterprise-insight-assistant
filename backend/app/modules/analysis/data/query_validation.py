@@ -132,10 +132,17 @@ _ROW_POSITION = (
 )
 
 
+def _unwrapped(node: exp.Expression) -> exp.Expression:
+    while isinstance(node, exp.Alias | exp.Paren | exp.Cast | exp.Round):
+        node = node.this
+    return node
+
+
 def _is_measure(output: exp.Expression, scope: Scope) -> bool:
     """The column comes from an aggregate, here or in a query it reads."""
-    if output.find(*_ROW_POSITION) is not None or any(
-        isinstance(window.this, exp.Count) for window in output.find_all(exp.Window)
+    node = _unwrapped(output)
+    if isinstance(node, exp.Window) and isinstance(
+        node.this, (*_ROW_POSITION, exp.Count)
     ):
         return False
     if output.find(exp.AggFunc) is not None:
@@ -176,9 +183,7 @@ def _proves_no_records(
         return False
     measured = set()
     for output in statement.selects:
-        node = output
-        while isinstance(node, exp.Alias | exp.Paren | exp.Cast | exp.Round):
-            node = node.this
+        node = _unwrapped(output)
         if isinstance(node, exp.Sum | exp.Avg | exp.Min | exp.Max):
             column = node.this
             table = (
