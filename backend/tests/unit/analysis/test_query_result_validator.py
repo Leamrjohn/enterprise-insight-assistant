@@ -167,6 +167,14 @@ def test_a_labelled_empty_total_of_a_not_null_column_is_no_records(kind, measure
             "FROM regions r"
         ),
         f"SELECT '华东' AS 区域, SUM(t.s) AS 销售额 FROM {SALES} AS t",
+        (
+            f"WITH t AS {SALES} SELECT '华东' AS 区域, (SELECT x.s FROM t x) AS 销售额 "
+            "FROM regions r"
+        ),
+        (
+            "SELECT u.a AS 区域, u.b AS 销售额 FROM (SELECT '华东' AS a, NULL AS b "
+            "UNION ALL SELECT '华东', SUM(o.total_amount) FROM sales_orders o) u"
+        ),
     ],
 )
 def test_an_empty_measure_that_proves_nothing_is_neither_evidence_nor_no_records(sql):
@@ -206,3 +214,37 @@ def test_a_null_total_beside_a_zero_count_stays_evidence():
     sql = "SELECT '华东' AS 区域, COUNT(o.id) AS 数量, SUM(o.total_amount) AS 销售额 FROM sales_orders o"
     columns = ("区域", "数量", "销售额")
     assert _status(sql, [("华东", 0, None)], columns=columns) == "supported"
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        "RANK() OVER (ORDER BY t.s DESC)",
+        "ROW_NUMBER() OVER (ORDER BY t.s DESC)",
+        "COUNT(*) OVER ()",
+    ],
+)
+def test_a_rank_beside_an_empty_measure_is_not_a_measured_value(position):
+    """The real first place is hidden below a region without any sales."""
+    sql = (
+        f"WITH t AS {SALES} SELECT r.name AS 区域, {position} AS 排名, t.s AS 销售额 "
+        "FROM regions r LEFT JOIN t ON t.region_code = r.code LIMIT 1"
+    )
+    columns = ("区域", "排名", "销售额")
+    assert _status(sql, [("新区", 1, None)], columns=columns) == "invalid_result_shape"
+
+
+def test_empty_totals_of_two_joined_tables_do_not_prove_there_are_no_records():
+    """Orders without invoices: the inner join is empty, the orders are not."""
+    catalog = SnapshotCatalog(
+        tables={},
+        joins=frozenset(),
+        not_null_columns=frozenset({("sales_orders", "a"), ("invoices", "b")}),
+    )
+    sql = (
+        "SELECT '华东' AS 区域, SUM(o.a) AS 订单额, SUM(i.b) AS 开票额 "
+        "FROM sales_orders o JOIN invoices i ON i.order_id = o.id"
+    )
+    columns = ("区域", "订单额", "开票额")
+    status = _status(sql, [("华东", None, None)], columns=columns, catalog=catalog)
+    assert status == "invalid_result_shape"

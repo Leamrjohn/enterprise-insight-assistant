@@ -4,6 +4,7 @@ import json
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -269,24 +270,22 @@ def test_a_label_beside_an_empty_total_goes_back_to_the_model():
     assert result.success and result.evidence[0]["rows"] == [["3"]]
 
 
-def test_an_earlier_no_records_is_not_reported_after_a_result_nobody_can_judge():
+@pytest.mark.parametrize("unclear_first", [True, False])
+def test_no_records_beside_a_result_nobody_can_judge_is_not_taken_unasked(
+    unclear_first,
+):
     empty = ToolOutput(success=True, data={"columns": ["订单数"], "rows": []})
-    unclear = _run_sql("c2", sql=REGION_SQL, contract=REGION_CONTRACT)
-
-    def run(calls, outputs):
-        gateway = _Scripted([*calls, ToolChatResponse("查不到。")])
-        agent = _agent(gateway, _SqlTool([*outputs, _ok()]))
-        agent._sql_generator = SimpleNamespace(
-            generate=lambda *a, **k: SQLCandidate(sql=SQL, purpose="p")
-        )
-        return agent.run(_input())
-
-    # The fixed route decides; in the other order the later "no records" stands.
-    output = run([_run_sql(), unclear], [empty, EMPTY_REGION])
-    assert output.attempts["switched_to_fixed"] == "answered_in_text"
-    output = run([unclear, _run_sql()], [EMPTY_REGION, empty])
-    assert output.error_code == "no_matching_records"
-    assert "switched_to_fixed" not in output.attempts
+    steps = [
+        (_run_sql("c1", sql=REGION_SQL, contract=REGION_CONTRACT), EMPTY_REGION),
+        (_run_sql("c2"), empty),
+    ]
+    calls, outputs = zip(*(steps if unclear_first else steps[::-1]), strict=True)
+    gateway = _Scripted([*calls, ToolChatResponse("查不到。")])
+    agent = _agent(gateway, _SqlTool([*outputs, _ok()]))
+    agent._sql_generator = SimpleNamespace(
+        generate=lambda *a, **k: SQLCandidate(sql=SQL, purpose="p")
+    )
+    assert agent.run(_input()).attempts["switched_to_fixed"] == "answered_in_text"
 
 
 def test_an_unknown_evidence_id_is_refused():

@@ -121,25 +121,51 @@ def _empty_measures(
     )
 
 
+# These count or order the result's own rows: a value here measures no business data.
+_ROW_POSITION = (
+    exp.RowNumber,
+    exp.Rank,
+    exp.DenseRank,
+    exp.PercentRank,
+    exp.CumeDist,
+    exp.Ntile,
+)
+
+
 def _is_measure(output: exp.Expression, scope: Scope) -> bool:
-    """The column comes from an aggregate, here or in the CTE or subquery it reads."""
+    """The column comes from an aggregate, here or in a query it reads."""
+    if output.find(*_ROW_POSITION) is not None or any(
+        isinstance(window.this, exp.Count) for window in output.find_all(exp.Window)
+    ):
+        return False
     if output.find(exp.AggFunc) is not None:
         return True
     for column in output.find_all(exp.Column):
         source = scope.sources.get(column.table)
-        if isinstance(source, Scope) and any(
-            inner.alias_or_name == column.name and _is_measure(inner, source)
-            for inner in source.expression.selects
-        ):
-            return True
-    return False
+        if isinstance(source, Scope):
+            names = source.expression.named_selects
+            if column.name in names and _measured_at(source, names.index(column.name)):
+                return True
+    nodes = {id(node) for node in output.walk()}
+    return any(
+        id(inner.expression) in nodes and _measured_at(inner, 0)
+        for inner in scope.subquery_scopes
+    )
+
+
+def _measured_at(scope: Scope, index: int) -> bool:
+    if scope.union_scopes:
+        return any(_measured_at(branch, index) for branch in scope.union_scopes)
+    outputs = scope.expression.selects
+    return index < len(outputs) and _is_measure(outputs[index], scope)
 
 
 def _proves_no_records(
     statement: exp.Query, scope: Scope, catalog: SnapshotCatalog | None
 ) -> bool:
-    """Only constants beside plain aggregates of NOT NULL columns, over tables and
-    without GROUP BY: such an aggregate is NULL only when no row was aggregated.
+    """Only constants beside plain aggregates of one table's NOT NULL columns, without
+    GROUP BY: such an aggregate is NULL only when no row was aggregated.  Totals of two
+    joined tables are not: orders without invoices would leave both empty.
 
     shortcut: NaN is masked to NULL before this (sql_executor), so a stored NaN also
     ends here; pass a flag from the executor if real data can hold NaN.
@@ -148,6 +174,7 @@ def _proves_no_records(
         return False
     if not all(isinstance(source, exp.Table) for source in scope.sources.values()):
         return False
+    measured = set()
     for output in statement.selects:
         node = output
         while isinstance(node, exp.Alias | exp.Paren | exp.Cast | exp.Round):
@@ -164,6 +191,7 @@ def _proves_no_records(
                 or (table.name, column.name) not in catalog.not_null_columns
             ):
                 return False
+            measured.add(column.table)
         elif output.find(exp.Column, exp.AggFunc, exp.Query) is not None:
             return False
-    return True
+    return len(measured) == 1

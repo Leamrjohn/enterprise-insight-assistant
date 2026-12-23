@@ -462,7 +462,6 @@ class _DataToolSession:
             )
         evidence_id = f"E{len(self.evidence) + 1}"
         self.evidence[evidence_id] = evidence
-        self.failure_reasons.pop("invalid_result_shape", None)
         if assessment.status == "supported":
             # Numbers reach the report from the evidence, never from the model,
             # so another round to confirm a result would only cost tokens.
@@ -598,7 +597,7 @@ class ToolCallingDataAgent(DataAgent):
             return AgentOutput(
                 success=False, attempts=session.attempts, error=reason, error_code=code
             )
-        # W2-1: a later result that could not be judged outweighs an earlier "no records".
+        # W2-1: once a result could not be judged, "no records" needs the model to submit it.
         if session.evidence and "invalid_result_shape" not in session.failure_reasons:
             latest = session.evidence[max(session.evidence, key=lambda k: int(k[1:]))]
             return session.output_for(latest)
