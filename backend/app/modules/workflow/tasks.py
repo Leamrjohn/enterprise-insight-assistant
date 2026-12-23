@@ -9,7 +9,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from threading import Event, Thread
 from time import monotonic
-from typing import Any, cast
+from typing import Any
 
 from app.core import tracing
 from app.core.celery_app import celery_app
@@ -82,6 +82,7 @@ from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
+from app.modules.workflow.delivery.outbox import create_conversation_summary_event
 from app.modules.workflow.lifecycle.execution import (
     ClaimedExecution,
     checkpoint_stage,
@@ -109,7 +110,6 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.modules.workflow.orchestration.graph import run_analysis
-from app.modules.workflow.summary_tasks import summarize_conversation
 from app.tool_service.writes import register_platform_writes
 from celery.exceptions import SoftTimeLimitExceeded
 from fastapi.encoders import jsonable_encoder
@@ -605,23 +605,23 @@ def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> N
         logger.exception("Task %s published without its report memory", record.id)
 
 
-def _queue_summary(record: AnalysisTask) -> None:
-    """C9: summarize once the publish is committed.
-
-    Best effort: a summary not queued here is caught up by the next publish.
-    """
+def _queue_summary(db, record: AnalysisTask) -> None:
+    """C9: request the summary in the publishing transaction; Beat delivers it."""
     if get_settings().conversation_summary_mode == "off":
         return
     if record.conversation_id is None:
         return
     if "summary_max_calls" not in (record.model_budget_snapshot or {}):
         return
+    # The publication's own writes must not be flushed, and fail, inside the try.
+    db.flush()
     try:
-        cast(Any, summarize_conversation).delay(task_id=record.id)
-    except Exception as exc:  # noqa: BLE001 - the next publish catches up
-        logger.warning(
-            "Task %s summary was not queued: %s", record.id, type(exc).__name__
-        )
+        with db.begin_nested():
+            create_conversation_summary_event(db, task_id=record.id)
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # the publish cannot commit either; the task retry saves it again
+        logger.exception("Task %s published without its summary event", record.id)
 
 
 def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
@@ -829,9 +829,9 @@ def _save_workflow_result(
         status=task_status,
         content=shown_answer or GENERIC_WORKER_FAILURE_MESSAGE,
     )
-    db.commit()
     if task_status != "failed" and not held:
-        _queue_summary(record)
+        _queue_summary(db, record)
+    db.commit()
 
 
 def _publish_approved_draft(
@@ -900,8 +900,8 @@ def _publish_approved_draft(
     _save_conversation_state(db, record, held_state)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(db, record, status=approved.task_status, content=summary)
+    _queue_summary(db, record)  # held drafts were kept out of the summary until now
     db.commit()
-    _queue_summary(record)  # held drafts were kept out of the summary until now
 
 
 def _queue_seconds(record: AnalysisTask) -> float | None:
