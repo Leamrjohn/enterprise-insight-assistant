@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
@@ -55,6 +55,37 @@ def get_chunks_by_document_id(
 
 def text_sha256(column):
     return func.encode(func.sha256(func.convert_to(column, "UTF8")), "hex")
+
+
+def passage_versions(
+    db: Session, *, company_id: int, chunk_ids: Collection[int]
+) -> dict[int, dict]:
+    """What a citation freezes about each passage: its document's version and both
+    text hashes.  Only for the few passages a search returns: it hashes the whole
+    document once per passage."""
+    rows = (
+        db.query(
+            DocumentChunk.id,
+            Documents.version_number,
+            text_sha256(Documents.content),
+            text_sha256(DocumentChunk.content),
+        )
+        .join(Documents, Documents.id == DocumentChunk.document_id)
+        .filter(
+            DocumentChunk.company_id == company_id,
+            Documents.company_id == company_id,
+            DocumentChunk.id.in_(chunk_ids),
+        )
+        .all()
+    )
+    return {
+        chunk_id: {
+            "version_number": version_number,
+            "document_sha256": document_sha256,
+            "content_sha256": content_sha256,
+        }
+        for chunk_id, version_number, document_sha256, content_sha256 in rows
+    }
 
 
 def standing_citations(

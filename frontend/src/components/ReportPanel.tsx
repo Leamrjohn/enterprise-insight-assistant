@@ -9,8 +9,8 @@ export function citationSource({ document_id, source }: DocumentCitation): strin
     source?.document_name ?? `文档 #${document_id ?? "未知"}`,
     source?.version_number && `第 ${source.version_number} 版`,
     source?.page_number && `第 ${source.page_number} 页`,
-    source?.effective_from &&
-      `有效期 ${source.effective_from} 至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
+    (source?.effective_from || source?.effective_to) &&
+      `有效期${source.effective_from ? ` ${source.effective_from} ` : ""}至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
   ]
     .filter(Boolean)
     .join(" · ");
