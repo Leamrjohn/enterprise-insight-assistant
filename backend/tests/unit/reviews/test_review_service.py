@@ -271,6 +271,7 @@ def test_rejection_keeps_draft_unpublished_with_explicit_publication_state(
 
     assert rejected is not None
     assert rejected.status == "incomplete"
+    assert rejected.completed_at is not None
     assert rejected.report is None
     assert rejected.result_data["publication"] == {
         "decision": "not_published",

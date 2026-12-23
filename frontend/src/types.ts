@@ -1,5 +1,5 @@
 export type Role = "owner" | "admin" | "analyst" | "viewer";
-export type TaskStatus = "queued" | "running" | "retrying" | "awaiting_review" | "completed" | "partial" | "incomplete" | "failed" | "cancelled" | "needs_clarification";
+export type TaskStatus = "queued" | "running" | "retrying" | "awaiting_review" | "completed" | "partial" | "incomplete" | "failed" | "cancelled" | "needs_clarification" | "waiting_user";
 
 export type OutputMode = "auto" | "answer" | "report";
 export type ReviewPolicy = "off" | "auto" | "strict";

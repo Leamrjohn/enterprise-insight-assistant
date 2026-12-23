@@ -26,6 +26,7 @@ STOP_POLLING = {
     "failed",
     "cancelled",
     "needs_clarification",
+    "waiting_user",
     "awaiting_review",
 }
 

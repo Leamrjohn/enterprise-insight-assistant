@@ -41,7 +41,7 @@ PUBLISHED = ("completed", "completed", "published", "report", "report_validated"
         (
             "needs_clarification",
             (
-                "needs_clarification",
+                "waiting_user",
                 "completed",
                 "not_applicable",
                 "none",
