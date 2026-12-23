@@ -9,7 +9,6 @@ from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.knowledge.agent import KnowledgeAgent
-from app.modules.knowledge.schemas import RetrievalBrief
 from app.modules.runtime import model_governance
 from app.modules.runtime.context.manifest import content_hash
 
@@ -107,11 +106,8 @@ def test_the_manifest_measures_what_the_model_was_shown(monkeypatch):
     manifest = calls[0]["manifest"]
     # Only the chunks build_prompt selected, not everything retrieved.
     assert _section(manifest, "evidences").content_hash == content_hash(["上限520元"])
-    # The question the prompt carries: the brief, facts included.
-    asked = RetrievalBrief(
-        question="上限是多少？", confirmed_fact_statements=[FACT["statement"]]
-    ).render_query()
-    assert _section(manifest, "question").content_hash == content_hash(asked)
+    # Facts are measured once, in their own section, not with the question.
+    assert _section(manifest, "question").content_hash == content_hash("上限是多少？")
     assert _section(manifest, "confirmed_facts").content_hash == content_hash(
         [FACT["statement"]]
     )
