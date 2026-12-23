@@ -104,7 +104,7 @@ def _review(db, user, task, decide):
 
 
 def test_an_approved_draft_does_not_write_its_rows_again(
-    db_session, test_user, caplog
+    db_session, test_user, caplog, monkeypatch
 ) -> None:
     task = _save(db_session, test_user, "coverage-approved", review_policy="strict")
     before = _rows(db_session)
@@ -113,6 +113,8 @@ def test_an_approved_draft_does_not_write_its_rows_again(
     execution = claim_execution(
         db_session, task_id=task.id, celery_task_id="p", worker_id="w"
     )
+    # The migrations' logging setup disabled it, and caplog would see nothing.
+    monkeypatch.setattr(analysis_tasks.logger, "disabled", False)
     analysis_tasks._publish_approved_draft(db_session, execution.task, execution)
     db_session.refresh(task)
     assert task.status == "completed"
