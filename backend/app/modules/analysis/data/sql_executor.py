@@ -3,7 +3,9 @@
 import logging
 import math
 import re
+from collections import Counter
 from decimal import Decimal
+from itertools import zip_longest
 from typing import LiteralString, TypedDict, cast
 
 import psycopg
@@ -17,7 +19,6 @@ from app.modules.organizations.connections import (
 from app.modules.organizations.models import BusinessDataSource
 from psycopg import sql as psycopg_sql
 from sqlglot import TokenType, exp
-from sqlglot.errors import TokenError
 
 logger = logging.getLogger(__name__)
 
@@ -33,20 +34,20 @@ def _apply_row_limit(sql: str, max_rows: int) -> str:
     for frame in statement.find_all(exp.WindowSpec):
         if not frame.args.get("end"):  # "ROWS 6 PRECEDING" is written back in full
             frame.set("end", "CURRENT ROW")
-    limit = getattr(statement.args.get("limit"), "expression", None)
-    if not (
-        isinstance(limit, exp.Literal) and limit.is_int and int(limit.this) <= max_rows
-    ):
-        statement = statement.limit(max_rows)
-
+    # Compared before the cap is added: sqlglot cannot read "ROLLUP (a) LIMIT 5".
     written = statement.sql(dialect="postgres", comments=False)
     if not _reads_the_same(sql, written, statement):
         raise ValueError(
             "SQL 里有无法可靠执行的写法，请改用常见写法："
-            "不用 $$ 或 E'' 字符串、数字下划线、ISO 时间间隔和带时区的 date_trunc，"
-            "取余写成带括号的 (a % b)，加减日期用 + INTERVAL '1 day'"
+            "不用 $$ 或 E'' 字符串、数字下划线、ISO 时间间隔和 date_trunc 的时区参数，"
+            "日期格式用大写（如 'IYYY-IW'），取余写成带括号的 (a % b)，"
+            "加减日期用 + INTERVAL '1 day'"
         )
-    return written
+
+    limit = getattr(statement.args.get("limit"), "expression", None)
+    if isinstance(limit, exp.Literal) and limit.is_int and int(limit.this) <= max_rows:
+        return written
+    return statement.limit(max_rows).sql(dialect="postgres", comments=False)
 
 
 def _without_round_casts(statement: exp.Select) -> exp.Select:
@@ -62,28 +63,52 @@ def _without_round_casts(statement: exp.Select) -> exp.Select:
 def _reads_the_same(sql: str, written: str, statement: exp.Select) -> bool:
     try:
         reread = _parse_single_select(written)
-        if _without_round_casts(reread) != _without_round_casts(statement):
-            return False
-    except (ValueError, TokenError):
+    except ValueError:
         return False
-    # What the parser itself dropped never reached the tree: a third argument of
-    # date_trunc, the unit of INTERVAL 'P1M', the rest of 1_000.
-    lowered = written.lower()
-    before = None
-    for token in sqlglot.tokenize(sql, read="postgres"):
-        if token.token_type is TokenType.STRING and (
-            token.text.replace("'", "''").lower() not in lowered
+    return _without_round_casts(reread) == _without_round_casts(
+        statement
+    ) and not _anything_dropped(sql, written)
+
+
+def _anything_dropped(sql: str, written: str) -> bool:
+    """What the parser itself drops never reaches the tree: a third argument of
+    date_trunc, the unit of INTERVAL 'P1M', the rest of 1_000."""
+    tokens = sqlglot.tokenize(sql, read="postgres")
+    strings: Counter[str] = Counter()
+    words: Counter[str] = Counter()
+    for token, following in zip_longest(tokens, tokens[1:]):
+        next_type = following.token_type if following else None
+        if token.token_type is TokenType.STRING:
+            strings[token.text.replace("'", "''")] += 1
+        elif token.token_type is TokenType.NUMBER:
+            if (
+                following
+                and next_type is TokenType.VAR
+                and following.start == token.end + 1
+            ):
+                return True
+        elif token.token_type is TokenType.IDENTIFIER or (
+            # A function may be written back under another name: now() and so on.
+            token.token_type in (TokenType.VAR, TokenType.NAME)
+            and next_type is not TokenType.L_PAREN
         ):
-            return False
-        if (
-            before is not None
-            and before.token_type is TokenType.NUMBER
-            and token.token_type is TokenType.VAR
-            and token.start == before.end + 1
-        ):
-            return False
-        before = token
-    return True
+            words.update(_WORD.findall(token.text.lower()))
+    kept = Counter(_WORD.findall(written.lower()))
+    return any(kept[word] < count for word, count in words.items()) or any(
+        len(re.findall(_same_text(text), written)) < count
+        for text, count in strings.items()
+    )
+
+
+_WORD = re.compile(r"\w+")
+
+
+def _same_text(text: str) -> str:
+    """Units and date formats may come back in capitals (yyyy as YYYY), but
+    iyyy as iYYy means something else to PostgreSQL."""
+    return re.sub(
+        "[a-z]+", lambda run: f"(?:{run[0]}|{run[0].upper()})", re.escape(text)
+    )
 
 
 # W0-16 (user approved #2031): not inside a longer digit run, so an order

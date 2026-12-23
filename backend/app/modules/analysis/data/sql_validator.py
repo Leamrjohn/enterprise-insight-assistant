@@ -7,7 +7,7 @@ from app.modules.analysis.catalog.snapshot_catalog import (
     SnapshotCatalog,
 )
 from sqlglot import TokenType, exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError, ParseError, TokenError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
@@ -100,7 +100,7 @@ def _validate_registered_columns(
 def _parse_single_select(sql: str) -> exp.Select:
     try:
         statements = sqlglot.parse(sql, read="postgres")
-    except ParseError as error:
+    except (ParseError, TokenError) as error:
         raise ValueError(f"SQL语法错误: {error}") from error
 
     if not statements:
@@ -153,7 +153,7 @@ _DENIED_FUNCTIONS = frozenset(
 )
 
 
-# sqlglot 认识、但会泄露服务器信息（version()、current_user 等）或凭空造出大量行的函数节点
+# sqlglot 认识、但会泄露信息（version()、current_user 等）或凭空造出大量行的函数节点
 _DENIED_FUNCTION_NODES = tuple(
     getattr(exp, name)
     for name in (
@@ -163,6 +163,7 @@ _DENIED_FUNCTION_NODES = tuple(
         "CurrentSchema",
         "CurrentSchemas",
         "CurrentVersion",
+        "DateBin",  # its last argument is read as a word, not as a column
         "GenerateDateArray",
         "GenerateSeries",
         "GenerateTimestampArray",

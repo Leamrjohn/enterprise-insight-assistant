@@ -267,6 +267,7 @@ def test_a_padded_type_cannot_be_long(name, length):
         "space(200000000)",
         "generate_series(1, 1000000000)",
         "pg_catalog.generate_series(1, 1000000000)",
+        "date_bin(interval '100000 days', now()::timestamp, id)",
         "unnest(generate_date_array('2020-01-01', '9020-01-01', interval '1 day'))",
         "unnest(generate_timestamp_array('2020-01-01', '9020-01-01', interval '1 day'))",
         "json_object('a': 1 RETURNING char(10000000))",

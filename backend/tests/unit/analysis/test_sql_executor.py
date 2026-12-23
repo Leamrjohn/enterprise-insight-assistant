@@ -79,6 +79,12 @@ def test_the_checked_tree_is_executed_not_the_original_text(sql, executed):
         "100 / mod(id, 7)",
         "date_add(order_date, interval '1 day')",
         "date_trunc('month', order_date, 'Asia/Shanghai')",
+        "date_trunc('day', order_date, 'Asia/Shanghai'), order_date AT TIME ZONE 'Asia/Shanghai'",
+        "date_trunc('day', order_date, tz)",
+        "date_trunc('day', order_date, (SELECT usename FROM pg_user))",
+        "uuid(name)::text",
+        "to_char(order_date, 'iyyy-iw')",
+        "to_char(order_date, 'fmmonth')",
         "interval 'P1M'",
         "1_000",
         "$$a$$",
@@ -95,6 +101,10 @@ def test_sql_that_cannot_be_written_back_faithfully_is_refused(columns, limit):
         "AVG(id) OVER (ORDER BY id ROWS 6 PRECEDING)",
         "SUM(id) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)",
         "100 / (id % 7)",
+        "to_char(order_date, 'IYYY-IW')",
+        "to_char(order_date, 'yyyy-mm-dd hh24:mi')",
+        "date_trunc('day', order_date), date_trunc('day', paid_at)",
+        'now(), id::int8, name AS "名称"',
         "ROUND(AVG(id), 2)",
         "ROUND(id::float / 3, 2)",
         "ROUND(id::numeric, 2)",
@@ -109,6 +119,20 @@ def test_sql_that_cannot_be_written_back_faithfully_is_refused(columns, limit):
 )
 def test_ordinary_expressions_are_written_back(columns):
     _apply_row_limit(f"SELECT {columns} FROM sales_orders", 5)
+
+
+@pytest.mark.parametrize(
+    "grouping",
+    ["ROLLUP (name)", "CUBE (name)", "GROUPING SETS ((name), ())", "name, ROLLUP (id)"],
+)
+def test_subtotals_get_the_row_cap(grouping):
+    sql = f"SELECT name, SUM(id) FROM sales_orders GROUP BY {grouping}"
+    assert _apply_row_limit(sql, 5).endswith(" LIMIT 5")
+
+
+def test_an_unclosed_string_is_a_validation_error():
+    with pytest.raises(ValueError, match="语法错误"):
+        _apply_row_limit("SELECT 'abc FROM sales_orders", 5)
 
 
 def test_existing_large_limit_is_capped():
