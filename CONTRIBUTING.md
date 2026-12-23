@@ -1,6 +1,6 @@
 # 贡献指南
 
-> 项目规则见 [AGENTS.md](AGENTS.md)，执行计划和验收以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准，实际验证记录见 [工作日志](docs/worklog.md)。冲突时遵循 AGENTS.md。本文只说明协作流程。
+> 项目规则见 [AGENTS.md](AGENTS.md)，执行计划和验收以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准，实际验证记录见各 PR 的描述（2026-12-23 以前见 [工作日志](docs/worklog.md)）。冲突时遵循 AGENTS.md。本文只说明协作流程。
 
 ## 开始前
 
