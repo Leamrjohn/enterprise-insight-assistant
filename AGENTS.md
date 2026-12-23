@@ -52,7 +52,9 @@ Set-Location frontend; npm test; npm run build; Set-Location ..
 ```powershell
 docker run -d --rm --name agent-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
 docker run -d --rm --name agent-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
-do { Start-Sleep 1; docker exec agent-test-pg pg_isready -q -h 127.0.0.1 -U postgres } until ($LASTEXITCODE -eq 0)
+foreach ($i in 1..60) { Start-Sleep 1; docker exec agent-test-pg pg_isready -q -h 127.0.0.1 -U postgres; if ($LASTEXITCODE -eq 0) { break } }
+if ($LASTEXITCODE -ne 0) { docker logs --tail 20 agent-test-pg; throw '测试数据库没起来' }
+docker exec agent-test-redis redis-cli ping   # 应返回 PONG
 Get-Content -Raw backend/scripts/db/bootstrap_postgres.sql | docker exec -i agent-test-pg psql -q -U postgres -d agent_platform -v ON_ERROR_STOP=1
 $env:APP_ENV='test'; $env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT='55432'; $env:DATABASE_NAME='agent_platform_test'
 $env:DATABASE_USER='agent_app'; $env:DATABASE_PASSWORD='changeme_in_production'; $env:MIGRATION_DATABASE_USER='agent_migrator'
@@ -87,7 +89,7 @@ Claude 可以自行建分支、提交、推送、开 PR、处理审查意见和�
 - 产生费用：包括会真实调用付费模型的冒烟、评测和计分板，先报题数和预计费用。
 - 改动密钥或账号权限，包括 GitHub 仓库设置和分支保护。
 
-合并到 `main` 目前不会触发发布：`ci.yml` 只有检查，仓库没有部署环境和 webhook（2026-12-23 核实）。以后谁加了合并后自动部署，合并就算生产发布，要先问主人，并更新本段。
+合并到 `main` 目前不会触发发布：`ci.yml` 只有检查，仓库没有部署环境和 webhook（2026-12-23 用 GitHub API 查过）。以后谁加了合并后自动部署，合并就算生产发布，要先问主人，并更新本段。
 
 ### 绝对禁止
 - 读取或打印任何 `.env*` 配置（`*.example` 除外）；说明配置时只写键名，值写 `***`。
@@ -104,7 +106,7 @@ Claude 可以自行建分支、提交、推送、开 PR、处理审查意见和�
 4. 先跑针对性测试，再跑相关的全量检查。只改文档时跑链接检查即可，其余交给 CI。
 5. 代码工单在 `docs/worklog.md` 末尾加一条，最多 5 行：日期、做了什么、验证结果、遗留问题。
 6. 推送、开 PR，交 Codex 审查，满足合并前提后自己合并。
-7. 省额度：不通读目录，日志只看尾部或过滤；除独立审查外，不用子代理，除非主人要求。
+7. 省额度：不通读目录，不重读已读过的文件，日志只看尾部或过滤；长任务放后台，不反复轮询；上下文过半先写简短小结；除独立审查外，不用子代理，除非主人要求。
 
 ### 合并前提（全部满足）
 - 相关测试和检查在本机跑过；PR 最新提交的 CI 全绿，且分支已包含最新 `main`（分支保护强制）。
