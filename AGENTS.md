@@ -68,18 +68,20 @@ Set-Location ..
 Set-Location frontend; npm test; npm run build; Set-Location ..
 ```
 
-后端测试用一次性的数据库和 Redis，不要连正在运行的 `agent-platform-postgres`。下面的密码是 CI 里公开的占位值：
+后端测试用一次性的数据库和 Redis，不要连正在运行的 `agent-platform-postgres`。下面的密码是 CI 里公开的占位值。容器名带工作区目录名、端口由 Docker 随机分配，几个需求并行时不会撞车；换了终端要先重新执行第一行（设 `$s`）和取端口、设环境变量的几行。
 
 ```powershell
-docker run -d --rm --name agent-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
-docker run -d --rm --name agent-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
-foreach ($i in 1..60) { Start-Sleep 1; docker exec agent-test-pg pg_isready -q -h 127.0.0.1 -U postgres; if ($LASTEXITCODE -eq 0) { break } }
-if ($LASTEXITCODE -ne 0) { docker logs --tail 20 agent-test-pg; throw '测试数据库没起来' }
-docker exec agent-test-redis redis-cli ping   # 应返回 PONG
-Get-Content -Raw backend/scripts/db/bootstrap_postgres.sql | docker exec -i agent-test-pg psql -q -U postgres -d agent_platform -v ON_ERROR_STOP=1
-$env:APP_ENV='test'; $env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT='55432'; $env:DATABASE_NAME='agent_platform_test'
+$s = (Split-Path -Leaf $PWD) -replace '[^A-Za-z0-9_.-]', ''
+docker run -d --rm --name agent-test-pg-$s --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1::5432 pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+docker run -d --rm --name agent-test-redis-$s -p 127.0.0.1::6379 redis:7.4.9@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
+foreach ($i in 1..60) { Start-Sleep 1; docker exec agent-test-pg-$s pg_isready -q -h 127.0.0.1 -U postgres; if ($LASTEXITCODE -eq 0) { break } }
+if ($LASTEXITCODE -ne 0) { docker logs --tail 20 agent-test-pg-$s; throw '测试数据库没起来' }
+docker exec agent-test-redis-$s redis-cli ping   # 应返回 PONG
+Get-Content -Raw backend/scripts/db/bootstrap_postgres.sql | docker exec -i agent-test-pg-$s psql -q -U postgres -d agent_platform -v ON_ERROR_STOP=1
+$pgPort = (docker port agent-test-pg-$s 5432).Split(':')[-1]; $rdPort = (docker port agent-test-redis-$s 6379).Split(':')[-1]
+$env:APP_ENV='test'; $env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT=$pgPort; $env:DATABASE_NAME='agent_platform_test'
 $env:DATABASE_USER='agent_app'; $env:DATABASE_PASSWORD='changeme_in_production'; $env:MIGRATION_DATABASE_USER='agent_migrator'
-$env:BUSINESS_DATABASE_PASSWORD='ci-unused'; $env:REDIS_URL='redis://127.0.0.1:56379/0'; $env:PYTHONUTF8='1'
+$env:BUSINESS_DATABASE_PASSWORD='ci-unused'; $env:REDIS_URL="redis://127.0.0.1:$rdPort/0"; $env:PYTHONUTF8='1'
 Set-Location backend
 ..\.venv\Scripts\python.exe -m alembic upgrade head
 ..\.venv\Scripts\python.exe scripts/db/check_migration_roundtrip.py   # 改了迁移时跑
@@ -92,7 +94,7 @@ Set-Location backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --port
 Set-Location frontend; $env:VITE_PROXY_TARGET='http://127.0.0.1:8001'; npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
 
 # 用完清理
-docker stop agent-test-pg agent-test-redis
+docker stop agent-test-pg-$s agent-test-redis-$s
 ```
 
 评测测试按夹具文件的字节算哈希，`.gitattributes` 让 `backend/tests/fixtures/` 下的 JSON 一律以 LF 检出。这条规则之前就有的检出，Git 不会自动重写旧文件：先确认 `git status --short backend/tests/fixtures` 没有输出，再运行 `git ls-files backend/tests/fixtures | ForEach-Object { Remove-Item -LiteralPath $_ }; git checkout -- backend/tests/fixtures`。
