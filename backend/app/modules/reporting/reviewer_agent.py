@@ -381,6 +381,16 @@ class ReviewerAgent(Agent):
                 # the deterministic checks, as for any review that did not finish.
                 ContextBudgetExceeded,
             ) as error:
+                if (
+                    isinstance(error, RetryableModelError)
+                    and not report.confirmed_facts
+                    and knowledge_result.get("error_code")
+                    == "knowledge_support_unverified"
+                ):
+                    # W0-5: neither check of this answer finished and no fact
+                    # is confirmed; the worker retries from here and the answer
+                    # stays in the checkpoint.
+                    raise
                 semantic_review = None
                 semantic_review_error = f"证据语义复核未完成: {error}"
             else:

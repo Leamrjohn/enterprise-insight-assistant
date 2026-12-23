@@ -2,6 +2,7 @@ import time
 from collections.abc import Callable
 from logging import getLogger
 
+from celery.exceptions import SoftTimeLimitExceeded
 from openai import (
     APIConnectionError,
     APITimeoutError,
@@ -37,6 +38,7 @@ from app.modules.runtime.model_governance import (
     frozen_timeout_seconds,
     next_fallback_model,
     prompt_provenance,
+    record_interrupted_call,
     record_model_call,
     reserve_model_call,
 )
@@ -252,6 +254,16 @@ class OpenAIGateway(ModelGateway):
                     if isinstance(exc, MalformedModelResponseError)
                     else "provider_empty_json_response"
                 ),
+                **provenance,
+            )
+            raise
+
+        except SoftTimeLimitExceeded:
+            record_interrupted_call(
+                governance_scope,
+                provider="openai",
+                model_name=self.model_name,
+                duration_ms=(time.perf_counter() - create_at) * 1000,
                 **provenance,
             )
             raise

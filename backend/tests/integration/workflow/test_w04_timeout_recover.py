@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
-from app.core.gateway.base import create_completion
+from app.core.gateway import deepseek
 from app.core.settings import get_settings
 from app.db.clock import database_now
 from app.db.session import SessionLocal, set_tenant_scope
@@ -21,6 +21,7 @@ from app.modules.identity.models import User
 from app.modules.organizations.models import Company
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution import (
     finish_execution,
     recover_expired_executions,
@@ -30,6 +31,7 @@ from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
 from app.modules.workflow.tasks import process_analysis_task
 from celery.exceptions import SoftTimeLimitExceeded
 from openai import OpenAI
+from pydantic import SecretStr
 from sqlalchemy import text
 
 
@@ -70,6 +72,12 @@ def company_task():
         question="销售额",
         status="queued",
         stage="queued",
+        model_budget_snapshot={
+            "max_calls": 10,
+            "max_calls_per_node": 4,
+            "max_total_tokens": 20000,
+            "max_cost": "1",
+        },
     )
     db.add_all([chunk, task])
     db.flush()
@@ -232,25 +240,57 @@ def test_a_task_that_may_not_retry_publishes_what_it_kept(
     _assert_published_once(company_task, reason)
 
 
-def test_a_graph_that_ended_in_failure_does_not_fall_back_to_an_older_round(
-    monkeypatch, company_task
-):
-    def attempt(*, checkpoint_callback, **_kwargs):
-        checkpoint_callback("reviewer_node", "smart_router_node", company_task.kept)
-        checkpoint_callback(
-            "smart_router_node",
+ANALYZE = {"action": "analyze", "route": "hybrid"}
+DATA = {
+    "plan": ANALYZE,
+    "data_result": {
+        "status": "ready",
+        "evidence": [{"purpose": "销售额", "columns": ["销售额"], "rows": [[100]]}],
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        (
             None,
             {
-                "plan": company_task.kept["plan"],
+                "plan": ANALYZE,
                 "terminal_result": {"outcome": "failed", "reason": "data_denied"},
             },
-        )
+        ),
+        (None, {"plan": {"action": "needs_clarification"}}),
+        (DATA, {"plan": ANALYZE, "data_result": None}),
+    ],
+    ids=["ended-in-failure", "asked-back", "replan-dropped-the-data"],
+)
+def test_a_later_decision_is_not_hidden_by_an_older_round(
+    monkeypatch, company_task, older, newer
+):
+    def attempt(*, checkpoint_callback, **_kwargs):
+        checkpoint_callback("a", "b", older or company_task.kept)
+        checkpoint_callback("b", None, newer)
         raise ModelBudgetExceeded("spent")
 
     _graph(monkeypatch, attempt)
     task = _work(company_task)
     assert task.status == "incomplete"
     assert task.result_data.get("report") is None
+
+
+def test_a_hard_kill_keeps_the_data_of_a_mixed_question_too(monkeypatch, company_task):
+    # W0-5's kept data, found by the attempt that only publishes.
+    _graph(monkeypatch, _review_then(Killed(), DATA))
+    with pytest.raises(Killed):
+        process_analysis_task.run(task_id=company_task.id)
+    limit = get_settings().analysis_task_max_wall_seconds
+    _expire_lease(company_task, ran_seconds=limit + 90)
+    assert recover_expired_executions(company_task.db) == [company_task.id]
+    task = _work(company_task)
+    assert task.status == "completed" and task.answered_partially
+    assert task.result_data["report"]["confirmed_facts"]
+    assert task.result_data["publication"]["reason_code"] == "task_deadline_exceeded"
 
 
 def test_a_hard_killed_attempt_is_published_by_the_next_one(monkeypatch, company_task):
@@ -325,13 +365,13 @@ def _arm():
     signal.setitimer(signal.ITIMER_REAL, 0.5)
 
 
-def _in_a_statement(company_task, **kwargs):
+def _in_a_statement(company_task, monkeypatch, **kwargs):
     db = kwargs["tool_runtime"]._db
     _arm()
     db.execute(text("SELECT pg_sleep(20)"))
 
 
-def _holding_the_task_row(company_task, **kwargs):
+def _holding_the_task_row(company_task, monkeypatch, **kwargs):
     # As in reserve_model_call: the row stays locked while the statement waits.
     db = kwargs["tool_runtime"]._db
     db.get(AnalysisTask, company_task.id, with_for_update=True)
@@ -339,18 +379,44 @@ def _holding_the_task_row(company_task, **kwargs):
     db.execute(text("SELECT pg_sleep(20)"))
 
 
-def _in_a_model_call(company_task, **kwargs):
+def _gateway(monkeypatch):
+    settings = get_settings().model_copy(update={"deepseek_api_key": SecretStr("t")})
+    monkeypatch.setattr(deepseek, "get_settings", lambda: settings)
+    return deepseek.DeepSeekGateway(sleeper=lambda _s: None)
+
+
+def _in_a_model_call(company_task, monkeypatch, **kwargs):
+    gateway = _gateway(monkeypatch)
     with socket.create_server(("127.0.0.1", 0)) as silent:
-        client = OpenAI(
+        gateway.client = OpenAI(
             api_key="test",
             base_url=f"http://127.0.0.1:{silent.getsockname()[1]}",
             max_retries=0,
         )
         _arm()  # building the client is slow; only the request may be cut
-        create_completion(client, model="m", messages=[], timeout=20)
+        gateway.chat("q")
 
 
-def _in_code_that_swallows_it(company_task, **kwargs):
+def _in_the_model_ledger(company_task, monkeypatch, **kwargs):
+    # The answer is there; the limit cuts the statement that records its cost.
+    gateway = _gateway(monkeypatch)
+    message = SimpleNamespace(content="答", tool_calls=None)
+    reply = SimpleNamespace(
+        choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None
+    )
+    gateway.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **_k: reply))
+    )
+
+    def slow_record(scope, **_call):
+        _arm()
+        scope.db.execute(text("SELECT pg_sleep(20)"))
+
+    monkeypatch.setattr(deepseek, "record_model_call", slow_record)
+    gateway.chat("q")
+
+
+def _in_code_that_swallows_it(company_task, monkeypatch, **kwargs):
     _arm()
     with suppress(Exception):  # what a careless library does
         time.sleep(20)
@@ -366,6 +432,7 @@ def _in_code_that_swallows_it(company_task, **kwargs):
         _in_a_statement,
         _holding_the_task_row,
         _in_a_model_call,
+        _in_the_model_ledger,
         _in_code_that_swallows_it,
     ],
 )
@@ -381,7 +448,7 @@ def test_timeout_takes_the_kept_result_back_and_publishes_it_once(
             real = time.monotonic
             late = get_settings().analysis_task_max_wall_seconds + 60
             monkeypatch.setattr(analysis_tasks, "monotonic", lambda: real() + late)
-        work(company_task, **kwargs)
+        work(company_task, monkeypatch, **kwargs)
         raise AssertionError("the time limit was swallowed")
 
     runs = _graph(monkeypatch, attempt)
@@ -393,6 +460,11 @@ def test_timeout_takes_the_kept_result_back_and_publishes_it_once(
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
     assert time.monotonic() - started < 10  # not held up by the cut statement
+    open_calls = company_task.db.query(ModelCallRecord).filter(
+        ModelCallRecord.task_id == company_task.id,
+        ModelCallRecord.billing_status == "reserved",
+    )
+    assert open_calls.count() == 0  # the cut call is settled, not left open
     published_at = _assert_published_once(company_task, "task_deadline_exceeded")
 
     _work(company_task)  # the same message again

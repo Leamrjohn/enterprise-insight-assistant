@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import anyio
 import httpx
 import pytest
+from app.core.gateway import deepseek
+from app.core.gateway import openai as openai_gateway
 from app.core.gateway.base import create_completion
+from app.core.settings import get_settings
 from app.modules.analysis.data import template_query
 from app.modules.analysis.tool_protocol import ToolInput
 from app.modules.knowledge import tool as tool_module
@@ -17,6 +20,7 @@ from app.modules.runtime.tools import mcp_client
 from app.modules.workflow import tasks
 from celery.exceptions import SoftTimeLimitExceeded
 from openai import APIConnectionError, OpenAI
+from pydantic import SecretStr
 from tests.unit.knowledge.test_rerank_degrade import _Broken, _run, rag  # noqa: F401
 
 
@@ -109,9 +113,22 @@ def _client(transport):
     )
 
 
-def test_the_model_sdk_does_not_turn_it_into_a_connection_error():
+@pytest.mark.parametrize(
+    ("module", "gateway", "key"),
+    [
+        (deepseek, deepseek.DeepSeekGateway, "deepseek_api_key"),
+        (openai_gateway, openai_gateway.OpenAIGateway, "openai_api_key"),
+    ],
+)
+def test_the_model_sdk_does_not_turn_it_into_a_connection_error(
+    monkeypatch, module, gateway, key
+):
+    settings = get_settings().model_copy(update={key: SecretStr("test")})
+    monkeypatch.setattr(module, "get_settings", lambda: settings)
+    model = gateway(model_name="gpt-4o-mini", sleeper=lambda _s: None)
+    model.client = _client(_timeout)
     with pytest.raises(SoftTimeLimitExceeded):
-        create_completion(_client(_timeout), model="m", messages=[])
+        model.chat("q")
 
 
 def test_a_real_connection_error_stays_one():

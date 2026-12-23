@@ -63,6 +63,7 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "model_budget_exhausted": "incomplete",
     "task_deadline_exceeded": "incomplete",
     "task_attempts_exhausted": "incomplete",
+    "model_service_unavailable": "incomplete",
 }
 
 logger = logging.getLogger(__name__)

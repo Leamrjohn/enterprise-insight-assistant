@@ -38,6 +38,7 @@ STOPPED_EARLY_REASONS = frozenset(
         "model_budget_exhausted",
         "task_deadline_exceeded",
         "task_attempts_exhausted",
+        "model_service_unavailable",
     }
 )
 

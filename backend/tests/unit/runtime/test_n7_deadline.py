@@ -38,6 +38,7 @@ def test_a_stuck_worker_stops_renewing_its_lease(monkeypatch):
 
     renewals = []
     monkeypatch.setattr(tasks, "execution_heartbeat_interval_seconds", lambda: 0.01)
+    monkeypatch.setattr(tasks, "DEADLINE_GRACE_SECONDS", 0.02)
     monkeypatch.setattr(
         tasks,
         "get_settings",

@@ -29,6 +29,7 @@ from app.modules.knowledge.rag.validity import ValidityWindow, business_today
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     ModelCallCancelled,
+    record_interrupted_call,
     record_model_call,
     reserve_local_resource_call,
 )
@@ -128,6 +129,15 @@ class RAGTool(Tool):
                     keyword_tokenizer=self._retrieval_policy.keyword_tokenizer,
                     unindexed=unindexed,
                 )
+            except SoftTimeLimitExceeded:
+                record_interrupted_call(
+                    embedding_scope,
+                    provider="local",
+                    model_name=LOCAL_EMBEDDING_MODEL_NAME,
+                    duration_ms=(time.perf_counter() - embedding_started_at) * 1000,
+                    resource_usage={"input_characters": len(question)},
+                )
+                raise
             except Exception:
                 record_model_call(
                     embedding_scope,

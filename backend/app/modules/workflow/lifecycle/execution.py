@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -41,7 +42,7 @@ from app.modules.workflow.models import (
     AnalysisTaskDocument,
     AnalysisTaskInputArtifactVersion,
 )
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 LEASE_SECONDS = EXECUTION_LEASE_SECONDS
@@ -289,13 +290,13 @@ def finished_workflow_state(
 
 def _may_publish_kept_result(db: Session, *, task: AnalysisTask) -> bool:
     """W0-4: whether a task with a spent budget gets one more attempt, only to
-    publish a report an earlier attempt kept.
+    publish what an earlier attempt kept: a reviewed report, or (W0-5) its data.
 
     That attempt counts too, so one that keeps dying cannot repeat for ever.
     """
     if (task.attempt_count or 0) > get_settings().analysis_task_max_attempts:
         return False
-    report = WorkflowCheckpoint.state_patch["workflow_state"]["review_result"]["report"]
+    state = WorkflowCheckpoint.state_patch["workflow_state"]
     return (
         db.query(WorkflowCheckpoint.id)
         .join(
@@ -304,20 +305,20 @@ def _may_publish_kept_result(db: Session, *, task: AnalysisTask) -> bool:
         )
         .filter(
             TaskExecutionAttempt.task_id == task.id,
-            func.jsonb_typeof(report) == "object",
+            # Whether it may be published is decided there, under the task's scope.
+            or_(
+                func.jsonb_typeof(state["review_result"]["report"]) == "object",
+                func.jsonb_typeof(state["data_result"]) == "object",
+            ),
         )
         .first()
         is not None
     )
 
 
-def latest_reviewed_state(db: Session, *, task_id: int) -> dict | None:
-    """W0-4: the task's newest graph state holding a reviewed report that passed
-    the reviewer's checks, to publish on a budget or time stop.
-
-    Not simply the last checkpoint: a retry or replan clears the review before
-    the next round starts, and a new attempt may stop before its own review.
-    """
+def _kept_states(db: Session, *, task_id: int) -> Iterator[dict]:
+    """The task's saved graph states of every attempt, newest first, as far back
+    as the last decision that settles the question: nothing older may hide it."""
     checkpoints = (
         db.query(WorkflowCheckpoint)
         .join(
@@ -339,22 +340,39 @@ def latest_reviewed_state(db: Session, *, task_id: int) -> dict | None:
         if state is None:
             continue
         terminal = state.get("terminal_result") or {}
-        if terminal.get("outcome") == "failed":
-            if terminal.get("retryable"):
-                continue
-            # The graph ended in failure; an older round must not hide that.
-            return None
+        if terminal.get("outcome") == "failed" and not terminal.get("retryable"):
+            return  # the graph ended in failure
+        if (state.get("plan") or {}).get("action") not in (None, "analyze"):
+            return  # a new plan asked back or declined instead
+        yield state
+
+
+def latest_reviewed_state(db: Session, *, task_id: int) -> dict | None:
+    """W0-4: the task's newest graph state holding a reviewed report that passed
+    the reviewer's checks, to publish on a budget or time stop.
+
+    Not simply the last checkpoint: a retry or replan clears the review before
+    the next round starts, and a new attempt may stop before its own review.
+    """
+    for state in _kept_states(db, task_id=task_id):
         review = state.get("review_result") or {}
         answer = state.get("final_answer")
         if (
             isinstance(review, dict)
             and isinstance(review.get("report"), dict)
             and review.get("review_outcome") != "validation_failed"
+            # A retryable failure is no result; the round before it may be.
+            and (state.get("terminal_result") or {}).get("outcome") != "failed"
             and isinstance(answer, str)
             and answer.strip()
         ):
             return state
     return None
+
+
+def latest_workflow_state(db: Session, *, task_id: int) -> dict | None:
+    """The newest graph state the task saved, reviewed or not."""
+    return next(_kept_states(db, task_id=task_id), None)
 
 
 def _latest_stateful_checkpoint_before(

@@ -18,7 +18,12 @@ NODE_SOURCES = (
 LITERAL = re.compile(r"error_code=\"([a-z0-9_]+)\"")
 METRIC_STATUSES = ("incomplete", "insufficient", "irrelevant")
 # The whole task stops on these; they are not one side's failure.
-TASK_STOP = {"model_budget_exhausted", "task_cancelled", "execution_fence_lost"}
+TASK_STOP = {
+    "model_budget_exhausted",
+    "task_cancelled",
+    "execution_fence_lost",
+    "task_deadline_exceeded",
+}
 
 
 def _emitted_codes() -> set[str]:
