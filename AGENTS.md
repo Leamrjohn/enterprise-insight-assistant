@@ -1,76 +1,128 @@
-# 项目规则（Codex 每次会话先读本文件，其余文档默认不读）
+# 项目规则（Claude 和 Codex 每次会话先读本文件，其余文档按需读）
 
-## 项目与用户
-- 项目：企业经营洞察助手。用户提出经营问题 → 系统查询只读经营库和公司文档 → 生成带证据的结构化报告。
-- 用户是编程初学者，通过真实工单学习。工单分三类（见完整计划第 2.4 节）：**训练**工单按放手阶梯进行（教学计划第 3 节）：“看懂”层你实现并讲解，用户先预测、后验收；“补全”层你给骨架、测试和失败现象，用户写关键的 5～30 行；“主导”层只评审，不替用户写；**共建**工单用户定方案和验收，你实现；**代做**工单你直接完成，用户只看结论。
-- 需要用户决策时，给出 2 个选项并说明推荐哪个及理由。每个模块的方案课由你先讲主流做法，用户选型；做过三四个模块后，改为用户先提方案、你补充。
+其他文件（计划、CONTRIBUTING、技能、PR 模板）与本文冲突时，以本文为准。
 
-## 当前阶段目标
-- **唯一的执行计划：** [完整改造计划](docs/plan/complete_plan_2026-11-07.md)。按其中 R0～R11 的段落顺序执行，一段过了段验收再进下一段。**当前段：R4。**
-- 每个工单开工前，先核对它在哪一段、前置工单是否完成；不在当前段的工单不做，除非用户明确要求插队。
-- 工单的具体代码位置和草案读 `docs/design/enterprise/` 里对应模块的设计，只读和工单有关的段落。
-- 修复类工作仍然按冒烟测试里最上游的失败逐个修，每修一个都重跑冒烟测试，确认没有变差。
-## 自主权
-可直接做，不必询问：
-- 只读排查、读代码、搜索、查看日志（只看尾部或用关键词过滤）。
-- 运行 lint、单元测试、冒烟测试。
-- 在工单范围内修改代码和测试，并创建本地 git 提交。
-- 分支（完整计划第 2.7 节）：E1 完成前只在工作分支 `work/smoke-baseline` 提交，不开长期分支；E1 完成后每个工单从 `main` 开短分支，CI 全绿后合并。推送和合并 `main` 要先问。
-- 启动、重启本项目（名称以 agent- 开头）的容器和服务，创建 .venv 并安装依赖。
+## 角色分工
+- **Claude：** 规划、写代码、测试、修复、推送、开 PR、处理审查意见、合并。
+- **Codex：** 只审查 Claude 的方案和改动、找漏洞。不改文件、不提交、不推送、不合并。Codex 打回后由 Claude 修改，再交 Codex 复审。
+- **Orca 里的 bot：** 只讨论和汇报。项目代码由项目工作区里的 agent 直接完成。
+- **主人：** 只看结果汇报，只决定“必须先问主人”里的事。主人是编程初学者。旧计划里要求主人动手写代码、逐单批准或验收的安排（训练 / 共建工单、放手阶梯、“批准”列）不再是前置条件，除非主人在当次任务里要求。
 
-必须先问（一次问清，附上你的推荐）：
-- 删除或重建数据库、数据卷；执行会改表结构的迁移。
-- 新增或移除依赖；改变主链结构、权限逻辑、SQL 校验逻辑。
-- 修改评测或测试的期望值。
-- 一次改动超过 10 个文件或 400 行。
-- 会批量调用模型、产生明显费用的运行。
-- 任何 git 历史改写（rebase、reset --hard、force push、amend 已推送的提交）。
+## 项目事实
+- 用途：企业经营洞察助手。用户提出经营问题 → 系统查询只读经营库和公司文档 → 生成带证据的结构化报告。随仓库的经营数据是合成的。
+- 仓库在 GitHub 上是公开的：代码、PR、评论里都不能出现密钥、个人信息或本机路径。
+- 目录：
+  - `backend/app/modules/<领域>/` 业务代码；`backend/app/core/` 配置、网关、Celery；`backend/migrations/` 数据库迁移；`backend/tests/` 测试。
+  - `frontend/src/` React 前端；`scripts/ops/` 本机运维脚本；`.github/workflows/ci.yml` 唯一的 CI。
+  - `docs/plan/complete_plan_2026-11-07.md` 唯一的执行计划：先看第 0 节，它优先于后面 R 段的顺序。做到哪了看 `docs/worklog.md` 末尾。
+  - `docs/design/enterprise/` 各模块设计。`docs/history/` 已冻结，不改。
 
-绝对禁止：
-- 打印 .env 内容；需要说明配置时只写键名，值一律写 ***。
-- docker compose down -v、docker system prune、docker volume prune、docker volume rm，删除 artifacts/。
-- 操作名称不以 agent- 开头的容器和卷（它们不属于本项目）。
-- 修改经营库数据、接受用户原始 SQL、绕过权限或 SQL 校验、让模型决定权限。
-- 为了让测试通过而改测试期望，或在没有运行的情况下写“通过”。
-- 开放文件和附件上传入口（保持冻结）。
-
-## 工作流程（每个工单）
-1. 先用 2～3 行复述目标和验收标准。用户没给验收标准，你先提议一个，再开工。
-2. 只读与工单有关的文件。不要通读 docs/；需要历史信息时用搜索定位到具体段落。
-3. 先复现失败现象，再修改，再验证。复现不了就如实说明，不要猜着改。
-4. 一个工单只做一个主题，对应一个提交。顺手发现的其他问题，写进 docs/worklog.md 的“待办”，不要顺手修。
-5. 验证从小到大：针对性测试 → 冒烟测试 → 全量测试。避免重复运行耗时命令；pytest 优先使用 -x -q。
-6. 同一思路连续失败 2 次就停下，汇报：已知什么、未知什么、建议下一步。
-7. 注意额度：不做大范围扫描，不输出整份长日志，不为“保险”重复读同一文件。
-
-## 保持不变的系统设计
+### 必须保持的系统设计
 - 主链：API 写任务和 Outbox → Worker 认领 → Planner → Data / Knowledge → Reviewer → 确定性校验 → 持久化发布。
 - 经营数据库只读；SQL 必须过 Schema 和 AST 校验；所有查询限定在当前公司和任务范围内。
-- 租约、检查点、恢复机制保留；最终能否发布由确定性校验决定，Reviewer 不能替代它。
+- 租约、检查点、恢复机制保留；能否发布由确定性校验决定，Reviewer 不能替代它。
 
-## 汇报格式（每个工单结束时，用中文，不超过 30 行）
-- 结果：一句话，成功 / 部分完成 / 失败。
-- 改了什么：文件名加一句话说明。
-- 怎么验证的：命令加真实输出摘要（通过几个、失败几个）。
-- 没验证到的：明确列出。
-- 学习笔记（不超过 10 行）：症状 → 根因 → 调用链（函数 A 调用函数 B，传了什么）→ 为什么这样设计。术语第一次出现时用一句话解释。
-- 下一步建议：最多 2 条。
-不要使用“生产级”“已完成”“稳定”这类词，除非有本次运行的证据。
+## 命令（PowerShell，都从仓库根目录开始）
+新工作区没有 `.venv`，先安装；没有它，`.claude/hooks/guard.py` 防护钩子也不会生效。用 Python 3.13（CI 用 3.12）；3.10 装不上开发依赖。
 
-## 文档规则
-- docs/history/evidence.md 冻结为历史记录，不再追加。
-- 新记录写 docs/worklog.md：每个工单最多 5 行（日期、做了什么、验证结果、遗留问题）。
-- 旧计划和旧调查已删除，摘要和找回方法见 docs/history/archive_summary_2026-11-27.md；docs/history/ 下的文件冻结。
+```powershell
+# 安装
+py -3.13 -m venv .venv
+Set-Location backend; ..\.venv\Scripts\python.exe -m pip install -r requirements/base.txt -e ".[dev]"; Set-Location ..
+Set-Location frontend; npm ci; Set-Location ..
 
-## 环境约定
-- 终端是 Windows PowerShell；Python 虚拟环境放在项目根目录 .venv。
-- 本项目容器名称以 agent- 开头。
-- 提交信息用一句话，中英文均可。
--
-## 额度纪律
-- 开工前先列出预计要读的文件（不超过 5 个），不通读目录。
-- 日志、测试输出只取尾部 40 行或用关键词过滤；pytest 用 -q，不打印成功详情。
-- 长任务（如冒烟）放后台运行，只读取结果文件，不要反复轮询输出。
-- 不重读已读过的文件；不使用子代理（subagent），除非用户明确要求。
-- 工单进行中可以每完成一小步就提交，并在 docs/STATUS.md 更新一行，这样中断后可以接着做；这些提交只服务于当前工单的主题，不混入其他工单的改动。
-- 上下文占用过半时，先写 10 行小结再继续。
+# 静态检查
+Set-Location backend
+..\.venv\Scripts\python.exe -m ruff check app tests scripts
+..\.venv\Scripts\python.exe -m ruff format --check app tests scripts
+Set-Location ..
+.\.venv\Scripts\python.exe -m pyright --project pyrightconfig.json
+.\.venv\Scripts\python.exe backend/scripts/docs/check_links.py
+
+# 前端测试和构建
+Set-Location frontend; npm test; npm run build; Set-Location ..
+```
+
+后端测试用一次性的数据库和 Redis，不要连正在运行的 `agent-platform-postgres`。下面的密码是 CI 里公开的占位值：
+
+```powershell
+docker run -d --rm --name agent-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.0-pg16
+docker run -d --rm --name agent-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9
+Start-Sleep 8
+Get-Content -Raw backend/scripts/db/bootstrap_postgres.sql | docker exec -i agent-test-pg psql -q -U postgres -d agent_platform -v ON_ERROR_STOP=1
+$env:APP_ENV='test'; $env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT='55432'; $env:DATABASE_NAME='agent_platform_test'
+$env:DATABASE_USER='agent_app'; $env:DATABASE_PASSWORD='changeme_in_production'; $env:MIGRATION_DATABASE_USER='agent_migrator'
+$env:BUSINESS_DATABASE_PASSWORD='ci-unused'; $env:REDIS_URL='redis://127.0.0.1:56379/0'; $env:PYTHONUTF8='1'
+Set-Location backend
+..\.venv\Scripts\python.exe -m alembic upgrade head
+..\.venv\Scripts\python.exe -m pytest tests/unit tests/scripts -m "not e2e and not slow" -q
+..\.venv\Scripts\python.exe -m pytest tests/integration -m "not e2e and not slow" -q
+Set-Location ..
+
+# 本地运行：两个终端各从仓库根目录开始；API 终端要有上面的环境变量
+Set-Location backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8001   # 检查 http://127.0.0.1:8001/health/ready
+Set-Location frontend; $env:VITE_PROXY_TARGET='http://127.0.0.1:8001'; npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173
+
+# 用完清理
+docker stop agent-test-pg agent-test-redis
+```
+
+Windows 上有 5 个评测夹具哈希测试会失败（`test_thresholds.py` 4 个、`test_business_evaluation.py` 1 个），原因是 Git 把换行符转成了 CRLF，CI 上能过。除此之外的失败都要当真查。
+
+上面的本地运行没有 Worker，只能看界面和接口，不能跑分析任务。完整服务的启停见 README；运维脚本只能在启动那组容器的检出目录里用。
+
+## 自主权限
+Claude 可以自行建分支、提交、推送、开 PR、处理审查意见和合并，不需要逐次征求主人同意。改表结构、依赖、主链、权限逻辑或 SQL 校验也不用先问，但要先把方案交 Codex 审，并在 PR 里写明影响和回退办法。
+
+### 必须先问主人
+一次问清，给 2 个选项并说明推荐哪个：
+- 删除数据：包括删除或重建数据库、数据卷，以及在有数据的库上执行会丢数据的迁移。
+- 强制推送，或改写主分支历史。
+- 发布到生产环境。
+- 产生费用：包括会真实调用付费模型的冒烟、评测和计分板，先报题数和预计费用。
+- 改动密钥或账号权限，包括 GitHub 仓库设置和分支保护。
+
+合并到 `main` 目前不会触发发布：`ci.yml` 只有检查，仓库没有部署环境和 webhook（2026-12-23 核实）。以后谁加了合并后自动部署，合并就算生产发布，要先问主人，并更新本段。
+
+### 绝对禁止
+- 读取或打印 `.env`；说明配置时看 `.env.example`，只写键名，值写 `***`。
+- `docker compose down -v`、`docker ... prune`、`docker volume rm`；删除 `artifacts/`。
+- 操作名称不以 `agent-` 开头的容器和卷，它们不属于本项目。
+- 修改经营库数据、接受用户原始 SQL、绕过权限或 SQL 校验、让模型决定权限。
+- 重新开放文件和附件上传入口（保持冻结）。
+- 没有运行就写“通过”。
+
+## 工作流程（Claude）
+1. 用 2～3 行写清目标和验收标准；没给验收标准就自己定一个，写进 PR。
+2. 从最新的 `origin/main` 开短分支，一个分支只做一个主题。顺手发现的其他问题写进 `docs/worklog.md` 的待办，不顺手修。
+3. 修错误时先复现，再改，再验证。复现不了就如实说明，不猜着改。
+4. 先跑针对性测试，再跑相关的全量检查。只改文档时跑链接检查即可，其余交给 CI。
+5. 代码工单在 `docs/worklog.md` 末尾加一条，最多 5 行：日期、做了什么、验证结果、遗留问题。
+6. 推送、开 PR，交 Codex 审查，满足合并前提后自己合并。
+7. 省额度：不通读目录，日志只看尾部或过滤；除独立审查外，不用子代理，除非主人要求。
+
+### 合并前提（全部满足）
+- 相关测试和检查在本机跑过；PR 最新提交的 CI 全绿，且分支已包含最新 `main`（分支保护强制）。
+- Codex 独立审查过最新改动，没有未解决的严重问题。Codex 用不了时，换另一个没写这份代码的 agent，并在 PR 和汇报里说明换了谁、为什么。
+- 不得为了合并而跳过、删除或放宽测试，也不得绕过分支保护。需求本身变了才能改测试期望或评测基线，要在 PR 里单独列出原因并请 Codex 核对。
+- 审查或 CI 不过，修两轮仍不过就停下，向主人汇报：已知什么、未知什么、建议下一步。
+
+## 审查方式（Codex）
+- 只读。对照任务目标、本文的系统设计和禁止事项，看方案或完整 diff，以及它直接影响的代码。
+- 每个问题写清：严重程度（严重 / 一般 / 建议）、文件和行号、能触发问题的具体场景。找不到触发场景的，标为“需要确认”。
+- 最后给结论：通过或打回。有严重问题必须打回。
+- 重点查：跨公司数据泄露、SQL 校验或权限被绕过、丢数据的迁移、被放宽的测试、没有证据的“通过”。
+
+## 汇报格式
+用中文说人话，结论在前，术语第一次出现时用一句话解释。没跑过的写“没测”。不用“生产级”“稳定”这类没有证据的词。PR 描述用同样的格式，代替 PR 模板里的标题。
+
+**修复错误，写五段：**
+1. 发现了什么错误：现象和影响。
+2. 为什么会出错：根本原因和证据；推测要标明是推测。
+3. 怎么改进。
+4. 业内参考：真实案例加来源链接；没找到就写“没找到”，不编造。
+5. 改进后的效果：改前改后的实测对比；没测就写“没测”。
+
+**普通功能改动，写三项：** 做了什么、怎么验证的、剩余风险。
+
+两种都要附上：PR 链接、是否已合并、谁审查的、提了什么、怎么处理的。
