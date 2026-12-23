@@ -127,7 +127,7 @@ def test_a_failed_extraction_keeps_the_frozen_state(monkeypatch):
 @pytest.mark.parametrize("mode", ["off", "shadow"])
 def test_off_and_shadow_hide_the_state_from_the_planner(monkeypatch, mode):
     monkeypatch.setattr(get_settings(), "conversation_state_mode", mode)
-    planned = nodes.planner._planner_conversation_context(
+    planned = nodes.planning_context._conversation(
         {"conversation_context": context(), "conversation_state": frozen_state()}  # type: ignore[typeddict-item]
     )
 
@@ -137,7 +137,7 @@ def test_off_and_shadow_hide_the_state_from_the_planner(monkeypatch, mode):
 def test_enforce_swaps_the_regex_constraints_for_the_state(monkeypatch):
     monkeypatch.setattr(get_settings(), "conversation_state_mode", "enforce")
     extracted = frozen_state()
-    planned = nodes.planner._planner_conversation_context(
+    planned = nodes.planning_context._conversation(
         {"conversation_context": context(), "conversation_state": extracted}  # type: ignore[typeddict-item]
     )
 
@@ -153,7 +153,7 @@ def test_enforce_keeps_only_the_regex_constraints_older_than_the_state(monkeypat
     ctx["standing_constraints"] = [older, {"id": 5, "content": "以后只看已交付。"}]
     ctx[STATE_SNAPSHOT_KEY]["tracked_since_message_id"] = 3
     extracted = empty_state()
-    planned = nodes.planner._planner_conversation_context(
+    planned = nodes.planning_context._conversation(
         {"conversation_context": ctx, "conversation_state": extracted}  # type: ignore[typeddict-item]
     )
 
@@ -165,10 +165,7 @@ def test_enforce_keeps_only_the_regex_constraints_older_than_the_state(monkeypat
 def test_a_context_without_a_frozen_state_is_passed_unchanged(monkeypatch):
     monkeypatch.setattr(get_settings(), "conversation_state_mode", "enforce")
     ctx = context(with_state=False)
-    assert (
-        nodes.planner._planner_conversation_context({"conversation_context": ctx})
-        is ctx
-    )  # type: ignore[typeddict-item]
+    assert nodes.planning_context._conversation({"conversation_context": ctx}) is ctx  # type: ignore[typeddict-item]
 
 
 def test_a_new_run_starts_with_the_extractor_and_old_checkpoints_still_resume():

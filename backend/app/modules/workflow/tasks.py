@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from app.core import tracing
 from app.core.celery_app import celery_app
-from app.core.config.snapshot import runtime_settings, task_config_scope
+from app.core.config.snapshot import task_config_scope
 from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.logging import (
     execution_attempt_id_context,
@@ -64,8 +64,7 @@ from app.modules.knowledge.rag.validity import business_today
 from app.modules.memory.remote_rerank import planner_memory_reranker
 from app.modules.memory.service import (
     persist_report_memory,
-    select_planner_core_memory,
-    select_planner_memories,
+    select_planning_memory,
 )
 from app.modules.organizations.models import (
     BusinessDataSource,
@@ -1178,42 +1177,19 @@ def process_analysis_task(self, task_id: int):
                 else None
             ),
         )
-        # The task's frozen config snapshot decides, like the memory budget does.
-        core_mode = runtime_settings().memory_core_blocks_mode
-        core_memory, core_manifest = "", None
-        if core_mode != "off":
-            core_memory, core_manifest = select_planner_core_memory(
-                db, company_id=record.company_id, user_id=record.user_id
-            )
-            core_manifest["mode"] = core_mode
-        # Core blocks are injected only in enforce mode, and only then share the budget.
-        if core_mode != "enforce":
-            core_memory = ""
-        memory_budget = (
-            runtime_settings().memory_planner_max_tokens - core_manifest["tokens"]
-            if core_memory and core_manifest
-            else None  # unchanged default when nothing is injected
-        )
-        if memory_budget is None or memory_budget > 0:
-            planner_memory, planner_memory_manifest = select_planner_memories(
+        memory = select_planning_memory(
+            db,
+            company_id=record.company_id,
+            user_id=record.user_id,
+            question=record.question,
+            reranker=planner_memory_reranker(
                 db,
+                task_id=record.id,
+                execution_id=getattr(execution.attempt, "execution_id", None),
                 company_id=record.company_id,
                 user_id=record.user_id,
-                question=record.question,
-                max_tokens=memory_budget,
-                record_use=True,
-                reranker=planner_memory_reranker(
-                    db,
-                    task_id=record.id,
-                    execution_id=getattr(execution.attempt, "execution_id", None),
-                    company_id=record.company_id,
-                    user_id=record.user_id,
-                ),
-            )
-        else:
-            # Core blocks filled the whole budget: they take precedence.
-            planner_memory = []
-            planner_memory_manifest = {"skipped": "core_memory_used_budget"}
+            ),
+        )
         context_snapshot = record.context_snapshot or {}
         append_workflow_event(
             db,
@@ -1228,8 +1204,7 @@ def process_analysis_task(self, task_id: int):
                     "history_truncated": context_snapshot.get("history_truncated"),
                     "manifest": context_snapshot.get("context_manifest"),
                 },
-                "planner_memory": planner_memory_manifest,
-                **({"core_memory": core_manifest} if core_manifest else {}),
+                **memory.manifests,
                 "attachments": attachment_context.selection_manifest,
             },
         )
@@ -1237,11 +1212,11 @@ def process_analysis_task(self, task_id: int):
         db.commit()
         workflow_kwargs: dict[str, Any] = {
             "conversation_context": record.context_snapshot,
-            "planner_memory": planner_memory,
+            "planner_memory": memory.planner_memory,
             "attachment_context": attachment_context.planner_payload,
         }
-        if core_memory:
-            workflow_kwargs["core_memory"] = core_memory
+        if memory.core_memory:
+            workflow_kwargs["core_memory"] = memory.core_memory
         workflow_kwargs["document_ids"] = document_ids
         workflow_kwargs["tool_runtime"] = ToolRuntime(
             db=db,

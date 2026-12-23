@@ -22,9 +22,8 @@ from app.modules.runtime.model_governance import (
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
-from app.modules.workflow.orchestration.nodes.planner import (
-    _planner_conversation_context,
-    _planner_history_summary,
+from app.modules.workflow.orchestration.nodes.planning_context import (
+    planning_context,
 )
 from app.modules.workflow.orchestration.router import build_scope_fingerprint
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -101,6 +100,7 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
     )
     tools = build_toolset("action_loop", state)
     agent = ActionLoopAgent(tools=tools, snapshot_catalog=catalog)
+    memory = planning_context(state)
     with model_node_scope(ACTION_LOOP_NODE_NAME):
         outcome = agent.run(
             question=state["question"],
@@ -108,10 +108,10 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
             company_id=state.get("company_id"),
             document_ids=state.get("document_ids"),
             document_titles=_frozen_document_titles(state),
-            conversation_context=_planner_conversation_context(state),
-            history_summary=_planner_history_summary(state),
-            planner_memory=state.get("planner_memory") or [],
-            core_memory=state.get("core_memory"),
+            conversation_context=memory.conversation_context,
+            history_summary=memory.history_summary,
+            planner_memory=memory.planner_memory,
+            core_memory=memory.core_memory,
             suspected_data=state.get("suspected_data") or [],
             semantic_review_enabled=bool(state.get("semantic_review_enabled", True)),
             cancel_check=state.get("cancel_check"),

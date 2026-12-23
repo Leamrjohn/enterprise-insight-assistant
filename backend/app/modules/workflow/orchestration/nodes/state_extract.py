@@ -9,8 +9,10 @@ from app.modules.conversations.state_update import apply_update
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
+from app.modules.workflow.orchestration.nodes._common import (
+    _route_after_state_extract,
+)
 from app.modules.workflow.orchestration.state import WorkflowState
-from app.modules.workflow.orchestration.toolsets import action_loop_enabled
 
 
 @dataclass
@@ -29,6 +31,10 @@ def _state_extract_node(state: WorkflowState) -> NodeStep:
     enforce).  The model only proposes; apply_update keeps what the user's own
     words support.  A failed extraction keeps the frozen state, so planning
     never depends on it.
+
+    Kept apart from planner_node on purpose (W1-4): the action loop plans from
+    it too, its own checkpoint spares a planner retry a second paid extraction,
+    and it spends its own model allowance.
     """
     frozen = _frozen_state(state)
     assert frozen, "skip_if=_no_frozen_state keeps this node from running"
@@ -44,14 +50,8 @@ def _state_extract_node(state: WorkflowState) -> NodeStep:
     new_state, rejected = apply_update(
         frozen["state"], extraction.updates, [*history, current]
     )
-    next_node = (
-        "action_loop_node"
-        if action_loop_enabled(state.get("company_id"))
-        and state.get("routing_feedback") is None
-        else "planner_node"
-    )
     return NodeStep(
-        next_node=next_node,
+        next_node=_route_after_state_extract(state),
         update={
             "conversation_state": new_state,
             "state_extraction": {
