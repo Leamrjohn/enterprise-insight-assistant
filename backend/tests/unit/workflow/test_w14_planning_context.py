@@ -168,7 +168,7 @@ ALLOWED = {
 
 
 def _state_reads(source: str) -> set[str]:
-    """Keys read as ``state["key"]`` or ``state.get("key")``."""
+    """Keys read as ``state["key"]`` or ``state.get("key")``; an alias gets past it."""
     keys = set()
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Subscript):
