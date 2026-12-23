@@ -337,6 +337,7 @@ def create_conversation_message_endpoint(
             content=request_model.content,
             document_ids=request_model.document_ids,
             artifact_version_ids=request_model.artifact_version_ids,
+            analysis_depth=request_model.analysis_depth,
             request_id=request.state.request_id,
         )
     except (ConversationDocumentScopeError, ConversationInputArtifactScopeError) as exc:

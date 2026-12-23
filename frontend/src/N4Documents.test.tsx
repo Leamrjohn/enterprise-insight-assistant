@@ -181,6 +181,28 @@ describe("N-4 chat: a stale document list", () => {
   });
 });
 
+describe("W1-3 chat: the deep analysis switch", () => {
+  it("sends the depth only while the switch is on, and keeps it on after sending", async () => {
+    const sendMessage = vi.fn().mockResolvedValue(accepted());
+    renderChat(chatApi(sendMessage));
+
+    await ask();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    expect(sendMessage.mock.calls[0][3]).toBeUndefined();
+
+    const deep = screen.getByRole<HTMLInputElement>("checkbox", { name: /深度分析/ });
+    await waitFor(() => expect(deep.disabled).toBe(false));
+    await userEvent.click(deep);
+    await ask();
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+    expect(sendMessage.mock.calls[1][3]).toBe("diagnostic");
+    expect(deep.checked).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: /新建|新会话|新对话/ }));
+    expect(deep.checked).toBe(false);
+  });
+});
+
 describe("N-4 documents page: retire and restore", () => {
   it("lets an admin see retired documents and ask to restore one", async () => {
     const restoreDocument = vi.fn().mockResolvedValue({ id: 31, status: "pending_approval" });

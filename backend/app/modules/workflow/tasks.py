@@ -39,7 +39,11 @@ from app.modules.conversations.repository import (
     touch_conversation,
 )
 from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
-from app.modules.conversations.state import STATE_SNAPSHOT_KEY, save_state
+from app.modules.conversations.state import (
+    DEPTH_SNAPSHOT_KEY,
+    STATE_SNAPSHOT_KEY,
+    save_state,
+)
 from app.modules.conversations.state_update import set_subject
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
@@ -807,6 +811,9 @@ def _save_workflow_result(
         analysis_depth=plan.get("analysis_depth"),
         report=report,
         suspected_data_present=suspected_data_present,
+        requested_analysis_depth=(getattr(record, "context_snapshot", None) or {}).get(
+            DEPTH_SNAPSHOT_KEY
+        ),
     )
     result_data["render_mode"] = render_mode
     result_data["render_reason"] = render_reason

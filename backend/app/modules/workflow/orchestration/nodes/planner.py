@@ -22,7 +22,7 @@ from app.modules.analysis.planner.planner_decision import (
 )
 from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
-from app.modules.conversations.state import STATE_SNAPSHOT_KEY
+from app.modules.conversations.state import DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.semantic_review_service import SemanticReviewService
@@ -72,7 +72,7 @@ def _render_clarification(plan: dict) -> str:
     return "请补充" + "、".join(labels) + example_text + "。"
 
 
-_FROZEN_KEYS = frozenset({STATE_SNAPSHOT_KEY, SUMMARY_SNAPSHOT_KEY})
+_FROZEN_KEYS = frozenset({DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY, SUMMARY_SNAPSHOT_KEY})
 
 
 def _planner_conversation_context(state: WorkflowState) -> dict | None:
