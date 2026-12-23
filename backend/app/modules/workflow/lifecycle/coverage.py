@@ -60,7 +60,7 @@ def _source_coverage(result: dict, *, in_report: bool) -> tuple[str, str | None]
         return "evidence", code  # e.g. knowledge_support_unverified
     if state in (None, "not_run"):
         return "unavailable", "not_run"
-    if code == "no_matching_records":
+    if code in ("no_matching_records", "knowledge_confirmed_none"):
         return "confirmed_none", code
     if state == "ready":
         return "insufficient", "not_in_report"

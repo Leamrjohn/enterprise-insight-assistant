@@ -25,6 +25,11 @@ from app.modules.reporting.schemas import (
 )
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
 
+# Issue #276: what a report says when the documents were searched and are silent.
+# Never a document's name: a report that cites nothing is readable by colleagues
+# who may not read that document.  The names are only in the asker's answer.
+NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
+
 
 def render_evidence_purpose(purpose: object) -> str:
     """Compatibility export for existing Reviewer rendering."""
@@ -54,6 +59,7 @@ def compose_report(
     data_failed = data_result.get("status") == "failed"
     knowledge_failed = knowledge_result.get("status") == "failed"
     unverified = knowledge_result.get("error_code") == "knowledge_support_unverified"
+    confirmed_none = knowledge_result.get("error_code") == "knowledge_confirmed_none"
 
     # P0.5: base composition never auto-wraps knowledge text into unverified
     # causal hypotheses or boilerplate recommendations. Hypotheses are attached
@@ -65,6 +71,7 @@ def compose_report(
         route=route,
         data_failed=data_failed,
         knowledge_failed=knowledge_failed,
+        documents_confirmed_none=confirmed_none,
         truncated=any(
             isinstance(item, dict) and item.get("truncated")
             for item in data_result.get("evidence") or []
@@ -95,6 +102,8 @@ def compose_report(
         status = "failed"
 
     summary = _summary(status, facts, document_findings, hypotheses, limitations)
+    if confirmed_none and route == "knowledge_only":
+        summary = f"{NOT_IN_DOCUMENTS}。"
     return FinalAnalysisReport(
         status=status,
         executive_summary=summary,
@@ -282,6 +291,7 @@ def _limitations(
     route: str | None,
     data_failed: bool,
     knowledge_failed: bool,
+    documents_confirmed_none: bool = False,
     truncated: bool = False,
     rows_listed: int = 0,
     unindexed: int = 0,
@@ -340,6 +350,8 @@ def _limitations(
                 else "insufficient_documents",
                 message="文档侧分析未能完成，因此未确认原因。"
                 if knowledge_failed
+                else f"{NOT_IN_DOCUMENTS}，没有可引用的文档证据。"
+                if documents_confirmed_none
                 else "未检索到可引用的文档证据，因此未确认原因。",
                 next_step="请稍后重试。"
                 if knowledge_failed

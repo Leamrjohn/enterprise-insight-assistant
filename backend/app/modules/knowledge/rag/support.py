@@ -37,6 +37,39 @@ _LIMIT = re.compile(
     r"|无相关|无记录|暂无|尚无|并无|无从|需(?:要)?(?:另行|进一步|补充|核实|结合)"
 )
 
+# Issue #276: "nothing found" needs more than a limit.  Every clause must say the
+# material is silent, or that no answer follows; the material has to be the
+# subject, so "公司没有裁员" and "供应商的检测文件未提供" stay facts.
+# shortcut: common wordings only; any other falls back to "not enough evidence".
+_MATERIAL = re.compile(
+    r"(?:根据|从|在)?(?:现有|已有|当前|目前|所给|所提供|提供|检索到|已检索|上述|该|这些"
+    r"|相关|公司|的)*(?:资料|文档|文件|材料|原文|《[^《》]{1,60}》)(?:中|里|内)?"
+)
+_NOT_WRITTEN = re.compile(
+    r"[也均都并尚暂仍且]*(?:(?:未|没有)(?:明确|具体|直接|详细|任何)*"
+    r"(?:说明|提及|提到|提供|记载|给出|列出|写明|披露|载明|描述|包含|涉及"
+    r"|找到|检索到|查到|关于|有关|相关)|(?:无|缺少|缺乏)(?:任何)?(?:相关|有关|关于))"
+)
+_NO_ANSWER = re.compile(
+    r"(?:因此|所以|故)?(?:无法|不能)(?:据此)?(?:回答|判断|确定|确认|得出)"
+)
+
+
+def _silent(text: str) -> bool | None:
+    """True: the material says nothing about it.  False: only that no answer
+    follows.  None: the sentence says something else as well."""
+    named = silent = False
+    stated = _LIST_MARK.sub("", text).strip().rstrip("。！？!?；;")
+    for clause in re.split("[，,]", stated):
+        subject = _MATERIAL.match(clause)
+        rest = clause[subject.end() :] if subject else clause
+        named = named or subject is not None
+        if _NOT_WRITTEN.match(rest):
+            silent = True
+        elif rest and not _NO_ANSWER.match(rest):
+            return None
+    return None if silent and not named else silent
+
 
 def _system_prompt(has_confirmed_facts: bool) -> str:
     # A document may have its own "数据事实" heading. Offering data_fact with no
@@ -87,6 +120,15 @@ class SupportOutcome:
     def cited_chunk_ids(self) -> list[int]:
         ids = [c for s in self.sentences if s.kept for c in s.chunk_ids]
         return list(dict.fromkeys(ids))
+
+    @property
+    def only_silence(self) -> bool:
+        """Nothing was removed, and all that is left says the material is silent."""
+        said = [
+            _silent(s.text) if s.kept and s.verdict == "boundary" else None
+            for s in self.sentences
+        ]
+        return None not in said and True in said
 
 
 def split_sentences(answer: str) -> list[str]:

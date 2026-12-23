@@ -880,6 +880,7 @@ def _save_workflow_result(
         render_mode=render_mode,
         suspected_data_present=suspected_data_present,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -890,6 +891,7 @@ def _save_workflow_result(
         outcome=(terminal_result or {}).get("outcome"),
         report=report,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
     error_message = (
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
@@ -998,7 +1000,9 @@ def _publish_approved_draft(
     # report without an answer does not make it one.
     ended = (
         "completed"
-        if report_has_answer(report, result_data.get("data_result"))
+        if report_has_answer(
+            report, result_data.get("data_result"), result_data.get("knowledge_result")
+        )
         else "incomplete"
     )
     approved = CompletionDecision(
@@ -1013,6 +1017,7 @@ def _publish_approved_draft(
         outcome=(result_data.get("terminal_result") or {}).get("outcome"),
         report=report,
         data_result=result_data.get("data_result"),
+        knowledge_result=result_data.get("knowledge_result"),
     )
     summary = result_data.get("answer") or report.executive_summary
     if not finish_execution(
