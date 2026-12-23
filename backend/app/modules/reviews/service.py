@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from app.modules.conversations.repository import get_assistant_message_by_task_id
+from app.modules.documents.chunk_repository import standing_citations
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import visible_document_ids
@@ -114,23 +115,21 @@ def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bo
     )
 
 
-def _validated_draft(db: Session, task: AnalysisTask) -> FinalAnalysisReport:
-    """W0-2b: approval runs the same check publishing will, on today's documents.
+def citable_chunk_ids(
+    db: Session, *, task_id: int, company_id: int | None, report: dict
+) -> set[int]:
+    """The chunk ids this task's report may cite now; an empty scope denies all.
 
-    A document changed or retired while the draft waited makes its citations
-    fail here, so the draft goes back for a new run instead of failing after
-    approval.
+    Those of its frozen documents, unless retired since, plus the report's own
+    citations that only lost their id because the document was indexed again.
     """
-    draft = (task.result_data or {}).get("report_draft")
-    if draft is None:
-        raise ValueError("there is no report draft to approve")
-    document_ids = [
+    document_ids = {
         document_id
-        for (document_id,) in db.query(AnalysisTaskDocument.document_id).filter(
-            AnalysisTaskDocument.task_id == task.id
-        )
-    ]
-    allowed = {
+        for (document_id,) in db.query(AnalysisTaskDocument.document_id)
+        .filter(AnalysisTaskDocument.task_id == task_id)
+        .all()
+    }
+    present = {
         chunk_id
         for (chunk_id,) in db.query(DocumentChunk.id)
         .join(Documents, Documents.id == DocumentChunk.document_id)
@@ -138,7 +137,32 @@ def _validated_draft(db: Session, task: AnalysisTask) -> FinalAnalysisReport:
             DocumentChunk.document_id.in_(document_ids),
             Documents.retired_at.is_(None),
         )
+        .all()
     }
+    replaced = [
+        citation
+        for citation in report.get("document_citations") or []
+        if citation.get("chunk_id") not in present
+        and citation.get("document_id") in document_ids
+    ]
+    return present | set(
+        standing_citations(db, company_id=company_id, citations=replaced)
+    )
+
+
+def _validated_draft(db: Session, task: AnalysisTask) -> FinalAnalysisReport:
+    """W0-2b: approval runs the same check publishing will, on today's documents.
+
+    A document edited or retired while the draft waited makes its citations
+    fail here, so the draft goes back for a new run instead of failing after
+    approval.
+    """
+    draft = (task.result_data or {}).get("report_draft")
+    if draft is None:
+        raise ValueError("there is no report draft to approve")
+    allowed = citable_chunk_ids(
+        db, task_id=task.id, company_id=task.company_id, report=draft
+    )
     try:
         return validate_report(draft, allowed_chunk_ids=allowed)
     except (ReportValidationError, ValidationError, ValueError) as exc:

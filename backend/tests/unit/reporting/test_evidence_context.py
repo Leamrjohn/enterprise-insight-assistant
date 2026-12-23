@@ -88,3 +88,23 @@ def test_the_memory_rule_reads_as_before(mode, monkeypatch):
     )
     without = _review(monkeypatch, mode)
     assert with_memory["system_prompt"] == without["system_prompt"] + MEMORY_RULE
+
+
+def test_the_review_reads_the_evidence_without_its_provenance(monkeypatch):
+    """W2-2: hashes and names are for readers and code; other fields still go."""
+    monkeypatch.setattr(get_settings(), "context_review_mode", "off")
+    # The action loop passes the search result on with these fields.
+    shown = {"chunk_id": 8, "content": "上限520元。", "document_name": "差旅制度"}
+    gateway = _Gateway()
+    SemanticReviewService(gateway=gateway).review_evidence(
+        question="上限是多少？",
+        plan={},
+        data_result={},
+        knowledge_result={
+            "status": "ready",
+            "evidences": [{**shown, "source": {"content_sha256": "a" * 64}}],
+        },
+        report={},
+    )
+    sent = json.loads(gateway.calls[0]["prompt"])["knowledge_result"]["evidences"]
+    assert [{**e, "content": shown["content"]} for e in sent] == [shown]

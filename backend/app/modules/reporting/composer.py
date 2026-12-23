@@ -203,6 +203,7 @@ def _document_citations(
                 document_id=evidence.get("document_id"),
                 excerpt=content,
                 score=evidence.get("rerank_score", evidence.get("score")),
+                source=evidence.get("source"),
             )
         )
     return citations

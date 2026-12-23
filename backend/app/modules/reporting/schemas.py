@@ -84,11 +84,24 @@ class ClaimAssessment(BaseModel):
     reason: str = Field(min_length=1)
 
 
+class CitationSource(BaseModel):
+    """Where the passage stood when it was retrieved; frozen with the report."""
+
+    document_name: str | None = None
+    version_number: int | None = None
+    page_number: int | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
+    document_sha256: str | None = None
+    content_sha256: str | None = None
+
+
 class DocumentCitation(BaseModel):
     chunk_id: int
     document_id: int | None = None
     excerpt: str = Field(min_length=1)
     score: float | None = None
+    source: CitationSource | None = None  # absent in reports before W2-2
 
 
 class DocumentQualification(BaseModel):

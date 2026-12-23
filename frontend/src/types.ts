@@ -145,6 +145,14 @@ export interface DocumentCitation {
   document_id: number | null;
   excerpt: string;
   score: number | null;
+  /** Where the passage stood when retrieved; absent in older reports. */
+  source?: {
+    document_name: string | null;
+    version_number: number | null;
+    page_number: number | null;
+    effective_from: string | null;
+    effective_to: string | null;
+  } | null;
 }
 export interface Report {
   executive_summary?: string;

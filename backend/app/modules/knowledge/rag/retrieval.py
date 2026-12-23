@@ -147,6 +147,9 @@ def _evidence(row: dict, labels: tuple[str, ...]) -> EvidenceRef:
         effective_from=_iso(row.get("effective_from")),
         effective_to=_iso(row.get("effective_to")),
         applies_to=row.get("applies_to"),
+        version_number=row.get("version_number"),
+        document_sha256=row.get("document_sha256"),
+        content_sha256=row.get("content_sha256"),
     )
 
 

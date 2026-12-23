@@ -13,6 +13,12 @@ from sqlalchemy.orm import Session
 
 MAX_KEYWORD_TOKENS = 32
 
+# What a citation freezes (W2-2): the document's version and both text hashes.
+# chunk_repository.text_sha256 is the same hash; standing_citations compares them.
+_SOURCE_COLUMNS = """d.version_number,
+            encode(sha256(convert_to(d.content, 'UTF8')), 'hex') AS document_sha256,
+            encode(sha256(convert_to(dc.content, 'UTF8')), 'hex') AS content_sha256,"""
+
 
 def _character_bigrams(text_value: str) -> set[str]:
     normalized = "".join(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", text_value.lower()))
@@ -78,6 +84,7 @@ def search_similar_chunks(
             d.effective_from,
             d.effective_to,
             d.applies_to,
+            {_SOURCE_COLUMNS}
             1 - (dc.embedding <=> :embedding) AS score
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
@@ -124,6 +131,9 @@ def search_similar_chunks(
             "effective_from": row.effective_from,
             "effective_to": row.effective_to,
             "applies_to": row.applies_to,
+            "version_number": row.version_number,
+            "document_sha256": row.document_sha256,
+            "content_sha256": row.content_sha256,
             "score": round(float(row.score), 4),
         }
         for row in rows
@@ -167,6 +177,7 @@ def search_keyword_chunks(
             d.effective_from,
             d.effective_to,
             d.applies_to,
+            {_SOURCE_COLUMNS}
             COALESCE(1 - (dc.embedding <=> :embedding), 0) AS score
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
@@ -213,6 +224,9 @@ def search_keyword_chunks(
             "effective_from": row.effective_from,
             "effective_to": row.effective_to,
             "applies_to": row.applies_to,
+            "version_number": row.version_number,
+            "document_sha256": row.document_sha256,
+            "content_sha256": row.content_sha256,
             "score": round(float(row.score), 4),
         }
         for row in rows
