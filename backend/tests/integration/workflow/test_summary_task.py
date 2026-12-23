@@ -10,7 +10,7 @@ from app.db.session import set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
 from app.modules.runtime.model_governance import reserve_model_call
-from app.modules.workflow import tasks
+from app.modules.workflow import summary_tasks, tasks
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -187,6 +187,42 @@ def test_a_publish_requests_the_summary_only_when_it_may_run(
     assert [e.event_type for e in events] == (
         ["conversation.summary_requested"] if queued else []
     )
+
+
+def test_a_crash_after_the_model_call_is_reserved_does_not_pay_twice(
+    db_session, monkeypatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "conversation_summary_mode", "shadow")
+    monkeypatch.setattr(summary_tasks, "SessionLocal", lambda: db_session)
+    monkeypatch.setattr(db_session, "close", db_session.rollback)
+    task = _task(db_session, 12)
+    tasks._queue_summary(db_session, task)
+    db_session.commit()
+
+    class DyingGateway(FakeGateway):
+        def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
+            super().chat(prompt, system_prompt, json_mode=json_mode)
+            raise RuntimeError("worker died")
+
+    monkeypatch.setattr(summary_tasks, "get_model_gateway", lambda: DyingGateway([]))
+    with pytest.raises(RuntimeError):
+        summary_tasks.summarize_conversation.run(task_id=task.id)
+    event = db_session.query(AnalysisTaskOutboxEvent).filter_by(task_id=task.id).one()
+    assert event.status == "broker_accepted"  # still open, so it is redelivered
+    event.publish_lease_expires_at = database_now(db_session)
+    db_session.commit()
+
+    retry = FakeGateway([])
+    monkeypatch.setattr(summary_tasks, "get_model_gateway", lambda: retry)
+    assert summary_tasks.summarize_conversation.run(task_id=task.id) == (
+        "model_budget_exhausted"
+    )
+    assert retry.prompts == []
+    assert db_session.query(ModelCallRecord).filter_by(task_id=task.id).count() == 1
+    # Progress did not move, so the next publish summarizes the same messages.
+    assert load_summary(db_session, task.conversation_id).version == 0
+    db_session.refresh(event)
+    assert event.status == "worker_claimed"
 
 
 def test_an_empty_answer_keeps_the_old_summary_and_its_progress(db_session) -> None:

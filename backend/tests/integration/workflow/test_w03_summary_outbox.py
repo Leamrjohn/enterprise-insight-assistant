@@ -17,7 +17,7 @@ from app.modules.workflow.models import AnalysisTask
 from sqlalchemy.exc import OperationalError
 from tests.integration.workflow.test_summary_task import BUDGET
 from tests.integration.workflow.test_w01_w06_worker_stops import task_row  # noqa: F401
-from tests.integration.workflow.test_w04_stop_keeps_result import KEPT
+from tests.integration.workflow.test_w04_stop_keeps_result import KEPT, REPORT
 
 SUMMARY_REQUESTED = "conversation.summary_requested"
 
@@ -93,12 +93,30 @@ def test_a_summary_the_broker_refused_is_delivered_later(published, monkeypatch)
     assert task.status == "completed"
     assert _event(db, task).status == "pending"
 
+    outbox_tasks.publish_pending_analysis_task_events()  # the broker is still down
+    event = _event(db, task)
+    assert (event.status, event.last_error) == ("pending", "broker_publish_failed")
+
     celery_task_id = task.celery_task_id
     sent = _broker_up(monkeypatch)
     assert _deliver(task.id, sent) == 1
     assert _event(db, task).status == "broker_accepted"
     # The task's own delivery record is not the summary's.
     assert db.get(AnalysisTask, task.id).celery_task_id == celery_task_id
+
+
+def test_an_approved_draft_requests_its_summary_when_it_publishes(
+    published,
+    task_row,  # noqa: F811
+):
+    db, run = published
+    task = db.get(AnalysisTask, task_row[1])
+    task.result_data = {"review_publish_only": True, "report_draft": REPORT}
+    db.commit()
+
+    task = run()
+    assert task.result_data["publication"]["reason_code"] == "human_review_approved"
+    assert _event(db, task).status == "pending"
 
 
 def test_a_summary_event_that_cannot_be_written_leaves_the_publication(
