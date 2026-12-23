@@ -1921,3 +1921,9 @@ test/wave1-w13-resume-cross-layer ac2295dd3de33b692eed73d07bc085f55850b0db #215
 test/wave1-w13c-state-registry 55dad7d8272f917bbfdea41af759aea681f15c29 #211
 work/smoke-baseline 0fa865a074a12b4040cd3971777fe414a3b46faa #2
 ```
+
+## 2026-12-23 PR 模板和工单技能对齐 AGENTS.md（分支 Leamrjohn/trial-templates-skills）
+- 做了什么：`/ticket`、`/wrap-ticket`、PR 模板去掉“当前段”、批准项、训练分工、写 STATUS、不推送等旧流程；`08_engineering.md` 同步一行。
+- 验证：链接检查通过（`backend/scripts/docs/check_links.py`）；纯文档，没跑代码测试。
+- 遗留 / 待办：`CONTRIBUTING.md`、完整计划、`08_engineering.md`、CODEOWNERS 里仍有“用户批准”等旧说法，冲突时以 AGENTS.md 为准。合并 main 时本文件有冲突，保留了双方条目。
+- PR：https://github.com/Leamrjohn/enterprise-insight-assistant/pull/223
