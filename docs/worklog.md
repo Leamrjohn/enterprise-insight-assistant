@@ -1689,3 +1689,8 @@
 - 遗留 / 待办：XLSX 的 `parser_version` 仍写死 `3.1.5`（目前与锁定版本一致）。
 - PR：https://github.com/Leamrjohn/enterprise-insight-assistant/pull/219
 - 合并：与 PR #218 在本文件末尾冲突，两条都保留。
+
+## 2026-12-23 Windows 上 5 个评测夹具哈希测试失败（[PR #220](https://github.com/Leamrjohn/enterprise-insight-assistant/pull/220)）
+- 做了什么：`.gitattributes` 让 `backend/tests/fixtures/**/*.json` 一律以 LF 检出（原因是测试按文件字节算哈希，Git 在 Windows 上转成了 CRLF）；更新 `AGENTS.md` 过时说明，附已有检出的处理命令。
+- 验证：两个测试文件修复前 5 失败 116 通过；已有检出按步骤处理后和全新克隆（autocrlf=true）均 121 通过；全量交给 CI。
+- 遗留 / 待办：`data/business_knowledge_base/manifest.json` 的 153 个哈希是按 CRLF 字节生成的，LF 检出（Linux、CI）下全部对不上，评测准备脚本会拒绝；本单没修。合并时与 #219 在本文件末尾冲突，两条都保留。
