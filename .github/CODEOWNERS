@@ -1,7 +1,7 @@
-# E9: changes to these paths need the repository owner's review before they
-# merge into main (branch protection requires code-owner review).  They hold
-# the behavior baselines, schema migrations, permission checks, SQL validation
-# and tool access: the parts AGENTS.md says must not change without approval.
+# E9: sensitive paths (behavior baselines, schema migrations, permission checks,
+# SQL validation, tool access).  This only requests the owner as reviewer; branch
+# protection does not require code-owner review.  AGENTS.md says which changes
+# wait for the owner's approval before merging.
 /backend/tests/fixtures/evaluation_gate/   @Leamrjohn
 /backend/scripts/evaluation/check_behavior_gate.py @Leamrjohn
 /backend/migrations/                       @Leamrjohn
