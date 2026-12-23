@@ -1,7 +1,9 @@
 """C6g: the long-conversation evaluation replays turns through the extractor."""
 
 from app.core.exceptions import StructuredOutputError
+from app.core.settings import get_settings
 from app.modules.analysis.planner.planner_decision import PlannerDecision
+from app.modules.analysis.planner.planning import PlanningService
 from app.modules.conversations.state import empty_state
 from app.modules.conversations.state_extractor import MODEL_ERROR, Extraction
 from scripts.evaluation.run_long_conversation_evaluation import (
@@ -202,3 +204,22 @@ def test_a_failed_final_question_gives_no_decision_but_keeps_the_state():
 
     assert result is None
     assert state["constraints"]["region"]["value"] == "华东"
+
+
+def test_a_final_question_that_does_not_fit_counts_as_no_decision(monkeypatch):
+    """W1-1: over budget raises now; one case must not end a paid run."""
+    monkeypatch.setattr(get_settings(), "context_planner_mode", "enforce")
+
+    def planner(_question, context):
+        return PlanningService(gateway=NoGateway()).decide(
+            "问" * 3000, conversation_context=context
+        )
+
+    result, _, _ = decide_with_state(planner, ScriptedExtractor({}), CASE, 10)
+
+    assert result is None
+
+
+class NoGateway:
+    def chat(self, *_args, **_kwargs):
+        raise AssertionError("an over-budget question must not reach the model")

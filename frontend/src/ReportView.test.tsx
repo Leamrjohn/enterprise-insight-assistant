@@ -64,8 +64,10 @@ describe("ReportView render mode (P0.5)", () => {
     expect(screen.getByRole("alert").textContent).toContain(tooLong);
     expect(screen.getByRole("alert").textContent).not.toContain("数据源快照");
 
-    rerender(<ReportView report={null} task={task({ ...failed, assistant_content: null })} />);
-    expect(screen.getByRole("alert").textContent).toContain("请检查数据源快照");
+    for (const assistant_content of [null, failed.error_message]) {
+      rerender(<ReportView report={null} task={task({ ...failed, assistant_content })} />);
+      expect(screen.getByRole("alert").textContent).toContain("请检查数据源快照");
+    }
   });
 
   it("shows a draft awaiting review with its notice once, even in answer mode", () => {
