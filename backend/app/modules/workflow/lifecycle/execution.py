@@ -304,6 +304,13 @@ def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
     return None
 
 
+def latest_workflow_state(db: Session, *, attempt_id: int) -> dict | None:
+    """The newest graph state this attempt saved, reviewed or not."""
+    checkpoint = _latest_stateful_checkpoint_for_attempt(db, attempt_id=attempt_id)
+    state = checkpoint.state_patch.get("workflow_state") if checkpoint else None
+    return dict(state) if isinstance(state, dict) else None
+
+
 def _latest_stateful_checkpoint_before(
     db: Session, *, attempt_id: int, before_checkpoint_id: int
 ) -> WorkflowCheckpoint | None:

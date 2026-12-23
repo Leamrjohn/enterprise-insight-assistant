@@ -410,6 +410,7 @@ def _stopped_early(task: AnalysisTask) -> bool:
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
         "task_deadline_exceeded",
+        "model_service_unavailable",
     }
 
 

@@ -337,8 +337,12 @@ def _limitations(
                 code="knowledge_unavailable"
                 if knowledge_failed
                 else "insufficient_documents",
-                message="未检索到可引用的文档证据，因此未确认原因。",
-                next_step="上传或选择与问题时间范围、客户、产品相关的业务资料。",
+                message="文档侧分析未能完成，因此未确认原因。"
+                if knowledge_failed
+                else "未检索到可引用的文档证据，因此未确认原因。",
+                next_step="请稍后重试。"
+                if knowledge_failed
+                else "上传或选择与问题时间范围、客户、产品相关的业务资料。",
             )
         )
     return limitations

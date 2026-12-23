@@ -211,7 +211,10 @@ def test_a_round_stopped_for_retry_budget_is_never_fully_published() -> None:
     assert decision.reason_code == "retry_budget_insufficient"
 
 
-@pytest.mark.parametrize("reason", ["model_budget_exhausted", "task_deadline_exceeded"])
+@pytest.mark.parametrize(
+    "reason",
+    ["model_budget_exhausted", "task_deadline_exceeded", "model_service_unavailable"],
+)
 def test_a_stop_never_bypasses_the_gate_or_the_review_hold(reason) -> None:
     # W0-4: a result kept on a budget or time stop is checked like any other.
     held = decide_completion(
