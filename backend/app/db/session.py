@@ -1,5 +1,7 @@
 from collections.abc import Generator
+from contextlib import suppress
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import URL, create_engine, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -26,6 +28,25 @@ engine = create_engine(
     # N-7: an unreachable database errors in seconds instead of hanging a worker.
     connect_args={"connect_timeout": 5},
 )
+
+
+@event.listens_for(engine, "handle_error")
+def _drop_connection_cut_by_deadline(context) -> SoftTimeLimitExceeded | None:
+    """W0-4: the task's time ran out inside a statement; drop this connection.
+
+    psycopg leaves it mid-statement, where even ROLLBACK fails, and SQLAlchemy
+    discards it by itself only for signals that are not an ``Exception``.
+    """
+    if not isinstance(context.original_exception, SoftTimeLimitExceeded):
+        return None
+    # Closing alone leaves the statement running, and its row locks held.
+    with suppress(Exception):
+        context.connection.connection.driver_connection.cancel_safe(timeout=5)
+    context.is_disconnect = True
+    context.invalidate_pool_on_disconnect = False
+    # Early in a statement SQLAlchemy would wrap the signal in its own error.
+    return SoftTimeLimitExceeded() if context.sqlalchemy_exception else None
+
 
 SessionLocal = sessionmaker(
     autoflush=False,

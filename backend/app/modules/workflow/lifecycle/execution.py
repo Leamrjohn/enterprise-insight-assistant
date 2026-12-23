@@ -58,6 +58,9 @@ class ClaimedExecution:
     attempt: TaskExecutionAttempt
     resume_next_node: str | None = None
     resume_state: dict | None = None
+    # W0-4: (error_type, message) of a spent task budget.  Such an attempt only
+    # publishes what an earlier one kept; it never runs the graph.
+    exhausted: tuple[str, str] | None = None
 
 
 def _append_checkpoint(
@@ -217,6 +220,36 @@ def _latest_stateful_checkpoint_for_attempt(
     )
 
 
+def _trusted_workflow_state(
+    db: Session, checkpoint: WorkflowCheckpoint, *, expected_fingerprint: str
+) -> dict | None:
+    """The saved graph state, unless its task contract or its content changed."""
+    if (
+        checkpoint_rejection_reason(
+            checkpoint, expected_fingerprint=expected_fingerprint
+        )
+        is not None
+    ):
+        return None
+    state = checkpoint.state_patch.get("workflow_state")
+    if not isinstance(state, dict):
+        return None
+    # Same integrity check as the event fold (antigravity #2013): when the
+    # snapshot has an observation event, its hash must match.
+    observations = db.query(WorkflowEvent.details).filter(
+        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
+        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+    )
+    for (details,) in observations:
+        if (
+            isinstance(details, dict)
+            and details.get("checkpoint_id") == checkpoint.id
+            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
+        ):
+            return None
+    return dict(state)
+
+
 def finished_workflow_state(
     db: Session, *, task_id: int, excluding_attempt_id: int
 ) -> dict | None:
@@ -240,57 +273,77 @@ def finished_workflow_state(
         .order_by(WorkflowCheckpoint.id.desc())
         .first()
     )
-    if (
-        checkpoint is None
-        or checkpoint.next_node is not None
-        or checkpoint_rejection_reason(
-            checkpoint,
-            expected_fingerprint=_task_input_fingerprint(db, task_id=task_id),
-        )
-        is not None
-    ):
+    if checkpoint is None or checkpoint.next_node is not None:
         return None
-    state = checkpoint.state_patch.get("workflow_state")
-    if not isinstance(state, dict) or not state.get("final_answer"):
+    state = _trusted_workflow_state(
+        db,
+        checkpoint,
+        expected_fingerprint=_task_input_fingerprint(db, task_id=task_id),
+    )
+    if state is None or not state.get("final_answer"):
         return None
     if (state.get("terminal_result") or {}).get("retryable"):
         return None
-    # Same integrity check as the event fold (antigravity #2013): when the
-    # snapshot has an observation event, its hash must match.
-    observations = db.query(WorkflowEvent.details).filter(
-        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
-        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+    return state
+
+
+def _may_publish_kept_result(db: Session, *, task: AnalysisTask) -> bool:
+    """W0-4: whether a task with a spent budget gets one more attempt, only to
+    publish a report an earlier attempt kept.
+
+    That attempt counts too, so one that keeps dying cannot repeat for ever.
+    """
+    if (task.attempt_count or 0) > get_settings().analysis_task_max_attempts:
+        return False
+    report = WorkflowCheckpoint.state_patch["workflow_state"]["review_result"]["report"]
+    return (
+        db.query(WorkflowCheckpoint.id)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task.id,
+            func.jsonb_typeof(report) == "object",
+        )
+        .first()
+        is not None
     )
-    for (details,) in observations:
-        if (
-            isinstance(details, dict)
-            and details.get("checkpoint_id") == checkpoint.id
-            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
-        ):
-            return None
-    return dict(state)
 
 
-def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
-    """W0-4: the newest graph state of this attempt holding a reviewed report
-    that passed the reviewer's checks, to publish on a budget or time stop.
+def latest_reviewed_state(db: Session, *, task_id: int) -> dict | None:
+    """W0-4: the task's newest graph state holding a reviewed report that passed
+    the reviewer's checks, to publish on a budget or time stop.
 
     Not simply the last checkpoint: a retry or replan clears the review before
-    the next round starts, so the stop usually lands after that.
+    the next round starts, and a new attempt may stop before its own review.
     """
     checkpoints = (
         db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
         .filter(
-            WorkflowCheckpoint.execution_attempt_id == attempt_id,
+            TaskExecutionAttempt.task_id == task_id,
             WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
         )
         .order_by(WorkflowCheckpoint.id.desc())
         .all()
     )
+    expected_fingerprint = _task_input_fingerprint(db, task_id=task_id)
     for checkpoint in checkpoints:
-        state = checkpoint.state_patch.get("workflow_state")
-        if not isinstance(state, dict):
+        state = _trusted_workflow_state(
+            db, checkpoint, expected_fingerprint=expected_fingerprint
+        )
+        if state is None:
             continue
+        terminal = state.get("terminal_result") or {}
+        if terminal.get("outcome") == "failed":
+            if terminal.get("retryable"):
+                continue
+            # The graph ended in failure; an older round must not hide that.
+            return None
         review = state.get("review_result") or {}
         answer = state.get("final_answer")
         if (
@@ -300,7 +353,7 @@ def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
             and isinstance(answer, str)
             and answer.strip()
         ):
-            return dict(state)
+            return state
     return None
 
 
@@ -579,9 +632,10 @@ def claim_execution(
         .with_for_update()
         .one_or_none()
     )
+    exhaustion = None
     if candidate is not None:
         exhaustion = task_execution_exhaustion_reason(db, task=candidate, now=now)
-        if exhaustion is not None:
+        if exhaustion is not None and not _may_publish_kept_result(db, task=candidate):
             error_type, error_message = exhaustion
             candidate.status = "failed"
             candidate.stage = "completed"
@@ -690,6 +744,8 @@ def claim_execution(
     db.commit()
     db.refresh(task)
     db.refresh(attempt)
+    if exhaustion is not None:
+        return ClaimedExecution(task=task, attempt=attempt, exhausted=exhaustion)
     folded = _fold_resume_from_events(db, task=task, current_attempt=attempt)
     if folded.has_v2_events:
         if folded.rejection_event_type is not None:
@@ -1218,7 +1274,7 @@ def recover_expired_executions(
             attempt.finished_at = current
             db.flush()
             exhaustion = task_execution_exhaustion_reason(db, task=task, now=current)
-            if exhaustion is not None:
+            if exhaustion is not None and not _may_publish_kept_result(db, task=task):
                 error_type, error_message = exhaustion
                 task.status = "failed"
                 task.stage = "completed"

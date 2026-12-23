@@ -29,6 +29,7 @@ from app.core.gateway.base import (
     ModelGateway,
     ToolCall,
     ToolChatResponse,
+    create_completion,
 )
 from app.core.settings import get_settings
 from app.core.tokenizer import count_tokens
@@ -315,7 +316,7 @@ class DeepSeekGateway(ModelGateway):
             )
             if extra_body is not None:
                 request_kwargs["extra_body"] = extra_body
-            response = self.client.chat.completions.create(**request_kwargs)
+            response = create_completion(self.client, **request_kwargs)
 
             try:
                 result = response.choices[0].message.content

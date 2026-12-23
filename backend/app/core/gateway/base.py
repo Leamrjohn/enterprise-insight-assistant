@@ -10,8 +10,23 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
+
+from celery.exceptions import SoftTimeLimitExceeded
+from openai import APIConnectionError, OpenAI
 
 from app.core.exceptions import PermanentModelError
+
+
+def create_completion(client: OpenAI, **request: Any) -> Any:
+    """W0-4: the SDK reports whatever interrupts a request, the task's time limit
+    included, as a connection error; give the limit back instead of retrying."""
+    try:
+        return client.chat.completions.create(**request)
+    except APIConnectionError as error:
+        if isinstance(error.__cause__, SoftTimeLimitExceeded):
+            raise error.__cause__ from None
+        raise
 
 
 @dataclass

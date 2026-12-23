@@ -1,16 +1,22 @@
-"""antigravity #2002 must-fix 3: four broad fallbacks no longer swallow the
-task's soft time limit."""
+"""antigravity #2002 must-fix 3, W0-4: broad fallbacks and third-party clients
+do not swallow the task's soft time limit."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
+import anyio
+import httpx
 import pytest
+from app.core.gateway.base import create_completion
 from app.modules.analysis.data import template_query
 from app.modules.analysis.tool_protocol import ToolInput
 from app.modules.knowledge import tool as tool_module
 from app.modules.knowledge.tool import RAGTool
 from app.modules.memory.service import _embed_query_safely
 from app.modules.runtime.tools import mcp_client
+from app.modules.workflow import tasks
 from celery.exceptions import SoftTimeLimitExceeded
+from openai import APIConnectionError, OpenAI
 from tests.unit.knowledge.test_rerank_degrade import _Broken, _run, rag  # noqa: F401
 
 
@@ -93,3 +99,100 @@ def test_the_circuit_breaker_store_does_not_swallow_it():
     breaker = CircuitBreaker.__new__(CircuitBreaker)
     with pytest.raises(SoftTimeLimitExceeded):
         breaker._safely(_timeout, None)
+
+
+def _client(transport):
+    return OpenAI(
+        api_key="test",
+        max_retries=0,
+        http_client=httpx.Client(transport=httpx.MockTransport(transport)),
+    )
+
+
+def test_the_model_sdk_does_not_turn_it_into_a_connection_error():
+    with pytest.raises(SoftTimeLimitExceeded):
+        create_completion(_client(_timeout), model="m", messages=[])
+
+
+def test_a_real_connection_error_stays_one():
+    def refused(_request):
+        raise httpx.ConnectError("refused")
+
+    with pytest.raises(APIConnectionError):
+        create_completion(_client(refused), model="m", messages=[])
+
+
+def test_the_tool_service_client_finds_it_inside_a_task_group(monkeypatch):
+    async def call(*_a, **_k):
+        async with anyio.create_task_group():
+            raise SoftTimeLimitExceeded()
+
+    monkeypatch.setattr(mcp_client, "_call", call)
+    with pytest.raises(SoftTimeLimitExceeded):
+        mcp_client.call_tool("s", "t", {}, None, key=b"k", timeout_seconds=1)
+
+
+def test_the_memory_rerank_does_not_swallow_it():
+    from app.modules.memory.service import _rerank_vector_route
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        _rerank_vector_route(SimpleNamespace(score=_timeout), "q", [])
+
+
+@pytest.mark.parametrize(
+    ("dependency", "step"),
+    [
+        (
+            "extract_question_facts",
+            lambda db, record: tasks._record_question_facts(db, record, None),
+        ),
+        (
+            "rule_question",
+            lambda db, record: tasks._record_plan_rules(db, record, None, {}),
+        ),
+        (
+            "save_state",
+            lambda db, record: tasks._save_conversation_state(db, record, {}),
+        ),
+        (
+            "persist_report_memory",
+            lambda db, record: tasks._remember_report(db, record, None),
+        ),
+        (
+            "create_conversation_summary_event",
+            lambda db, record: tasks._queue_summary(db, record),
+        ),
+    ],
+)
+def test_an_optional_step_of_the_task_does_not_swallow_it(
+    monkeypatch, dependency, step
+):
+    monkeypatch.setattr(tasks, dependency, _timeout)
+    monkeypatch.setattr(
+        tasks, "get_settings", lambda: SimpleNamespace(conversation_summary_mode="on")
+    )
+    record = SimpleNamespace(
+        id=1,
+        company_id=1,
+        conversation_id=1,
+        question="q",
+        context_snapshot={tasks.STATE_SNAPSHOT_KEY: {"version": 1}},
+        model_budget_snapshot={"summary_max_calls": 1},
+    )
+    db = SimpleNamespace(begin_nested=nullcontext, flush=lambda: None)
+    with pytest.raises(SoftTimeLimitExceeded):
+        step(db, record)
+
+
+def test_a_swallowed_limit_stops_the_task_at_the_next_node():
+    with pytest.raises(SoftTimeLimitExceeded):
+        tasks._is_cancelled(None, None, stop_at=0)
+
+
+def test_the_hard_limit_leaves_time_to_publish_and_ends_within_the_lease():
+    from app.core.config.model import MAX_LLM_TIMEOUT_SECONDS
+    from app.core.settings import EXECUTION_LEASE_SECONDS
+
+    task = tasks.process_analysis_task
+    grace = task.time_limit - task.soft_time_limit
+    assert MAX_LLM_TIMEOUT_SECONDS < grace < EXECUTION_LEASE_SECONDS

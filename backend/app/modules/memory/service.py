@@ -387,6 +387,8 @@ def _rerank_vector_route(
         )
         if len(scores) != len(candidates):
             raise ValueError("reranker returned a different number of scores")
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:  # noqa: BLE001 - keyword search still serves recall
         logger.warning(
             "Archival memory rerank degraded to keyword-only: %s", type(exc).__name__

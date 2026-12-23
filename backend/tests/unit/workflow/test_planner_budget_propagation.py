@@ -47,6 +47,7 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
     execution = SimpleNamespace(
         task=record,
         attempt=SimpleNamespace(id=1, task_id=1),
+        exhausted=None,
         resume_next_node=None,
         resume_state=None,
     )

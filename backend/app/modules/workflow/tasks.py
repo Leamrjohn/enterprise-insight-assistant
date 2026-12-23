@@ -122,6 +122,11 @@ logger = logging.getLogger(__name__)
 TERMINAL_TASK_STATUSES = {"completed", "partial", "incomplete", "failed", "cancelled"}
 GENERIC_WORKER_FAILURE_MESSAGE = "分析任务执行失败，请稍后重试。"
 RETRYING_WORKER_MESSAGE = "分析服务暂时不可用，正在自动重试。"
+# W0-4: what an attempt gets past its time to publish the result it kept.  Longer
+# than one model call, shorter than the execution lease.
+DEADLINE_GRACE_SECONDS = 2 * execution_heartbeat_interval_seconds()
+# Celery's signal comes first; past this it was swallowed or never sent (Windows).
+MISSED_SIGNAL_SECONDS = 5
 
 
 def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
@@ -288,6 +293,8 @@ def _record_question_facts(db, record: AnalysisTask, execution) -> None:
     """Shadow only (B2c): observe the question; a failure here must not fail the task."""
     try:
         details = extract_question_facts(record.question, business_today())
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:  # noqa: BLE001 - recording is optional
         logger.warning(
             "Question facts extraction failed",
@@ -322,6 +329,8 @@ def _record_plan_rules(db, record: AnalysisTask, execution, plan) -> None:
             status="observed",
             details={**shadow_details(facts, plan), "question_source": source},
         )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:  # noqa: BLE001 - recording is optional
         logger.warning(
             "Plan rules shadow failed",
@@ -357,8 +366,13 @@ def _stop_if_cancelled(db, record: AnalysisTask) -> bool:
     return True
 
 
-def _is_cancelled(db, record: AnalysisTask) -> bool:
-    """B1b: re-read the status before each graph node starts."""
+def _is_cancelled(db, record: AnalysisTask, *, stop_at: float) -> bool:
+    """B1b: re-read the status before each graph node starts.
+
+    W0-4: also where a time limit that a library swallowed still stops the task.
+    """
+    if monotonic() > stop_at:
+        raise SoftTimeLimitExceeded()
     db.refresh(record)
     return record.status == "cancelled"
 
@@ -509,9 +523,12 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     validation, the review hold, cancellation and lease checks all apply, and
     the stop reason makes the answer partial.  False when nothing reviewed was kept.
     """
-    state = latest_reviewed_state(db, attempt_id=execution.attempt.id)
     record = db.get(AnalysisTask, execution.attempt.task_id)
-    if state is None or record is None:
+    # An approved draft is the result to publish, not what came before it.
+    if record is None or (record.result_data or {}).get("review_publish_only"):
+        return False
+    state = latest_reviewed_state(db, task_id=record.id)
+    if state is None:
         return False
     try:
         # A report the final gate would reject is no kept result: the stop
@@ -527,7 +544,10 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
         _save_workflow_result(
             db, record, execution, {**state, "terminal_result": terminal}
         )
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, SoftTimeLimitExceeded) or is_transient_database_error(exc):
+            # Not the result's fault: recovery publishes it once the lease expires.
+            raise
         logger.exception("Task %s could not publish its kept result", record.id)
         db.rollback()
         return False
@@ -587,6 +607,8 @@ def _save_conversation_state(
                 expected_version=frozen["version"],
                 task_id=record.id,
             )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception:
         logger.exception("Task %s published without its conversation state", record.id)
         return
@@ -601,6 +623,8 @@ def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> N
     try:
         with db.begin_nested():
             persist_report_memory(db, task=record, report=report)
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception:
         logger.exception("Task %s published without its report memory", record.id)
 
@@ -618,6 +642,8 @@ def _queue_summary(db, record: AnalysisTask) -> None:
     try:
         with db.begin_nested():
             create_conversation_summary_event(db, task_id=record.id)
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:
         if is_transient_database_error(exc):
             raise  # the publish cannot commit either; the task retry saves it again
@@ -924,12 +950,21 @@ def _retry_exhausted(
     return reason[0], reason[1], "task_budget_exhausted"
 
 
-def _fail_exhausted(
+def _finish_exhausted(
     db: Session,
     execution: ClaimedExecution,
     exhausted: tuple[str, str, str],
-) -> None:
+) -> bool:
+    """End a task that may not run again: publish what it kept (True) or fail it."""
     error_type, message, recovery = exhausted
+    if _publish_kept_result(
+        db,
+        execution,
+        "task_deadline_exceeded"
+        if error_type == "TaskDeadlineExceeded"
+        else "task_attempts_exhausted",
+    ):
+        return True
     record = transition_execution(
         db,
         attempt=execution.attempt,
@@ -942,7 +977,7 @@ def _fail_exhausted(
         next_node=None,
     )
     if record is None:
-        return
+        return False
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(
         db,
@@ -954,6 +989,7 @@ def _fail_exhausted(
         else GENERIC_WORKER_FAILURE_MESSAGE,
     )
     db.commit()
+    return False
 
 
 @celery_app.task(
@@ -961,9 +997,17 @@ def _fail_exhausted(
     max_retries=3,
     # One attempt can never legitimately outlive the whole task wall budget.
     soft_time_limit=get_settings().analysis_task_max_wall_seconds,
+    # W0-4: the soft limit cannot interrupt native code.  This kills the process;
+    # its lease then expires and recovery publishes what the task kept.
+    time_limit=get_settings().analysis_task_max_wall_seconds + DEADLINE_GRACE_SECONDS,
 )
 def process_analysis_task(self, task_id: int):
     """用独立数据库 Session 执行一次 LangGraph 分析工作流。"""
+    stop_at = (
+        monotonic()
+        + get_settings().analysis_task_max_wall_seconds
+        + MISSED_SIGNAL_SECONDS
+    )
     db = SessionLocal()
     execution: ClaimedExecution | None = None
     trace_scope = ExitStack()
@@ -1026,6 +1070,12 @@ def process_analysis_task(self, task_id: int):
         if bool((record.result_data or {}).get("review_publish_only")):
             _publish_approved_draft(db, record, execution)
             logger.info("Task %s published approved report draft", task_id)
+            return
+
+        if execution.exhausted is not None:
+            _finish_exhausted(
+                db, execution, (*execution.exhausted, "task_budget_exhausted")
+            )
             return
 
         document_ids = [
@@ -1184,7 +1234,9 @@ def process_analysis_task(self, task_id: int):
                             patch,
                         )
                     ),
-                    cancel_check=lambda: _is_cancelled(db, workflow_record),
+                    cancel_check=lambda: _is_cancelled(
+                        db, workflow_record, stop_at=stop_at
+                    ),
                     resume_next_node=execution.resume_next_node,
                     resume_state=execution.resume_state,
                     **workflow_kwargs,
@@ -1216,7 +1268,8 @@ def process_analysis_task(self, task_id: int):
             exc=exc,
         )
         if exhausted is not None:
-            _fail_exhausted(db, execution, exhausted)
+            if _finish_exhausted(db, execution, exhausted):
+                return
             raise
 
         record = transition_execution(
@@ -1296,10 +1349,8 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
-        if _publish_kept_result(db, execution, "task_deadline_exceeded"):
-            return
         max_wall = get_settings().analysis_task_max_wall_seconds
-        _fail_exhausted(
+        _finish_exhausted(
             db,
             execution,
             (
@@ -1326,7 +1377,7 @@ def process_analysis_task(self, task_id: int):
             # W0-6: a spent retry budget is a stop reason too; it must not fall
             # through to the generic "failed without retry" path below.
             if exhausted is not None:
-                _fail_exhausted(db, execution, exhausted)
+                _finish_exhausted(db, execution, exhausted)
                 return
             if exhausted is None:
                 record = transition_execution(

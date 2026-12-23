@@ -402,7 +402,7 @@ def cancel_conversation_task_service(
 
 
 def _stopped_early(task: AnalysisTask) -> bool:
-    """W0-4: a result cut short by model budget or time may be retried; it is
+    """W0-4: a result cut short by a spent budget or time may be retried; it is
     completed with a kept report (partial before decision 42 step 2a-2),
     incomplete without one."""
     data = task.result_data or {}
@@ -410,6 +410,7 @@ def _stopped_early(task: AnalysisTask) -> bool:
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
         "task_deadline_exceeded",
+        "task_attempts_exhausted",
     }
 
 

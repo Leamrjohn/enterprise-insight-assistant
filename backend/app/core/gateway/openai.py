@@ -21,7 +21,11 @@ from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
 )
-from app.core.gateway.base import ModelCallRecord, ModelGateway
+from app.core.gateway.base import (
+    ModelCallRecord,
+    ModelGateway,
+    create_completion,
+)
 from app.core.gateway.deepseek import classify_provider_error_code
 from app.core.settings import get_settings
 from app.core.tokenizer import encoding_for_model
@@ -133,7 +137,7 @@ class OpenAIGateway(ModelGateway):
             }
             if json_mode:
                 request_kwargs["response_format"] = {"type": "json_object"}
-            response = self.client.chat.completions.create(**request_kwargs)
+            response = create_completion(self.client, **request_kwargs)
 
             try:
                 result = response.choices[0].message.content

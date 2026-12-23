@@ -53,7 +53,11 @@ def call_tool(
         )
     except SoftTimeLimitExceeded:
         raise  # the task's time is up: no outage to back off and retry
-    except Exception:  # noqa: BLE001 - every transport failure is one outage
+    except Exception as error:
+        # The client's task groups wrap what is raised inside them.
+        subgroup = getattr(error, "subgroup", None)
+        if subgroup is not None and subgroup(SoftTimeLimitExceeded):
+            raise SoftTimeLimitExceeded() from error
         return _UNAVAILABLE
 
 
