@@ -1690,11 +1690,16 @@
 - PR：https://github.com/Leamrjohn/enterprise-insight-assistant/pull/219
 - 合并：与 PR #218 在本文件末尾冲突，两条都保留。
 
+## 2026-12-23 Windows 上 5 个评测夹具哈希测试失败（[PR #220](https://github.com/Leamrjohn/enterprise-insight-assistant/pull/220)）
+- 做了什么：`.gitattributes` 让 `backend/tests/fixtures/**/*.json` 一律以 LF 检出（原因是测试按文件字节算哈希，Git 在 Windows 上转成了 CRLF）；更新 `AGENTS.md` 过时说明，附已有检出的处理命令。
+- 验证：两个测试文件修复前 5 失败 116 通过；已有检出按步骤处理后和全新克隆（autocrlf=true）均 121 通过；全量交给 CI。
+- 遗留 / 待办：`data/business_knowledge_base/manifest.json` 的 153 个哈希是按 CRLF 字节生成的，LF 检出（Linux、CI）下全部对不上，评测准备脚本会拒绝；本单没修。合并时与 #219 在本文件末尾冲突，两条都保留。
+
 ## 2026-12-23 清理已合并的远程分支（分支 Leamrjohn/trial-branch-cleanup）
 - 做了什么：222 个远程分支里列出 216 个待删（下表）；本 PR 合并后逐个删，删前重查 PR 状态和提交号，变了就跳过；删除用 GraphQL `updateRefs` 带旧提交号（服务器比对，不是 force），不动本地分支和仓库设置。
 - 验证：每行的提交号等于已合并 PR 的 headRefOid，也等于 `refs/pull/<PR号>/head`。恢复：`git fetch origin refs/pull/<PR号>/head`，再 `git push origin FETCH_HEAD:refs/heads/<分支名>`。
 - 保留 6 个：`main`、`codex/engineering-foundation-ci`、`feature/api-contracts`（指定）；`docs/pre-r3-runtime-guide`（PR #90 开着）；`feat/c6d-state-evaluation`（PR #58 合并后有新提交）；`cliff-quotation`（没有已合并的 PR）。
-- 遗留 / 待办：删除结果见本 PR 的评论。
+- 遗留 / 待办：删除结果见本 PR 的评论。与 PR #220 在本文件末尾冲突，两条都保留。
 
 待删清单（分支名 最后提交号 PR 号）：
 
