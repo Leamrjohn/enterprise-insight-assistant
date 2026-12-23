@@ -202,6 +202,7 @@ def _parse_xlsx(
     _validate_xlsx_limits(limits)
     _inspect_xlsx_archive(source_path, limits)
     try:
+        from openpyxl import __version__ as openpyxl_version
         from openpyxl import load_workbook
         from openpyxl.utils.exceptions import InvalidFileException
     except ImportError as exc:
@@ -263,7 +264,7 @@ def _parse_xlsx(
         manifest={
             "schema_version": "artifact-parse-manifest/v1",
             "parser_name": "openpyxl-read-only",
-            "parser_version": "3.1.5",
+            "parser_version": openpyxl_version,
             "content_kind": "table",
             "content_trust_level": "untrusted",
             "source_format": "xlsx",
@@ -390,9 +391,14 @@ def _parse_pdf(
                                     output_path.parent / f"ocr-page-{page_number}.png"
                                 )
                                 try:
-                                    page_renderer(
-                                        source_path, page_number, rendered_path
-                                    )
+                                    try:
+                                        page_renderer(
+                                            source_path, page_number, rendered_path
+                                        )
+                                    except NotImplementedError as exc:
+                                        raise InputArtifactParseError(
+                                            "pdf_render_failed"
+                                        ) from exc
                                     ocr_text, mean_confidence = _extract_ocr_text(
                                         rendered_path, image_ocr
                                     )
@@ -641,7 +647,7 @@ def _extract_ocr_text(
         return text.strip(), mean_confidence
     except ImageOcrError as exc:
         raise InputArtifactParseError(exc.error_code) from exc
-    except (OSError, TypeError, ValueError) as exc:
+    except (NotImplementedError, OSError, TypeError, ValueError) as exc:
         raise InputArtifactParseError("ocr_engine_failed") from exc
 
 

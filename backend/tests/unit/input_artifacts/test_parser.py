@@ -98,6 +98,7 @@ def test_parser_extracts_xlsx_without_executing_formulas(tmp_path: Path) -> None
 
     assert result.content_kind == "table"
     assert result.manifest["source_format"] == "xlsx"
+    assert result.manifest["parser_version"] == version("openpyxl")
     assert result.manifest["formula_cell_count"] == 1
     assert result.manifest["formula_execution"] == "not_performed"
     assert result.manifest["sheet_count"] == 2
@@ -394,6 +395,36 @@ def test_parser_maps_pdf_render_failures_to_stable_error_codes(tmp_path: Path) -
             output_directory=tmp_path / "result",
             pdf_page_renderer=render_page,
             image_ocr=lambda _path: _ocr_result("unused", 100.0),
+        )
+
+
+@pytest.mark.parametrize(
+    ("failing", "error_code"),
+    [("renderer", "pdf_render_failed"), ("ocr", "ocr_engine_failed")],
+)
+def test_parser_does_not_blame_the_pdf_for_an_unimplemented_callback(
+    tmp_path: Path, failing: str, error_code: str
+) -> None:
+    source = tmp_path / "scan.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    with source.open("wb") as target:
+        writer.write(target)
+
+    def unimplemented(*_args: object) -> None:
+        raise NotImplementedError
+
+    def render(_source: Path, _page: int, destination: Path) -> Path:
+        destination.write_bytes(b"png")
+        return destination
+
+    with pytest.raises(InputArtifactParseError, match=error_code):
+        parse_input_artifact_file(
+            source_path=source,
+            original_filename="scan.pdf",
+            output_directory=tmp_path / "result",
+            pdf_page_renderer=unimplemented if failing == "renderer" else render,
+            image_ocr=unimplemented,
         )
 
 
