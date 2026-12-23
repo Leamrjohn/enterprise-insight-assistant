@@ -253,6 +253,42 @@ def test_an_empty_result_is_shown_and_needs_the_model_to_confirm():
     assert output.evidence[0]["rows"] == []
 
 
+EMPTY_REGION = ToolOutput(
+    success=True, data={"columns": ["区域", "订单额"], "rows": [("华东", None)]}
+)
+REGION_SQL = "SELECT '华东' AS 区域, SUM(total_amount) AS 订单额 FROM sales_orders"
+REGION_CONTRACT = {**CONTRACT, "expected_columns": ["订单额"]}
+
+
+def test_a_label_beside_an_empty_total_goes_back_to_the_model():
+    gateway = _Scripted(
+        [_run_sql(sql=REGION_SQL, contract=REGION_CONTRACT), _run_sql("c2")]
+    )
+    result = _agent(gateway, _SqlTool([EMPTY_REGION, _ok()])).run(_input())
+    assert "指标列全部为空" in _tool_replies(gateway)[0]["error"]
+    assert result.success and result.evidence[0]["rows"] == [["3"]]
+
+
+def test_an_earlier_no_records_is_not_reported_after_a_result_nobody_can_judge():
+    empty = ToolOutput(success=True, data={"columns": ["订单数"], "rows": []})
+    unclear = _run_sql("c2", sql=REGION_SQL, contract=REGION_CONTRACT)
+
+    def run(calls, outputs):
+        gateway = _Scripted([*calls, ToolChatResponse("查不到。")])
+        agent = _agent(gateway, _SqlTool([*outputs, _ok()]))
+        agent._sql_generator = SimpleNamespace(
+            generate=lambda *a, **k: SQLCandidate(sql=SQL, purpose="p")
+        )
+        return agent.run(_input())
+
+    # The fixed route decides; in the other order the later "no records" stands.
+    output = run([_run_sql(), unclear], [empty, EMPTY_REGION])
+    assert output.attempts["switched_to_fixed"] == "answered_in_text"
+    output = run([unclear, _run_sql()], [EMPTY_REGION, empty])
+    assert output.error_code == "no_matching_records"
+    assert "switched_to_fixed" not in output.attempts
+
+
 def test_an_unknown_evidence_id_is_refused():
     gateway = _Scripted(
         [_tool_call("submit_result", {"evidence_id": "E9"}), ToolChatResponse("算了")]

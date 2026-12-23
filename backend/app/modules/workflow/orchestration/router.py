@@ -140,6 +140,12 @@ def choose_next_action(state: Mapping[str, Any]) -> tuple[RoutingAction, str]:
     ):
         return "stop", "knowledge_insufficient"
 
+    # W2-1: the query ran but its result proves nothing: unanswered, not a broken task.
+    if (state.get("plan") or {}).get(
+        "route"
+    ) == "data_only" and data_code == "invalid_result_shape":
+        return "stop", "data_insufficient"
+
     # Legacy state from before NodeOutcome preserves its previous one-time repair.
     if data_code == "no_matching_records" and not state.get("empty_result_replanned"):
         return "replan", "empty_result_scope_check"

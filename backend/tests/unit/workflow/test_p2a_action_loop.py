@@ -5,6 +5,7 @@ plan.requested_output_mode / analysis_depth alignment, and static fallback."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from app.modules.analysis.action_loop import ActionLoopAgent
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
+from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
@@ -439,6 +441,49 @@ def test_early_stop_with_partial_evidence_forces_partial_report_with_limitation(
     report = meta["report"]
     assert report["status"] == "partial"
     assert any(lim["code"] == "action_loop_incomplete" for lim in report["limitations"])
+
+
+def test_a_confirmed_empty_result_the_loop_hands_over_is_not_a_fact(monkeypatch):
+    """W2-1: the report must not state "区域为华东，销售额未返回" as a fact."""
+    one_round = get_settings().model_copy(update={"action_loop_max_rounds": 1})
+    monkeypatch.setattr(
+        "app.modules.analysis.action_loop.runtime_settings", lambda: one_round
+    )
+    args = json.loads(_sql_args())
+    args["sql"] = args["sql"].replace("SELECT ", "SELECT '华东' AS 区域, ", 1)
+    sql_tool = _FakeTool(
+        "sql_query",
+        lambda _p: ToolOutput(
+            success=True, data={"columns": ["区域", "销售额"], "rows": [["华东", None]]}
+        ),
+    )
+    outcome = ActionLoopAgent(
+        tools=Toolset.of(sql_tool),
+        snapshot_catalog=replace(
+            CATALOG, not_null_columns=frozenset({("sales_orders", "total_amount")})
+        ),
+        gateway=_ScriptedGateway(
+            [ToolChatResponse(None, (ToolCall("c1", "run_sql", json.dumps(args)),))]
+        ),
+        sleep=lambda _s: None,
+    ).run(
+        question="2025年8月华东区销售额及原因",
+        user_id=7,
+        company_id=3,
+        document_ids=[],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+    (evidence,) = outcome.data_evidences
+    assert evidence["result_assessment"]["status"] == "no_matching_records"
+
+    report = compose_report(
+        data_result={"status": "ready", "evidence": [evidence]},
+        knowledge_result={},
+        route="hybrid",
+    )
+    assert report.confirmed_facts == []
+    assert report.data_evidence == []
 
 
 # --- 5. Gateway unsupported -> clean fallback to static planner_node ------------

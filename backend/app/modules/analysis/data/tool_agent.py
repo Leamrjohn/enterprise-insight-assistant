@@ -427,7 +427,11 @@ class _DataToolSession:
         columns = result.data.get("columns") if result.data else []
         rows = result.data.get("rows") if result.data else []
         assessment = assess_query_result(
-            columns=columns, rows=rows, contract=candidate.query_contract
+            sql=candidate.sql,
+            columns=columns,
+            rows=rows,
+            contract=candidate.query_contract,
+            catalog=self._catalog,
         )
         claim_assessment = assess_numeric_assertion(
             _contract(candidate).numeric_assertion,
@@ -458,6 +462,7 @@ class _DataToolSession:
             )
         evidence_id = f"E{len(self.evidence) + 1}"
         self.evidence[evidence_id] = evidence
+        self.failure_reasons.pop("invalid_result_shape", None)
         if assessment.status == "supported":
             # Numbers reach the report from the evidence, never from the model,
             # so another round to confirm a result would only cost tokens.
@@ -593,7 +598,8 @@ class ToolCallingDataAgent(DataAgent):
             return AgentOutput(
                 success=False, attempts=session.attempts, error=reason, error_code=code
             )
-        if session.evidence:
+        # W2-1: a later result that could not be judged outweighs an earlier "no records".
+        if session.evidence and "invalid_result_shape" not in session.failure_reasons:
             latest = session.evidence[max(session.evidence, key=lambda k: int(k[1:]))]
             return session.output_for(latest)
         if loop.stop_reason == "model_retryable_error":

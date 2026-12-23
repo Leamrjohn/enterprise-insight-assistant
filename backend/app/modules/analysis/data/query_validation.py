@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import sqlglot
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import (
     QueryContract,
     QueryResultAssessment,
 )
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import Scope, build_scope
 
 
 def assess_query_result(
     *,
+    sql: str,
     columns: list[object] | None,
     rows: list[object] | None,
     contract: QueryContract | None,
+    catalog: SnapshotCatalog | None = None,
 ) -> QueryResultAssessment:
     """Classify evidence quality; a database success alone is not an answer."""
     normalized_columns = [str(column) for column in (columns or [])]
@@ -57,4 +65,105 @@ def assess_query_result(
                 status="no_matching_records",
                 reason="在当前筛选范围内未找到可聚合的匹配记录。",
             )
-    return QueryResultAssessment(status="supported", reason="查询结果满足证据契约。")
+    return _empty_measures(
+        sql, normalized_columns, normalized_rows, catalog
+    ) or QueryResultAssessment(status="supported", reason="查询结果满足证据契约。")
+
+
+def _empty_measures(
+    sql: str,
+    columns: list[str],
+    rows: list,
+    catalog: SnapshotCatalog | None,
+) -> QueryResultAssessment | None:
+    """W2-1: ('华东', None) names a group but measures nothing, so it is no evidence.
+
+    None when any measure has a value, or the SQL shows no measure at all.
+    """
+    if None not in rows[0]:
+        return None
+    try:
+        statement = qualify(
+            sqlglot.parse_one(sql, read="postgres"),
+            dialect="postgres",
+            validate_qualify_columns=False,
+            quote_identifiers=False,
+        )
+    except SqlglotError:
+        return None
+    scope = build_scope(statement)
+    if not isinstance(statement, exp.Query) or scope is None:
+        return None
+    if len(statement.selects) != len(columns):
+        return None
+    measures = [
+        index
+        for index, output in enumerate(statement.selects)
+        if _is_measure(output, scope)
+    ]
+    if not measures or any(
+        row[index] is not None for row in rows for index in measures
+    ):
+        return None
+    if len(rows) == 1 and _proves_no_records(statement, scope, catalog):
+        return QueryResultAssessment(
+            status="no_matching_records",
+            reason="在当前筛选范围内未找到可聚合的匹配记录。",
+        )
+    # Not "no records": DESC puts NULL first, so a top 5 may hide the real values;
+    # a growth rate is NULL without a previous period; a nullable column may be blank.
+    return QueryResultAssessment(
+        status="invalid_result_shape",
+        reason=(
+            "查询结果的指标列全部为空，不能作为证据，也不能据此确认没有记录。"
+            "取排名时请用 NULLS LAST；要列出没有记录的对象，请改用 COUNT 或只列名称。"
+        ),
+    )
+
+
+def _is_measure(output: exp.Expression, scope: Scope) -> bool:
+    """The column comes from an aggregate, here or in the CTE or subquery it reads."""
+    if output.find(exp.AggFunc) is not None:
+        return True
+    for column in output.find_all(exp.Column):
+        source = scope.sources.get(column.table)
+        if isinstance(source, Scope) and any(
+            inner.alias_or_name == column.name and _is_measure(inner, source)
+            for inner in source.expression.selects
+        ):
+            return True
+    return False
+
+
+def _proves_no_records(
+    statement: exp.Query, scope: Scope, catalog: SnapshotCatalog | None
+) -> bool:
+    """Only constants beside plain aggregates of NOT NULL columns, over tables and
+    without GROUP BY: such an aggregate is NULL only when no row was aggregated.
+
+    shortcut: NaN is masked to NULL before this (sql_executor), so a stored NaN also
+    ends here; pass a flag from the executor if real data can hold NaN.
+    """
+    if catalog is None or statement.args.get("group"):
+        return False
+    if not all(isinstance(source, exp.Table) for source in scope.sources.values()):
+        return False
+    for output in statement.selects:
+        node = output
+        while isinstance(node, exp.Alias | exp.Paren | exp.Cast | exp.Round):
+            node = node.this
+        if isinstance(node, exp.Sum | exp.Avg | exp.Min | exp.Max):
+            column = node.this
+            table = (
+                scope.sources.get(column.table)
+                if isinstance(column, exp.Column)
+                else None
+            )
+            if (
+                table is None
+                or (table.name, column.name) not in catalog.not_null_columns
+            ):
+                return False
+        elif output.find(exp.Column, exp.AggFunc, exp.Query) is not None:
+            return False
+    return True

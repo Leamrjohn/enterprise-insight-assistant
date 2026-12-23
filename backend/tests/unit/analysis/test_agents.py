@@ -473,6 +473,33 @@ def test_data_agent_records_metric_and_refuted_claim_without_promoting_it() -> N
     assert result.evidence[0]["claim_assessment"]["status"] == "refuted"
 
 
+def test_data_agent_does_not_take_a_label_beside_an_empty_total_as_evidence() -> None:
+    """W2-1: ('华东', None) used to be a confirmed fact."""
+    candidate = SQLCandidate(
+        sql="SELECT '华东' AS 区域, SUM(o.total_amount) AS 销售额 FROM sales_orders o",
+        purpose="查询华东销售额",
+        query_contract={
+            "required_concepts": ["销售额"],
+            "expected_columns": ["区域", "销售额"],
+            "result_kind": "comparison",
+        },
+    )
+    agent = DataAgent(
+        sql_generator=FakeSQLGenerator(candidate=candidate),
+        sql_tool=FakeSQLTool(
+            ToolOutput(
+                success=True,
+                data={"columns": ["区域", "销售额"], "rows": [("华东", None)]},
+            )
+        ),
+    )
+
+    result = agent.run(AgentInput(question="华东销售额是多少？", user_id=1))
+
+    assert not result.success
+    assert result.error_code == "invalid_result_shape"
+
+
 def test_data_agent_does_not_execute_sql_when_semantic_reviewer_reports_missing_schema():
     candidate = SQLCandidate(
         sql='SELECT id AS "客户编号" FROM customers LIMIT 1',
