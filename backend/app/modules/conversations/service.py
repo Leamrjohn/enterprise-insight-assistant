@@ -23,6 +23,7 @@ from app.modules.conversations.state import (
     DEPTH_SNAPSHOT_KEY,
     STATE_SNAPSHOT_KEY,
     freeze_state,
+    refreeze_for_retry,
 )
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
@@ -469,15 +470,22 @@ def retry_conversation_task_service(
         ),
     )
     try:
+        # conversation_states has forced RLS; scope to the caller's company.
+        set_tenant_scope(db, context.company.id)
         task = create_task(
             db,
             user_id=context.user.id,
             question=original.question,
             conversation_id=conversation_id,
             # Frozen before a review may have held or rejected a report since.
-            context_snapshot=without_held(
-                original.context_snapshot,
-                held_in_conversation(db, conversation_id),
+            context_snapshot=refreeze_for_retry(
+                db,
+                without_held(
+                    original.context_snapshot,
+                    held_in_conversation(db, conversation_id),
+                ),
+                conversation_id=conversation_id,
+                original_task_id=original.id,
             ),
             company_id=context.company.id,
             data_source_id=original.data_source_id,
