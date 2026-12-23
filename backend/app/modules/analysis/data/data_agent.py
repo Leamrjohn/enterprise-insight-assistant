@@ -397,9 +397,11 @@ class DataAgent(Agent):
                 columns = result.data.get("columns") if result.data else []
                 rows = result.data.get("rows") if result.data else []
                 assessment = assess_query_result(
+                    sql=candidate.sql,
                     columns=columns,
                     rows=rows,
                     contract=candidate.query_contract,
+                    catalog=self._snapshot_catalog,
                 )
                 claim_assessment = assess_numeric_assertion(
                     candidate.query_contract.numeric_assertion
@@ -564,9 +566,11 @@ class DataAgent(Agent):
             columns = result.data.get("columns") if result.data else []
             rows = result.data.get("rows") if result.data else []
             assessment = assess_query_result(
+                sql=sql,
                 columns=columns,
                 rows=rows,
                 contract=contract,
+                catalog=self._snapshot_catalog,
             )
             claim_assessment = assess_numeric_assertion(
                 contract.numeric_assertion if contract is not None else None,

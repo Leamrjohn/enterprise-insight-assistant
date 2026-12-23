@@ -40,6 +40,9 @@ class SnapshotCatalog:
     # resolve an unqualified name to the table PostgreSQL would read it from;
     # they never reach the planner, joins or entity values.
     hidden_columns: dict[str, frozenset[str]] = field(default_factory=dict)
+    # W2-1: (table, column) pairs the source declares NOT NULL; an aggregate of one
+    # is NULL only when it had no rows.  As of the snapshot, not of the query.
+    not_null_columns: frozenset[tuple[str, str]] = frozenset()
 
     @classmethod
     def from_snapshot(cls, snapshot: dict[str, Any]) -> SnapshotCatalog:
@@ -51,6 +54,7 @@ class SnapshotCatalog:
         tables: dict[str, frozenset[str]] = {}
         hidden: dict[str, frozenset[str]] = {}
         known: dict[str, frozenset[str]] = {}
+        not_null: set[tuple[str, str]] = set()
         for table_name, raw_columns in raw_tables.items():
             if not isinstance(table_name, str) or not isinstance(raw_columns, list):
                 raise ValueError("Schema snapshot contains invalid table metadata")  # noqa: TRY004
@@ -67,6 +71,11 @@ class SnapshotCatalog:
             }
             closed = {c["name"] for c in named} - open_columns
             known[table_name] = frozenset(open_columns | closed)
+            not_null |= {
+                (table_name, c["name"])
+                for c in named
+                if c.get("nullable") is False and c["name"] in open_columns
+            }
             if open_columns:
                 tables[table_name] = frozenset(open_columns)
             if closed:
@@ -143,6 +152,7 @@ class SnapshotCatalog:
             unique_columns=frozenset(unique_columns),
             entity_values=tuple(entity_values),
             hidden_columns=hidden,
+            not_null_columns=frozenset(not_null),
         )
 
     def has_table(self, table_name: str) -> bool:

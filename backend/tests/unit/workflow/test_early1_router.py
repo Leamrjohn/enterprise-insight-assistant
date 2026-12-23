@@ -1,5 +1,7 @@
 """提前-1 at the router: one side failing does not fail the whole task."""
 
+from app.modules.reporting.composer import compose_report
+from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
 from app.modules.workflow.orchestration.nodes.smart_router import _smart_router_node
 from app.modules.workflow.orchestration.router import choose_next_action
 
@@ -55,3 +57,32 @@ def test_empty_data_still_wins_over_a_failed_document_side():
         "knowledge_outcome": _outcome("failed", "rag_search_unavailable"),
     }
     assert choose_next_action(state) == ("stop", "no_matching_records")
+
+
+def test_a_data_question_whose_result_proves_nothing_is_unanswered_not_failed():
+    """W2-1: ('华东', None) used to be a full answer; it must not become a crash."""
+    code = "invalid_result_shape"
+    data = {"status": "insufficient_evidence", "error_code": code}
+    state = {
+        "plan": {"route": "data_only"},
+        "data_result": data,
+        "data_outcome": _outcome("insufficient_evidence", code),
+        "final_answer": "当前可用数据不足以回答该问题。",
+    }
+    assert choose_next_action(state) == ("stop", "data_insufficient")
+    terminal = _smart_router_node(state).update["terminal_result"]
+    report = compose_report(data_result=data, knowledge_result={}, route="data_only")
+    decision = decide_completion(
+        final_answer=state["final_answer"],
+        terminal_outcome=terminal["outcome"],
+        terminal_reason=terminal["reason"],
+        review_status="partial",
+        report=report,
+        company_id=1,
+        data_result=data,
+    )
+    assert decision.task_status == "incomplete"
+    answer = answer_result(
+        decision=decision, outcome=terminal["outcome"], report=report, data_result=data
+    )
+    assert answer is not None and answer["kind"] == "cannot_answer"

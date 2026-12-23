@@ -435,6 +435,7 @@ def test_avg_metric_empty_set_returns_no_matching_records_not_zero() -> None:
         ("avg_order_amount/v1", "sales_orders.order_date"),
     ):
         assessment = assess_query_result(
+            sql='SELECT AVG(o.total_amount) AS "指标" FROM sales_orders o',
             columns=["指标"],
             rows=[[None]],
             contract=_contract(ref, col),

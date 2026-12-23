@@ -4,6 +4,7 @@ import json
 from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -251,6 +252,40 @@ def test_an_empty_result_is_shown_and_needs_the_model_to_confirm():
     assert not output.success
     assert output.error_code == "no_matching_records"
     assert output.evidence[0]["rows"] == []
+
+
+EMPTY_REGION = ToolOutput(
+    success=True, data={"columns": ["区域", "订单额"], "rows": [("华东", None)]}
+)
+REGION_SQL = "SELECT '华东' AS 区域, SUM(total_amount) AS 订单额 FROM sales_orders"
+REGION_CONTRACT = {**CONTRACT, "expected_columns": ["订单额"]}
+
+
+def test_a_label_beside_an_empty_total_goes_back_to_the_model():
+    gateway = _Scripted(
+        [_run_sql(sql=REGION_SQL, contract=REGION_CONTRACT), _run_sql("c2")]
+    )
+    result = _agent(gateway, _SqlTool([EMPTY_REGION, _ok()])).run(_input())
+    assert "指标列全部为空" in _tool_replies(gateway)[0]["error"]
+    assert result.success and result.evidence[0]["rows"] == [["3"]]
+
+
+@pytest.mark.parametrize("unclear_first", [True, False])
+def test_no_records_beside_a_result_nobody_can_judge_is_not_taken_unasked(
+    unclear_first,
+):
+    empty = ToolOutput(success=True, data={"columns": ["订单数"], "rows": []})
+    steps = [
+        (_run_sql("c1", sql=REGION_SQL, contract=REGION_CONTRACT), EMPTY_REGION),
+        (_run_sql("c2"), empty),
+    ]
+    calls, outputs = zip(*(steps if unclear_first else steps[::-1]), strict=True)
+    gateway = _Scripted([*calls, ToolChatResponse("查不到。")])
+    agent = _agent(gateway, _SqlTool([*outputs, _ok()]))
+    agent._sql_generator = SimpleNamespace(
+        generate=lambda *a, **k: SQLCandidate(sql=SQL, purpose="p")
+    )
+    assert agent.run(_input()).attempts["switched_to_fixed"] == "answered_in_text"
 
 
 def test_an_unknown_evidence_id_is_refused():
