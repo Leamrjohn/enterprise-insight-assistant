@@ -1926,4 +1926,4 @@ work/smoke-baseline 0fa865a074a12b4040cd3971777fe414a3b46faa #2
 - 做了什么：`/ticket`、`/wrap-ticket`、PR 模板去掉“当前段”、批准项、训练分工、写 STATUS、不推送等旧流程；`08_engineering.md` 同步一行。
 - 验证：链接检查通过（`backend/scripts/docs/check_links.py`）；纯文档，没跑代码测试。
 - 遗留 / 待办：`CONTRIBUTING.md`、完整计划、`08_engineering.md`、CODEOWNERS 里仍有“用户批准”等旧说法，冲突时以 AGENTS.md 为准。合并 main 时本文件有冲突，保留了双方条目。
-- PR：待创建
+- PR：https://github.com/Leamrjohn/enterprise-insight-assistant/pull/223
