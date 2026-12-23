@@ -212,17 +212,20 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             next_node="planner_semantic_review_node",
             update=update,
         )
+    failure = {
+        "code": result.error_code or "planner_unknown_error",
+        "message": result.error or "Planner 未能生成有效决策",
+        "retryable": result.retryable,
+    }
+    if result.error_code == "planner_context_budget_exceeded":
+        failure["answer"] = CONTEXT_TOO_LONG_TEXT
     update = {
         "plan": None,
         "planner_result": {
             "status": "failed",
             "attempts": result.attempts,
         },
-        "planner_failure": {
-            "code": result.error_code or "planner_unknown_error",
-            "message": result.error or "Planner 未能生成有效决策",
-            "retryable": result.retryable,
-        },
+        "planner_failure": failure,
         "planner_outcome": NodeOutcome(
             status="retryable_error" if result.retryable else "repairable_error",
             output={},

@@ -24,7 +24,7 @@ def compress_history(conversation_context: Any) -> Any:
     A user's scope ("only East China from now on") can sit in any turn the
     conversation service selected, and only some of those reach
     standing_constraints, so dropping turns could lose one silently.  If the
-    history still does not fit, the Planner asks back instead (clarify).
+    history still does not fit, the Planner fails instead.
     """
     if not isinstance(conversation_context, dict):
         return conversation_context

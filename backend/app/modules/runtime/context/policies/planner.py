@@ -37,5 +37,5 @@ PLANNER = ContextPolicy(
         "system": SectionRule(required=True),
         "question": SectionRule(required=True),
     },
-    on_over_budget="clarify",
+    on_over_budget="reject",
 )

@@ -1,14 +1,20 @@
-"""C4b: shadow records what the engine would send; enforce sends it or asks back."""
+"""C4b: shadow records what the engine would send; enforce sends it or fails."""
 
 import pytest
 from app.core.settings import get_settings
+from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planning import PlanningService
+from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
+from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime import model_governance
 from app.modules.runtime.context.compressors import (
     ASSISTANT_REPLY_CHARS,
     HISTORY_RECENT_MESSAGES,
     compress_history,
 )
+from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.workflow.lifecycle.publication import decide_completion
+from app.modules.workflow.orchestration import nodes as workflow_nodes
 
 DECISION = (
     '{"action":"analyze","route":"hybrid","reason":"需要核对数据和资料",'
@@ -156,7 +162,7 @@ def test_shadow_shows_memory_would_be_dropped_first(monkeypatch):
     assert call["manifest"].over_budget is False
 
 
-def test_shadow_shows_an_oversized_question_would_be_asked_back(monkeypatch):
+def test_shadow_shows_an_oversized_question_would_not_fit(monkeypatch):
     call = _plan("shadow", monkeypatch, question="问" * 3000)
     assert call["manifest"].over_budget is True
     assert "问" * 3000 in call["prompt"]  # shadow never blocks the call
@@ -204,15 +210,56 @@ def test_enforce_drops_memory_before_giving_up(monkeypatch):
     assert "<planner_memory>\n[]\n</planner_memory>" in call["prompt"]
 
 
-def test_enforce_asks_back_without_calling_the_model(monkeypatch):
+def test_enforce_refuses_without_calling_the_model(monkeypatch):
     monkeypatch.setattr(get_settings(), "context_planner_mode", "enforce")
     gateway = RecordingGateway()
     service = PlanningService(gateway=gateway)
-    decision = service.decide("问" * 3000)
+    with pytest.raises(ContextBudgetExceeded):
+        service.decide("问" * 3000)
     assert gateway.calls == []
     assert service.model_attempts == 0
-    assert decision.action == "needs_clarification"
-    assert decision.clarification_question == "问题或对话太长，请缩小范围后再问。"
+
+
+@pytest.mark.parametrize("model_tools", [False, True])
+def test_a_context_that_cannot_fit_fails_the_task_and_never_asks_back(
+    monkeypatch, model_tools
+):
+    """W1-1: on both planning routes, with the hint that helps and no retry."""
+    monkeypatch.setattr(get_settings(), "context_planner_mode", "enforce")
+    gateway = RecordingGateway()
+    service = PlanningService(gateway=gateway)
+    planner = workflow_nodes.planner
+    monkeypatch.setattr(planner, "PlannerAgent", lambda: PlannerAgent(service))
+    monkeypatch.setattr(
+        planner,
+        "ToolCallingPlannerAgent",
+        lambda tools: ToolCallingPlannerAgent(tools, service),
+    )
+    monkeypatch.setattr(planner, "model_tools_enabled", lambda _company: model_tools)
+    monkeypatch.setattr(planner, "build_toolset", lambda *_: Toolset.of())
+
+    result = workflow_nodes.planner_node(
+        {"question": "问" * 3000, "user_id": 1, "tool_runtime": object()}
+    )
+    ended = workflow_nodes.planning_failure_node(result)
+
+    assert gateway.calls == []
+    assert result["plan"] is None
+    assert ended["final_answer"] == "问题或对话太长，请缩小范围后再问。"
+    assert ended["terminal_result"] == {
+        "outcome": "failed",
+        "stage": "planning",
+        "error_code": "planner_context_budget_exceeded",
+        "retryable": False,
+    }
+    decision = decide_completion(
+        final_answer=ended["final_answer"],
+        terminal_outcome=ended["terminal_result"]["outcome"],
+        review_status=None,
+        report=None,
+        company_id=1,
+    )
+    assert decision.task_status == "failed"
 
 
 def test_enforce_repair_prompt_uses_what_was_kept(monkeypatch):

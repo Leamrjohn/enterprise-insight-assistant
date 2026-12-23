@@ -37,7 +37,8 @@ def _run(monkeypatch, question, second=ANALYZE, freshness=FRESH, **state):
     class FakePlanner:
         def run(self, input):
             contexts.append(input.context)
-            return AgentOutput(success=True, plan=next(replies), attempts={})
+            plan = next(replies)
+            return AgentOutput(success=plan is not None, plan=plan, attempts={})
 
     class FakeTools:
         def call(self, name, _params):
@@ -68,6 +69,7 @@ def test_low_impact_missing_time_is_assumed_and_planned_again(monkeypatch):
         ("华东区销售额是多少？", {}),  # R4: one number keeps asking
         ("哪类产品的利润最拖后腿？", {"freshness": ToolOutput(success=False)}),
         ("哪类产品的利润最拖后腿？", {"second": CLARIFY}),  # replan asked again
+        ("哪类产品的利润最拖后腿？", {"second": None}),  # replan did not fit (W1-1)
     ],
 )
 def test_otherwise_the_question_goes_back_to_the_user(monkeypatch, question, kwargs):

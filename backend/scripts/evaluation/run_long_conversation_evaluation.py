@@ -40,6 +40,7 @@ from app.modules.conversations.summary_update import (
     window_start,
 )
 from app.modules.runtime import model_governance
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.context.policies.planner import PLANNER
 from app.modules.workflow.summary_tasks import MAX_BATCH_MESSAGES
 from scripts.evaluation.run_planner_route_evaluation import BudgetGuardGateway
@@ -292,7 +293,7 @@ def decide_with_state(
             state_context(messages, state),
             **({"history_summary": history_summary} if history_summary else {}),
         )
-    except StructuredOutputError:
+    except (StructuredOutputError, ContextBudgetExceeded):
         decision = None
     return decision, state, rejected
 

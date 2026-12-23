@@ -11,6 +11,7 @@ from app.db.errors import is_transient_database_error
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import Tool
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from celery.exceptions import SoftTimeLimitExceeded
 from pydantic import ValidationError
@@ -75,6 +76,21 @@ class PlannerAgent(Agent):
             )
         except ModelBudgetExceeded:
             raise
+        except ContextBudgetExceeded as error:
+            # W1-1: the same input never fits, so a failure and not a question back.
+            logger.warning(
+                "Planner context does not fit",
+                extra={
+                    "context_policy": error.build.manifest.policy,
+                    "context_tokens": error.build.tokens,
+                },
+            )
+            return AgentOutput(
+                success=False,
+                attempts={"model_attempts": self._planning_service.model_attempts},
+                error=f"无法生成 Planner 决策: {error}",
+                error_code="planner_context_budget_exceeded",
+            )
         except RetryableModelError as error:
             logger.warning("Planner model retryable failure exhausted")
             return AgentOutput(
