@@ -62,6 +62,7 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "external_retry_budget_exhausted": "incomplete",
     "model_budget_exhausted": "incomplete",
     "task_deadline_exceeded": "incomplete",
+    "task_attempts_exhausted": "incomplete",
     "model_service_unavailable": "incomplete",
 }
 
