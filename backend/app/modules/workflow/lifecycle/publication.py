@@ -109,7 +109,7 @@ def decide_completion(
         )
     if outcome == "needs_clarification":
         return CompletionDecision(
-            "needs_clarification",
+            "waiting_user",
             "completed",
             "not_applicable",
             "none",

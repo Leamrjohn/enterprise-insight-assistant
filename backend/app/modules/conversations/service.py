@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.db.session import set_tenant_scope
-from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.conversations.models import (
+    WAITING_FOR_USER,
+    Conversation,
+    ConversationMessage,
+)
 from app.modules.conversations.repository import (
     create_conversation,
     create_message,
@@ -614,7 +618,7 @@ def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | No
         .order_by(AnalysisTask.id.desc())
         .first()
     )
-    if latest is None or latest.status != "needs_clarification":
+    if latest is None or latest.status not in WAITING_FOR_USER:
         return None
     return latest.clarification_missing_fields
 

@@ -7,6 +7,7 @@ import {
   ReportView,
   TASK_STATUS_META,
   TaskStatusBadge,
+  isWaitingForUser,
 } from "../components/ReportPanel";
 import { navigate } from "../router";
 import type {
@@ -29,6 +30,7 @@ const POLL_STOP_STATUSES = new Set([
   "failed",
   "cancelled",
   "needs_clarification",
+  "waiting_user",
 ]);
 const CANCELLABLE_STATUSES = new Set(["queued", "running", "retrying"]);
 const RETRYABLE_STATUSES = new Set(["failed", "cancelled"]);
@@ -472,7 +474,7 @@ export function AssistantWorkspacePage({
     canAnalyze && Boolean(task && CANCELLABLE_STATUSES.has(task.status));
   const showRetry =
     canAnalyze && Boolean(task && RETRYABLE_STATUSES.has(task.status));
-  const needsClarification = task?.status === "needs_clarification";
+  const needsClarification = isWaitingForUser(task?.status);
   const clarificationPrompt =
     task?.assistant_content ||
     [...messages].reverse().find((m) => m.role === "assistant" && m.content)

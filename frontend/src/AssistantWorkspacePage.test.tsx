@@ -165,6 +165,7 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
     "completed",
     "partial",
     "needs_clarification",
+    "waiting_user",
     "failed",
     "cancelled",
   ];
@@ -172,6 +173,7 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
   it.each(allStatuses)(
     "renders task status %s with correct action button rules",
     async (status) => {
+      const waiting = ["waiting_user", "needs_clarification"].includes(status);
       const partialReport: Report | null =
         status === "partial"
           ? {
@@ -185,7 +187,7 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
         status,
         report: partialReport,
         assistant_content:
-          status === "needs_clarification" ? "请说明要查看哪一个季度？" : "状态回复",
+          waiting ? "请说明要查看哪一个季度？" : "状态回复",
         error_message: status === "failed" ? "查询超时" : null,
       });
 
@@ -217,7 +219,7 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
       if (status === "partial") {
         expect(screen.getByText(/经营库查询失败，仅保留文档结论/)).toBeTruthy();
       }
-      if (status === "needs_clarification") {
+      if (waiting) {
         expect(screen.getByPlaceholderText("补充回答上面的问题…")).toBeTruthy();
         expect(screen.getAllByText(/请说明要查看哪一个季度/).length).toBeGreaterThan(0);
       }
@@ -652,13 +654,16 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
     expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
   });
 
-  it("stops polling once a task ends incomplete (decision 42 step 2a-1)", async () => {
+  it.each([
+    ["incomplete", "未完成"],
+    ["waiting_user", "请补充信息"],
+  ] as const)("stops polling once a task ends %s (decision 42)", async (ended, label) => {
     vi.useFakeTimers();
     let calls = 0;
     const taskFn = vi.fn().mockImplementation(async () => {
       calls += 1;
       return makeTask({
-        status: calls === 1 ? "running" : "incomplete",
+        status: calls === 1 ? "running" : ended,
         report: null,
       });
     });
@@ -688,11 +693,11 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
     });
     expect(taskFn).toHaveBeenCalledTimes(2);
 
-    // incomplete is terminal: no further polls, even after the slow review interval
+    // It is terminal: no further polls, even after the slow review interval
     await act(async () => {
       await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS * 2);
     });
     expect(taskFn).toHaveBeenCalledTimes(2);
-    expect(screen.getAllByText("未完成").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(label).length).toBeGreaterThan(0);
   });
 });

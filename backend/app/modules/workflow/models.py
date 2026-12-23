@@ -32,7 +32,7 @@ class AnalysisTask(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN "
-            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification','incomplete')",
+            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification','incomplete','waiting_user')",
             name="analysistask_status_values",
         ),
         CheckConstraint(
