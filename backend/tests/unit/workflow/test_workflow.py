@@ -970,6 +970,45 @@ def test_reviewer_node_returns_retryable_outcome_without_revealing_error(
     assert result["reviewer_outcome"]["retry_hint"] == "retry"
 
 
+@pytest.mark.parametrize(
+    ("state", "error_code", "stop_reason"),
+    [
+        ({}, "reviewer_context_missing", "reviewer_failed"),
+        # A documents-only question whose search failed: the router names the side
+        # that failed first, so only the error code tells what Reviewer met.
+        (
+            {
+                "plan": {"route": "knowledge_only"},
+                "knowledge_result": {
+                    "status": "failed",
+                    "error_code": "rag_retrieval_failed",
+                },
+                "knowledge_outcome": {
+                    "status": "failed",
+                    "error_code": "rag_retrieval_failed",
+                },
+            },
+            "reviewer_evidence_combination_unsupported",
+            "knowledge_failed",
+        ),
+    ],
+)
+def test_each_reviewer_failure_has_its_own_code_and_still_fails(
+    state, error_code, stop_reason
+) -> None:
+    state = {"question": "销售额", "user_id": 1, **state}
+    state |= workflow_nodes.reviewer_node(state)
+
+    assert state["reviewer_outcome"]["error_code"] == error_code
+    assert state["reviewer_outcome"]["status"] == "failed"
+    assert state["reviewer_outcome"]["retry_hint"] == "stop"
+    assert state["final_answer"] is None
+    assert workflow_nodes.smart_router_node(state)["terminal_result"] == {
+        "outcome": "failed",
+        "reason": stop_reason,
+    }
+
+
 def test_workflow_runs_data_knowledge_and_reviewer_path(monkeypatch) -> None:
     calls = []
 
