@@ -1,7 +1,6 @@
 """C9c: after a publish, the summary job merges what left the window."""
 
 import json
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -11,8 +10,9 @@ from app.db.session import set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
 from app.modules.runtime.model_governance import reserve_model_call
-from app.modules.workflow import summary_tasks, tasks
+from app.modules.workflow import tasks
 from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.summary_tasks import REWRITE_EVERY, run_summary
@@ -166,28 +166,27 @@ def test_every_few_updates_the_summary_is_rebuilt(db_session) -> None:
 
 
 @pytest.mark.parametrize(
-    "mode, conversation_id, budget, queued",
+    "mode, in_conversation, budget, queued",
     [
-        ("shadow", 5, BUDGET, True),
-        ("off", 5, BUDGET, False),
-        ("shadow", None, BUDGET, False),
-        ("shadow", 5, {"max_calls": 8}, False),
+        ("shadow", True, BUDGET, True),
+        ("off", True, BUDGET, False),
+        ("shadow", False, BUDGET, False),
+        ("shadow", True, {"max_calls": 8}, False),
     ],
 )
-def test_a_publish_queues_the_summary_only_when_it_may_run(
-    monkeypatch, mode, conversation_id, budget, queued
+def test_a_publish_requests_the_summary_only_when_it_may_run(
+    db_session, monkeypatch, mode, in_conversation, budget, queued
 ) -> None:
     monkeypatch.setattr(get_settings(), "conversation_summary_mode", mode)
-    sent: list[dict] = []
-    monkeypatch.setattr(
-        summary_tasks.summarize_conversation, "delay", lambda **kw: sent.append(kw)
-    )
-    record = SimpleNamespace(
-        id=9, conversation_id=conversation_id, model_budget_snapshot=budget
-    )
-    tasks._queue_summary(record)  # type: ignore[arg-type]
+    task = _task(db_session, 0, budget=budget)
+    if not in_conversation:
+        task.conversation_id = None
+    tasks._queue_summary(db_session, task)
 
-    assert sent == ([{"task_id": 9}] if queued else [])
+    events = db_session.query(AnalysisTaskOutboxEvent).filter_by(task_id=task.id).all()
+    assert [e.event_type for e in events] == (
+        ["conversation.summary_requested"] if queued else []
+    )
 
 
 def test_an_empty_answer_keeps_the_old_summary_and_its_progress(db_session) -> None:

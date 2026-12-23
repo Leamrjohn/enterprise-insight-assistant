@@ -27,11 +27,17 @@ try {
     Write-Host "Durable delivery state:"
     $query = @"
 SELECT 'analysis_outbox:' || status || ':' || count(*)
-FROM analysis_task_outbox_events GROUP BY status
+FROM analysis_task_outbox_events
+WHERE event_type = 'analysis_task.created' GROUP BY status
+UNION ALL
+SELECT 'summary_outbox:' || status || ':' || count(*)
+FROM analysis_task_outbox_events
+WHERE event_type = 'conversation.summary_requested' GROUP BY status
 UNION ALL
 SELECT 'analysis_outbox_overdue_broker_accepted:' || count(*)
 FROM analysis_task_outbox_events
-WHERE status = 'broker_accepted' AND publish_lease_expires_at <= now()
+WHERE event_type = 'analysis_task.created'
+  AND status = 'broker_accepted' AND publish_lease_expires_at <= now()
 UNION ALL
 SELECT 'analysis_tasks_inflight_total:' || count(*)
 FROM analysis_tasks

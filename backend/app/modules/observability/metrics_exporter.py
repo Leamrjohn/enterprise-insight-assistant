@@ -27,7 +27,8 @@ logger = logging.getLogger(__name__)
 
 EXPORTER_PORT = 9108
 INFLIGHT_STATUSES = ("queued", "running", "retrying", "awaiting_review")
-# Outbox events not yet claimed by a worker: still to publish, or in the queue.
+# Outbox events of analysis tasks not yet claimed by a worker: still to publish, or
+# in the queue. A summary event stays open while it runs, so it is left out.
 UNCLAIMED_OUTBOX_STATUSES = ("pending", "publishing", "broker_accepted")
 STRANDED_AFTER = "2 minutes"
 RESERVED_BILLING_STALE_AFTER = "10 minutes"
@@ -42,7 +43,8 @@ QUERIES = {
         "SELECT status, count(*), "
         "coalesce(extract(epoch FROM now() - min(created_at)), 0) "
         "FROM analysis_task_outbox_events "
-        "WHERE status = ANY(:statuses) GROUP BY status"
+        "WHERE event_type = 'analysis_task.created' "
+        "AND status = ANY(:statuses) GROUP BY status"
     ).bindparams(statuses=list(UNCLAIMED_OUTBOX_STATUSES)),
     "leases_expired": text(
         "SELECT count(*) FROM task_execution_attempts "
