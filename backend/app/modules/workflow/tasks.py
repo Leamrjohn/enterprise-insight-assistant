@@ -811,7 +811,7 @@ def _save_workflow_result(
         analysis_depth=plan.get("analysis_depth"),
         report=report,
         suspected_data_present=suspected_data_present,
-        requested_analysis_depth=(getattr(record, "context_snapshot", None) or {}).get(
+        requested_analysis_depth=(record.context_snapshot or {}).get(
             DEPTH_SNAPSHOT_KEY
         ),
     )

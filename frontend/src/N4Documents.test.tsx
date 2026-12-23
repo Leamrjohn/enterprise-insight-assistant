@@ -201,6 +201,32 @@ describe("W1-3 chat: the deep analysis switch", () => {
     await userEvent.click(screen.getByRole("button", { name: /新建|新会话|新对话/ }));
     expect(deep.checked).toBe(false);
   });
+
+  it("is turned off when another conversation is opened", async () => {
+    const conversation = (id: number, title: string) => ({
+      id,
+      title,
+      data_source_id: 100,
+      created_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    });
+    render(
+      <AssistantWorkspacePage
+        api={chatApi(vi.fn())}
+        user={makeUser("analyst")}
+        sources={sources}
+        documents={[]}
+        conversations={[conversation(1, "甲会话"), conversation(2, "乙会话")]}
+        refreshConversations={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    const deep = screen.getByRole<HTMLInputElement>("checkbox", { name: /深度分析/ });
+    await userEvent.click(deep);
+    expect(deep.checked).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: /乙会话/ }));
+    expect(deep.checked).toBe(false);
+  });
 });
 
 describe("N-4 documents page: retire and restore", () => {
