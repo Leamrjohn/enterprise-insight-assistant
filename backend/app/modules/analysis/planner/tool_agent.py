@@ -19,6 +19,7 @@ from app.modules.analysis.planner.planning import (
     finalize_decision,
 )
 from app.modules.analysis.tool_protocol import Toolset
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import model_context_scope
 from app.modules.runtime.tool_loop import LoopLimits, ToolReply, ToolSpec, run_tool_loop
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
@@ -91,10 +92,10 @@ class ToolCallingPlannerAgent(PlannerAgent):
             return super().run(input)
         if self._planning_service is None:
             self._planning_service = PlanningService()
-        prepared = self._planning_service.prepare(input.question, **kwargs)
-        if isinstance(prepared, PlannerDecision):  # the context does not fit
-            return AgentOutput(success=True, plan=prepared.model_dump())
-        prompt, manifest = prepared
+        try:
+            prompt, manifest = self._planning_service.prepare(input.question, **kwargs)
+        except ContextBudgetExceeded:
+            return super().run(input)  # refuses it too, before any model call
         session = _PlanSession(input.question)
         lookup_specs, lookup_handlers = direct_tools(self._tools)
         # The loop parses each call into its tool's own model before the handler.

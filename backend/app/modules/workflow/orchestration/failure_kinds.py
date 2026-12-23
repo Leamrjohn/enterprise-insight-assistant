@@ -51,6 +51,7 @@ NODE_FAILURE_KINDS: dict[str, FailureKind] = {
     "knowledge_stopped_early": "source_failed",
     "insufficient_evidence": "insufficient_evidence",
     # Planning and review.
+    "planner_context_budget_exceeded": "source_failed",
     "planner_invalid_output": "source_failed",
     "planner_model_permanent_error": "source_failed",
     "planner_model_retryable_error": "source_failed",
