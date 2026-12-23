@@ -5,24 +5,16 @@
       "package": "orjson",
       "version": "3.13.0",
       "ids": ["PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406"],
-      "reason": "No fixed orjson release upstream (3.13.0 is latest, all four last_affected 3.13.0). Transitive only, via langsmith and langgraph-sdk from langgraph; backend/app never imports orjson, langsmith or langgraph_sdk, and LangSmith tracing is not configured. Indirect calls by library internals not verified at runtime. Upgrade and drop this entry once a fix ships.",
-      "expires": "2027-01-05"
+      "reason": "No fixed orjson release upstream (3.13.0 is latest, all four last_affected 3.13.0). Transitive only, via langsmith and langgraph-sdk from langgraph; backend/app never imports orjson, langsmith or langgraph_sdk, and LangSmith tracing is not configured. Indirect calls by library internals not verified at runtime. Checked 2026-12-23: PyPI latest is still 3.13.0 and the four GitHub advisories list no patched version; renewed a second time (first from 2026-12-27) with the owner's consent. Upgrade and drop this entry once a fix ships.",
+      "expires": "2027-02-05"
     },
     {
       "ecosystem": "pypi",
       "package": "pillow",
       "version": "13.0.0",
       "ids": ["GHSA-rr9w-vmjp-9cg9"],
-      "reason": "No fixed Pillow release upstream (13.0.0 is latest, advisory published 2026-12-22). The flaw is in ImageMath integer division and modulo; backend/app never uses ImageMath, it only opens and verifies images. Use inside third-party libraries not checked. Upgrade and drop this entry once a fix ships.",
-      "expires": "2027-01-05"
-    },
-    {
-      "ecosystem": "pypi",
-      "package": "transformers",
-      "version": "5.14.1",
-      "ids": ["GHSA-p9cj-vqc4-6qf6"],
-      "reason": "Fixed in 5.25.0, but ml.txt pins 5.14.1 because 5.19.0 fails on import with the CPU-only torch 2.6.0, so the fix likely needs a torch upgrade too. The flaw is in the transformers serve command; no use of it found in backend code or Docker files, models load in process through sentence-transformers. Running containers not checked. Upgrade torch and transformers together and drop this entry.",
-      "expires": "2027-01-05"
+      "reason": "No fixed Pillow release upstream (13.0.0 is latest, advisory published 2026-12-22). The flaw is in ImageMath integer division and modulo; backend/app never uses ImageMath, it only opens and verifies images. Use inside third-party libraries not checked. Checked 2026-12-23: PyPI latest is still 13.0.0 and GHSA-rr9w-vmjp-9cg9 lists no patched version; renewed once with the owner's consent. Upgrade and drop this entry once a fix ships.",
+      "expires": "2027-02-05"
     }
   ]
 }

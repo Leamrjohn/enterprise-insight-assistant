@@ -12,6 +12,9 @@ RUN pip install --require-hashes -r requirements/ci-linux-py312.lock \
     && pip install --require-hashes --extra-index-url https://download.pytorch.org/whl/cpu \
         -r requirements/ml-linux-py312.lock
 
+# transformers must not download and run compute kernels from the Hub at runtime.
+ENV USE_HUB_KERNELS=0
+
 RUN python -c "import tiktoken; [tiktoken.get_encoding(n) for n in ('o200k_base', 'cl100k_base')]"     && chmod -R a+rX /opt/tiktoken
 
 COPY . .
