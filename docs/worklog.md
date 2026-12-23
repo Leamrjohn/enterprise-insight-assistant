@@ -1682,3 +1682,8 @@
 - 做了什么：Reviewer“缺上下文”记 `reviewer_context_missing`，“证据组合不支持”记 `reviewer_evidence_combination_unsupported`，都登记为 `source_failed`；停止原因、任务状态、重试和发布判定不变。
 - 验证：新增 2 条测试，改前失败、改后通过；工作流、报告、分析、运行时单元测试 2280 通过，工作流集成测试 107 通过；ruff、pyright、分层检查通过，全量交给 CI。
 - 遗留 / 待办：新码只在检查点里能看到，接口和计分板仍只有停止原因。知识检索失败且重试用尽时，`terminal_result.outcome` 写成 `completed`（任务最终仍是 failed，原有问题）。
+
+## 2026-12-23 Windows 上 5 个评测夹具哈希测试失败（分支 Leamrjohn/trial-crlf-hash）
+- 做了什么：`.gitattributes` 让 `backend/tests/fixtures/**/*.json` 一律以 LF 检出（原因是测试按文件字节算哈希，Git 在 Windows 上转成了 CRLF）；更新 `AGENTS.md` 过时说明，附已有检出的处理命令。
+- 验证：两个测试文件修复前 5 失败 116 通过；已有检出按步骤处理后和全新克隆（autocrlf=true）均 121 通过；全量交给 CI。
+- 遗留 / 待办：`data/business_knowledge_base/manifest.json` 的 153 个哈希是按 CRLF 字节生成的，LF 检出（Linux、CI）下全部对不上，评测准备脚本会拒绝；本单没修。
