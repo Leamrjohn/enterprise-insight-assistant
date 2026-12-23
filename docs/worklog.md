@@ -1677,3 +1677,9 @@
 - 做了什么：升级 `pypdf`，CI 锁和 base 锁用 `update_locks.sh` 的对应步骤重新生成（ML 锁不含它，没重跑）；`parser.py` 改为捕获 `PyPdfError`，恶意 PDF 触发资源上限时记为 `pdf_structure_invalid`，不再让解析任务直接报异常。
 - 验证：新测试在修复前失败、修复后通过；PDF 解析和渲染测试 20 通过；ruff、pyright、check_pins 通过。全量测试和依赖审计交给 CI。
 - 遗留 / 待办：解析结果里的 `parser_version` 写死为 6.18.1，早已和实际版本不符，应改为读取安装版本。PDF 的 `/Filter` 值未知或为 Brotli 时，`pypdf` 抛的 `NotImplementedError`、`DependencyError` 仍没接住（升级前就有）。
+
+## 2026-12-23 PDF 解析收尾（分支 Leamrjohn/trial-pdf-parser）
+- 做了什么：`parser.py` 接住 `/Filter` 未知（记 `pdf_structure_invalid`）和缺 Brotli（记 `parser_dependency_unavailable`）两类异常；PDF 的 `parser_version` 改读实际安装版本。
+- 验证：3 个新断言修改前失败、修改后通过；本机解析测试、ruff、pyright 通过，全量交给 CI。
+- 遗留 / 待办：XLSX 的 `parser_version` 仍写死 `3.1.5`（目前与锁定版本一致）。
+
