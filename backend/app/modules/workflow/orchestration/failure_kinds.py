@@ -55,6 +55,8 @@ NODE_FAILURE_KINDS: dict[str, FailureKind] = {
     "planner_unexpected_error": "source_failed",
     "planner_intent_contract_missing": "source_failed",
     "semantic_review_failed": "source_failed",
+    "reviewer_context_missing": "source_failed",
+    "reviewer_evidence_combination_unsupported": "source_failed",
     # Tool loop stop reason.
     "limit_reached": "source_failed",
     # Deadlines.

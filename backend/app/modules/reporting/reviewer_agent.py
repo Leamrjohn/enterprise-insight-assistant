@@ -326,6 +326,7 @@ class ReviewerAgent(Agent):
             return AgentOutput(
                 success=False,
                 error="ReviewerAgent 需要 context 中有 data_result 或 knowledge_result",
+                error_code="reviewer_context_missing",
             )
 
         report = compose_report(
@@ -972,4 +973,5 @@ class ReviewerAgent(Agent):
         return AgentOutput(
             success=False,
             error="ReviewerAgent 尚未支持当前证据组合",
+            error_code="reviewer_evidence_combination_unsupported",
         )

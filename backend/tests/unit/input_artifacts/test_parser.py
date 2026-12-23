@@ -1,3 +1,4 @@
+from importlib.metadata import version
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -134,6 +135,7 @@ def test_parser_extracts_pdf_text_with_page_provenance(tmp_path: Path) -> None:
 
     assert result.content_kind == "document"
     assert result.manifest["source_format"] == "pdf"
+    assert result.manifest["parser_version"] == version("pypdf")
     assert result.manifest["content_trust_level"] == "untrusted"
     assert result.manifest["page_count"] == 1
     assert result.manifest["pages"] == [
@@ -191,6 +193,40 @@ def test_parser_rejects_a_pdf_whose_cmap_exceeds_pypdf_limits(tmp_path: Path) ->
             original_filename="oversized-cmap.pdf",
             output_directory=tmp_path / "result",
         )
+
+
+@pytest.mark.parametrize(
+    ("filter_name", "error_code"),
+    [
+        ("/UnknownDecode", "pdf_structure_invalid"),
+        ("/BrotliDecode", "parser_dependency_unavailable"),
+    ],
+)
+def test_parser_maps_undecodable_pdf_filters_to_stable_error_codes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filter_name: str,
+    error_code: str,
+) -> None:
+    # brotli is optional for pypdf; pretend it is absent even where installed.
+    monkeypatch.setattr("pypdf.filters.find_spec", lambda _name: None)
+    plain = tmp_path / "plain.pdf"
+    _write_text_pdf(plain, "Quarterly revenue")
+    writer = PdfWriter(clone_from=plain)
+    contents = writer.pages[0]["/Contents"].get_object()
+    contents[NameObject("/Filter")] = NameObject(filter_name)
+    source = tmp_path / "filtered.pdf"
+    with source.open("wb") as target:
+        writer.write(target)
+    output_directory = tmp_path / "result"
+
+    with pytest.raises(InputArtifactParseError, match=error_code):
+        parse_input_artifact_file(
+            source_path=source,
+            original_filename="filtered.pdf",
+            output_directory=output_directory,
+        )
+    assert not (output_directory / "extracted.txt").exists()
 
 
 def test_parser_records_a_pdf_without_text_as_empty_content(tmp_path: Path) -> None:
