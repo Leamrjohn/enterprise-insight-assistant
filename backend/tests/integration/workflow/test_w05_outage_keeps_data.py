@@ -210,24 +210,41 @@ def test_the_time_limit_publishes_the_ready_data(outage, worker):
     _assert_data_published(worker.run(), "task_deadline_exceeded")
 
 
-def test_data_found_after_a_replan_wins_over_the_empty_first_round(outage, worker):
-    empty_round = {
-        "plan": {"action": "analyze", "route": "hybrid"},
-        "final_answer": "数据不足。",
-        "review_result": {
-            "review_status": "partial",
-            "review_outcome": "partial",
-            "report": {
-                "status": "partial",
-                "executive_summary": "数据不足。",
-                "limitations": [
-                    {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}
-                ],
-            },
+EMPTY_ROUND = {
+    "plan": {"action": "analyze", "route": "hybrid"},
+    "final_answer": "数据不足。",
+    "review_result": {
+        "review_status": "partial",
+        "review_outcome": "partial",
+        "report": {
+            "status": "partial",
+            "executive_summary": "数据不足。",
+            "limitations": [
+                {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}
+            ],
         },
-    }
-    outage(REFUSED, before=[empty_round])
+    },
+}
+
+
+def test_data_found_after_a_replan_wins_over_the_empty_first_round(outage, worker):
+    outage(REFUSED, before=[EMPTY_ROUND])
     _assert_data_published(worker.run(), "model_service_unavailable")
+
+
+@pytest.mark.parametrize("data", [None, READY])
+def test_without_newer_data_the_empty_first_round_is_still_published(
+    outage, worker, monkeypatch, data
+):
+    def broken(_state):
+        raise ValueError("old checkpoint")
+
+    # No newer data, or newer data whose report cannot be built.
+    monkeypatch.setattr(analysis_tasks, "reviewer_node", broken)
+    outage(REFUSED, before=[EMPTY_ROUND], data=data)
+    task = worker.run()
+    assert task.status == "incomplete"
+    assert task.result_data["report"]["executive_summary"] == "数据不足。"
 
 
 def test_confirmed_no_records_is_published(outage, worker):
