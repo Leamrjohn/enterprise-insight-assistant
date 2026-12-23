@@ -449,7 +449,11 @@ class _ActionLoopSession:
         columns = result.data.get("columns") if result.data else []
         rows = result.data.get("rows") if result.data else []
         assessment = assess_query_result(
-            columns=columns, rows=rows, contract=candidate.query_contract
+            sql=candidate.sql,
+            columns=columns,
+            rows=rows,
+            contract=candidate.query_contract,
+            catalog=self._catalog,
         )
         assert candidate.query_contract is not None
         claim_assessment = assess_numeric_assertion(

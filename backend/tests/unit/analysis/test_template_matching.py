@@ -176,6 +176,41 @@ def _dispatched_input(*, question: str, user_id: int, context: dict) -> AgentInp
     )
 
 
+def test_a_template_result_with_only_empty_totals_is_no_evidence():
+    empty = {
+        "columns": ["月份", "销售额"],
+        "rows": [["2025-08", None], ["2025-07", None]],
+    }
+    agent = DataAgent(
+        sql_generator=_ExplodingGenerator(),  # type: ignore[arg-type]
+        tools=Toolset.of(
+            _StubTool("template_query", ToolOutput(success=True, data=empty))
+        ),
+        data_source=object(),  # type: ignore[arg-type]
+        snapshot_catalog=CATALOG,
+    )
+    output = agent.run(
+        _dispatched_input(
+            question="比较华东区2025年7月与8月已交付订单销售额。",
+            user_id=1,
+            context={
+                "semantic_review_enabled": True,
+                "plan": {
+                    "intent": {
+                        "kind": "business_comparison",
+                        "required_capabilities": ["已交付订单销售额"],
+                    },
+                    "evaluation_scope": {
+                        "entities": ["华东"],
+                        "period": "2025-08 compared_to 2025-07",
+                    },
+                },
+            },
+        )
+    )
+    assert (output.success, output.error_code) == (False, "invalid_result_shape")
+
+
 def test_data_agent_runs_template_with_zero_model_calls_and_matching_fingerprint():
     template_tool = _StubTool(
         "template_query",

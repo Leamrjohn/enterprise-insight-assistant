@@ -214,7 +214,9 @@ def execute_template_route(
     metric_assessment = assess_metric_query(
         sql, contract, evaluation_scope=evaluation_scope, catalog=catalog
     )
-    assessment = assess_query_result(columns=columns, rows=rows, contract=contract)
+    assessment = assess_query_result(
+        sql=sql, columns=columns, rows=rows, contract=contract, catalog=catalog
+    )
     claim_assessment = assess_numeric_assertion(
         None, columns=columns, rows=rows, metric_status=metric_assessment.status
     )

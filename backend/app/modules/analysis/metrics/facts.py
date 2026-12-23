@@ -46,6 +46,10 @@ def render_data_fields(columns: list[str], row: list[object]) -> str:
 def build_data_evidence(data_result: dict) -> list[DataEvidence]:
     evidence_list: list[DataEvidence] = []
     for index, evidence in enumerate(data_result.get("evidence") or [], start=1):
+        # W2-1: the action loop also hands over confirmed-empty results; no fact there.
+        assessment = evidence.get("result_assessment")
+        if isinstance(assessment, dict) and assessment.get("status") != "supported":
+            continue
         evidence_list.append(
             DataEvidence(
                 evidence_id=f"data-{index}",
