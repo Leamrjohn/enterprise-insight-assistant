@@ -178,7 +178,18 @@ class RAGTool(Tool):
                         top_k=settings.rag_rerank_top_k,
                     )
                 except SoftTimeLimitExceeded:
-                    raise  # the task's time is up; not a rerank failure
+                    # The task's time is up; not a rerank failure.
+                    record_interrupted_call(
+                        rerank_scope,
+                        provider="local",
+                        model_name=settings.reranker_model,
+                        duration_ms=(time.perf_counter() - rerank_started_at) * 1000,
+                        resource_usage={
+                            "candidate_count": len(evidences),
+                            "question_characters": len(question),
+                        },
+                    )
+                    raise
                 except Exception:
                     record_model_call(
                         rerank_scope,

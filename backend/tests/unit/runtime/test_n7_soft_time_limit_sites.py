@@ -29,9 +29,14 @@ def _timeout(*_a, **_k):
 
 
 def test_a_degrading_rerank_does_not_swallow_it(rag, monkeypatch):  # noqa: F811
+    settled = []
+    monkeypatch.setattr(
+        tool_module, "record_interrupted_call", lambda _s, **call: settled.append(call)
+    )
     monkeypatch.setattr(tool_module, "rerank_evidences", _timeout)
     with pytest.raises(SoftTimeLimitExceeded):
         _run(RAGTool(reranker=_Broken(), degrade_on_rerank_failure=True))
+    assert len(settled) == 1  # not left reserved in the ledger
 
 
 def test_the_search_fallback_does_not_swallow_it(rag, monkeypatch):  # noqa: F811

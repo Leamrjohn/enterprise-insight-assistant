@@ -552,12 +552,6 @@ def _data_only_state(db, record: AnalysisTask) -> dict | None:
         },
         "semantic_review_enabled": False,
     }
-    if record.company_id is not None and record.data_source_id is not None:
-        # Read again, as a resumed graph does: a mark made since the checkpoint
-        # must still show in the report and hold it for review.
-        state["suspected_data"] = open_suspicions(
-            db, company_id=record.company_id, data_source_id=record.data_source_id
-        )
     state.update(reviewer_node(cast(WorkflowState, state)))
     review = state.get("review_result") or {}
     if not review.get("report") or review.get("review_outcome") == "validation_failed":
@@ -607,10 +601,15 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     except ReportValidationError:
         return False
     terminal = {**(state.get("terminal_result") or {}), "reason": reason}
+    state = {**state, "terminal_result": terminal}
     try:
-        _save_workflow_result(
-            db, record, execution, {**state, "terminal_result": terminal}
-        )
+        if record.company_id is not None and record.data_source_id is not None:
+            # Read again, as a resumed graph does: a mark made since the checkpoint
+            # must still show in the report and hold it for review.
+            state["suspected_data"] = open_suspicions(
+                db, company_id=record.company_id, data_source_id=record.data_source_id
+            )
+        _save_workflow_result(db, record, execution, state)
     except Exception as exc:
         if _is_interruption(exc):
             raise

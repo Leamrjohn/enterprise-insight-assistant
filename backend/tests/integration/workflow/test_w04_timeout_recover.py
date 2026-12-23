@@ -18,7 +18,7 @@ from app.modules.conversations.service import _stopped_early
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.identity.models import User
-from app.modules.organizations.models import Company
+from app.modules.organizations.models import BusinessDataSource, Company
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -277,6 +277,52 @@ def test_a_later_decision_is_not_hidden_by_an_older_round(
     task = _work(company_task)
     assert task.status == "incomplete"
     assert task.result_data.get("report") is None
+
+
+@pytest.mark.parametrize("reviewed", [True, False], ids=["reviewed", "data-only"])
+def test_a_mark_made_since_the_checkpoint_holds_the_kept_report(
+    monkeypatch, company_task, reviewed
+):
+    db = company_task.db
+    task = _task(company_task)
+    source = BusinessDataSource(
+        company_id=task.company_id,
+        name="w04",
+        connection_config={"host": "db", "database": "b", "user": "readonly"},
+        credential_env_var="BUSINESS_DATABASE_PASSWORD",
+    )
+    db.add(source)
+    db.flush()
+    task.data_source_id = source.id
+    asked_for = {"company_id": task.company_id, "data_source_id": source.id}
+    db.commit()
+
+    def marks(_db, **scope):
+        assert scope == asked_for
+        return [
+            {
+                "table": "orders",
+                "key_column": "id",
+                "key_value": "1",
+                "column": "amount",
+                "note": "多一个零",
+            }
+        ]
+
+    evidence = {**DATA["data_result"]["evidence"][0], "sql": "SELECT 1 FROM orders"}
+    state = {
+        **(company_task.kept if reviewed else {}),
+        "plan": {**ANALYZE, "requested_output_mode": "report"},
+        "data_result": {"status": "ready", "evidence": [evidence]},
+        "suspected_data": [],  # none yet when the checkpoint was written
+    }
+    monkeypatch.setattr(analysis_tasks, "open_suspicions", marks)
+    _graph(monkeypatch, _review_then(ModelBudgetExceeded("spent"), state))
+    task = _work(company_task)
+    assert task.status == "awaiting_review"
+    publication = task.result_data["publication"]
+    assert publication["reason_code"] == "suspected_data_formal_report"
+    assert "多一个零" in str(task.result_data["report_draft"]["limitations"])
 
 
 def test_a_hard_kill_keeps_the_data_of_a_mixed_question_too(monkeypatch, company_task):

@@ -16,12 +16,9 @@ STATE = {
 }
 
 
-def _kept(monkeypatch, saved, *, suspicions=()):
+def _kept(monkeypatch, saved):
     monkeypatch.setattr(
         analysis_tasks, "latest_workflow_state", lambda _db, task_id: saved
-    )
-    monkeypatch.setattr(
-        analysis_tasks, "open_suspicions", lambda _db, **_k: list(suspicions)
     )
     return analysis_tasks._data_only_state(
         None,
@@ -75,8 +72,3 @@ def test_a_report_that_fails_its_checks_is_not_kept(monkeypatch):
     }
     monkeypatch.setattr(analysis_tasks, "reviewer_node", lambda _state: rejected)
     assert _kept(monkeypatch, STATE) is None
-
-
-def test_a_suspicion_raised_since_the_checkpoint_is_read_again(monkeypatch):
-    mark = {"table": "orders", "key_column": "id", "key_value": "1", "note": "错"}
-    assert _kept(monkeypatch, STATE, suspicions=[mark])["suspected_data"] == [mark]
