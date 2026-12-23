@@ -7,15 +7,15 @@
 | 1 | [协作规则](../AGENTS.md) | 范围、授权、禁止事项与验收流程 |
 | 2 | [完整改造计划](plan/complete_plan_2026-11-07.md) | 唯一的执行计划：终点、每段做到什么程度、每个工单怎么验收；只读当前段 |
 | 3 | 当前工单所在模块的设计（`design/enterprise/`） | 代码位置和草案；只读和工单有关的段落 |
-| 4 | [状态记录](STATUS.md)、[工作日志](worklog.md) | 做到哪了、每个工单做了什么和验证结果 |
+| 4 | [状态记录](STATUS.md)、[工作日志](worklog.md) | 2026-12-23 以前每个工单做了什么和验证结果；之后的看 GitHub 上的 PR 和 Issue |
 
 ## 目录
 
 ```text
 docs/
   README.md          本索引
-  STATUS.md          进度，每步一行
-  worklog.md         工作日志，每个工单最多 5 行
+  STATUS.md          进度，2026-12-23 起停止追加
+  worklog.md         工作日志，2026-12-23 起停止追加
   plan/              计划：完整改造计划、改造与学习路线、教学计划、面试标准
   design/
     enterprise/      15 个模块的实现设计（00 任务全过程 ～ 14 API 和前端）
@@ -47,5 +47,5 @@ docs/
 ## 规则
 
 - 规则冲突时按 AGENTS.md 优先级处理；当前代码与测试决定实现事实。
-- 新记录只写入 `STATUS.md` 和 `worklog.md`；`history/` 下的文件冻结，不再追加。
+- 新记录写在 PR 描述里，待办记成 GitHub Issue，不再追加 `STATUS.md` 和 `worklog.md`；`history/` 下的文件冻结，不再追加。
 - 新增文档放进上面对应的目录；不要在 `docs/` 根目录放新文件。

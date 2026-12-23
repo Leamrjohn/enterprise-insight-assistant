@@ -1,3 +1,5 @@
+> 2026-12-23 起停止追加：新记录写在 PR 描述里，待办记成 GitHub Issue（见 `AGENTS.md`）。下面的内容保留备查。
+
 ## 2026-10-27 — 恢复平台数据库容器
 - 备份原数据卷后，删除旧空目录，仅重新创建 PostgreSQL 容器，保留原数据卷；未运行迁移。
 - 验证：PostgreSQL healthy；数据库与代码迁移版本均为 x1a2b3c4d5e6；Worker 的 SELECT 1 返回 1。

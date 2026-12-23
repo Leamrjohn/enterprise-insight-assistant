@@ -6,7 +6,7 @@
 
 本项目目标是全模块符合明确适用范围的生产级设计与工程要求，并在单电脑与存储服务环境完成真实验证，不要求上线。当前实现尚未通过整体生产级验收；目标与进度分开记录。
 
-**当前执行以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准，进度见 [状态记录](docs/STATUS.md) 和 [工作日志](docs/worklog.md)。其他资料见 [文档索引](docs/README.md)。**
+**当前执行以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准，进度见已合并的 PR 和 Issue（2026-12-23 以前见 [状态记录](docs/STATUS.md) 和 [工作日志](docs/worklog.md)）。其他资料见 [文档索引](docs/README.md)。**
 
 ## 已有模块与能力基础
 

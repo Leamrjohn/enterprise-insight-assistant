@@ -1,6 +1,6 @@
 # Enterprise Insight Assistant 产品说明
 
-> 本文维护产品用途与业务边界。生产级目标与验收以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准；当前进度见 [状态记录](docs/STATUS.md)。
+> 本文维护产品用途与业务边界。生产级目标与验收以 [完整改造计划](docs/plan/complete_plan_2026-11-07.md) 为准；当前进度见 GitHub 上已合并的 PR 和 Issue（2026-12-23 以前见 [状态记录](docs/STATUS.md)）。
 
 ## 产品定位
 

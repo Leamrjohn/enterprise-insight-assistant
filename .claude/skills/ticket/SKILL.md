@@ -13,13 +13,13 @@ argument-hint: <工单号，例如 B2i>
 
 1. `docs/plan/complete_plan_2026-11-07.md`：先看第 0 节（优先于后面各段），再用 Grep 找到工单 `$ARGUMENTS` 所在的行和段落，不通读全文。
 2. `docs/design/enterprise/` 里对应模块的设计，只读相关段落（用 Grep 定位）。
-3. `docs/worklog.md` 末尾，以及和这个工单或它的前置有关的记录（用 Grep）。
+3. 和这个工单或它的前置有关的 PR 和 Issue（`gh pr list --state all --search`、`gh issue list --search`）；2026-12-23 以前的记录用 Grep 查 `docs/worklog.md`。
 
 找不到这个工单号时，停下来告诉主人。
 
 ## 2. 核对能不能开工
 
-- **前置：** 计划里写明的前置工单是否在 worklog 里有完成记录。没有就停下说明。
+- **前置：** 计划里写明的前置工单是否有已合并的 PR，或在 `docs/worklog.md` 里有完成记录。没有就停下说明。
 - **工作区：** 按 `AGENTS.md`“工作流程”用独立 worktree，从最新 `origin/main` 开短分支。和本工单无关的未提交改动不要动。
 
 ## 3. 方案和审查
