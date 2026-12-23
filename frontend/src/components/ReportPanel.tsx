@@ -137,7 +137,7 @@ export function ReportView({
           <TaskStatusBadge status={task.status} />
         </div>
         <h3>{task.error_message || "本次分析没有生成报告"}</h3>
-        <p>请检查数据源快照、文档范围或稍后重新发起分析。</p>
+        <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
       </section>
     );
   }

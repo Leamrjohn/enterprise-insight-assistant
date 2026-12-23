@@ -19,7 +19,7 @@ class ContextConfig(ConfigDomain):
     context_max_chunk_chars_when_compressed: int = 800
     # analysis/planner/planning.py (C4): off runs no engine; shadow still sends
     # the old prompt and records the engine's manifest as "<policy>:shadow";
-    # enforce sends what the engine kept and asks back when it cannot fit.
+    # enforce sends what the engine kept and fails when it cannot fit.
     context_planner_mode: Literal["off", "shadow", "enforce"] = "enforce"
     # analysis/data/sql_generation.py (C4): the same three modes; enforce
     # refuses an SQL call that cannot fit instead of sending it.

@@ -57,6 +57,19 @@ describe("ReportView render mode (P0.5)", () => {
     expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
   });
 
+  it("says why a failed task failed, not a generic hint (W1-1)", () => {
+    const tooLong = "问题或对话太长，请缩小范围后再问。";
+    const failed = { status: "failed", report: null, error_message: "分析工作流未能生成可返回的结果。" } as const;
+    const { rerender } = render(<ReportView report={null} task={task({ ...failed, assistant_content: tooLong })} />);
+    expect(screen.getByRole("alert").textContent).toContain(tooLong);
+    expect(screen.getByRole("alert").textContent).not.toContain("数据源快照");
+
+    for (const assistant_content of [null, failed.error_message]) {
+      rerender(<ReportView report={null} task={task({ ...failed, assistant_content })} />);
+      expect(screen.getByRole("alert").textContent).toContain("请检查数据源快照");
+    }
+  });
+
   it("shows a draft awaiting review with its notice once, even in answer mode", () => {
     render(<ReportView report={report} task={task({
       status: "awaiting_review", render_mode: "answer", render_reason: "auto_default_answer",
