@@ -42,8 +42,73 @@ def test_auto_limit_handles_a_single_trailing_semicolon():
 
 def test_existing_limit_is_preserved_with_a_trailing_semicolon():
     assert _apply_row_limit("SELECT sales_orders.id FROM sales_orders LIMIT 3;", 5) == (
-        "SELECT sales_orders.id FROM sales_orders LIMIT 3;"
+        "SELECT sales_orders.id FROM sales_orders LIMIT 3"
     )
+
+
+@pytest.mark.parametrize(
+    ("sql", "executed"),
+    [
+        (
+            'SELECT U&"\\0069d" FROM sales_orders LIMIT 3',
+            'SELECT U & "\\0069d" FROM sales_orders LIMIT 3',
+        ),
+        (
+            "SELECT id -- /* note\nFROM sales_orders /* x */ LIMIT 3",
+            "SELECT id FROM sales_orders LIMIT 3",
+        ),
+    ],
+)
+def test_the_checked_tree_is_executed_not_the_original_text(sql, executed):
+    assert _apply_row_limit(sql, 5) == executed
+
+
+@pytest.mark.parametrize("limit", ["", " LIMIT 3"])
+@pytest.mark.parametrize(
+    "columns",
+    [
+        # Text inside a string literal must never come out as code.
+        "name::json ->> 'a'', phone, ''b'",
+        "name::json ->> 'a'', user, ''b'",
+        "name::json ->> 'a'', U&\"\\0070hone\", ''b'",
+        "name::json ->> 'x'' || (SELECT string_agg(usename, '','') FROM pg_catalog.pg_user) || '''",
+        "date_part('epoch FROM order_date), pg_sleep(10), extract(epoch', order_date)",
+        "json_extract_path_text(name::json, 'a'', phone, ''b')",
+        "date_add(order_date, '1'' , phone, ''day')",
+        # Written back with another meaning.
+        "100 / mod(id, 7)",
+        "date_add(order_date, interval '1 day')",
+        "date_trunc('month', order_date, 'Asia/Shanghai')",
+        "interval 'P1M'",
+        "1_000",
+        "$$a$$",
+    ],
+)
+def test_sql_that_cannot_be_written_back_faithfully_is_refused(columns, limit):
+    with pytest.raises(ValueError):
+        _apply_row_limit(f"SELECT {columns} FROM sales_orders{limit}", 5)
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        "AVG(id) OVER (ORDER BY id ROWS 6 PRECEDING)",
+        "SUM(id) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)",
+        "100 / (id % 7)",
+        "ROUND(AVG(id), 2)",
+        "ROUND(id::float / 3, 2)",
+        "ROUND(id::numeric, 2)",
+        "ROUND(3.14159, 2)",
+        "name::json #>> '{a'', phone, ''b}'",
+        "'it''s', '100%', '-- x', 'Asia/Shanghai'",
+        "date_part('year', order_date)",
+        'to_char(order_date, \'YYYY"年"MM"月"\')',
+        "order_date + interval '1 month 2 days'",
+        "date_trunc('month', order_date AT TIME ZONE 'Asia/Shanghai')",
+    ],
+)
+def test_ordinary_expressions_are_written_back(columns):
+    _apply_row_limit(f"SELECT {columns} FROM sales_orders", 5)
 
 
 def test_existing_large_limit_is_capped():

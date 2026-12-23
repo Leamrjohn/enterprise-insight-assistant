@@ -6,7 +6,7 @@ from app.modules.analysis.catalog.snapshot_catalog import (
     CREDENTIAL_COLUMN,
     SnapshotCatalog,
 )
-from sqlglot import exp
+from sqlglot import TokenType, exp
 from sqlglot.errors import OptimizeError, ParseError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
@@ -25,7 +25,10 @@ def validate_sql(
     belongs to the current company's frozen schema snapshot.
     """
     statement = _parse_single_select(sql)
+    _validate_no_server_keywords(sql)
     _validate_no_side_effects(statement)
+    _validate_no_ambiguous_syntax(statement)
+    _validate_cast_types(statement)
     _validate_no_credentials(statement)
     _validate_cte_names(statement, allowed_tables, catalog)
     _validate_tables(statement, allowed_tables, catalog)
@@ -144,11 +147,13 @@ _DENIED_FUNCTIONS = frozenset(
         # Grow one value to gigabytes in memory before statement_timeout fires.
         "repeat",
         "pad",  # sqlglot parses lpad and rpad as one Pad node
+        "format",
+        "space",
     }
 )
 
 
-# sqlglot 认识但只会泄露服务器信息的函数节点（version()、current_user 等）
+# sqlglot 认识、但会泄露服务器信息（version()、current_user 等）或凭空造出大量行的函数节点
 _DENIED_FUNCTION_NODES = tuple(
     getattr(exp, name)
     for name in (
@@ -156,7 +161,11 @@ _DENIED_FUNCTION_NODES = tuple(
         "SessionUser",
         "CurrentDatabase",
         "CurrentSchema",
+        "CurrentSchemas",
         "CurrentVersion",
+        "GenerateDateArray",
+        "GenerateSeries",
+        "GenerateTimestampArray",
     )
     if hasattr(exp, name)
 )
@@ -200,6 +209,109 @@ def _validate_no_side_effects(statement: exp.Select) -> None:
             denied = _denied_function_name(node)
             if denied is not None:
                 raise ValueError(f"函数 {denied} 不允许在业务查询中使用")
+
+
+# PostgreSQL evaluates these bare words; sqlglot reads some of them as columns.
+_SERVER_KEYWORDS = frozenset(
+    {
+        "user",
+        "current_user",
+        "session_user",
+        "system_user",
+        "current_role",
+        "current_catalog",
+        "current_schema",
+    }
+)
+
+
+def _validate_no_server_keywords(sql: str) -> None:
+    """Checked on tokens: the word is parsed into a different node in each place.
+
+    "user", t.user and AS user are ordinary names, and a quoted token's source
+    text keeps its quotes, so only the bare keyword matches.
+    """
+    before = None
+    for token in sqlglot.tokenize(sql, read="postgres"):
+        word = sql[token.start : token.end + 1].lower()
+        if word in _SERVER_KEYWORDS and before not in (TokenType.DOT, TokenType.ALIAS):
+            raise ValueError(
+                f"{word} 是数据库账号或库信息，不允许查询；如果是列名，请加表名前缀"
+            )
+        before = token.token_type
+
+
+def _validate_no_ambiguous_syntax(statement: exp.Select) -> None:
+    """Refuse what sqlglot reads differently from PostgreSQL."""
+    for node in statement.walk():
+        if isinstance(node, exp.Parameter | exp.Placeholder):
+            raise ValueError("不允许使用参数占位符或 @ 运算符")  # noqa: TRY004
+        if node.args.get("return_type"):
+            raise ValueError("JSON 函数不允许使用 RETURNING 指定类型")
+
+
+# 与“不认识的函数默认拒绝”同理：regclass、oid 等类型会把编号变成表名、账号名。
+_ALLOWED_CAST_TYPES = frozenset(
+    {
+        exp.DataType.Type.TEXT,
+        exp.DataType.Type.VARCHAR,
+        exp.DataType.Type.CHAR,
+        exp.DataType.Type.NCHAR,
+        exp.DataType.Type.BPCHAR,
+        exp.DataType.Type.SMALLINT,
+        exp.DataType.Type.INT,
+        exp.DataType.Type.BIGINT,
+        exp.DataType.Type.DECIMAL,
+        exp.DataType.Type.FLOAT,
+        exp.DataType.Type.DOUBLE,
+        exp.DataType.Type.MONEY,
+        exp.DataType.Type.BOOLEAN,
+        exp.DataType.Type.DATE,
+        exp.DataType.Type.TIME,
+        exp.DataType.Type.TIMETZ,
+        exp.DataType.Type.TIMESTAMP,
+        exp.DataType.Type.TIMESTAMPTZ,
+        exp.DataType.Type.INTERVAL,
+        exp.DataType.Type.UUID,
+        exp.DataType.Type.JSON,
+        exp.DataType.Type.JSONB,
+        exp.DataType.Type.ARRAY,  # its element type is a DataType of its own
+    }
+)
+# These pad with spaces up to their length, like lpad.
+_PADDED_TYPES = frozenset(
+    {exp.DataType.Type.CHAR, exp.DataType.Type.NCHAR, exp.DataType.Type.BPCHAR}
+)
+_MAX_PADDED_LENGTH = 1000
+
+
+def _validate_cast_types(statement: exp.Select) -> None:
+    for data_type in statement.find_all(exp.DataType):
+        kind = data_type.this
+        # "interval day to second" is a DataType around an Interval, and its
+        # "day to second" is an IntervalSpan, itself a DataType.
+        if kind not in _ALLOWED_CAST_TYPES and not (
+            isinstance(kind, exp.Interval) or isinstance(data_type, exp.IntervalSpan)
+        ):
+            raise ValueError(
+                f"不允许转换为类型 {data_type.sql(dialect='postgres')}；"
+                "请去掉类型转换直接比较，或改用文本、数字、日期类型"
+            )
+        if kind in _PADDED_TYPES and not all(
+            _is_short_length(param) for param in data_type.expressions
+        ):
+            raise ValueError(f"定长文本类型的长度不能超过 {_MAX_PADDED_LENGTH}")
+
+
+def _is_short_length(param: exp.Expression) -> bool:
+    # PostgreSQL 16 reads 10_000_000 as one number; sqlglot splits it in two.
+    length = param.this
+    return (
+        isinstance(length, exp.Literal)
+        and length.is_int
+        and not param.args.get("expression")
+        and int(length.this) <= _MAX_PADDED_LENGTH
+    )
 
 
 def _validate_no_credentials(statement: exp.Select) -> None:

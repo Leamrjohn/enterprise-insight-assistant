@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import LiteralString, TypedDict, cast
 
 import psycopg
+import sqlglot
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_validator import _parse_single_select, validate_sql
 from app.modules.organizations.connections import (
@@ -15,26 +16,74 @@ from app.modules.organizations.connections import (
 )
 from app.modules.organizations.models import BusinessDataSource
 from psycopg import sql as psycopg_sql
-from sqlglot import exp
+from sqlglot import TokenType, exp
+from sqlglot.errors import TokenError
 
 logger = logging.getLogger(__name__)
 
 
 def _apply_row_limit(sql: str, max_rows: int) -> str:
-    """Keep a bounded top-level LIMIT or enforce the execution cap."""
-    normalized_sql = sql.strip()
-    statement = _parse_single_select(normalized_sql)
-    limit = statement.args.get("limit")
-    if limit is not None:
-        expression = limit.expression
-        if (
-            isinstance(expression, exp.Literal)
-            and expression.is_int
-            and int(expression.this) <= max_rows
-        ):
-            return normalized_sql
+    """Keep a bounded top-level LIMIT or enforce the execution cap.
 
-    return statement.limit(max_rows).sql(dialect="postgres")
+    Always returns SQL written back from the tree the validator checked, never
+    the original text, so PostgreSQL cannot read it another way.  sqlglot can
+    also write a tree back wrongly, so the result must parse to the same tree.
+    """
+    statement = _parse_single_select(sql.strip())
+    for frame in statement.find_all(exp.WindowSpec):
+        if not frame.args.get("end"):  # "ROWS 6 PRECEDING" is written back in full
+            frame.set("end", "CURRENT ROW")
+    limit = getattr(statement.args.get("limit"), "expression", None)
+    if not (
+        isinstance(limit, exp.Literal) and limit.is_int and int(limit.this) <= max_rows
+    ):
+        statement = statement.limit(max_rows)
+
+    written = statement.sql(dialect="postgres", comments=False)
+    if not _reads_the_same(sql, written, statement):
+        raise ValueError(
+            "SQL 里有无法可靠执行的写法，请改用常见写法："
+            "不用 $$ 或 E'' 字符串、数字下划线、ISO 时间间隔和带时区的 date_trunc，"
+            "取余写成带括号的 (a % b)，加减日期用 + INTERVAL '1 day'"
+        )
+    return written
+
+
+def _without_round_casts(statement: exp.Select) -> exp.Select:
+    """sqlglot writes ROUND(AVG(x), 2) back as ROUND(CAST(AVG(x) AS DECIMAL), 2)."""
+    statement = statement.copy()
+    for node in list(statement.find_all(exp.Round)):
+        value = node.this
+        if isinstance(value, exp.Cast) and value.to == exp.DataType.build("decimal"):
+            node.set("this", value.this)
+    return statement
+
+
+def _reads_the_same(sql: str, written: str, statement: exp.Select) -> bool:
+    try:
+        reread = _parse_single_select(written)
+        if _without_round_casts(reread) != _without_round_casts(statement):
+            return False
+    except (ValueError, TokenError):
+        return False
+    # What the parser itself dropped never reached the tree: a third argument of
+    # date_trunc, the unit of INTERVAL 'P1M', the rest of 1_000.
+    lowered = written.lower()
+    before = None
+    for token in sqlglot.tokenize(sql, read="postgres"):
+        if token.token_type is TokenType.STRING and (
+            token.text.replace("'", "''").lower() not in lowered
+        ):
+            return False
+        if (
+            before is not None
+            and before.token_type is TokenType.NUMBER
+            and token.token_type is TokenType.VAR
+            and token.start == before.end + 1
+        ):
+            return False
+        before = token
+    return True
 
 
 # W0-16 (user approved #2031): not inside a longer digit run, so an order
