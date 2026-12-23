@@ -5,6 +5,7 @@
 ## 角色分工
 - **Claude：** 规划、写代码、测试、修复、推送、开 PR、处理审查意见、合并。
 - **Codex：** 只审查 Claude 的方案和改动、找漏洞。不改文件、不提交、不推送、不合并。Codex 打回后由 Claude 修改，再交 Codex 复审。
+- **Codex 用不了时：** 方案和改动都换另一个没参与编写的 agent 审，并在 PR 和汇报里说明换了谁、为什么。
 - **Orca 里的 bot：** 只讨论和汇报。项目代码由项目工作区里的 agent 直接完成。
 - **主人：** 只看结果汇报，只决定“必须先问主人”里的事。主人是编程初学者。旧计划里要求主人动手写代码、逐单批准或验收的安排（训练 / 共建工单、放手阶梯、“批准”列）不再是前置条件，除非主人在当次任务里要求。
 
@@ -35,6 +36,9 @@ Set-Location frontend; npm ci; Set-Location ..
 Set-Location backend
 ..\.venv\Scripts\python.exe -m ruff check app tests scripts
 ..\.venv\Scripts\python.exe -m ruff format --check app tests scripts
+..\.venv\Scripts\python.exe -m pip check
+$env:PYTHONUTF8='1'; $env:PATH="$((Resolve-Path ..\.venv\Scripts).Path);$env:PATH"
+& "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci/lint_imports.sh   # 模块依赖方向
 Set-Location ..
 .\.venv\Scripts\python.exe -m pyright --project pyrightconfig.json
 .\.venv\Scripts\python.exe backend/scripts/docs/check_links.py
@@ -46,15 +50,16 @@ Set-Location frontend; npm test; npm run build; Set-Location ..
 后端测试用一次性的数据库和 Redis，不要连正在运行的 `agent-platform-postgres`。下面的密码是 CI 里公开的占位值：
 
 ```powershell
-docker run -d --rm --name agent-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.0-pg16
-docker run -d --rm --name agent-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9
-Start-Sleep 8
+docker run -d --rm --name agent-test-pg --tmpfs /var/lib/postgresql/data -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=changeme_in_production -e POSTGRES_DB=agent_platform -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+docker run -d --rm --name agent-test-redis -p 127.0.0.1:56379:6379 redis:7.4.9@sha256:b2b95679e3b46fb51864949ed25ea976fc3a6bcc00a40a1bc00d568cb2822e50
+do { Start-Sleep 1; docker exec agent-test-pg pg_isready -q -h 127.0.0.1 -U postgres } until ($LASTEXITCODE -eq 0)
 Get-Content -Raw backend/scripts/db/bootstrap_postgres.sql | docker exec -i agent-test-pg psql -q -U postgres -d agent_platform -v ON_ERROR_STOP=1
 $env:APP_ENV='test'; $env:DATABASE_HOST='127.0.0.1'; $env:DATABASE_PORT='55432'; $env:DATABASE_NAME='agent_platform_test'
 $env:DATABASE_USER='agent_app'; $env:DATABASE_PASSWORD='changeme_in_production'; $env:MIGRATION_DATABASE_USER='agent_migrator'
 $env:BUSINESS_DATABASE_PASSWORD='ci-unused'; $env:REDIS_URL='redis://127.0.0.1:56379/0'; $env:PYTHONUTF8='1'
 Set-Location backend
 ..\.venv\Scripts\python.exe -m alembic upgrade head
+..\.venv\Scripts\python.exe scripts/db/check_migration_roundtrip.py   # 改了迁移时跑
 ..\.venv\Scripts\python.exe -m pytest tests/unit tests/scripts -m "not e2e and not slow" -q
 ..\.venv\Scripts\python.exe -m pytest tests/integration -m "not e2e and not slow" -q
 Set-Location ..
@@ -85,7 +90,7 @@ Claude 可以自行建分支、提交、推送、开 PR、处理审查意见和�
 合并到 `main` 目前不会触发发布：`ci.yml` 只有检查，仓库没有部署环境和 webhook（2026-12-23 核实）。以后谁加了合并后自动部署，合并就算生产发布，要先问主人，并更新本段。
 
 ### 绝对禁止
-- 读取或打印 `.env`；说明配置时看 `.env.example`，只写键名，值写 `***`。
+- 读取或打印任何 `.env*` 配置（`*.example` 除外）；说明配置时只写键名，值写 `***`。
 - `docker compose down -v`、`docker ... prune`、`docker volume rm`；删除 `artifacts/`。
 - 操作名称不以 `agent-` 开头的容器和卷，它们不属于本项目。
 - 修改经营库数据、接受用户原始 SQL、绕过权限或 SQL 校验、让模型决定权限。
@@ -103,9 +108,9 @@ Claude 可以自行建分支、提交、推送、开 PR、处理审查意见和�
 
 ### 合并前提（全部满足）
 - 相关测试和检查在本机跑过；PR 最新提交的 CI 全绿，且分支已包含最新 `main`（分支保护强制）。
-- Codex 独立审查过最新改动，没有未解决的严重问题。Codex 用不了时，换另一个没写这份代码的 agent，并在 PR 和汇报里说明换了谁、为什么。
+- Codex 独立审查过最新改动，没有未解决的严重问题。
 - 不得为了合并而跳过、删除或放宽测试，也不得绕过分支保护。需求本身变了才能改测试期望或评测基线，要在 PR 里单独列出原因并请 Codex 核对。
-- 审查或 CI 不过，修两轮仍不过就停下，向主人汇报：已知什么、未知什么、建议下一步。
+- 本机测试、CI 或审查不过，修两轮仍不过就停下，向主人汇报：已知什么、未知什么、建议下一步。
 
 ## 审查方式（Codex）
 - 只读。对照任务目标、本文的系统设计和禁止事项，看方案或完整 diff，以及它直接影响的代码。
