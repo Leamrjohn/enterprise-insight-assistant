@@ -97,7 +97,7 @@ Set-Location frontend; $env:VITE_PROXY_TARGET='http://127.0.0.1:8001'; npm run d
 docker stop agent-test-pg-$s agent-test-redis-$s
 ```
 
-评测测试按夹具文件的字节算哈希，`.gitattributes` 让 `backend/tests/fixtures/` 下的 JSON 一律以 LF 检出。这条规则之前就有的检出，Git 不会自动重写旧文件：先确认 `git status --short backend/tests/fixtures` 没有输出，再运行 `git ls-files backend/tests/fixtures | ForEach-Object { Remove-Item -LiteralPath $_ }; git checkout -- backend/tests/fixtures`。
+评测测试按夹具文件的字节算哈希，`.gitattributes` 让 `backend/tests/fixtures/` 下的 JSON 一律以 LF 检出。这条规则之前就有的检出，Git 不会自动重写旧文件：先确认 `git status --short backend/tests/fixtures` 没有输出，再运行 `git ls-files backend/tests/fixtures | ForEach-Object { Remove-Item -LiteralPath $_ }; git checkout -- backend/tests/fixtures`。经营知识库 `data/business_knowledge_base/` 同样按字节算哈希、固定 LF；旧检出把上面命令里出现的每一处 `backend/tests/fixtures`（共三处）都换成这个目录。
 
 上面的本地运行没有 Worker，只能看界面和接口，不能跑分析任务。完整服务的启停见 README；运维脚本只能在启动那组容器的检出目录里用。
 
