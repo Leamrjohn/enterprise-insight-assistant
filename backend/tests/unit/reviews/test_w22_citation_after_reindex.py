@@ -9,7 +9,10 @@ from app.db.session import set_tenant_scope
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.tool_protocol import ToolInput
 from app.modules.documents import ingestion
-from app.modules.documents.chunk_repository import standing_citations
+from app.modules.documents.chunk_repository import (
+    passage_versions,
+    standing_citations,
+)
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.ingestion import process_document_chunks
 from app.modules.documents.models import Documents
@@ -253,6 +256,19 @@ def test_an_edited_document_no_longer_backs_the_citation(db_session, indexed, ed
     assert not _in_flight_ok(task, evidences)
     with pytest.raises(ValueError, match="changed while the draft waited"):
         _validated_draft(db_session, task)
+
+
+def test_an_edited_document_not_indexed_yet_gives_no_hashes(db_session, indexed):
+    # New text beside old passages: hashing both would vouch for the edit.
+    task, document, evidences = indexed
+    chunk_ids = [evidences[0]["chunk_id"]]
+    assert passage_versions(db_session, company_id=task.company_id, chunk_ids=chunk_ids)
+    _edit_elsewhere(document)
+    document.status = "pending"
+    db_session.commit()
+    assert not passage_versions(
+        db_session, company_id=task.company_id, chunk_ids=chunk_ids
+    )
 
 
 def test_a_retired_document_no_longer_backs_the_citation(db_session, indexed):

@@ -74,6 +74,8 @@ def passage_versions(
         .filter(
             DocumentChunk.company_id == company_id,
             Documents.company_id == company_id,
+            # Edited since the search: its text is newer than its passages.
+            Documents.status == "completed",
             DocumentChunk.id.in_(chunk_ids),
         )
         .all()
