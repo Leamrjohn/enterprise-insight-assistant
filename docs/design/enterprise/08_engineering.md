@@ -296,7 +296,7 @@ scripts/ops/rollback.ps1 -To 1.3.2
 | 文件 | 内容 |
 |---|---|
 | `docs/adr/NNNN-标题.md` | 背景、选项、决定、后果。第一批：模块化单体、记忆分表、RLS 控制角色 |
-| `.github/pull_request_template.md` | 工单号、改动、验证层、改前改后结果、没验证到什么 |
+| `.github/pull_request_template.md` | 按 `AGENTS.md`“汇报格式”的七项留痕 |
 | `.github/CODEOWNERS` | 基线文件、迁移、权限、SQL 校验、工具目录要用户批准 |
 | `CHANGELOG.md` | 每次发布 |
 | `docs/README.md` | 总计划是唯一入口；旧计划标记“历史参考” |

@@ -1677,3 +1677,9 @@
 - 做了什么：升级 `pypdf`，CI 锁和 base 锁用 `update_locks.sh` 的对应步骤重新生成（ML 锁不含它，没重跑）；`parser.py` 改为捕获 `PyPdfError`，恶意 PDF 触发资源上限时记为 `pdf_structure_invalid`，不再让解析任务直接报异常。
 - 验证：新测试在修复前失败、修复后通过；PDF 解析和渲染测试 20 通过；ruff、pyright、check_pins 通过。全量测试和依赖审计交给 CI。
 - 遗留 / 待办：解析结果里的 `parser_version` 写死为 6.18.1，早已和实际版本不符，应改为读取安装版本。PDF 的 `/Filter` 值未知或为 Brotli 时，`pypdf` 抛的 `NotImplementedError`、`DependencyError` 仍没接住（升级前就有）。
+
+## 2026-12-23 PR 模板和工单技能对齐 AGENTS.md（分支 Leamrjohn/trial-templates-skills）
+- 做了什么：`/ticket`、`/wrap-ticket`、PR 模板去掉“当前段”、批准项、训练分工、写 STATUS、不推送等旧流程；`08_engineering.md` 同步一行。
+- 验证：链接检查通过（`backend/scripts/docs/check_links.py`）；纯文档，没跑代码测试。
+- 遗留 / 待办：`CONTRIBUTING.md`、完整计划、`08_engineering.md`、CODEOWNERS 里仍有“用户批准”等旧说法，冲突时以 AGENTS.md 为准。
+- PR：待创建
