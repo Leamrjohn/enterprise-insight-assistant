@@ -1,7 +1,20 @@
 /** Structured report & evidence panel with icon+text status badges and strict draft isolation. */
 
 import { useState } from "react";
-import type { Report, Task, TaskStatus } from "../types";
+import type { DocumentCitation, Report, Task, TaskStatus } from "../types";
+
+/** The cited document as it was when retrieved: name, version, page, validity. */
+export function citationSource({ document_id, source }: DocumentCitation): string {
+  return [
+    source?.document_name ?? `文档 #${document_id ?? "未知"}`,
+    source?.version_number && `第 ${source.version_number} 版`,
+    source?.page_number && `第 ${source.page_number} 页`,
+    (source?.effective_from || source?.effective_to) &&
+      `有效期${source.effective_from ? ` ${source.effective_from} ` : ""}至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export interface TaskStatusMeta {
   icon: string;
@@ -18,6 +31,7 @@ export const TASK_STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
   partial: { icon: "△", label: "部分完成", tone: "warning" },
   incomplete: { icon: "◌", label: "未完成", tone: "warning" },
   needs_clarification: { icon: "?", label: "请补充信息", tone: "info" },
+  waiting_user: { icon: "?", label: "请补充信息", tone: "info" },
   failed: { icon: "✕", label: "处理失败", tone: "danger" },
   cancelled: { icon: "⊘", label: "已取消", tone: "neutral" },
 };
@@ -29,8 +43,14 @@ export const TERMINAL_STATUSES = new Set<TaskStatus>([
   "failed",
   "cancelled",
   "needs_clarification",
+  "waiting_user",
   "awaiting_review",
 ]);
+
+/** needs_clarification is waiting_user in tasks from before that status. */
+export function isWaitingForUser(status?: TaskStatus): boolean {
+  return status === "waiting_user" || status === "needs_clarification";
+}
 
 export function TaskStatusBadge({ status }: { status: TaskStatus }) {
   const meta = TASK_STATUS_META[status] ?? {
@@ -116,7 +136,7 @@ export function ReportView({
     );
   }
 
-  if (task.status === "needs_clarification") {
+  if (isWaitingForUser(task.status)) {
     return (
       <section className="v3-report-card v3-report-clarify" role="status">
         <div className="v3-report-head">
@@ -137,7 +157,7 @@ export function ReportView({
           <TaskStatusBadge status={task.status} />
         </div>
         <h3>{task.error_message || "本次分析没有生成报告"}</h3>
-        <p>请检查数据源快照、文档范围或稍后重新发起分析。</p>
+        <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
       </section>
     );
   }
@@ -373,7 +393,7 @@ export function ReportView({
               <article className="v3-evidence-item" key={cit.chunk_id}>
                 <div className="v3-evidence-head">
                   <strong>
-                    文档 #{cit.document_id ?? "未知"} · 分块 #{cit.chunk_id}
+                    {citationSource(cit)} · 分块 #{cit.chunk_id}
                   </strong>
                   {cit.score !== null && (
                     <small className="v3-tabular">

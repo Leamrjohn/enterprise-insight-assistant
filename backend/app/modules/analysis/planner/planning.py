@@ -18,7 +18,6 @@ from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
 )
 from app.modules.runtime.context.engine import (
-    ContextBudgetExceeded,
     build_context,
     require_fit,
 )
@@ -126,6 +125,21 @@ def _conversation_state_note(conversation_context: dict | None) -> str:
     )
 
 
+def _clarification_note(conversation_context: dict | None) -> str:
+    """Only while a question of ours is unanswered (W1-3), so every other prompt
+    stays as it was."""
+    if not (conversation_context or {}).get("clarification_missing_fields"):
+        return ""
+    return (
+        "\nconversation_context.clarification_missing_fields 是系统最近一次追问时"
+        "还缺的条件，由系统记录。先判断本轮问题是不是在回答那次追问："
+        "是，就用本轮内容补齐这些条件，与 messages 里被追问的原问题合并成完整问题，"
+        "写进 resolved_question 和 evaluation_scope；已补齐的条件不要再问，"
+        "只追问仍然缺少且无法分析的。原问题在 messages 里看不到或被截断时，不要猜。"
+        "不是在回答追问（换了新问题），就忽略这个字段。"
+    )
+
+
 def _history_summary_block(history_summary: list[str] | None) -> str:
     """Only with a summary (C9c), so every other prompt stays as it was.
 
@@ -189,6 +203,7 @@ def build_planning_user_prompt(
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
         f"{_standing_constraints_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
+        f"{_clarification_note(conversation_context)}"
         f"{_history_summary_block(history_summary)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"
@@ -237,21 +252,6 @@ def finalize_decision(question: str, decision: PlannerDecision) -> PlannerDecisi
 
 
 CONTEXT_TOO_LONG_TEXT = "问题或对话太长，请缩小范围后再问。"
-
-
-def context_too_long_decision() -> PlannerDecision:
-    """Asked back without calling the model: nothing is reserved or charged."""
-    return PlannerDecision.model_validate(
-        {
-            "action": "needs_clarification",
-            "route": None,
-            "reason": "context_budget_exceeded",
-            "clarification_question": CONTEXT_TOO_LONG_TEXT,
-            "response_message": None,
-            "resolved_question": None,
-            "clarification": {"missing_slots": ["object"]},
-        }
-    )
 
 
 def planner_context(
@@ -386,6 +386,7 @@ def build_planning_repair_prompt(
         # N-15: the repair keeps the earlier requests the first prompt explained.
         f"{_standing_constraints_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
+        f"{_clarification_note(conversation_context)}"
         f"{_history_summary_block(history_summary)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"
@@ -417,31 +418,16 @@ class PlanningService:
     def gateway(self) -> ModelGateway:
         return self._gateway
 
-    def prepare(
-        self, question: str, **context
-    ) -> tuple[str, ContextManifest | None] | PlannerDecision:
-        """T11e: the user prompt and manifest decide() sends; a decision if none fits."""
+    def prepare(self, question: str, **context) -> tuple[str, ContextManifest | None]:
+        """T11e: the user prompt and manifest decide() sends, or ContextBudgetExceeded."""
         given = PlannerInputs(*(context.get(name) for name in PlannerInputs._fields))
-        prepared = self._prepare(question, given)
-        if isinstance(prepared, PlannerDecision):
-            return prepared
-        _inputs, manifest, prompt = prepared
+        _inputs, manifest, prompt = self._prepare(question, given)
         return prompt, manifest
 
     def _prepare(
         self, question: str, given: "PlannerInputs"
-    ) -> tuple["PlannerInputs", ContextManifest | None, str] | PlannerDecision:
-        try:
-            inputs, manifest = planner_context(question, given)
-        except ContextBudgetExceeded as exceeded:
-            logger.info(
-                "Planner context does not fit; asking the user to narrow it",
-                extra={
-                    "context_policy": exceeded.build.manifest.policy,
-                    "context_tokens": exceeded.build.tokens,
-                },
-            )
-            return context_too_long_decision()
+    ) -> tuple["PlannerInputs", ContextManifest | None, str]:
+        inputs, manifest = planner_context(question, given)
         return inputs, manifest, build_planning_user_prompt(question, *inputs)
 
     def decide(
@@ -457,7 +443,7 @@ class PlanningService:
         core_memory: str | None = None,
     ) -> PlannerDecision:
         self.model_attempts = 0
-        prepared = self._prepare(
+        inputs, manifest, prompt = self._prepare(
             question,
             PlannerInputs(
                 conversation_context,
@@ -469,9 +455,6 @@ class PlanningService:
                 core_memory,
             ),
         )
-        if isinstance(prepared, PlannerDecision):
-            return prepared
-        inputs, manifest, prompt = prepared
         # From here on, every prompt (a repair included) uses what was kept.
         (
             conversation_context,

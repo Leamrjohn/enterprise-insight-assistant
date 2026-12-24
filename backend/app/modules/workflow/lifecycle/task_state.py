@@ -13,7 +13,7 @@ TASK_TRANSITIONS: dict[str, frozenset[str]] = {
             "incomplete",
             "failed",
             "cancelled",
-            "needs_clarification",
+            "waiting_user",
         }
     ),
     # Decision 42 step 2a-1: a rejected draft is incomplete, not partial.
@@ -24,6 +24,7 @@ TASK_TRANSITIONS: dict[str, frozenset[str]] = {
     "failed": frozenset(),
     "cancelled": frozenset(),
     "needs_clarification": frozenset(),
+    "waiting_user": frozenset(),
 }
 
 

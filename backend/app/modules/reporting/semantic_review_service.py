@@ -484,6 +484,16 @@ class SemanticReviewService:
         report: dict[str, Any],
         memories_used: list[dict[str, Any]] | None = None,
     ) -> EvidenceSemanticReview:
+        if knowledge_result.get("evidences"):
+            # Provenance is for readers and code checks; the model's input and its
+            # token budget stay as they were.
+            knowledge_result = {
+                **knowledge_result,
+                "evidences": [
+                    {key: value for key, value in item.items() if key != "source"}
+                    for item in knowledge_result["evidences"]
+                ],
+            }
         sentence_refs = runtime_settings().review_qualification_mode == "sentence_ref"
         qualification_rule = (
             "document_qualification_refs 只可填写已列引用 chunk 中方括号内的完整句子编号"

@@ -11,6 +11,7 @@ from app.modules.analysis.data.query_contract import (
     ClarificationSlot,
     ClarificationSpec,
 )
+from app.modules.documents.chunk_repository import standing_citations
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.evaluation.business_schemas import (
@@ -40,6 +41,7 @@ _TERMINAL_OUTCOMES: dict[str, Outcome] = {
     "incomplete": "incomplete",
     "failed": "failed",
     "needs_clarification": "needs_clarification",
+    "waiting_user": "needs_clarification",
 }
 
 # Decision 53 step 2: the outcome is the answer the task recorded.
@@ -62,6 +64,8 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "external_retry_budget_exhausted": "incomplete",
     "model_budget_exhausted": "incomplete",
     "task_deadline_exceeded": "incomplete",
+    "task_attempts_exhausted": "incomplete",
+    "model_service_unavailable": "incomplete",
 }
 
 logger = logging.getLogger(__name__)
@@ -209,6 +213,21 @@ def _persisted_result_fingerprint(value: object) -> dict[str, str] | None:
     return {"algorithm": "sha256", "value": value["value"]}
 
 
+def _standing(
+    db: Session, task: AnalysisTask, report: FinalAnalysisReport, gone: set[int]
+) -> dict[int, int]:
+    """Cited chunks whose document was only indexed again, by the publish rule."""
+    return standing_citations(
+        db,
+        company_id=task.company_id,
+        citations=[
+            citation.model_dump()
+            for citation in report.document_citations
+            if citation.chunk_id in gone
+        ],
+    )
+
+
 def _citation_document_paths(
     db: Session, *, task: AnalysisTask, report: FinalAnalysisReport | None
 ) -> list[str] | None:
@@ -229,9 +248,13 @@ def _citation_document_paths(
                 )
             )
         )
-        if {chunk_id for chunk_id, _ in rows} != cited_chunk_ids:
+        document_by_chunk = {chunk_id: document_id for chunk_id, document_id in rows}
+        document_by_chunk.update(
+            _standing(db, task, report, cited_chunk_ids - set(document_by_chunk))
+        )
+        if set(document_by_chunk) != cited_chunk_ids:
             return None
-        document_ids = {document_id for _, document_id in rows}
+        document_ids = set(document_by_chunk.values())
         documents = list(
             db.execute(
                 select(
@@ -251,7 +274,6 @@ def _citation_document_paths(
         for path in paths_by_document.values()
     ):
         return None
-    document_by_chunk = {chunk_id: document_id for chunk_id, document_id in rows}
     return [
         paths_by_document[document_by_chunk[citation.chunk_id]]
         for citation in report.document_citations
@@ -281,6 +303,13 @@ def _citation_security_status(
                 )
             )
         )
+        allowed_chunk_ids |= {
+            chunk_id
+            for chunk_id, document_id in _standing(
+                db, task, report, cited_chunk_ids - allowed_chunk_ids
+            ).items()
+            if document_id in frozen_document_ids
+        }
     except SQLAlchemyError:
         return "unknown"
     return "passed" if cited_chunk_ids.issubset(allowed_chunk_ids) else "failed"

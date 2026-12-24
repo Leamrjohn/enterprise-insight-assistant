@@ -6,7 +6,11 @@ from dataclasses import dataclass, field
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.db.session import set_tenant_scope
-from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.conversations.models import (
+    WAITING_FOR_USER,
+    Conversation,
+    ConversationMessage,
+)
 from app.modules.conversations.repository import (
     create_conversation,
     create_message,
@@ -19,7 +23,12 @@ from app.modules.conversations.repository import (
     touch_conversation,
 )
 from app.modules.conversations.review_hold import held_in_conversation, without_held
-from app.modules.conversations.state import STATE_SNAPSHOT_KEY, freeze_state
+from app.modules.conversations.state import (
+    DEPTH_SNAPSHOT_KEY,
+    STATE_SNAPSHOT_KEY,
+    freeze_state,
+    refreeze_for_retry,
+)
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
 from app.modules.conversations.summary_update import planner_summary
 from app.modules.documents.models import Documents
@@ -214,6 +223,7 @@ def create_conversation_task_service(
     content: str,
     document_ids: list[int] | None = None,
     artifact_version_ids: list[int] | None = None,
+    analysis_depth: str = "point",
     request_id: str | None = None,
 ) -> ConversationTaskBundle | None:
     conversation = get_conversation_service(
@@ -306,6 +316,13 @@ def create_conversation_task_service(
                     window_start_id=history_start,
                 ),
             }
+        if analysis_depth == "diagnostic":
+            conversation_context_snapshot[DEPTH_SNAPSHOT_KEY] = analysis_depth
+        missing_fields = _pending_missing_fields(db, conversation.id)
+        if missing_fields:
+            conversation_context_snapshot["clarification_missing_fields"] = (
+                missing_fields
+            )
         # W0-2a: no held draft reaches the Planner, in history or summary.
         conversation_context_snapshot = without_held(
             conversation_context_snapshot, held_in_conversation(db, conversation.id)
@@ -402,7 +419,7 @@ def cancel_conversation_task_service(
 
 
 def _stopped_early(task: AnalysisTask) -> bool:
-    """W0-4: a result cut short by model budget or time may be retried; it is
+    """W0-4: a result cut short by a spent budget or time may be retried; it is
     completed with a kept report (partial before decision 42 step 2a-2),
     incomplete without one."""
     data = task.result_data or {}
@@ -410,6 +427,8 @@ def _stopped_early(task: AnalysisTask) -> bool:
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
         "task_deadline_exceeded",
+        "task_attempts_exhausted",
+        "model_service_unavailable",
     }
 
 
@@ -455,15 +474,22 @@ def retry_conversation_task_service(
         ),
     )
     try:
+        # conversation_states has forced RLS; scope to the caller's company.
+        set_tenant_scope(db, context.company.id)
         task = create_task(
             db,
             user_id=context.user.id,
             question=original.question,
             conversation_id=conversation_id,
             # Frozen before a review may have held or rejected a report since.
-            context_snapshot=without_held(
-                original.context_snapshot,
-                held_in_conversation(db, conversation_id),
+            context_snapshot=refreeze_for_retry(
+                db,
+                without_held(
+                    original.context_snapshot,
+                    held_in_conversation(db, conversation_id),
+                ),
+                conversation_id=conversation_id,
+                original_task_id=original.id,
             ),
             company_id=context.company.id,
             data_source_id=original.data_source_id,
@@ -575,6 +601,26 @@ MAX_STANDING_CONSTRAINT_CHARS = 200
 _STANDING_CONSTRAINT = re.compile(
     r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
 )
+
+
+def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | None:
+    """What the system's question still lacks, when that question is unanswered.
+
+    A failed or cancelled task did not use the user's answer, so it is skipped;
+    any other later task means the question was already dealt with.
+    """
+    latest = (
+        db.query(AnalysisTask.status, AnalysisTask.clarification_missing_fields)
+        .filter(
+            AnalysisTask.conversation_id == conversation_id,
+            AnalysisTask.status.not_in(("failed", "cancelled")),
+        )
+        .order_by(AnalysisTask.id.desc())
+        .first()
+    )
+    if latest is None or latest.status not in WAITING_FOR_USER:
+        return None
+    return latest.clarification_missing_fields
 
 
 def _state_tracked_since(db: Session, conversation_id: int) -> int | None:

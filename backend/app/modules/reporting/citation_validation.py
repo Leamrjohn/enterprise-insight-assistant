@@ -1,6 +1,9 @@
 """引用校验器 —— 检查答案中的引用是否真实存在"""
 
+from collections.abc import Iterable
+
 from app.db.session import SessionLocal, set_tenant_scope
+from app.modules.documents.chunk_repository import standing_citations
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.repository import visible_document_ids
 from app.modules.reporting.citation_patterns import citation_ids
@@ -12,9 +15,13 @@ def validate_citations(
     *,
     company_id: int | None = None,
     allowed_chunk_ids: set[int] | None = None,
+    evidences: Iterable[dict] = (),
 ) -> tuple[bool, list[int]]:
     """
     校验答案中的引用编号是否真实存在，且在任务所属公司里对当前用户可见。
+
+    evidences 是本次检索到的证据：资料在检索后重新入库、文字没变时，
+    旧编号凭其中记下的哈希找到所属文档，可见性规则照常适用。
 
     返回：(is_valid, invalid_ids)
     """
@@ -37,6 +44,18 @@ def validate_citations(
             db.query(DocumentChunk.id, DocumentChunk.document_id)
             .filter(DocumentChunk.id.in_(unique_ids))
             .all()
+        )
+        document_of.update(
+            standing_citations(
+                db,
+                company_id=company_id,
+                citations=[
+                    evidence
+                    for evidence in evidences
+                    if evidence.get("chunk_id") in unique_ids
+                    and evidence["chunk_id"] not in document_of
+                ],
+            )
         )
         visible = visible_document_ids(
             db,

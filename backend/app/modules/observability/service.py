@@ -22,10 +22,13 @@ TRACE_RECORD_LIMIT = 500
 
 # Decision 42 step 2a-2: a partial answer is a completed task.  Statistics, the
 # task list and its filter keep showing it as partial, like tasks from before.
+# needs_clarification is waiting_user in rows from before that status.
 SHOWN_STATUS = """CASE
     WHEN t.status = 'completed'
      AND t.result_data->'answer_result'->>'kind' = 'partial_answer'
-    THEN 'partial' ELSE t.status END"""
+    THEN 'partial'
+    WHEN t.status = 'needs_clarification' THEN 'waiting_user'
+    ELSE t.status END"""
 
 _METRICS_TASK_SELECT = f"""
     SELECT
@@ -239,6 +242,8 @@ def list_company_tasks(
     cursor: int | None = None,
     limit: int = 20,
 ) -> ObservabilityTaskListOut:
+    if status == "needs_clarification":
+        status = "waiting_user"  # shown under the new name, see SHOWN_STATUS
     conditions = ["t.company_id = :company_id"]
     params: dict[str, Any] = {"company_id": company_id, "fetch_limit": limit + 1}
     filters: list[tuple[str, str, Any]] = [

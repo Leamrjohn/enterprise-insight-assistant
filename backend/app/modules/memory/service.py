@@ -374,6 +374,56 @@ def select_planner_core_memory(
     return text, manifest
 
 
+@dataclass(frozen=True)
+class PlanningMemory:
+    core_memory: str
+    planner_memory: list[dict]
+    # What was selected and why, without the text; for the audit event.
+    manifests: dict[str, dict]
+
+
+def select_planning_memory(
+    db: Session,
+    *,
+    company_id: int | None,
+    user_id: int,
+    question: str,
+    reranker: Reranker | None,
+) -> PlanningMemory:
+    """Core and long-term memory for one task, sharing one token budget."""
+    # The task's frozen config snapshot decides, like the memory budget does.
+    core_mode = runtime_settings().memory_core_blocks_mode
+    core_memory, manifests = "", {}
+    memory_budget = None  # unchanged default when nothing is injected
+    if core_mode != "off":
+        core_memory, core_manifest = select_planner_core_memory(
+            db, company_id=company_id, user_id=user_id
+        )
+        manifests["core_memory"] = {**core_manifest, "mode": core_mode}
+        # Core blocks are injected only in enforce mode, and only then share the budget.
+        if core_mode != "enforce":
+            core_memory = ""
+        if core_memory:
+            memory_budget = (
+                runtime_settings().memory_planner_max_tokens - core_manifest["tokens"]
+            )
+    if memory_budget is None or memory_budget > 0:
+        memories, manifests["planner_memory"] = select_planner_memories(
+            db,
+            company_id=company_id,
+            user_id=user_id,
+            question=question,
+            max_tokens=memory_budget,
+            record_use=True,
+            reranker=reranker,
+        )
+    else:
+        # Core blocks filled the whole budget: they take precedence.
+        memories = []
+        manifests["planner_memory"] = {"skipped": "core_memory_used_budget"}
+    return PlanningMemory(core_memory, memories, manifests)
+
+
 def _rerank_vector_route(
     reranker: Reranker,
     question: str,
@@ -387,6 +437,8 @@ def _rerank_vector_route(
         )
         if len(scores) != len(candidates):
             raise ValueError("reranker returned a different number of scores")
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
     except Exception as exc:  # noqa: BLE001 - keyword search still serves recall
         logger.warning(
             "Archival memory rerank degraded to keyword-only: %s", type(exc).__name__

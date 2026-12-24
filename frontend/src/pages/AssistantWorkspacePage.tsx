@@ -7,6 +7,7 @@ import {
   ReportView,
   TASK_STATUS_META,
   TaskStatusBadge,
+  isWaitingForUser,
 } from "../components/ReportPanel";
 import { navigate } from "../router";
 import type {
@@ -29,6 +30,7 @@ const POLL_STOP_STATUSES = new Set([
   "failed",
   "cancelled",
   "needs_clarification",
+  "waiting_user",
 ]);
 const CANCELLABLE_STATUSES = new Set(["queued", "running", "retrying"]);
 const RETRYABLE_STATUSES = new Set(["failed", "cancelled"]);
@@ -106,6 +108,8 @@ export function AssistantWorkspacePage({
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [task, setTask] = useState<Task | null>(null);
   const [question, setQuestion] = useState("");
+  // Stays on after sending, so the answer to a clarification keeps it.
+  const [deepAnalysis, setDeepAnalysis] = useState(false);
   const [loadingConv, setLoadingConv] = useState(false);
   const [sending, setSending] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -157,6 +161,7 @@ export function AssistantWorkspacePage({
       activeTaskIdRef.current = null;
       setDraftMode(false);
       setConversation(item);
+      setDeepAnalysis(false);
       setMessages([]);
       setTask(null);
       setError("");
@@ -366,6 +371,7 @@ export function AssistantWorkspacePage({
         current.id,
         question.trim(),
         documentsTouched ? documentIds : undefined,
+        deepAnalysis ? "diagnostic" : undefined,
       );
       const excluded = accepted.excluded_documents ?? [];
       if (excluded.length) {
@@ -457,6 +463,7 @@ export function AssistantWorkspacePage({
     activeTaskIdRef.current = null;
     setDraftMode(true);
     setConversation(null);
+    setDeepAnalysis(false);
     setMessages([]);
     setTask(null);
     setError("");
@@ -467,7 +474,7 @@ export function AssistantWorkspacePage({
     canAnalyze && Boolean(task && CANCELLABLE_STATUSES.has(task.status));
   const showRetry =
     canAnalyze && Boolean(task && RETRYABLE_STATUSES.has(task.status));
-  const needsClarification = task?.status === "needs_clarification";
+  const needsClarification = isWaitingForUser(task?.status);
   const clarificationPrompt =
     task?.assistant_content ||
     [...messages].reverse().find((m) => m.role === "assistant" && m.content)
@@ -683,6 +690,15 @@ export function AssistantWorkspacePage({
                     ? `数据源：${selectedSource.name}`
                     : "请先在右侧选择可运行的数据源"}
                 </span>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={deepAnalysis}
+                    onChange={(e) => setDeepAnalysis(e.target.checked)}
+                    disabled={sending}
+                  />{" "}
+                  深度分析（出完整报告）
+                </label>
                 <button
                   type="submit"
                   className="v3-btn-primary"

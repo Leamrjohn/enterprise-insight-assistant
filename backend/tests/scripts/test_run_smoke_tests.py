@@ -203,10 +203,12 @@ def test_pending_review_continues_without_waiting_cancelling_or_approving(
         ("partial", False, "结果错误", True),
         ("completed", False, "结果错误", True),
         ("needs_clarification", False, "结果错误", True),
+        ("waiting_user", False, "结果错误", True),
         ("failed", False, "失败", False),
         ("cancelled", False, "失败", False),
         ("partial", True, "成功", True),
         ("needs_clarification", True, "成功", True),
+        ("waiting_user", True, "成功", True),
     ],
 )
 def test_only_failures_stop_the_round_before_next_submission(

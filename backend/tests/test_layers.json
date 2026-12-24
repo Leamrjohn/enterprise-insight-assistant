@@ -25,6 +25,11 @@
     "trigger": "manual",
     "how": "docker compose --profile test up -d worker-test; RUN_REAL_CELERY_E2E=1 pytest -m e2e"
   },
+  "tests/integration/workflow/test_w04_timeout_recover.py": {
+    "layer": "integration (real POSIX signals)",
+    "trigger": "ci",
+    "how": "runs in CI (Linux); only the cases that need signal.setitimer are skipped on Windows"
+  },
   "tests/unit/evaluation/test_full_corpus_retrieval_evaluation.py": {
     "layer": "slow (full-corpus retrieval evaluation)",
     "trigger": "manual",

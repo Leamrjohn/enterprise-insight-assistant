@@ -1,7 +1,7 @@
 """Task-scoped model budget enforcement and privacy-safe call auditing."""
 
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -762,6 +762,21 @@ def reserve_local_resource_call(
         charge_kind="local_resource",
         record=record,
     )
+
+
+def record_interrupted_call(scope: ModelCallScope | None, **call: Any) -> None:
+    """W0-4: settle a call the task's time limit cut.  The cut statement may be the
+    ledger's own, so nothing that fails here may take the place of the limit."""
+    if scope is None:
+        return
+    with suppress(Exception):
+        scope.db.rollback()
+        record_model_call(
+            scope,
+            result_category="unexpected_error",
+            error_code="task_deadline_exceeded",
+            **call,
+        )
 
 
 def record_model_call(

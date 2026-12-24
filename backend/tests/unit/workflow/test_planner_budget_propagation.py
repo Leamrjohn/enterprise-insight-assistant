@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.planner.planner_agent import PlannerAgent
+from app.modules.memory.service import PlanningMemory
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow import tasks
 
@@ -47,6 +48,7 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
     execution = SimpleNamespace(
         task=record,
         attempt=SimpleNamespace(id=1, task_id=1),
+        exhausted=None,
         resume_next_node=None,
         resume_state=None,
     )
@@ -60,7 +62,11 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
         "build_task_attachment_context",
         lambda *a, **kw: SimpleNamespace(selection_manifest={}, planner_payload={}),
     )
-    monkeypatch.setattr(tasks, "select_planner_memories", lambda *a, **kw: ([], {}))
+    monkeypatch.setattr(
+        tasks,
+        "select_planning_memory",
+        lambda *a, **kw: PlanningMemory("", [], {"planner_memory": {}}),
+    )
     monkeypatch.setattr(tasks, "append_workflow_event", MagicMock())
     monkeypatch.setattr(tasks, "model_call_scope", lambda *a, **kw: nullcontext())
     monkeypatch.setattr(tasks, "_maintain_execution_lease", lambda *a: nullcontext())

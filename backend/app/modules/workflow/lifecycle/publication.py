@@ -37,6 +37,8 @@ STOPPED_EARLY_REASONS = frozenset(
         "external_retry_budget_exhausted",
         "model_budget_exhausted",
         "task_deadline_exceeded",
+        "task_attempts_exhausted",
+        "model_service_unavailable",
     }
 )
 
@@ -107,7 +109,7 @@ def decide_completion(
         )
     if outcome == "needs_clarification":
         return CompletionDecision(
-            "needs_clarification",
+            "waiting_user",
             "completed",
             "not_applicable",
             "none",

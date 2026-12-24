@@ -81,7 +81,7 @@ def test_the_repair_prompt_keeps_the_summary():
 def test_enforce_sends_a_summary_that_fits(monkeypatch):
     call = _plan(monkeypatch, history_summary=SUMMARY)
 
-    assert call["manifest"].policy == "planner/6"
+    assert call["manifest"].policy == "planner/7"
     assert _actions(call["manifest"])["history_summary"] == "kept"
     assert SUMMARY[0] in call["prompt"]
 
@@ -113,6 +113,6 @@ def test_only_enforce_hands_the_frozen_summary_to_the_planner(
     context = {"messages": [], SUMMARY_SNAPSHOT_KEY: {"version": 1, "items": SUMMARY}}
     state = {"conversation_context": context}
 
-    assert nodes.planner._planner_history_summary(state) == expected  # type: ignore[arg-type]
+    assert nodes.planning_context._history_summary(state) == expected  # type: ignore[arg-type]
     # The frozen copy never reaches the history section.
-    assert nodes.planner._planner_conversation_context(state) == {"messages": []}  # type: ignore[arg-type]
+    assert nodes.planning_context._conversation(state) == {"messages": []}  # type: ignore[arg-type]

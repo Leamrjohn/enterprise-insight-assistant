@@ -1139,7 +1139,7 @@ def evaluate_u6_gate(fixture: dict[str, Any]) -> dict[str, Any]:
     """Evaluate U6: Turn-1 core-block constraint survives through Turn 20 in enforce mode.
 
     Scope note: verifies deterministic delivery of confirmed core memory constraints
-    into worker kwargs, PLANNER (planner/6) context selection under 20-turn history,
+    into worker kwargs, PLANNER (planner/7) context selection under 20-turn history,
     and both planning & action-loop prompts.  Whether the LLM obeys the constraint
     requires paid behavioral evaluation and is outside this zero-cost gate.
     """

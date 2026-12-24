@@ -2,6 +2,7 @@ import time
 from collections.abc import Callable
 from logging import getLogger
 
+from celery.exceptions import SoftTimeLimitExceeded
 from openai import (
     APIConnectionError,
     APITimeoutError,
@@ -21,7 +22,11 @@ from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
 )
-from app.core.gateway.base import ModelCallRecord, ModelGateway
+from app.core.gateway.base import (
+    ModelCallRecord,
+    ModelGateway,
+    create_completion,
+)
 from app.core.gateway.deepseek import classify_provider_error_code
 from app.core.settings import get_settings
 from app.core.tokenizer import encoding_for_model
@@ -33,6 +38,7 @@ from app.modules.runtime.model_governance import (
     frozen_timeout_seconds,
     next_fallback_model,
     prompt_provenance,
+    record_interrupted_call,
     record_model_call,
     reserve_model_call,
 )
@@ -133,7 +139,7 @@ class OpenAIGateway(ModelGateway):
             }
             if json_mode:
                 request_kwargs["response_format"] = {"type": "json_object"}
-            response = self.client.chat.completions.create(**request_kwargs)
+            response = create_completion(self.client, **request_kwargs)
 
             try:
                 result = response.choices[0].message.content
@@ -248,6 +254,16 @@ class OpenAIGateway(ModelGateway):
                     if isinstance(exc, MalformedModelResponseError)
                     else "provider_empty_json_response"
                 ),
+                **provenance,
+            )
+            raise
+
+        except SoftTimeLimitExceeded:
+            record_interrupted_call(
+                governance_scope,
+                provider="openai",
+                model_name=self.model_name,
+                duration_ms=(time.perf_counter() - create_at) * 1000,
                 **provenance,
             )
             raise

@@ -29,7 +29,7 @@
 | 线上切分对中文基本不起作用 | 【记录】154 篇切出 154 段 | 带前言的文档 Hit@3 从 0.922 掉到 0.688 |
 | 切换 `passage_v1` 两次未过验收 | `docs/worklog.md` | 仍用旧策略；检索层更好，但端到端没过 |
 | 策略没有随任务冻结 | `settings.py:110` | 改配置影响进行中的任务 |
-| 已确认事实混进检索词 | `knowledge/schemas.py:11` | 检索词变长，且会被 128 token 截断 |
+| 已确认事实混进检索词（W2-2 已改：只用问题检索） | `knowledge/schemas.py` | 检索词变长，且会被 128 token 截断 |
 | 无精确实体过滤 | 【记录】SUP-012 这类题靠运气 | 编号不同的文档可能混淆 |
 | 未见向量索引 | 迁移和代码中搜不到 `hnsw`、`ivfflat` | 文档多了会变慢（当前语料小） |
 | 提示词证据超限就停止 | `engine.py:75` | 排后面的证据进不去 |
@@ -55,7 +55,7 @@
 
 | 现在 | 目标 |
 |---|---|
-| `render_query()` 把事实拼进检索词 | **检索词只用 `resolved_question`**；事实只用于回答阶段 |
+| 事实曾拼进检索词（W2-2 已改） | **检索词只用 `resolved_question`**；事实只用于回答阶段 |
 | 实体隐含在文本里 | 从 `QuestionFacts` 取实体和编号，作为显式过滤条件 |
 
 ```python
@@ -242,7 +242,6 @@ ALTER TABLE documents
 | `RAG_RRF_K` | 60 |
 | `RAG_IDENTIFIER_BOOST` | 用评测确定 |
 | `RAG_NEIGHBOR_EXPANSION` | `false` |
-| `RAG_QUERY_INCLUDE_FACTS` | `true`（现状），改动后切 `false` |
 | `RAG_DEGRADE_ON_RERANK_FAILURE` | `false`（现状主链） |
 
 ---
@@ -255,7 +254,7 @@ ALTER TABLE documents
 |---|---|---|---|
 | **B6a 策略冻结** | 快照、`knowledge/tool.py` | 运行中改配置不影响任务；检索结果不变 | revert |
 | **B6b 检索诊断** | 记录每步候选数量和分数（不含正文） | 任一任务能回答“为什么没找到” | 不影响业务 |
-| **B6c 检索词去事实** | `knowledge/schemas.py`、开关 | 混合题评测不降 | 开关 |
+| **B6c 检索词去事实**（W2-2 已做，没加开关） | `knowledge/schemas.py` | 混合题评测不降（付费评测没跑） | revert |
 | **B6d 精确实体** | 迁移、回填、检索融合 | `se-012` 等错题改善；陷阱题 12/12 | 开关 |
 | **B6e 切换切分** | 第 3 节步骤 2 | 通过线 | 策略切回 |
 | **B6f 调候选数** | 第 3 节步骤 3、4 | 通过线 | 策略切回 |

@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
@@ -9,6 +11,13 @@ from uuid import uuid4
 
 from app.core.settings import EXECUTION_LEASE_SECONDS, get_settings
 from app.db.clock import database_now
+from app.db.errors import is_transient_database_error
+from app.db.session import set_tenant_scope
+from app.modules.conversations.state import (
+    STATE_SNAPSHOT_KEY,
+    load_state,
+    save_state,
+)
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -41,8 +50,11 @@ from app.modules.workflow.models import (
     AnalysisTaskDocument,
     AnalysisTaskInputArtifactVersion,
 )
-from sqlalchemy import func
+from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
 
 LEASE_SECONDS = EXECUTION_LEASE_SECONDS
 
@@ -58,6 +70,9 @@ class ClaimedExecution:
     attempt: TaskExecutionAttempt
     resume_next_node: str | None = None
     resume_state: dict | None = None
+    # W0-4: (error_type, message) of a spent task budget.  Such an attempt only
+    # publishes what an earlier one kept; it never runs the graph.
+    exhausted: tuple[str, str] | None = None
 
 
 def _append_checkpoint(
@@ -217,6 +232,36 @@ def _latest_stateful_checkpoint_for_attempt(
     )
 
 
+def _trusted_workflow_state(
+    db: Session, checkpoint: WorkflowCheckpoint, *, expected_fingerprint: str
+) -> dict | None:
+    """The saved graph state, unless its task contract or its content changed."""
+    if (
+        checkpoint_rejection_reason(
+            checkpoint, expected_fingerprint=expected_fingerprint
+        )
+        is not None
+    ):
+        return None
+    state = checkpoint.state_patch.get("workflow_state")
+    if not isinstance(state, dict):
+        return None
+    # Same integrity check as the event fold (antigravity #2013): when the
+    # snapshot has an observation event, its hash must match.
+    observations = db.query(WorkflowEvent.details).filter(
+        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
+        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+    )
+    for (details,) in observations:
+        if (
+            isinstance(details, dict)
+            and details.get("checkpoint_id") == checkpoint.id
+            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
+        ):
+            return None
+    return dict(state)
+
+
 def finished_workflow_state(
     db: Session, *, task_id: int, excluding_attempt_id: int
 ) -> dict | None:
@@ -240,68 +285,105 @@ def finished_workflow_state(
         .order_by(WorkflowCheckpoint.id.desc())
         .first()
     )
-    if (
-        checkpoint is None
-        or checkpoint.next_node is not None
-        or checkpoint_rejection_reason(
-            checkpoint,
-            expected_fingerprint=_task_input_fingerprint(db, task_id=task_id),
-        )
-        is not None
-    ):
+    if checkpoint is None or checkpoint.next_node is not None:
         return None
-    state = checkpoint.state_patch.get("workflow_state")
-    if not isinstance(state, dict) or not state.get("final_answer"):
+    state = _trusted_workflow_state(
+        db,
+        checkpoint,
+        expected_fingerprint=_task_input_fingerprint(db, task_id=task_id),
+    )
+    if state is None or not state.get("final_answer"):
         return None
     if (state.get("terminal_result") or {}).get("retryable"):
         return None
-    # Same integrity check as the event fold (antigravity #2013): when the
-    # snapshot has an observation event, its hash must match.
-    observations = db.query(WorkflowEvent.details).filter(
-        WorkflowEvent.execution_attempt_id == checkpoint.execution_attempt_id,
-        WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
-    )
-    for (details,) in observations:
-        if (
-            isinstance(details, dict)
-            and details.get("checkpoint_id") == checkpoint.id
-            and details.get("state_patch_sha256") != canonical_state_patch_sha256(state)
-        ):
-            return None
-    return dict(state)
+    return state
 
 
-def latest_reviewed_state(db: Session, *, attempt_id: int) -> dict | None:
-    """W0-4: the newest graph state of this attempt holding a reviewed report
-    that passed the reviewer's checks, to publish on a budget or time stop.
+def _may_publish_kept_result(db: Session, *, task: AnalysisTask) -> bool:
+    """W0-4: whether a task with a spent budget gets one more attempt, only to
+    publish what an earlier attempt kept: a reviewed report, or (W0-5) its data.
 
-    Not simply the last checkpoint: a retry or replan clears the review before
-    the next round starts, so the stop usually lands after that.
+    That attempt counts too, so one that keeps dying cannot repeat for ever.
     """
+    if (task.attempt_count or 0) > get_settings().analysis_task_max_attempts:
+        return False
+    state = WorkflowCheckpoint.state_patch["workflow_state"]
+    return (
+        db.query(WorkflowCheckpoint.id)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task.id,
+            # Whether it may be published is decided there, under the task's scope.
+            or_(
+                func.jsonb_typeof(state["review_result"]["report"]) == "object",
+                func.jsonb_typeof(state["data_result"]) == "object",
+            ),
+        )
+        .first()
+        is not None
+    )
+
+
+def _kept_states(db: Session, *, task_id: int) -> Iterator[dict]:
+    """The task's saved graph states of every attempt, newest first, as far back
+    as the last decision that settles the question: nothing older may hide it."""
     checkpoints = (
         db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
         .filter(
-            WorkflowCheckpoint.execution_attempt_id == attempt_id,
+            TaskExecutionAttempt.task_id == task_id,
             WorkflowCheckpoint.state_patch["workflow_state"].is_not(None),
         )
         .order_by(WorkflowCheckpoint.id.desc())
         .all()
     )
+    expected_fingerprint = _task_input_fingerprint(db, task_id=task_id)
     for checkpoint in checkpoints:
-        state = checkpoint.state_patch.get("workflow_state")
-        if not isinstance(state, dict):
+        state = _trusted_workflow_state(
+            db, checkpoint, expected_fingerprint=expected_fingerprint
+        )
+        if state is None:
             continue
+        terminal = state.get("terminal_result") or {}
+        if terminal.get("outcome") == "failed" and not terminal.get("retryable"):
+            return  # the graph ended in failure
+        if (state.get("plan") or {}).get("action") not in (None, "analyze"):
+            return  # a new plan asked back or declined instead
+        yield state
+
+
+def latest_reviewed_state(db: Session, *, task_id: int) -> dict | None:
+    """W0-4: the task's newest graph state holding a reviewed report that passed
+    the reviewer's checks, to publish on a budget or time stop.
+
+    Not simply the last checkpoint: a retry or replan clears the review before
+    the next round starts, and a new attempt may stop before its own review.
+    """
+    for state in _kept_states(db, task_id=task_id):
         review = state.get("review_result") or {}
         answer = state.get("final_answer")
         if (
             isinstance(review, dict)
             and isinstance(review.get("report"), dict)
             and review.get("review_outcome") != "validation_failed"
+            # A retryable failure is no result; the round before it may be.
+            and (state.get("terminal_result") or {}).get("outcome") != "failed"
             and isinstance(answer, str)
             and answer.strip()
         ):
-            return dict(state)
+            return state
     return None
+
+
+def latest_workflow_state(db: Session, *, task_id: int) -> dict | None:
+    """The newest graph state the task saved, reviewed or not."""
+    return next(_kept_states(db, task_id=task_id), None)
 
 
 def _latest_stateful_checkpoint_before(
@@ -460,6 +542,95 @@ def task_execution_exhaustion_reason(
     return None
 
 
+def _extracted_constraints(db: Session, *, task: AnalysisTask) -> dict | None:
+    """The standing scope the task's newest checkpoint holds, if it is trusted."""
+    saved = WorkflowCheckpoint.state_patch["workflow_state"]["conversation_state"]
+    checkpoint = (
+        db.query(WorkflowCheckpoint)
+        .join(
+            TaskExecutionAttempt,
+            WorkflowCheckpoint.execution_attempt_id == TaskExecutionAttempt.id,
+        )
+        .filter(
+            TaskExecutionAttempt.task_id == task.id,
+            func.jsonb_typeof(saved) == "object",
+        )
+        .order_by(WorkflowCheckpoint.id.desc())
+        .first()
+    )
+    if checkpoint is None:
+        return None
+    state = _trusted_workflow_state(
+        db,
+        checkpoint,
+        expected_fingerprint=_task_input_fingerprint(db, task_id=task.id),
+    )
+    return state["conversation_state"].get("constraints") if state else None
+
+
+def _another_task_may_save_state(
+    db: Session, *, task: AnalysisTask, message_id: int
+) -> bool:
+    """Whether a newer question, or an unfinished one, froze this state too.
+
+    A failed task saving first would make that task's own save a stale one.
+    Compared by message: a retry has a newer task id but answers the old message.
+    """
+    asked = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, "message_id")]
+    others = db.query(AnalysisTask.id).filter(
+        AnalysisTask.conversation_id == task.conversation_id,
+        AnalysisTask.id != task.id,
+        AnalysisTask.context_snapshot.has_key(STATE_SNAPSHOT_KEY),
+        or_(
+            asked.as_integer() > message_id,
+            AnalysisTask.status.in_(
+                ("queued", "running", "retrying", "awaiting_review")
+            ),
+        ),
+    )
+    return bool(db.query(others.exists()).scalar())
+
+
+def keep_extracted_state(db: Session, *, task: AnalysisTask) -> None:
+    """W1-4: a task that ends without a result keeps the scope its user set.
+
+    Only the constraints: the subject is the last finished analysis, and this
+    is none.  Runs in the transaction that ends the task, before its assistant
+    message is synced: a publish locks the state row and then the conversation.
+    """
+    frozen = (task.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
+    if not frozen or task.conversation_id is None or task.company_id is None:
+        return
+    # The ending's own writes must not be flushed, and fail, inside the try.
+    db.flush()
+    try:
+        # conversation_states has forced RLS; the maintenance jobs set no scope.
+        set_tenant_scope(db, task.company_id)
+        with db.begin_nested():
+            constraints = _extracted_constraints(db, task=task)
+            if constraints is None or constraints == frozen["state"]["constraints"]:
+                return
+            if _another_task_may_save_state(
+                db, task=task, message_id=frozen["message_id"]
+            ):
+                return
+            current = load_state(db, task.conversation_id)
+            save_state(
+                db,
+                conversation_id=task.conversation_id,
+                company_id=task.company_id,
+                state={**current.state, "constraints": constraints},
+                expected_version=frozen["version"],
+                task_id=task.id,
+            )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # roll the ending back; recovery or redelivery ends the task again
+        logger.exception("Task %s ended without its conversation state", task.id)
+
+
 def _sync_failed_assistant_message(db: Session, task: AnalysisTask) -> None:
     """Keep the conversation message consistent when execution fails without a Worker."""
     if getattr(task, "conversation_id", None) is None:
@@ -579,9 +750,10 @@ def claim_execution(
         .with_for_update()
         .one_or_none()
     )
+    exhaustion = None
     if candidate is not None:
         exhaustion = task_execution_exhaustion_reason(db, task=candidate, now=now)
-        if exhaustion is not None:
+        if exhaustion is not None and not _may_publish_kept_result(db, task=candidate):
             error_type, error_message = exhaustion
             candidate.status = "failed"
             candidate.stage = "completed"
@@ -589,6 +761,7 @@ def claim_execution(
             candidate.active_execution_id = None
             candidate.error_type = error_type
             candidate.error_message = error_message
+            keep_extracted_state(db, task=candidate)
             _sync_failed_assistant_message(db, candidate)
             db.commit()
             _settle_redelivered_events(db, task=candidate)
@@ -690,6 +863,8 @@ def claim_execution(
     db.commit()
     db.refresh(task)
     db.refresh(attempt)
+    if exhaustion is not None:
+        return ClaimedExecution(task=task, attempt=attempt, exhausted=exhaustion)
     folded = _fold_resume_from_events(db, task=task, current_attempt=attempt)
     if folded.has_v2_events:
         if folded.rejection_event_type is not None:
@@ -1218,7 +1393,7 @@ def recover_expired_executions(
             attempt.finished_at = current
             db.flush()
             exhaustion = task_execution_exhaustion_reason(db, task=task, now=current)
-            if exhaustion is not None:
+            if exhaustion is not None and not _may_publish_kept_result(db, task=task):
                 error_type, error_message = exhaustion
                 task.status = "failed"
                 task.stage = "completed"
@@ -1226,6 +1401,7 @@ def recover_expired_executions(
                 task.active_execution_id = None
                 task.error_type = error_type
                 task.error_message = error_message
+                keep_extracted_state(db, task=task)
                 _sync_failed_assistant_message(db, task)
                 append_workflow_event(
                     db,
@@ -1244,6 +1420,8 @@ def recover_expired_executions(
                 task.error_type = "ExecutionLeaseExpired"
                 task.error_message = "执行租约已过期，正在恢复。"
                 task_ids.append(attempt.task_id)
+        # One commit per task: no lock on one conversation waits for another.
+        db.commit()
     db.commit()
     return task_ids
 
@@ -1337,6 +1515,7 @@ def settle_stranded_task(
     task.completed_at = current
     task.error_type = "DeliveryExhausted"
     task.error_message = "任务多次投递失败，已停止重试。"
+    keep_extracted_state(db, task=task)
     if attempt is not None:
         append_workflow_event(
             db,

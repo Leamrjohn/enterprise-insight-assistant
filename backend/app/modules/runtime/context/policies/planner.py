@@ -13,7 +13,8 @@ PLANNER = ContextPolicy(
     # 4: the state is read-only, so the question's message id is no longer sent.
     # 5: the summary of messages that left the history window (C9c).
     # 6: the user's confirmed core memory blocks (P3-3); never dropped.
-    version="planner/6",
+    # 7: what the system's last question still lacked (W1-3).
+    version="planner/7",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -28,6 +29,7 @@ PLANNER = ContextPolicy(
                 "history_truncated",
                 "standing_constraints",
                 "conversation_state",
+                "clarification_missing_fields",
             ),
             compress=compress_history,
         ),
@@ -37,5 +39,5 @@ PLANNER = ContextPolicy(
         "system": SectionRule(required=True),
         "question": SectionRule(required=True),
     },
-    on_over_budget="clarify",
+    on_over_budget="reject",
 )

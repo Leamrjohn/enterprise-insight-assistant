@@ -32,7 +32,7 @@ class AnalysisTask(Base):
     __table_args__ = (
         CheckConstraint(
             "status IN "
-            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification','incomplete')",
+            "('queued','running','retrying','awaiting_review','completed','partial','failed','cancelled','needs_clarification','incomplete','waiting_user')",
             name="analysistask_status_values",
         ),
         CheckConstraint(
@@ -289,6 +289,7 @@ from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
     WorkflowCheckpoint,  # noqa: F401
 )
+from app.modules.workflow.lifecycle.coverage import TaskCoveragePoint  # noqa: F401
 from app.modules.workflow.lifecycle.execution_attempt import (
     TaskExecutionAttempt,
 )

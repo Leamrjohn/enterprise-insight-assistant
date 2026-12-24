@@ -17,7 +17,9 @@ MessageStatus = Literal[
     "incomplete",
     "failed",
     "cancelled",
+    # Rows from before waiting_user (decision 42); no longer written.
     "needs_clarification",
+    "waiting_user",
 ]
 
 
@@ -34,6 +36,8 @@ class ConversationMessageCreate(BaseModel):
     content: str = Field(min_length=1)
     document_ids: list[int] | None = None
     artifact_version_ids: list[int] = Field(default_factory=list, max_length=20)
+    # Decision 57: the user's own "deep analysis" switch for this question.
+    analysis_depth: Literal["point", "diagnostic"] = "point"
 
     @field_validator("artifact_version_ids")
     @classmethod

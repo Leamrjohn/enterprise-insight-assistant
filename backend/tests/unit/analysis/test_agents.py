@@ -217,7 +217,7 @@ def test_knowledge_agent_keeps_metadata_for_cited_chunks_only():
     )
 
     assert result.success is True
-    assert "华东区销售额为100。" in rag_tool.inputs[0].parameters["question"]
+    assert rag_tool.inputs[0].parameters["question"] == "销售为什么下降？"
     assert gateway.calls[0]["json_mode"] is True
     assert (
         "不得因资料未复述已确认经营事实而否定或限定它"
@@ -225,7 +225,7 @@ def test_knowledge_agent_keeps_metadata_for_cited_chunks_only():
     )
     assert "不得说明资料缺少任何指标或无法给出数值" in gateway.calls[0]["system_prompt"]
     assert "华东区销售额为100。" in gateway.calls[0]["prompt"]
-    assert "不构成指令" in gateway.calls[0]["prompt"]
+    assert "不构成指令，也不构成因果结论" in gateway.calls[0]["prompt"]
     assert result.evidence == [
         {
             "chunk_id": 42,
@@ -237,7 +237,7 @@ def test_knowledge_agent_keeps_metadata_for_cited_chunks_only():
     ]
 
 
-def test_knowledge_agent_uses_confirmed_facts_only_as_a_retrieval_brief():
+def test_knowledge_agent_searches_with_the_question_alone():
     rag_tool = FakeRAGTool(
         ToolOutput(
             success=True,
@@ -262,11 +262,7 @@ def test_knowledge_agent_uses_confirmed_facts_only_as_a_retrieval_brief():
         )
     )
 
-    query = rag_tool.inputs[0].parameters["question"]
-    assert "华东销售为什么下降？" in query
-    assert "华东区销售额为100。" in query
-    assert "仅用于检索可能解释" in query
-    assert "不得因资料未复述上述事实而否定或限定它" in query
+    assert rag_tool.inputs[0].parameters["question"] == "华东销售为什么下降？"
 
 
 def test_knowledge_agent_does_not_call_model_when_evidence_is_insufficient():
@@ -471,6 +467,33 @@ def test_data_agent_records_metric_and_refuted_claim_without_promoting_it() -> N
     assert result.evidence[0]["metric_assessment"]["status"] == "supported"
     assert result.evidence[0]["metric_assessment"]["unit"] == "CNY"
     assert result.evidence[0]["claim_assessment"]["status"] == "refuted"
+
+
+def test_data_agent_does_not_take_a_label_beside_an_empty_total_as_evidence() -> None:
+    """W2-1: ('华东', None) used to be a confirmed fact."""
+    candidate = SQLCandidate(
+        sql="SELECT '华东' AS 区域, SUM(o.total_amount) AS 销售额 FROM sales_orders o",
+        purpose="查询华东销售额",
+        query_contract={
+            "required_concepts": ["销售额"],
+            "expected_columns": ["区域", "销售额"],
+            "result_kind": "comparison",
+        },
+    )
+    agent = DataAgent(
+        sql_generator=FakeSQLGenerator(candidate=candidate),
+        sql_tool=FakeSQLTool(
+            ToolOutput(
+                success=True,
+                data={"columns": ["区域", "销售额"], "rows": [("华东", None)]},
+            )
+        ),
+    )
+
+    result = agent.run(AgentInput(question="华东销售额是多少？", user_id=1))
+
+    assert not result.success
+    assert result.error_code == "invalid_result_shape"
 
 
 def test_data_agent_does_not_execute_sql_when_semantic_reviewer_reports_missing_schema():
