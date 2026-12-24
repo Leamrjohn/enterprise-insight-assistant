@@ -1,8 +1,7 @@
 import pytest
-from app.modules.analysis.data.sql_executor import (
-    _apply_row_limit,
-    execute_readonly_sql,
-)
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.data.sql_executor import execute_readonly_sql
+from app.modules.analysis.data.sql_validator import validate_sql, with_row_limit
 
 ALLOWED_TABLES = {
     "customers",
@@ -34,86 +33,97 @@ def test_auto_limit_applied():
     assert len(rows) <= 5
 
 
-def test_auto_limit_handles_a_single_trailing_semicolon():
-    assert _apply_row_limit("SELECT sales_orders.id FROM sales_orders;", 5) == (
-        "SELECT sales_orders.id FROM sales_orders LIMIT 5"
-    )
+ORDERS = SnapshotCatalog.from_snapshot(
+    {
+        "tables": {
+            "sales_orders": [
+                {"name": name}
+                for name in ("id", "name", "order_date", "paid_at", "tz", "a", "b")
+            ]
+        }
+    }
+)
 
 
-def test_existing_limit_is_preserved_with_a_trailing_semicolon():
-    assert _apply_row_limit("SELECT sales_orders.id FROM sales_orders LIMIT 3;", 5) == (
-        "SELECT sales_orders.id FROM sales_orders LIMIT 3"
-    )
+def _executed(sql: str) -> str:
+    """What execute_readonly_sql sends to the database, capped at 5 rows."""
+    validate_sql(sql, {"sales_orders"}, catalog=ORDERS)
+    return with_row_limit(sql, 5)
 
 
 @pytest.mark.parametrize(
     ("sql", "executed"),
     [
+        ("SELECT id FROM sales_orders;", "SELECT id FROM sales_orders\nLIMIT 5"),
+        ("SELECT id FROM sales_orders LIMIT 3;", "SELECT id FROM sales_orders LIMIT 3"),
         (
-            'SELECT U&"\\0069d" FROM sales_orders LIMIT 3',
-            'SELECT U & "\\0069d" FROM sales_orders LIMIT 3',
+            "SELECT id -- /* note\nFROM sales_orders /* x */ LIMIT 3 -- 完",
+            "SELECT id -- /* note\nFROM sales_orders /* x */ LIMIT 3 -- 完",
         ),
         (
-            "SELECT id -- /* note\nFROM sales_orders /* x */ LIMIT 3",
-            "SELECT id FROM sales_orders LIMIT 3",
+            "SELECT id AS 编号 FROM sales_orders -- 😀 LIMIT 3",
+            "SELECT id AS 编号 FROM sales_orders -- 😀 LIMIT 3\nLIMIT 5",
+        ),
+        (
+            "SELECT '😀LIMIT; 中' AS marker FROM sales_orders ; -- end",
+            "SELECT '😀LIMIT; 中' AS marker FROM sales_orders \nLIMIT 5",
+        ),
+        (
+            "SELECT id FROM sales_orders OFFSET 2",
+            "SELECT id FROM sales_orders OFFSET 2\nLIMIT 5",
+        ),
+        (
+            "SELECT id FROM sales_orders FETCH FIRST 2 ROWS ONLY",
+            "SELECT id FROM sales_orders FETCH FIRST 2 ROWS ONLY",
         ),
     ],
 )
-def test_the_checked_tree_is_executed_not_the_original_text(sql, executed):
-    assert _apply_row_limit(sql, 5) == executed
+def test_the_original_text_is_executed(sql, executed):
+    assert _executed(sql) == executed
 
 
-@pytest.mark.parametrize("limit", ["", " LIMIT 3"])
+@pytest.mark.parametrize(
+    "limit",
+    [
+        "LIMIT 100000",
+        "LIMIT ALL",
+        "LIMIT NULL",
+        "LIMIT 2 + 2",
+        "LIMIT -1",
+        "LIMIT 99999999999",
+        "LIMIT (SELECT count(*) FROM sales_orders)",
+        "FETCH FIRST 6 ROWS ONLY",
+        "FETCH FIRST 2 ROWS WITH TIES",
+    ],
+)
+def test_any_other_limit_is_capped_from_outside(limit):
+    sql = f"SELECT id FROM sales_orders ORDER BY id {limit} -- x"
+    assert _executed(sql) == f"SELECT * FROM (\n{sql}\n) AS limited LIMIT 5"
+
+
+@pytest.mark.parametrize("ending", ["", " ORDER BY 1 NULLS LAST LIMIT 3"])
 @pytest.mark.parametrize(
     "columns",
     [
         # Text inside a string literal must never come out as code.
         "name::json ->> 'a'', phone, ''b'",
         "name::json ->> 'a'', user, ''b'",
-        "name::json ->> 'a'', U&\"\\0070hone\", ''b'",
         "name::json ->> 'x'' || (SELECT string_agg(usename, '','') FROM pg_catalog.pg_user) || '''",
         "date_part('epoch FROM order_date), pg_sleep(10), extract(epoch', order_date)",
         "json_extract_path_text(name::json, 'a'', phone, ''b')",
-        "date_add(order_date, '1'' , phone, ''day')",
-        # Written back with another meaning.
+        # These were refused only because sqlglot wrote them back wrongly.
         "100 / mod(id, 7)",
-        "date_add(order_date, interval '1 day')",
-        "date_trunc('month', order_date, 'Asia/Shanghai')",
-        "date_trunc('day', order_date, 'Asia/Shanghai'), order_date AT TIME ZONE 'Asia/Shanghai'",
-        "date_trunc('day', order_date, tz)",
-        "date_trunc('day', order_date, (SELECT usename FROM pg_user))",
-        # The dropped text also stands elsewhere in the query.
-        "date_trunc('day', order_date, 'UTC'), '2026-01-01 00:00 UTC'",
-        "to_char(date_trunc('day', order_date, 'UTC'), 'YYYY-MM-DD \"UTC\"')",
-        "date_trunc('day', order_date, 'Asia/Shanghai'), '时区 Asia/Shanghai' AS note",
-        "date_trunc('day', order_date, tz) AS d, 'tz'",
-        "\"date_trunc\"('day', order_date, zone), 'zone'",
-        "date_trunc/**/('day', coalesce(a, b), zone)",
-        "interval 'P1M', 'xP1M'",
-        "interval '1 week ago', '1 week ago'",
-        "interval(0) '1 day'",
-        "name::text || 1_000 || '_000'",
         "to_char(order_date, 'iyyy-iw')",
         "to_char(order_date, 'fmmonth')",
-        "interval 'P1M'",
-        "1_000",
-        "$$a$$",
-    ],
-)
-def test_sql_that_cannot_be_written_back_faithfully_is_refused(columns, limit):
-    with pytest.raises(ValueError):
-        _apply_row_limit(f"SELECT {columns} FROM sales_orders{limit}", 5)
-
-
-@pytest.mark.parametrize(
-    "columns",
-    [
+        "name NOT LIKE ALL (ARRAY['%test%', '%demo%'])",
+        "percentile_cont(0.5) WITHIN GROUP (ORDER BY id)",
+        # Ordinary expressions.
         "AVG(id) OVER (ORDER BY id ROWS 6 PRECEDING)",
         "SUM(id) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING)",
         "100 / (id % 7)",
         "to_char(order_date, 'IYYY-IW')",
-        "date_trunc('day', coalesce(a, b, c))",
-        "date_trunc('day', (ARRAY[a, b, c])[1]), 1, 2",
+        "date_trunc('day', coalesce(order_date, paid_at, now()))",
+        "date_trunc('day', (ARRAY[order_date, paid_at])[1]), 1, 2",
         "order_date::timestamp without time zone",
         "order_date::timestamp(0) without time zone",
         "order_date::timestamp with time zone",
@@ -127,17 +137,59 @@ def test_sql_that_cannot_be_written_back_faithfully_is_refused(columns, limit):
         "ROUND(AVG(id), 2)",
         "ROUND(id::float / 3, 2)",
         "ROUND(id::numeric, 2)",
-        "ROUND(3.14159, 2)",
+        "ROUND(3.14159, 2), 1e3, .5",
         "name::json #>> '{a'', phone, ''b}'",
         "'it''s', '100%', '-- x', 'Asia/Shanghai'",
         "date_part('year', order_date)",
         'to_char(order_date, \'YYYY"年"MM"月"\')',
         "order_date + interval '1 month 2 days'",
         "date_trunc('month', order_date AT TIME ZONE 'Asia/Shanghai')",
+        "(order_date, paid_at) OVERLAPS (order_date, interval '1 day')",
+        "name LIKE 'a!%' ESCAPE '!', name SIMILAR TO 'a|b'",
+        "make_interval(days => 7), id BETWEEN 1 AND 2, -id",
     ],
 )
-def test_ordinary_expressions_are_written_back(columns):
-    _apply_row_limit(f"SELECT {columns} FROM sales_orders", 5)
+def test_expressions_are_sent_as_written(columns, ending):
+    sql = f"SELECT {columns} FROM sales_orders{ending}"
+    assert _executed(sql) == (sql if ending else f"{sql}\nLIMIT 5")
+
+
+@pytest.mark.parametrize("limit", ["", " LIMIT 3"])
+@pytest.mark.parametrize(
+    "columns",
+    [
+        # The metric checks read the text with sqlglot, which misreads these.
+        "date_trunc('month', order_date, 'Asia/Shanghai')",
+        "date_trunc('day', order_date, 'Asia/Shanghai'), order_date AT TIME ZONE 'Asia/Shanghai'",
+        "date_trunc('day', order_date, tz)",
+        "date_trunc('day', order_date, (SELECT usename FROM pg_user))",
+        "date_trunc('day', order_date, 'UTC'), '2026-01-01 00:00 UTC'",
+        "to_char(date_trunc('day', order_date, 'UTC'), 'YYYY-MM-DD \"UTC\"')",
+        "date_trunc('day', order_date, tz) AS d, 'tz'",
+        "\"date_trunc\"('day', order_date, tz), 'zone'",
+        "date_trunc/**/('day', coalesce(a, b), tz)",
+        "interval 'P1M', 'xP1M'",
+        "interval 'P1M'",
+        "' p1m'::interval",
+        "CAST('@ 1 day' AS interval)",
+        "interval '1 week ago', '1 week ago'",
+        "interval(0) '1 day'",
+        "name::text || 1_000 || '_000'",
+        "1_000",
+        "0x1F",
+        "$$a$$",
+        "$x$a$x$",
+        "E'a\\'b'",
+        "U&'\\0061'",
+        'U&"\\0069d"',
+        "B'101'",
+        "date_add(order_date, '1'' , phone, ''day')",
+        "date_add(order_date, interval '1 day')",
+    ],
+)
+def test_sql_that_another_check_would_misread_is_refused(columns, limit):
+    with pytest.raises(ValueError):
+        _executed(f"SELECT {columns} FROM sales_orders{limit}")
 
 
 @pytest.mark.parametrize(
@@ -146,30 +198,18 @@ def test_ordinary_expressions_are_written_back(columns):
 )
 def test_subtotals_get_the_row_cap(grouping):
     sql = f"SELECT name, SUM(id) FROM sales_orders GROUP BY {grouping}"
-    assert _apply_row_limit(sql, 5).endswith(" LIMIT 5")
+    assert _executed(sql).endswith("\nLIMIT 5")
 
 
 def test_an_unclosed_string_is_a_validation_error():
     with pytest.raises(ValueError, match="语法错误"):
-        _apply_row_limit("SELECT 'abc FROM sales_orders", 5)
-
-
-def test_existing_large_limit_is_capped():
-    assert _apply_row_limit(
-        "SELECT sales_orders.id FROM sales_orders LIMIT 100000;", 5
-    ) == ("SELECT sales_orders.id FROM sales_orders LIMIT 5")
-
-
-def test_limit_token_in_a_literal_does_not_bypass_the_cap():
-    assert _apply_row_limit("SELECT 'LIMIT' AS marker FROM sales_orders", 5) == (
-        "SELECT 'LIMIT' AS marker FROM sales_orders LIMIT 5"
-    )
+        with_row_limit("SELECT 'abc FROM sales_orders", 5)
 
 
 @pytest.mark.parametrize("sql", ["DELETE FROM sales_orders", "SELECT 1; SELECT 2"])
 def test_row_limit_requires_one_select(sql):
     with pytest.raises(ValueError):
-        _apply_row_limit(sql, 5)
+        with_row_limit(sql, 5)
 
 
 def test_invalid_sql_rejected():
@@ -252,14 +292,26 @@ def test_model_sql_runs_inside_the_sources_own_schema(monkeypatch):
     statements = _record_session(monkeypatch, "tenant_b")
 
     execute_readonly_sql(
-        "SELECT amount FROM sales_orders",
+        "SELECT total_amount FROM sales_orders",
         {"sales_orders"},
         data_source=_source(),
     )
 
-    assert _search_path_before_query(statements, "SELECT amount") == (
+    assert _search_path_before_query(statements, "SELECT total_amount") == (
         'SET LOCAL search_path TO "tenant_b"'
     )
+
+
+def test_backslashes_are_read_as_the_validator_reads_them(monkeypatch):
+    """W0-16: with the setting off, the database would not end 'a\\' there."""
+    statements = _record_session(monkeypatch, "tenant_b")
+
+    execute_readonly_sql(
+        "SELECT 'a\\' AS x FROM sales_orders", {"sales_orders"}, data_source=_source()
+    )
+
+    query_at = next(i for i, s in enumerate(statements) if s.startswith("SELECT 'a"))
+    assert "SET LOCAL standard_conforming_strings = on" in statements[:query_at]
 
 
 def test_registered_query_runs_inside_the_sources_own_schema(monkeypatch):
@@ -270,12 +322,12 @@ def test_registered_query_runs_inside_the_sources_own_schema(monkeypatch):
     statements = _record_session(monkeypatch, "tenant_b")
 
     execute_registered_readonly_query(
-        "SELECT amount FROM sales_orders WHERE id = %(id)s",
+        "SELECT total_amount FROM sales_orders WHERE id = %(id)s",
         {"id": 1},
         data_source=_source(),
     )
 
-    assert _search_path_before_query(statements, "SELECT amount") == (
+    assert _search_path_before_query(statements, "SELECT total_amount") == (
         'SET LOCAL search_path TO "tenant_b"'
     )
 
@@ -284,12 +336,12 @@ def test_schema_name_is_quoted_as_one_identifier(monkeypatch):
     statements = _record_session(monkeypatch, 'x"; SET ROLE postgres; --')
 
     execute_readonly_sql(
-        "SELECT amount FROM sales_orders",
+        "SELECT total_amount FROM sales_orders",
         {"sales_orders"},
         data_source=_source(),
     )
 
-    assert _search_path_before_query(statements, "SELECT amount") == (
+    assert _search_path_before_query(statements, "SELECT total_amount") == (
         'SET LOCAL search_path TO "x""; SET ROLE postgres; --"'
     )
 

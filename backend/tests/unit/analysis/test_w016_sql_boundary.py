@@ -17,7 +17,7 @@ CATALOG = SnapshotCatalog.from_snapshot(
                 {"name": "access_token"},
                 {"name": "token_count"},
             ],
-            "orders": [{"name": "id"}, {"name": "user_id"}],
+            "orders": [{"name": "id"}, {"name": "user_id"}, {"name": "user"}],
         },
         "joins": [],
     }

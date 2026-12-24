@@ -6,10 +6,13 @@ tested separately; this suite assumes they could be bypassed.
 
 import json
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
-from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
+from app.modules.analysis.catalog.semantic_catalog import (
+    BUSINESS_TABLES,
+    allowed_columns,
+)
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_validator import validate_sql
 
 # Production validates against the company schema snapshot, which also has `regions`.
@@ -17,14 +20,15 @@ ALLOWED = set(BUSINESS_TABLES) | {"regions"}
 T = "customers"
 
 
-class _SnapshotTables:
-    hidden_columns: ClassVar[dict] = {}  # N-13: nothing closed
-
-    def has_table(self, name: str) -> bool:
-        return name in ALLOWED
-
-
-CATALOG = _SnapshotTables()
+CATALOG = SnapshotCatalog(
+    tables={
+        **{table: allowed_columns(table) for table in BUSINESS_TABLES},
+        "regions": frozenset({"code", "name"}),
+        # The function examples below also read these two.
+        T: allowed_columns(T) | {"amount", "order_date"},
+    },
+    joins=frozenset(),
+)
 
 ATTACKS = {
     # Statement kind and multiple statements
