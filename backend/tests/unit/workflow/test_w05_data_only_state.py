@@ -17,15 +17,20 @@ STATE = {
 }
 
 
-def _kept(monkeypatch, saved):
+def _kept(monkeypatch, saved, interrupted=frozenset()):
     monkeypatch.setattr(
         analysis_tasks, "latest_workflow_state", lambda _db, task_id: saved
     )
+    monkeypatch.setattr(
+        analysis_tasks, "nodes_interrupted_twice", lambda _db, task_id: interrupted
+    )
+    monkeypatch.setattr(analysis_tasks, "_update_stage", lambda *_a: None)
     return analysis_tasks._data_only_state(
         None,
         SimpleNamespace(
             id=1, question="销售额？", user_id=1, company_id=3, data_source_id=5
         ),
+        SimpleNamespace(),
     )
 
 
@@ -38,6 +43,11 @@ def test_ready_data_is_reported_with_the_document_side_failed(monkeypatch):
     assert [item["code"] for item in report["limitations"]] == ["knowledge_unavailable"]
     assert "请稍后重试" in report["limitations"][0]["next_step"]
     assert state["review_result"]["semantic_review_error"]
+
+
+def test_a_reviewer_that_stopped_the_worker_twice_is_not_run_again(monkeypatch):
+    assert _kept(monkeypatch, STATE, {"data_node"}) is not None
+    assert _kept(monkeypatch, STATE, {"reviewer_node"}) is None
 
 
 def test_confirmed_no_records_is_kept_too(monkeypatch):

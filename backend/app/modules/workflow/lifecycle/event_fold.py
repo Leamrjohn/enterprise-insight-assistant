@@ -32,6 +32,9 @@ EVENT_SCHEMA_VERSION_V2 = "workflow-event/v2"
 EVENT_TYPE_NODE_OBSERVATION = "node_observation"
 EVENT_TYPE_RECOVERY_INVALIDATION = "recovery_invalidation"
 EVENT_TYPE_FOLD_MISMATCH = "checkpoint_fold_mismatch"
+# W4-1: written before a node runs; its result is the node_observation.
+EVENT_TYPE_STAGE_STARTED = "stage_started"
+EVENT_TYPE_STEP_INTERRUPTED = "step_interrupted"
 FOLDABLE_EVENT_TYPES = (
     EVENT_TYPE_NODE_OBSERVATION,
     EVENT_TYPE_RECOVERY_INVALIDATION,
@@ -81,10 +84,27 @@ def canonical_state_patch_sha256(workflow_state: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def step_identity(node: str, *, finished_runs: int) -> str:
+    """W4-1: the node's nth run in the task.  A run that never finished is the
+    same step again, whichever attempt repeats it."""
+    return f"{node}#{finished_runs + 1}"
+
+
+def unfinished_step(events: Sequence[WorkflowEvent]) -> str | None:
+    """The step one attempt's ordered events started without a result."""
+    step: str | None = None
+    for event in events:
+        if event.event_type == EVENT_TYPE_STAGE_STARTED:
+            step = event.details.get("step_id")
+        elif event.event_type == EVENT_TYPE_NODE_OBSERVATION:
+            step = None
+    return step
+
+
 def build_node_observation_details(
     *,
     checkpoint_id: int,
-    sequence: int,
+    step_id: str,
     completed_node: str,
     next_node: str | None,
     workflow_state: Mapping[str, Any],
@@ -94,7 +114,7 @@ def build_node_observation_details(
     return {
         "schema_version": EVENT_SCHEMA_VERSION_V2,
         "event_kind": "observation",
-        "step_id": f"{completed_node}:{sequence}",
+        "step_id": step_id,
         "checkpoint_id": checkpoint_id,
         "state_patch_sha256": canonical_state_patch_sha256(workflow_state),
         "keys": sorted(str(key) for key in workflow_state),

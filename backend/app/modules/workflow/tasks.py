@@ -102,6 +102,7 @@ from app.modules.workflow.lifecycle.execution import (
     keep_extracted_state,
     latest_reviewed_state,
     latest_workflow_state,
+    nodes_interrupted_twice,
     renew_execution_lease,
     retry_resume_node,
     task_execution_exhaustion_reason,
@@ -391,22 +392,12 @@ def _update_stage(
     db.refresh(record)
     if record.status == "cancelled":
         return
-    if checkpoint_stage(
+    checkpoint_stage(
         db,
         attempt=execution.attempt,
         stage=stage,
         completed_node=node_name,
-    ):
-        append_workflow_event(
-            db,
-            attempt=execution.attempt,
-            company_id=record.company_id,
-            event_type="stage_started",
-            node_name=node_name or stage,
-            status="running",
-            details={"stage": stage},
-        )
-        db.commit()
+    )
 
 
 _NODE_STAGE = {
@@ -442,17 +433,6 @@ def _checkpoint_workflow_node(
         logger.info(
             "Task %s execution lost ownership after %s", record.id, completed_node
         )
-        return
-    append_workflow_event(
-        db,
-        attempt=execution.attempt,
-        company_id=record.company_id,
-        event_type="node_completed",
-        node_name=completed_node,
-        status="succeeded",
-        details={"next_node": next_node},
-    )
-    db.commit()
 
 
 def _claim_task(
@@ -519,7 +499,9 @@ def _maintain_execution_lease(execution: ClaimedExecution):
             logger.warning("Task %s execution heartbeat did not stop promptly", task_id)
 
 
-def _data_only_state(db, record: AnalysisTask) -> dict | None:
+def _data_only_state(
+    db, record: AnalysisTask, execution: ClaimedExecution
+) -> dict | None:
     """W0-5: a mixed question stopped before any review keeps the data it already
     has, reported with the document side as failed.
 
@@ -539,6 +521,8 @@ def _data_only_state(db, record: AnalysisTask) -> dict | None:
             data.get("status") != "ready"
             and data.get("error_code") != "no_matching_records"
         )
+        # W4-1: the Reviewer below is what stopped the Worker twice.
+        or "reviewer_node" in nodes_interrupted_twice(db, task_id=record.id)
     ):
         return None
     state = {
@@ -552,6 +536,8 @@ def _data_only_state(db, record: AnalysisTask) -> dict | None:
         },
         "semantic_review_enabled": False,
     }
+    # Same write-ahead entry as in the graph: a crash here counts for the step too.
+    _update_stage(db, record, execution, "composing_report", "reviewer_node")
     state.update(reviewer_node(cast(WorkflowState, state)))
     review = state.get("review_result") or {}
     if not review.get("report") or review.get("review_outcome") == "validation_failed":
@@ -582,7 +568,7 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     if not (report.get("confirmed_facts") or report.get("document_findings")):
         # Nothing reviewed, or a review without an answer that a replan followed.
         try:
-            state = _data_only_state(db, record) or state
+            state = _data_only_state(db, record, execution) or state
         except Exception as exc:
             if _is_interruption(exc):
                 raise
@@ -1165,11 +1151,10 @@ def _finish_exhausted(
     """End a task that may not run again: publish what it kept (True) or fail it."""
     error_type, message, recovery = exhausted
     if kept_reason is None:
-        kept_reason = (
-            "task_deadline_exceeded"
-            if error_type == "TaskDeadlineExceeded"
-            else "task_attempts_exhausted"
-        )
+        kept_reason = {
+            "TaskDeadlineExceeded": "task_deadline_exceeded",
+            "StepInterruptedTwice": "step_interrupted_twice",
+        }.get(error_type, "task_attempts_exhausted")
     if _publish_kept_result(db, execution, kept_reason):
         return True
     record = transition_execution(

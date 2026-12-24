@@ -14,7 +14,10 @@ if TYPE_CHECKING:
 
 
 class WorkflowEvent(Base):
-    """A durable, redacted event; it is not used to reconstruct workflow state."""
+    """One entry of a task's ordered log: references and hashes, never the payload.
+
+    A resume folds these entries to find the state and the step to go on from.
+    """
 
     __tablename__ = "workflow_events"
     __table_args__ = (
