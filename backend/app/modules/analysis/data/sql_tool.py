@@ -8,7 +8,7 @@ from app.modules.organizations.connections import ConnectionNotAllowed
 from app.modules.organizations.data_source_policy import DataSourcePolicyError
 from app.modules.organizations.models import BusinessDataSource
 from celery.exceptions import SoftTimeLimitExceeded
-from psycopg import DataError, ProgrammingError
+from psycopg import DataError, NotSupportedError, ProgrammingError
 from psycopg.errors import GroupingError, InsufficientPrivilege, QueryCanceled
 
 ALLOWED_TABLES = set(BUSINESS_TABLES)
@@ -17,9 +17,10 @@ DEFAULT_STATEMENT_TIMEOUT_MS = 10_000
 
 MAX_ROWS = 1000  # the system row cap, as execute_readonly_sql had by default
 
-# Decision 33: SQLSTATEs where the statement itself is wrong (bad value, syntax,
-# unknown column/table/function).  Rewriting helps; replaying it never does.
-_STATEMENT_SQLSTATES = ("22", "42601", "42703", "42P01", "42883")
+# Decision 33: SQLSTATE classes where the statement itself is wrong (unsupported
+# feature, subquery returning several rows, bad value; syntax, unknown or ambiguous
+# name, wrong type).  Rewriting helps; replaying it never does.
+_STATEMENT_SQLSTATES = ("0A", "21", "22", "42")
 
 
 class SQLTool(Tool):
@@ -129,7 +130,7 @@ class SQLTool(Tool):
                 error_code="business_db_permission_denied",
                 repairable=False,
             )
-        except (DataError, ProgrammingError) as error:
+        except (DataError, NotSupportedError, ProgrammingError) as error:
             reason = error.diag.message_primary or "SQL 执行被数据库拒绝。"
             if (error.sqlstate or "").startswith(_STATEMENT_SQLSTATES):
                 # Decision 33: the statement is wrong; rewrite it with the reason.

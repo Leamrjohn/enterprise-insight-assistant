@@ -51,6 +51,57 @@ def build_scope_fingerprint(state: Mapping[str, Any], plan: dict | None = None) 
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def failure_fingerprint(
+    state: Mapping[str, Any], action: RoutingAction, reason: str
+) -> str:
+    """Decision 23: how this round failed and on what, to spot a repeat of it.
+
+    When in doubt two failures count as different: that costs one more bounded
+    round, while calling them the same could give up a task that was improving.
+    """
+    results = {
+        "data": state.get("data_result") or {},
+        "knowledge": state.get("knowledge_result") or {},
+        "reviewer": state.get("reviewer_outcome") or {},
+    }
+    # Only the side the reason names: the other one may vary between rounds.
+    named = [side for side in results if side in reason] or list(results)
+    data = results["data"]
+    candidate = data.get("candidate") or {}
+    validation = (state.get("review_result") or {}).get("answer_validation") or {}
+    # A data retry replays its SQL, so only a new plan can have changed it.
+    sql = (
+        [
+            " ".join(item["sql"].split())
+            for item in [candidate, *(data.get("evidence") or [])]
+            if isinstance(item.get("sql"), str)
+        ]
+        if action == "replan"
+        else []
+    )
+    payload = {
+        "action": action,
+        "reason": reason,
+        "error_codes": {side: results[side].get("error_code") for side in named},
+        "validation": [
+            validation.get("schema_errors"),
+            validation.get("number_errors"),
+        ],
+        "sql": sql,
+        # Code works this list out; the one a semantic review gives is model text.
+        "missing": (
+            candidate.get("missing_requirements")
+            if data.get("error_code") == "query_contract_incomplete"
+            else None
+        ),
+        # The same SQL failing the same way is no progress, however the new plan
+        # words the question.
+        "scope": None if sql else build_scope_fingerprint(state),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _validation_action(review_result: dict) -> RoutingAction | None:
     validation = review_result.get("answer_validation")
     if not isinstance(validation, dict):
