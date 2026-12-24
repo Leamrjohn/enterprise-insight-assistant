@@ -150,8 +150,8 @@ def readable_tasks(
     not, so the documents recorded with each tool call count, and those behind
     every earlier task it drew on.  Where the record cannot say what was read
     (calls from before it was kept), all the documents frozen for that task
-    count.  Private attachments, and earlier results that cannot be named, leave
-    a task to its asker alone.  Retired documents count: retiring hides nothing.
+    count.  Private attachments, earlier results that cannot be named, and
+    documents read with no frozen scope on record leave a task to its asker alone.  Retired documents count: retiring hides nothing.
     """
     if not task_ids:
         return set()
