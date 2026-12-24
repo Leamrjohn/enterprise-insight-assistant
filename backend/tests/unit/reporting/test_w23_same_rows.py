@@ -1,6 +1,9 @@
 """W2-3: the answer and the confirmed facts state the same rows, cut the same way."""
 
+import json
+
 import pytest
+from app.core.gateway.base import ModelGateway
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.metrics.facts import (
     FACT_CHARS,
@@ -12,12 +15,8 @@ from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.numeric_validation import validate_numbers
 from app.modules.reporting.reviewer_agent import _format_data_result
-from app.modules.runtime.context_budget import (
-    EVIDENCE_REVIEW,
-    MODEL_FACT_ROWS,
-    assemble,
-    first_facts,
-)
+from app.modules.reporting.semantic_review_service import SemanticReviewService
+from app.modules.runtime.context_budget import MODEL_FACT_ROWS, first_facts
 
 
 def _data(*results):
@@ -68,17 +67,17 @@ def test_facts_and_answer_list_the_same_rows(count, stated):
     assert validate_numbers(answer, data) == (True, [])
 
 
-def test_the_character_limit_cuts_both_and_keeps_a_row_of_every_result():
-    data = _data((_rows(15, "长" * 400), {}), (_rows(3, "长" * 400), {}))
+def test_the_character_limit_cuts_both_and_keeps_the_first_rows_of_every_result():
+    data = _data((_rows(15, "长" * 400), {}), (_rows(12, "长" * 400), {}))
     facts, listed, answer, codes = _compare(data)
     assert facts == listed
-    assert len(answer) < FACT_CHARS + 1000
+    assert len(answer) < FACT_CHARS + MODEL_FACT_ROWS * 500
     assert "facts_first_rows" in codes
-    sources = {
+    sources = [
         fact.data_evidence_ids[0]
         for fact in build_confirmed_facts(build_data_evidence(data))
-    }
-    assert sources == {"data-1", "data-2"}
+    ]
+    assert sources.count("data-2") == MODEL_FACT_ROWS
 
 
 def test_a_system_cut_is_said_in_the_answer_and_the_report():
@@ -110,12 +109,40 @@ def test_models_and_memories_keep_the_first_rows_of_each_result():
     assert len(brief.confirmed_fact_statements) == MODEL_FACT_ROWS + 3
 
 
-def test_a_review_near_its_budget_gets_no_more_facts_than_before():
-    data = _data((_rows(20, "很长的区域名称" * 12), {}))
+def test_the_review_model_reads_no_more_facts_than_before():
+    class Recorder(ModelGateway):
+        def chat(self, prompt, system_prompt=None, *, json_mode=False):
+            self.prompt = json.loads(prompt)
+            return json.dumps({"verdict": "supported", "reason": "一致。"})
+
+        def count_tokens(self, text):
+            return len(text)
+
+    data = _data((_rows(12), {}))
     report = compose_report(data_result=data, knowledge_result={}, route="data_only")
-    payload, decision = assemble(
-        EVIDENCE_REVIEW,
-        {"data_result": data, "deterministic_report": report.model_dump(mode="json")},
+    gateway = Recorder()
+    SemanticReviewService(gateway=gateway).review_evidence(
+        question="各区域销售额？",
+        plan={"route": "data_only"},
+        data_result=data,
+        knowledge_result={},
+        report=report.model_dump(mode="json"),
     )
-    assert "deterministic_report" in decision.compressed
-    assert len(payload["deterministic_report"]["confirmed_facts"]) == MODEL_FACT_ROWS
+    sent = gateway.prompt["deterministic_report"]["confirmed_facts"]
+    assert len(sent) == MODEL_FACT_ROWS
+    assert len(gateway.prompt["data_result"]["evidence"][0]["rows"]) == 12
+
+
+def test_a_result_cut_down_to_nothing_still_marks_the_report():
+    data = _data((_rows(2), {}))
+    data["evidence"].append(
+        {
+            "columns": ["n"],
+            "rows": [],
+            "truncated": True,
+            "result_assessment": {"status": "empty"},
+        }
+    )
+    report = compose_report(data_result=data, knowledge_result={}, route="data_only")
+    assert report.status == "partial"
+    assert "data_rows_truncated" in {item.code for item in report.limitations}

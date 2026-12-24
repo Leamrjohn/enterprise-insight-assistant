@@ -76,7 +76,11 @@ def compose_report(
         data_failed=data_failed,
         knowledge_failed=knowledge_failed,
         documents_confirmed_none=confirmed_none,
-        truncated=any(item.truncated for item in data_evidence),
+        # From the raw results: one cut down to nothing is no evidence, yet was cut.
+        truncated=any(
+            isinstance(item, dict) and item.get("truncated")
+            for item in data_result.get("evidence") or []
+        ),
         rows_cut=any(item.cut for item in stated_rows(data_evidence)),
         unindexed=len(_unindexed(data_result, knowledge_result)),
         not_reranked="rerank"

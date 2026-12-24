@@ -5,6 +5,7 @@ from typing import NamedTuple
 
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.reporting.schemas import ConfirmedFact, DataEvidence
+from app.modules.runtime.context_budget import MODEL_FACT_ROWS
 
 # Names any query may use; the SQL prompt lists them (sql_generation.py).
 GENERAL_COLUMN_NAMES = {
@@ -168,9 +169,9 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
         rows: list[str] = []
         for row in whole[:FACT_ROWS]:
             text = render_data_fields(evidence.columns, row, _metric_ref(evidence))
-            # shortcut: each result states its first row even past the limit, so
-            # one huge cell can exceed it; cut cells if such columns appear.
-            if rows and used + len(text) > FACT_CHARS:
+            # shortcut: each result states its first rows even past the limit, so
+            # huge cells can exceed it; cut cells if such columns appear.
+            if len(rows) >= MODEL_FACT_ROWS and used + len(text) > FACT_CHARS:
                 break
             used += len(text)
             rows.append(text)
