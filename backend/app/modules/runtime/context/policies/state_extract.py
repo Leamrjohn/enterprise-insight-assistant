@@ -29,6 +29,7 @@ STATE_EXTRACT = ContextPolicy(
         "current_message": SectionRule(required=True),
     },
     on_over_budget="reject",
+    tier="small",
 )
 # Calls a task may spend on extraction, outside its max_calls (M7c).
 STATE_EXTRACT_MAX_CALLS = 1

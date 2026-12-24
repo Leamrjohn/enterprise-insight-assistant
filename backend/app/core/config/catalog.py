@@ -130,6 +130,15 @@ COMMENTS = {
         "Set your MiniMax API key to automatically enable DeepSeek -> MiniMax fallback",
         "(or set LLM_PROVIDER=minimax to use MiniMax directly).",
     ],
+    "LLM_SMALL_MODEL": [
+        "会话摘要和会话状态提议用的小模型，写成 供应商:模型名（deepseek、minimax、litellm）；默认空，用主模型",
+        "打开后会话消息、已有条件和旧摘要每次都会发给这家供应商；小模型失败时由主模型重做",
+        "只对打开后新建的任务生效；清空并重启服务后停用，已建的任务也不再使用；模型要先登记在 MODEL_PRICE_TABLE",
+    ],
+    "LLM_CHECK_MODEL": [
+        "核对文档回答每句话有没有依据用的模型，不能和主模型同一家（litellm 除外），写法同上；默认空，用主模型",
+        "打开后每次文档回答的正文、片段、问题和已确认的经营事实都会发给这家供应商；打开前先付费对比误删比例",
+    ],
     "MODEL_PRICE_TABLE_VERSION": [
         "Conservative cache-miss USD rates for DeepSeek and MiniMax fallback models.",
         "Revalidate against the provider price pages before changing models or prices.",

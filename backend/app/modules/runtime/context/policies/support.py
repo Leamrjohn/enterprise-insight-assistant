@@ -27,4 +27,5 @@ SUPPORT = ContextPolicy(
         "sentences": SectionRule(required=True),
     },
     on_over_budget="reject",
+    tier="check",
 )

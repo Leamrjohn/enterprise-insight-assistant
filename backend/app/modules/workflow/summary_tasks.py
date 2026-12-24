@@ -1,9 +1,10 @@
 """Summarize the messages that left a conversation's context window (C9).
 
 Requested through the outbox in the transaction that publishes the task, so a
-crash or a broker failure redelivers it.  A model call is never repeated: when
-it fails, or the worker dies after reserving it, the next publish catches up,
-because covered_through only moves when a summary is saved.  The call is charged
+crash or a broker failure redelivers it.  A model call is never repeated, except
+once by the main model right after a small model failed (W3-2): when it fails, or
+the worker dies after reserving it, the next publish catches up, because
+covered_through only moves when a summary is saved.  The call is charged
 to the task that requested it, from that task's own summary allowance.
 """
 
@@ -27,6 +28,7 @@ from app.modules.conversations.summary_update import (
 )
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import model_call_scope
+from app.modules.runtime.model_tiers import gateway_for
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.workflow.delivery.outbox import (
     claim_conversation_summary_event,
@@ -99,6 +101,7 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         node_name=SUMMARY.node,
         prompt_version=get_prompt_registry().prompt_set_version,
     ):
+        gateway = gateway_for(SUMMARY, gateway)
         result: Summarization | None = None
         if rewrite:
             everything = messages_to_summarize(

@@ -8,9 +8,11 @@ from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
+from app.modules.knowledge import agent as agent_module
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.rag.support import check_support, split_sentences
 from app.modules.knowledge.rag.validity import ValidityWindow
+from app.modules.runtime.context.policies.support import SUPPORT
 
 TODAY = date(2026, 11, 2)
 WINDOW = ValidityWindow(TODAY, TODAY)
@@ -185,6 +187,18 @@ def test_agent_returns_only_the_checked_sentences():
     assert output.answer == "上限520元。"
     assert [e["chunk_id"] for e in output.evidence] == [1]
     assert len(gateway.prompts) == 2
+
+
+def test_only_the_check_goes_to_the_check_tier(monkeypatch):
+    checker = _Gateway(_verdicts(("supported", [1]), ("supported", [1])))
+    asked = []
+    monkeypatch.setattr(
+        agent_module, "gateway_for", lambda *args: asked.append(args) or checker
+    )
+    output, main = _run(ANSWER)
+    assert output.answer == "上限520元。因为成本上涨。"
+    assert asked == [(SUPPORT, main)]
+    assert (len(main.prompts), len(checker.prompts)) == (1, 1)
 
 
 def test_agent_with_nothing_supported_cites_nothing():
