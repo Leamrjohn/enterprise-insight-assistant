@@ -207,6 +207,8 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             "plan": result.plan,
             # Kept apart from the plan: semantic review may rebuild the plan.
             "assumptions": [assumption] if assumption is not None else [],
+            # Apart from the plan too: it goes into later prompts.
+            **({"points": result.points} if result.points else {}),
             "scope_fingerprint": build_scope_fingerprint(state, result.plan),
             "planner_result": {
                 "status": "ready",
@@ -330,6 +332,13 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
         )
     update = {
         "plan": _with_depth(state["question"], reviewed_plan.model_dump()),
+        # The points split the question as it was before the review changed it.
+        **(
+            {"points": None}
+            if state.get("points")
+            and reviewed_plan.resolved_question != plan.get("resolved_question")
+            else {}
+        ),
         "scope_fingerprint": build_scope_fingerprint(state, reviewed_plan.model_dump()),
         "planner_result": {
             "status": "ready",

@@ -36,6 +36,8 @@ class WorkflowState(TypedDict):
     core_memory: NotRequired[str]
     # T9c: what code assumed instead of asking back; the report states each one.
     assumptions: NotRequired[list[dict]]
+    # W3-1: what the question asks for, one entry per point; absent when not split.
+    points: NotRequired[list[dict] | None]
     attachment_context: list[dict]
     document_ids: list[int] | None
     business_data_source: BusinessDataSource | None

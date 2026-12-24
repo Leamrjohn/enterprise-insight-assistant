@@ -143,5 +143,6 @@ class PlannerAgent(Agent):
         return AgentOutput(
             success=True,
             plan=decision.model_dump(),
+            points=[point.model_dump() for point in decision.points],
             attempts={"model_attempts": self._planning_service.model_attempts},
         )

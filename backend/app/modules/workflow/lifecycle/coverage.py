@@ -1,6 +1,7 @@
 """Coverage: what each source had for each point of the question (decision 42)."""
 
 import re
+from collections import Counter
 from typing import Any
 
 from app.db.base import Base
@@ -26,6 +27,10 @@ class TaskCoveragePoint(Base):
     in a report that passed validation; insufficient/not_in_report means it was
     found but did not make it there.  No rows means coverage was not computed,
     never that everything was covered.
+
+    Each source is looked up once for the whole question.  When it serves several
+    points, "point_not_checked" says that nobody knows which of them it answered:
+    with "evidence", only that the source gave some.
     """
 
     __tablename__ = "task_coverage_points"
@@ -41,7 +46,8 @@ class TaskCoveragePoint(Base):
     task_id: Mapped[int] = mapped_column(
         ForeignKey("analysis_tasks.id", ondelete="CASCADE"), primary_key=True
     )
-    # The point's number in the question; 0 until the Planner splits it (W3-1).
+    # The point's number in the question, from 1; 0 is the question as a whole,
+    # when the Planner did not split it (W3-1).
     position: Mapped[int] = mapped_column(
         Integer, primary_key=True, autoincrement=False
     )
@@ -110,6 +116,46 @@ def coverage_points(
             }
         )
     return points
+
+
+def coverage_by_point(
+    *,
+    question: str,
+    workflow_result: dict[str, Any],
+    report: FinalAnalysisReport | None,
+) -> list[dict[str, Any]]:
+    """W3-1: the rows to store, one per point and source; as coverage_points when
+    the question was not split."""
+    whole = coverage_points(
+        question=question, workflow_result=workflow_result, report=report
+    )
+    points = workflow_result.get("points")
+    if not whole or not points:
+        return whole
+    found = {row["source"]: (row["status"], row["reason_code"]) for row in whole}
+    claims = Counter(source for point in points for source in set(point["sources"]))
+    # Looked up for the question though no point named it: it may serve any of them.
+    unclaimed = [source for source in found if source not in claims]
+    rows = []
+    for position, point in enumerate(points, start=1):
+        for source in dict.fromkeys([*point["sources"], *unclaimed]):
+            # A plan review may have taken the source out of the route.
+            status, reason_code = found.get(source, ("unavailable", "not_run"))
+            if len(points) > 1 and claims[source] != 1:
+                if status == "confirmed_none":
+                    status, reason_code = "insufficient", "point_not_checked"
+                elif status == "evidence":
+                    reason_code = reason_code or "point_not_checked"
+            rows.append(
+                {
+                    "position": position,
+                    "source": source,
+                    "point": point["point"],
+                    "status": status,
+                    "reason_code": reason_code,
+                }
+            )
+    return rows
 
 
 _SOURCE_NAMES = {"data": "经营数据", "knowledge": "公司资料"}
