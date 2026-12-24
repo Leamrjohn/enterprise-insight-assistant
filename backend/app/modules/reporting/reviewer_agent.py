@@ -48,6 +48,7 @@ from app.modules.reporting.semantic_review import (
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import ModelBudgetExceeded, retry_round_fits
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -323,7 +324,10 @@ def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> Agen
     """
     metadata = output.evidence[0] if output.evidence else {}
     checks = metadata.get("answer_validation") or {}
-    report = FinalAnalysisReport.model_validate(metadata.get("report") or {})
+    try:
+        report = FinalAnalysisReport.model_validate(metadata.get("report"))
+    except ValidationError:
+        return output  # the gate before publication refuses it as it always did
     if (
         not report.confirmed_facts
         or not all(
@@ -344,6 +348,7 @@ def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> Agen
             InferenceReview.model_validate(item)
             for item in review.get("inference_reviews") or []
         ],
+        documents_contradicted=review.get("hypothesis_verdict") == "contradicted",
     )
     # Their references and numbers were checked one by one against what each cites
     # (attach_inferences); the text before them passed the checks above.

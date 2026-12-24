@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.core.exceptions import PermanentModelError
+from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting import reviewer_agent
 from app.modules.reporting.composer import compose_report
@@ -14,6 +15,7 @@ from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import human_review_reason
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 
 PASSAGE = "重点客户合同到期后尚未续约，影响 3 个区域。"
@@ -206,6 +208,8 @@ def test_a_writer_that_fails_leaves_the_answer_as_without_it(first):
         # In the results, but not in the fact it cites.
         {"statement": "华北只有 100"},
         {"reasoning": "占比约 75%"},
+        {"reasoning": "华东约占三成"},
+        {"reasoning": "华东占百分之三十"},
         {"statement": "客户没有续约 [引用:42]"},
         {"statement": "长" * 201},
     ],
@@ -242,9 +246,12 @@ def test_a_bad_direction_costs_only_itself(bad):
     assert len(left.hypotheses) == len(left.recommendations) == 1
 
 
-def test_a_direction_may_ask_to_unify_a_definition():
+@pytest.mark.parametrize(
+    "action",
+    ["把各区域口径统一成含税后再比较", "比较各部分之间的单一元素成本"],
+)
+def test_a_direction_may_use_words_that_only_look_like_amounts(action):
     report = compose_report(data_result=DATA, knowledge_result={}, route="data_only")
-    action = "把各区域口径统一成含税后再比较"
     left = attach_inferences(
         report, InferenceDraft(**_draft(directions=[{**DIRECTION, "action": action}]))
     )
@@ -267,12 +274,13 @@ def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
     assert [r.recommendation_id for r in run.report.recommendations] == ["direction-2"]
     assert run.report.confirmed_facts and "300.5" in run.answer
     assert CAUSE["statement"] not in run.answer
-    assert "inference_contradicted" in {item.code for item in run.report.limitations}
-    assert run.report.status == "partial"
+    # The asker never saw it, so the answer is no less complete.
+    assert run.report.status == "completed"
 
 
-def test_an_irrelevant_cause_is_dropped_without_a_word():
-    run = _run(_draft(), _review(_judge("inference-1", "irrelevant")))
+@pytest.mark.parametrize("verdict", ["irrelevant", "contradicted"])
+def test_a_refused_cause_is_dropped_without_a_word(verdict):
+    run = _run(_draft(), _review(_judge("inference-1", verdict)))
     without = _run(_review(), enabled=False)
     assert (run.answer, run.report) == (without.answer, without.report)
 
@@ -339,3 +347,65 @@ def test_an_unreviewed_document_cause_and_a_written_one_share_one_limitation():
     ]
     codes = [item.code for item in run.report.limitations]
     assert codes.count("hypothesis_unverified") == 1
+
+
+def test_a_chinese_amount_may_repeat_what_its_passage_says():
+    knowledge = {
+        **KNOWLEDGE,
+        "evidences": [
+            {"chunk_id": 42, "document_id": 9, "content": "重点客户约占三成。"}
+        ],
+    }
+    report = compose_report(
+        data_result=DATA, knowledge_result=knowledge, route="hybrid"
+    )
+    cause = {**CAUSE, "reasoning": "重点客户约占三成", "citation_chunk_ids": [42]}
+    assert attach_inferences(report, InferenceDraft(hypotheses=[cause])).hypotheses
+
+
+def test_a_cause_from_refuted_documents_does_not_come_back_unjudged():
+    cited = {**CAUSE, "citation_chunk_ids": [42]}
+    run = _run(
+        _draft([cited, {**CAUSE, "ref": "H2"}]),
+        _review(hypothesis_verdict="contradicted", contradicted_answer_refs=["A2"]),
+        route="hybrid",
+        knowledge={**KNOWLEDGE, "answer": "合同已到期。销售额因此上升。"},
+    )
+    assert run.report.document_citations
+    assert [item.basis for item in run.report.hypotheses] == ["data"]
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
+@pytest.mark.parametrize("size", [600, 1500, 2500, 3500, 4500, 6000])
+def test_inferences_never_take_room_from_the_evidence(mode, size, monkeypatch):
+    monkeypatch.setattr(get_settings(), "context_review_mode", mode)
+    items = [
+        {"id": f"inference-{n}", "statement": "原因" * 40, "reasoning": "依据" * 60}
+        for n in range(6)
+    ]
+
+    def sent(**extra):
+        gateway = _Gateway(_review())
+        try:
+            SemanticReviewService(gateway=gateway).review_evidence(
+                question="为什么下降？",
+                plan={},
+                data_result=DATA,
+                knowledge_result={
+                    **KNOWLEDGE,
+                    "evidences": [
+                        {"chunk_id": 42, "content": "合同到期" * (size // 4)}
+                    ],
+                },
+                report={},
+                **extra,
+            )
+        except ContextBudgetExceeded:
+            return None
+        return gateway.calls[0]
+
+    plain, extended = sent(), sent(inferences=items)
+    assert (plain is None) == (extended is None)
+    if plain:
+        extended[1].pop("inferences", None)
+        assert extended[1] == plain[1]

@@ -7,10 +7,11 @@ from app.modules.analysis.metrics.metric_catalog import MetricUnit
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 # Digits, and the usual Chinese ways to write a share, a multiple or an amount.
-# "统一成" and "成本" are not such.
-_QUANTITY = re.compile(
-    r"\d|分之|一半|翻番|(?<!统)[一二三四五六七八九十两半几][一二三四五六七八九十百千万亿两半]*"
-    r"(?:成(?!本)|倍|折|个百分点|元)"
+# "统一成", "成本", "部分之间" and "单一元素" are not such.
+QUANTITY = re.compile(
+    r"\d|一半|翻番|[一二三四五六七八九十百千万]+分之[一二三四五六七八九十百零]*"
+    r"|(?<!统)[一二三四五六七八九十两半几][一二三四五六七八九十百千万亿两半]*"
+    r"(?:成(?!本)|倍|折|个百分点|元(?!素))"
 )
 
 
@@ -68,7 +69,7 @@ class Recommendation(BaseModel):
             method = (self.verification_metric or "").strip()
             if not method:
                 raise ValueError("待验证方向必须写明验证方法")
-            if _QUANTITY.search(f"{self.action}{self.rationale}{method}"):
+            if QUANTITY.search(f"{self.action}{self.rationale}{method}"):
                 raise ValueError("待验证方向不能带数字")
         return self
 

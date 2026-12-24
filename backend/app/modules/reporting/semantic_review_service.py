@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import replace
 from time import sleep
@@ -33,6 +34,7 @@ from app.modules.reporting.semantic_review import (
     SQLSemanticReview,
 )
 from app.modules.runtime.context.engine import (
+    ContextBudgetExceeded,
     ContextPolicy,
     build_context,
     require_fit,
@@ -54,6 +56,8 @@ from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import ValidationError
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+
+logger = logging.getLogger(__name__)
 
 # Not the 0280 in CUST-0280: that names something, it is not a value to compare.
 _NUMBER = re.compile(r"(?<![A-Za-z0-9-])\d+(?:\.\d+)?")
@@ -587,22 +591,30 @@ class SemanticReviewService:
         )
         if memories_used:
             system_prompt += get_prompt_registry().text("review.evidence_memory_rule")
+        sections = {
+            "question": question,
+            "plan": plan,
+            "data_result": data_result,
+            "knowledge_result": knowledge_result,
+            "deterministic_report": report,
+            **({"memories_used": memories_used} if memories_used else {}),
+        }
+        payload, manifest = _evidence_context(system_prompt, sections)
         if inferences:
-            system_prompt += get_prompt_registry().text(
-                "review.evidence_inference_rule"
-            )
-        payload, manifest = _evidence_context(
-            system_prompt,
-            {
-                "question": question,
-                "plan": plan,
-                "data_result": data_result,
-                "knowledge_result": knowledge_result,
-                "deterministic_report": report,
-                **({"memories_used": memories_used} if memories_used else {}),
-                **({"inferences": inferences} if inferences else {}),
-            },
-        )
+            rule = get_prompt_registry().text("review.evidence_inference_rule")
+            try:
+                extended, extended_manifest = _evidence_context(
+                    system_prompt + rule, {**sections, "inferences": inferences}
+                )
+            except ContextBudgetExceeded:
+                extended, extended_manifest = {}, None
+            # Judged only when they take no room from the evidence: a review that
+            # sees less of it, or none, would cost the answer itself.
+            if {**extended, "inferences": None} == {**payload, "inferences": None}:
+                system_prompt += rule
+                payload, manifest = extended, extended_manifest
+            else:
+                logger.info("Inferences left out of the evidence review")
         # C3: the first call and any repair record what the policy did.
         with model_context_scope(manifest):
             raw_output = self._chat(system_prompt=system_prompt, payload=payload)

@@ -19,9 +19,9 @@ from app.modules.reporting.composer import (
 )
 from app.modules.reporting.numeric_validation import numbers_backed_by
 from app.modules.reporting.schemas import (
+    QUANTITY,
     FinalAnalysisReport,
     Hypothesis,
-    Limitation,
     Recommendation,
 )
 from app.modules.reporting.semantic_review import InferenceReview
@@ -81,7 +81,7 @@ def attach_inferences(
             or not set(item.citation_chunk_ids) <= excerpts.keys()
             or _cites(text)
             # Only what it refers to may vouch for its numbers.
-            or not numbers_backed_by(
+            or not _numbers_backed(
                 text,
                 [facts[fact_id] for fact_id in item.fact_ids]
                 + [excerpts[chunk_id] for chunk_id in item.citation_chunk_ids],
@@ -171,19 +171,23 @@ def add_inferences(
     report: FinalAnalysisReport,
     proposed: FinalAnalysisReport,
     reviews: list[InferenceReview],
+    *,
+    documents_contradicted: bool = False,
 ) -> FinalAnalysisReport:
     """The reviewed report with the proposals the evidence review let through.
 
     A cause it did not mention stays, marked unverified; a direction has no such
-    mark, so it stays only when the review found it relevant.
+    mark, so it stays only when the review found it relevant.  What the review
+    refused goes without a word: nobody has seen it, and the answer is no poorer.
     """
     judged = {review.id: review for review in reviews}
     hypotheses: list[Hypothesis] = []
-    contradicted = False
     for item in proposed.hypotheses:
         review = judged.get(item.hypothesis_id)
         if review is None:
-            hypotheses.append(item)
+            # It may repeat the document's cause that the data just refuted.
+            if not (documents_contradicted and item.citation_chunk_ids):
+                hypotheses.append(item)
         elif review.verdict in ("supported", "weak"):
             limits = [review.support_level]
             if review.verdict == "weak" or item.basis == "data":
@@ -197,8 +201,6 @@ def add_inferences(
                     }
                 )
             )
-        else:
-            contradicted = contradicted or review.verdict == "contradicted"
     relevant = [
         item
         for item in proposed.recommendations
@@ -210,19 +212,15 @@ def add_inferences(
         proposed.model_copy(update={"recommendations": relevant}), hypotheses
     )
     limitations = list(report.limitations)
-    if contradicted:
-        limitations.append(
-            Limitation(
-                code="inference_contradicted",
-                message="有推断与已确认的数据或资料冲突，已删除。",
-                next_step="核验指标口径与时间、对象范围后重新分析。",
-            )
-        )
     if any(item.unverified for item in hypotheses) and not any(
         item.code == UNVERIFIED_LIMITATION.code for item in limitations
     ):
         limitations.append(UNVERIFIED_LIMITATION)
     status = "partial" if len(limitations) > len(report.limitations) else report.status
+    logger.info(
+        "Inferences reviewed",
+        extra={"verdicts": [review.verdict for review in reviews]},
+    )
     hypotheses = [*report.hypotheses, *kept["hypotheses"]]
     return report.model_copy(
         update={
@@ -238,6 +236,14 @@ def add_inferences(
             "recommendations": [*report.recommendations, *kept["recommendations"]],
             "limitations": limitations,
         }
+    )
+
+
+def _numbers_backed(text: str, sources: list[str]) -> bool:
+    """Chinese quantities ("三成") must stand in a source as written."""
+    return numbers_backed_by(text, sources) and all(
+        quantity.isdigit() or any(quantity in source for source in sources)
+        for quantity in QUANTITY.findall(text)
     )
 
 
