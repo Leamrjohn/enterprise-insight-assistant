@@ -240,6 +240,7 @@ class RAGTool(Tool):
                         "status": "insufficient_evidence",
                         "answer": "无法回答：资料不足",
                         "evidences": [],
+                        **({"degraded": True} if degraded else {}),
                         # antigravity #2009: here above all the user must hear
                         # that a chosen document was not searched.
                         **({"unindexed_document_ids": unindexed} if unindexed else {}),

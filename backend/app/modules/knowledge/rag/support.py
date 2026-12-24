@@ -45,11 +45,17 @@ _MATERIAL = re.compile(
     r"(?:根据|从|在)?(?:现有|已有|当前|目前|所给|所提供|提供|检索到|已检索|上述|该|这些"
     r"|相关|公司|的)*(?:资料|文档|文件|材料|原文|《[^《》]{1,60}》)(?:中|里|内)?"
 )
+# With the material named in another clause, only words about looking or saying
+# count: in "根据公司资料，没有提供折扣" it is the company that offers none.
+_DENIED = r"[也均都并尚暂仍且]*(?:未|没有)(?:明确|具体|直接|详细|任何)*"
+_SAID = r"说明|提及|提到|记载|找到|检索到|查到"
+_NOT_SAID = re.compile(rf"{_DENIED}(?:{_SAID})(?!的)")
 _NOT_WRITTEN = re.compile(
-    r"[也均都并尚暂仍且]*(?:(?:未|没有)(?:明确|具体|直接|详细|任何)*"
-    r"(?:说明|提及|提到|提供|记载|给出|列出|写明|披露|载明|描述|包含|涉及"
-    r"|找到|检索到|查到|关于|有关|相关)|(?:无|缺少|缺乏)(?:任何)?(?:相关|有关|关于))"
+    rf"{_DENIED}(?:{_SAID}|给出|列出|写明|披露|载明|描述|包含|涉及|关于|有关|相关"
+    r"|提供(?!给|$))(?!的)|[也均都并尚暂仍且]*(?:无|缺少|缺乏)(?:任何)?(?:相关|有关|关于)"
 )
+# What a clause must not go on to state after its denial.
+_RULE = re.compile(r"但|不过|不予|不得|应(?:当|该|按|由|在)|须|需要|一律")
 _NO_ANSWER = re.compile(
     r"(?:因此|所以|故)?(?:无法|不能)(?:据此)?(?:回答|判断|确定|确认|得出)"
 )
@@ -64,7 +70,8 @@ def _silent(text: str) -> bool | None:
         subject = _MATERIAL.match(clause)
         rest = clause[subject.end() :] if subject else clause
         named = named or subject is not None
-        if _NOT_WRITTEN.match(rest):
+        denied = (_NOT_WRITTEN if subject else _NOT_SAID).match(rest)
+        if denied and not _RULE.search(rest, denied.end()):
             silent = True
         elif rest and not _NO_ANSWER.match(rest):
             return None

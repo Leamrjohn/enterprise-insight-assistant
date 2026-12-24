@@ -9,8 +9,10 @@ from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.rag.support import _silent
 from app.modules.reporting.citation_patterns import document_title
+from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.reporting.semantic_review_service import SemanticReviewService
+from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
 from tests.unit.knowledge.test_support_check import _Gateway, _verdicts
 from tests.unit.knowledge.test_tool_calling_knowledge_agent import (
     _agent,
@@ -121,6 +123,14 @@ def test_an_unfinished_check_confirms_nothing():
         ("本办法不适用于华南区。", None),
         ("资料显示没有发现违规。", None),
         ("没有提供折扣。", None),
+        ("根据公司资料，没有找到相关说明。", True),
+        ("资料未提供供应商的应收账款数据。", True),
+        ("根据公司资料，没有提供折扣。", None),
+        ("根据现有资料，没有涉及诉讼。", None),
+        ("文件未列出的费用不予报销。", None),
+        ("资料未说明原因但上限为520元。", None),
+        ("相关材料未提供。", None),
+        ("公司材料未提供给税务局。", None),
     ],
 )
 def test_only_the_material_can_be_silent(text, expected):
@@ -164,6 +174,35 @@ def test_the_tool_loop_follows_the_same_rule():
     degraded = _ready(_passage(8))
     degraded.data["degraded"] = True
     assert run(whole, degraded).error_code == UNSURE
+
+
+def test_a_stopped_task_keeps_the_confirmed_none():
+    knowledge = {"status": "insufficient_evidence", "error_code": NONE}
+    report = compose_report(
+        data_result={}, knowledge_result=knowledge, route="knowledge_only"
+    )
+    decision = decide_completion(
+        final_answer="在已检索的资料中未找到。",
+        terminal_outcome="insufficient_evidence",
+        terminal_reason="task_deadline_exceeded",
+        review_status="partial",
+        report=report,
+        company_id=1,
+        knowledge_result=knowledge,
+    )
+    # The retry button reads the stop reason.
+    assert (decision.task_status, decision.reason_code) == (
+        "completed",
+        "task_deadline_exceeded",
+    )
+    answer = answer_result(
+        decision=decision,
+        outcome="insufficient_evidence",
+        report=report,
+        data_result=None,
+        knowledge_result=knowledge,
+    )
+    assert answer == {"kind": "confirmed_none", "reason_code": NONE}
 
 
 DATA = {
