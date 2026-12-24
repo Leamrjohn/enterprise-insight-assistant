@@ -21,12 +21,13 @@ import os
 import re
 from datetime import UTC, datetime
 
+from app.db.engine import create_value_free_engine
 from app.db.session import SessionLocal, set_tenant_scope
 from app.main import app  # noqa: F401 - registers every model for the mapper
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.organizations.models import SchemaSnapshot
 from app.modules.runtime.writes.platform_models import DataFixProposal, DataSuspicion
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -138,7 +139,7 @@ def run(company_id: int, *, apply: bool) -> None:
         if not apply or not proposals:
             print(f"{len(proposals)} approved fix(es); dry run, nothing written.")
             return
-        business_engine = create_engine(os.environ["DATA_FIX_BUSINESS_URL"])
+        business_engine = create_value_free_engine(os.environ["DATA_FIX_BUSINESS_URL"])
         now = datetime.now(UTC)
         for proposal in proposals:
             try:
