@@ -47,6 +47,14 @@ Reviewer 之后  router.py:70 choose_next_action：stop / retry / replan
 - 覆盖表按点写，`position` 从 1 起；没拆点时是 0（整个问题）。每个来源仍只按整个问题查一次，所以一个来源服务几个点时，有依据的行写 `point_not_checked`（已有原因码就保留原码），查询为空的行写“不足”加 `point_not_checked`，不写“确认没有”。规划复核去掉的来源写 `unavailable/not_run`。
 - 放不下时先去掉卡片，不截短历史。工具路线和动作循环不拆点。
 
+**直接回复（W3-4，`DIRECT_REPLY_CHECK_ENABLED`，默认关）：**
+- `response_message` 最多 1000 字（不受开关控制）。
+- 直接回复没有查过数据，所以不许写数字：代码检查（`analysis/planner/direct_reply.py`），日期、编号、“前10名”“近30天”“三件事”这类固定写法除外。
+- 规划节点命中时，预算够就带反馈重新规划一次；动作循环第一次命中时退回给模型修改。
+- 所有路线都经过 `_planner_terminal_node`，在那里再查一遍：仍有数字就改成反问，`terminal_result.direct_reply_replaced` 为真。
+- 超范围和拒答的回复末尾，由代码按任务冻结的授权结果写明能查什么。
+- 没有数字的结论（“华东在下降”）查不出来。
+
 ---
 
 ## 2. 目标规划流水线

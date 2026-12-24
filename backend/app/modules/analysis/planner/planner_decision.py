@@ -128,7 +128,9 @@ class PlannerDecision(BaseModel):
     )
     response_message: str | None = Field(
         ...,
-        max_length=500,
+        # A model call returns at most llm_max_output_tokens (1024): about this many
+        # Chinese characters and the other fields.
+        max_length=1000,
         description=(
             "仅 direct_response、scope_exit、refuse 使用的用户回复；"
             "工作流将其作为无需业务 Agent 的最终回答。"

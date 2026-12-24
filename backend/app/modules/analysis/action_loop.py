@@ -56,6 +56,7 @@ from app.modules.analysis.data.tool_agent import (
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
+from app.modules.analysis.planner.direct_reply import states_a_figure
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.rag.validity import business_today, resolve_validity_window
@@ -109,7 +110,7 @@ class FinishDirectArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: DirectAction
     reason: str = Field(min_length=1, max_length=300)
-    response_message: str | None = Field(default=None, max_length=500)
+    response_message: str | None = Field(default=None, max_length=1000)
     clarification_question: str | None = Field(default=None, max_length=300)
     missing_slots: list[str] = Field(default_factory=list, max_length=6)
     requested_output_mode: RequestedOutputMode = "auto"
@@ -338,6 +339,8 @@ class _ActionLoopSession:
         self.semantic_review_attempts = 0
         self.finished_analysis: FinishAnalysisArgs | None = None
         self.finished_direct: FinishDirectArgs | None = None
+        # W3-4: a reply sent back once for stating a figure.
+        self.held_direct: FinishDirectArgs | None = None
         self.insufficient: ReportInsufficientArgs | None = None
 
     def _reviewer(self) -> SemanticReviewService:
@@ -583,6 +586,27 @@ class _ActionLoopSession:
         return ToolReply({"accepted": True}, "finish")
 
     def finish_direct(self, args: FinishDirectArgs) -> ToolReply:
+        if (
+            self.held_direct is None
+            and args.action == "direct_response"
+            and runtime_settings().direct_reply_check_enabled
+            and states_a_figure(args.response_message)
+        ):
+            # Once: a second one is accepted, and planner_terminal_node replaces it.
+            self.held_direct = args
+            return ToolReply(
+                {
+                    "error": "直接回复里不能写数字。"
+                    + (
+                        "已经查到证据，请用 finish_analysis 提交。"
+                        if self.evidence or self.retrieved
+                        else "需要数字就先查询再用 finish_analysis 提交；"
+                        "只是问候或说明能力时，去掉数字后重新提交。"
+                    )
+                },
+                "repairable",
+                "direct_reply_figure",
+            )
         self.finished_direct = args
         return ToolReply({"accepted": True}, "finish")
 
@@ -790,28 +814,7 @@ class ActionLoopAgent:
                 telemetry=telemetry,
             )
         if session.finished_direct is not None:
-            direct = session.finished_direct
-            plan = {
-                "action": direct.action,
-                "route": None,
-                "reason": direct.reason,
-                "clarification_question": direct.clarification_question,
-                "response_message": direct.response_message,
-                "resolved_question": None,
-                "clarification": (
-                    {"missing_slots": direct.missing_slots, "examples": []}
-                    if direct.action == "needs_clarification" and direct.missing_slots
-                    else None
-                ),
-                "requested_output_mode": direct.requested_output_mode,
-                "analysis_depth": direct.analysis_depth,
-            }
-            return ActionLoopOutcome(
-                kind="direct",
-                loop_stop_reason=loop.stop_reason,
-                plan=plan,
-                telemetry=telemetry,
-            )
+            return _direct_outcome(session.finished_direct, loop, telemetry)
         if session.finished_analysis is not None:
             done = session.finished_analysis
             data_evidences = [
@@ -914,6 +917,9 @@ class ActionLoopAgent:
             if loop.stop_reason in ("limit_reached", "no_progress", "answered_in_text")
             else "failed"
         )
+        if session.held_direct is not None and terminal_outcome != "failed":
+            # W3-4: never over a technical failure, which must keep its own code.
+            return _direct_outcome(session.held_direct, loop, telemetry)
         return ActionLoopOutcome(
             kind="terminal",
             loop_stop_reason=loop.stop_reason,
@@ -922,6 +928,32 @@ class ActionLoopAgent:
             error_code=code,
             telemetry=telemetry,
         )
+
+
+def _direct_outcome(
+    direct: FinishDirectArgs, loop: LoopResult, telemetry: dict[str, Any]
+) -> ActionLoopOutcome:
+    plan = {
+        "action": direct.action,
+        "route": None,
+        "reason": direct.reason,
+        "clarification_question": direct.clarification_question,
+        "response_message": direct.response_message,
+        "resolved_question": None,
+        "clarification": (
+            {"missing_slots": direct.missing_slots, "examples": []}
+            if direct.action == "needs_clarification" and direct.missing_slots
+            else None
+        ),
+        "requested_output_mode": direct.requested_output_mode,
+        "analysis_depth": direct.analysis_depth,
+    }
+    return ActionLoopOutcome(
+        kind="direct",
+        loop_stop_reason=loop.stop_reason,
+        plan=plan,
+        telemetry=telemetry,
+    )
 
 
 def _derive_route(
