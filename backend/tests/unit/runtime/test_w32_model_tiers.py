@@ -23,11 +23,13 @@ from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.context.policies.support import SUPPORT
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
+    ModelCallCancelled,
     model_call_scope,
     reserve_model_call,
     tier_fallback_scope,
 )
 from app.modules.runtime.model_tiers import TieredGateway, gateway_for
+from celery.exceptions import SoftTimeLimitExceeded
 from httpx import Request, Response
 from openai import APIStatusError, APITimeoutError, NotFoundError
 from tests.unit.runtime.test_p1a_retry_and_cost import _FakeLedgerDb, _ledger_task
@@ -138,9 +140,10 @@ def test_the_tier_model_answers_and_the_ledger_says_so(tiers) -> None:
         APITimeoutError(request=REQUEST),
         _status(NotFoundError, 404),
         _status(APIStatusError, 402),  # the gateway passes this one on unwrapped
+        UnicodeEncodeError("ascii", "密钥", 0, 2, "ordinal not in range"),
         "```json {}```",
     ],
-    ids=["timeout", "unknown model", "no balance", "not json"],
+    ids=["timeout", "unknown model", "no balance", "unsendable key", "not json"],
 )
 def test_any_tier_failure_goes_to_the_main_model_once(tiers, failure) -> None:
     tier, main = _Client(failure), _Client("{}", "{}")
@@ -154,6 +157,22 @@ def test_any_tier_failure_goes_to_the_main_model_once(tiers, failure) -> None:
     tiers.task.model_budget_usage["calls_by_node"] = {}
     assert tiers.run(tier, _Client("{}")) == "{}"
     assert len(tier.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        SoftTimeLimitExceeded(),
+        ModelCallCancelled("cancelled"),
+        ModelBudgetExceeded("spent"),
+    ],
+)
+def test_what_must_end_the_call_is_not_redone(tiers, stop) -> None:
+    main = _Client()
+    with pytest.raises(type(stop)):
+        tiers.run(_Client(stop), main)
+    assert main.requests == []
+    assert model_tiers._paused_until == {}
 
 
 def test_the_main_model_gets_only_the_time_that_is_left(tiers, monkeypatch) -> None:

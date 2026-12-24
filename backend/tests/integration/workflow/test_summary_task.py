@@ -10,7 +10,8 @@ from app.db.session import set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.repository import get_recent_context_messages
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
-from app.modules.runtime.model_governance import reserve_model_call
+from app.modules.runtime.context.policies.summary import SUMMARY
+from app.modules.runtime.model_governance import frozen_tier_model, reserve_model_call
 from app.modules.workflow import summary_tasks, tasks
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
@@ -124,6 +125,27 @@ def test_the_messages_that_left_the_window_are_summarized_and_charged(
 
     # Nothing new has left the window, so the next run calls nothing.
     assert run_summary(db_session, task.id, FakeGateway([])) == "up_to_date"
+
+
+def test_the_summary_goes_to_the_small_tier(db_session, monkeypatch) -> None:
+    task = _task(db_session, 12)
+    first = _ids(db_session, task)[0]
+    main = FakeGateway([])
+    small = FakeGateway([{"text": "用户说第1条", "source_message_ids": [first]}])
+    asked: list = []
+
+    def gateway_for(policy, gateway):
+        # Inside the task's scope, or the tier it froze could not be read.
+        asked.append((policy, gateway, frozen_tier_model("small")))
+        return small
+
+    monkeypatch.setattr(summary_tasks, "gateway_for", gateway_for)
+    task.model_policy_snapshot = {"tier_models": {"small": "minimax:m"}}
+    db_session.flush()
+
+    assert run_summary(db_session, task.id, main) == "saved"
+    assert asked == [(SUMMARY, main, "minimax:m")]
+    assert (len(main.prompts), len(small.prompts)) == (0, 1)
 
 
 def test_the_summary_counts_the_same_messages_as_the_planner(db_session) -> None:

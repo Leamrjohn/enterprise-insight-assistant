@@ -84,12 +84,14 @@ class TieredGateway(ModelGateway):
             if json_mode:
                 json.loads(answer)
             return answer
-        # APIError: a status the gateway does not classify, such as 402.
+        # APIError: a status the gateway does not classify, such as 402.  ValueError:
+        # an answer that is not JSON, or a key that cannot be sent.  Never wider: a
+        # time limit, a cancellation or a spent budget must end the call.
         except (
             RetryableModelError,
             PermanentModelError,
             APIError,
-            json.JSONDecodeError,
+            ValueError,
         ) as error:
             _pause(self.target, error)
             remaining = MAX_LLM_TIMEOUT_SECONDS - (time.monotonic() - started_at)
@@ -111,7 +113,8 @@ def gateway_for(policy: ContextPolicy, main: ModelGateway) -> ModelGateway:
     """The gateway for ``policy``'s calls; ``main`` unless its tier has a model.
 
     Used only while the setting still names what the task froze: the prices were
-    frozen with it, and clearing the setting stops it at once.
+    frozen with it, and clearing the setting (with a restart) also stops it for
+    tasks already created.
     """
     target = frozen_tier_model(policy.tier)
     if target is None or target != get_settings().tier_models().get(policy.tier):

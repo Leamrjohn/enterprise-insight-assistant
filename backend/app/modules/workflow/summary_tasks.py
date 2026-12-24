@@ -1,9 +1,10 @@
 """Summarize the messages that left a conversation's context window (C9).
 
 Requested through the outbox in the transaction that publishes the task, so a
-crash or a broker failure redelivers it.  A model call is never repeated: when
-it fails, or the worker dies after reserving it, the next publish catches up,
-because covered_through only moves when a summary is saved.  The call is charged
+crash or a broker failure redelivers it.  A model call is never repeated, except
+once by the main model right after a small model failed (W3-2): when it fails, or
+the worker dies after reserving it, the next publish catches up, because
+covered_through only moves when a summary is saved.  The call is charged
 to the task that requested it, from that task's own summary allowance.
 """
 

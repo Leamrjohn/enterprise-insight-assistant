@@ -99,7 +99,7 @@ class ModelProfile:
 
 **整组配置档有版本（如 `default/3`）。** 建任务时连同内容复制进 `model_policy_snapshot`，运行中和恢复后都不变。这样也修复了“温度没有冻结”的问题。
 
-**已实现的分档（W3-2，2026-12-24，默认关）：** 每个调用的上下文策略（`ContextPolicy.tier`）写明用哪一档：`main` 做改变结果的事；`small` 做会话摘要和会话状态提议；`check` 核对文档回答，用和主模型不同的模型。`LLM_SMALL_MODEL`、`LLM_CHECK_MODEL` 写成 `供应商:模型名`，空着就用主模型；建任务时和价格表一起冻结进 `model_policy_snapshot.tier_models`，清空设置立即停用。该档模型超时、报错或返回的不是 JSON，都由主模型在剩余时间内重做一次，并在本进程内停用该档 10 分钟。走 LiteLLM 时模型名就是代理里的模型组。代码在 `backend/app/modules/runtime/model_tiers.py`。证据复核带记忆、规划复核带历史，仍用主模型。
+**已实现的分档（W3-2，2026-12-24，默认关）：** 每个调用的上下文策略（`ContextPolicy.tier`）写明用哪一档：`main` 做改变结果的事；`small` 做会话摘要和会话状态提议；`check` 核对文档回答，应当用和主模型不同的模型。`LLM_SMALL_MODEL`、`LLM_CHECK_MODEL` 写成 `供应商:模型名`，空着就用主模型；建任务时和价格表一起冻结进 `model_policy_snapshot.tier_models`，清空设置并重启服务后停用，已建的任务也不再使用。该档模型超时、报错或返回的不是 JSON，时间和调用额度够时由主模型重做一次，并在本进程内停用该档 10 分钟；是 JSON 但字段不对时不重做，按原来的失败处理（文档回答标“未核实”）。启动时只比较供应商名或模型组名：走代理时要由运维保证组里不是同一个模型；主模型临时换到备用模型作答时，核对也可能是同一个模型。走 LiteLLM 时模型名就是代理里的模型组。代码在 `backend/app/modules/runtime/model_tiers.py`。证据复核带记忆、规划复核带历史，仍用主模型。
 
 ### 2.2 调用流程（`ModelRouter.complete`）
 
