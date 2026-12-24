@@ -13,8 +13,8 @@ VALUE = "Fakevalue"
 @pytest.mark.parametrize(
     ("statement", "kept"),
     [
-        ("INSERT INTO names VALUES (:v), (:v)", "names_key"),
-        ("INSERT INTO names VALUES (:v), (NULL)", "not-null"),
+        ("INSERT INTO names VALUES (:v, 1), (:v, 2)", "names_key"),
+        ("INSERT INTO names VALUES (:v, NULL)", "not-null"),
         ("SELECT CAST(:v AS integer)", "InvalidTextRepresentation"),
         ("SELECT CAST(:v AS jsonb)", "InvalidTextRepresentation"),
         ("SELECT to_tsquery('simple', :v || ' ' || :v)", "SyntaxError"),
@@ -26,8 +26,8 @@ def test_real_error_names_the_problem_but_not_the_value(
     with engine.connect() as connection:
         connection.execute(
             text(
-                "CREATE TEMP TABLE names (name text NOT NULL CONSTRAINT names_key UNIQUE)"
-                " ON COMMIT DROP"
+                "CREATE TEMP TABLE names (name text CONSTRAINT names_key UNIQUE,"
+                " age integer NOT NULL) ON COMMIT DROP"
             )
         )
         with pytest.raises(DBAPIError) as failure:

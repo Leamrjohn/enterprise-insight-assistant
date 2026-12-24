@@ -10,7 +10,8 @@ def drop_values(exc: BaseException) -> None:
 
     PostgreSQL repeats row values in DETAIL and CONTEXT.  Data errors, and syntax
     errors in a text-search query, also quote the value in the main message.
-    ``diag`` keeps the full report for code that reads it.
+    ``diag`` keeps the full report for code that reads it.  A UnicodeError builds its
+    text from its own fields, so it still shows the one character it stopped at.
     """
     if isinstance(
         exc, (psycopg.DataError, psycopg.errors.SyntaxError, ValueError, LookupError)
