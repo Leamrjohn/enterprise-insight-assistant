@@ -57,8 +57,11 @@ def _reviewable_report() -> dict:
     }
 
 
+@pytest.mark.parametrize(
+    "older", [{}, {"schema_version": "1.2", "status": "completed"}]
+)
 def test_admin_can_list_only_current_company_pending_review_requests(
-    client, db_session, test_user
+    client, db_session, test_user, older
 ) -> None:
     company = client.post("/companies", json={"name": "审核公司"})
     assert company.status_code == 201
@@ -85,7 +88,7 @@ def test_admin_can_list_only_current_company_pending_review_requests(
     )
     db_session.add(chunk)
     db_session.flush()
-    draft = _reviewable_report()
+    draft = {**_reviewable_report(), **older}
     for citation in draft["document_citations"]:
         citation.update(chunk_id=chunk.id, document_id=document.id)
     for item in draft.get("hypotheses") or []:
@@ -118,7 +121,7 @@ def test_admin_can_list_only_current_company_pending_review_requests(
     assert payload[0]["task_question"] == "华东销售为何下降"
     assert payload[0]["status"] == "pending"
     assert payload[0]["reason_code"] == "causal_hypothesis_requires_human_review"
-    assert payload[0]["report_draft"]["schema_version"] == "1.2"
+    assert payload[0]["report_draft"]["schema_version"] == "1.3"
     assert payload[0]["report_draft"]["confirmed_facts"][0]["fact_id"] == "fact-1"
     assert payload[0]["report_draft"]["document_citations"][0]["chunk_id"] == chunk.id
     assert payload[0]["draft_error"] is None

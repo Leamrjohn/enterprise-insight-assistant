@@ -189,8 +189,11 @@ def test_the_all_time_note_is_not_a_gap_in_the_report():
 
     assert FinalAnalysisReport.model_validate(report).limitations[0].code == "all_time"
     # Nor can it alone explain why a report is partial.
-    with pytest.raises(ValueError, match="partial"):
-        FinalAnalysisReport.model_validate({**report, "status": "partial"})
+    assert FinalAnalysisReport.model_validate(report).complete
+    with pytest.raises(ValueError, match="partial 状态必须说明"):
+        FinalAnalysisReport.model_validate(
+            {**report, "schema_version": "1.2", "status": "partial"}
+        )
 
 
 def test_no_note_when_the_time_column_was_used_or_nothing_was_confirmed():

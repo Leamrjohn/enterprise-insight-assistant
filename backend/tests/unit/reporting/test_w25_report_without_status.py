@@ -101,6 +101,7 @@ def test_an_older_report_that_contradicts_itself_is_still_refused(
     [
         ({"status": "ready"}, "data_only", "completed"),
         ({"status": "ready"}, "hybrid", "partial"),
+        ({"status": "failed", "rows": []}, "hybrid", "failed"),
     ],
 )
 def test_the_review_model_reads_the_same_word_as_before(
@@ -127,7 +128,7 @@ def test_the_review_model_reads_the_same_word_as_before(
             context={
                 "semantic_review_enabled": True,
                 "plan": {"route": route},
-                "data_result": {**data_result, "evidence": [evidence]},
+                "data_result": {**data_result, "evidence": [evidence | data_result]},
                 "knowledge_result": {"status": "not_run"},
             },
         )
