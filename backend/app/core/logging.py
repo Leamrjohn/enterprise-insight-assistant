@@ -104,6 +104,10 @@ def build_console_formatter() -> logging.Formatter:
 def configure_logging(settings: Settings) -> None:
     global _logging_configured
 
+    # Uvicorn prints unhandled request errors through its own plain-text handler.
+    for handler in logging.getLogger("uvicorn").handlers:
+        handler.setFormatter(JsonFormatter())
+
     settings.log_dir.mkdir(parents=True, exist_ok=True)
 
     root_logger = logging.getLogger()
