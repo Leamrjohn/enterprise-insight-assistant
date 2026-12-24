@@ -283,3 +283,19 @@ def test_a_data_fact_must_repeat_confirmed_figures(sentence, kept):
         confirmed_facts=["营收2,345,678.90元"],
     )
     assert bool(outcome.answer) is kept
+
+
+@pytest.mark.parametrize(
+    ("responses", "support_check", "checked"),
+    [
+        ((ANSWER, _verdicts(("supported", [1]), ("unsupported", []))), True, True),
+        ((ANSWER, "not json"), True, False),
+        ((ANSWER,), False, False),
+    ],
+)
+def test_the_reviewer_is_told_only_of_a_check_that_finished(
+    responses, support_check, checked
+):
+    # W2-3: only a checked answer may stay as an unverified cause.
+    output, _ = _run(*responses, support_check=support_check)
+    assert (output.attempts.get("support_checked") is True) is checked

@@ -167,12 +167,19 @@ def test_a_hypothesis_may_rest_on_facts_alone_but_never_on_nothing():
         {"verification_metric": None},
         {"verification_metric": " "},
         {"action": "核对 3 个大客户"},
+        {"rationale": "续约减少可能使销售额下降两成"},
+        {"rationale": "占销售额的百分之八"},
+        {"verification_metric": "比较续约客户是否翻了三倍"},
         {"basis_fact_ids": []},
     ],
 )
 def test_a_direction_needs_a_basis_a_method_and_no_numbers(change):
     with pytest.raises(ValidationError):
         Recommendation.model_validate(_direction(1, **change))
+
+
+def test_a_direction_may_speak_of_unified_costs():
+    Recommendation.model_validate(_direction(1, action="统一成本口径后再比较"))
 
 
 def test_a_report_with_directions_always_has_a_hypothesis():
@@ -207,3 +214,11 @@ def test_the_export_lists_directions_apart_with_their_method():
     text = _render(_report([_hypothesis(1)], [_direction(1)]))
     assert "待验证方向：\n- 核对大客户的续约进度（验证方法：按客户比较" in text
     assert "建议：" not in text
+
+
+def test_the_export_marks_an_unverified_cause_whose_words_do_not():
+    marked = "- 大客户未续约。（未核验）"
+    plain = _hypothesis(1, statement="大客户未续约。", unverified=True)
+    assert marked in _render(_report([plain], []))
+    labelled = {**plain, "statement": "可能原因（未核验）：大客户未续约。"}
+    assert _render(_report([labelled], [])).count("未核验") == 1

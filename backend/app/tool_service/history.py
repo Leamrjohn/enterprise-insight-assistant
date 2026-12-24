@@ -160,6 +160,11 @@ def _render(report: dict[str, Any]) -> str:
         lines = [
             f"- {item[field]}"
             + (
+                "（未核验）"
+                if item.get("unverified") and "未核验" not in item[field]
+                else ""
+            )
+            + (
                 f"（验证方法：{item['verification_metric']}）"
                 if items is directions
                 else ""

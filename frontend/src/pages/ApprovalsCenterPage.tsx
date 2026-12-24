@@ -334,7 +334,10 @@ export function ApprovalsCenterPage({
                           {req.report_draft.hypotheses?.length ? (
                             <ul>
                               {req.report_draft.hypotheses.map((h, i) => (
-                                <li key={i}>{h.statement}</li>
+                                <li key={i}>
+                                  {h.statement}
+                                  {h.unverified && !h.statement?.includes("未核验") && "（未核验）"}
+                                </li>
                               ))}
                             </ul>
                           ) : (

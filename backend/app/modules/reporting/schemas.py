@@ -6,6 +6,12 @@ from typing import Literal
 from app.modules.analysis.metrics.metric_catalog import MetricUnit
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
+# Digits, and the usual Chinese ways to write a share or a multiple.  "成本" is
+# not one: "统一成本口径".
+_QUANTITY = re.compile(
+    r"\d|百分之|一半|[一二三四五六七八九十百两半几]+(?:成(?!本)|倍|折|个百分点)"
+)
+
 
 class ConfirmedFact(BaseModel):
     fact_id: str = Field(min_length=1)
@@ -61,7 +67,7 @@ class Recommendation(BaseModel):
             method = (self.verification_metric or "").strip()
             if not method:
                 raise ValueError("待验证方向必须写明验证方法")
-            if re.search(r"\d", f"{self.action}{self.rationale}{method}"):
+            if _QUANTITY.search(f"{self.action}{self.rationale}{method}"):
                 raise ValueError("待验证方向不能带数字")
         return self
 

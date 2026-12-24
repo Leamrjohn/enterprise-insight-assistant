@@ -715,7 +715,8 @@ class ReviewerAgent(Agent):
                 update={
                     "status": "partial",
                     "confirmed_facts": [],
-                    **with_hypotheses(report, []),
+                    "hypotheses": [],
+                    "recommendations": [],
                     "document_findings": [],
                     "document_citations": [],
                 }
