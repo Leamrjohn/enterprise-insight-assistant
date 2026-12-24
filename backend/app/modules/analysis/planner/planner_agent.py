@@ -45,6 +45,8 @@ def planning_kwargs(input: AgentInput) -> dict:
         kwargs["attachment_context"] = input.context["attachment_context"]
     if input.context.get("history_summary"):
         kwargs["history_summary"] = input.context["history_summary"]
+    if input.context.get("capabilities"):
+        kwargs["capabilities"] = input.context["capabilities"]
     return kwargs
 
 
@@ -141,5 +143,6 @@ class PlannerAgent(Agent):
         return AgentOutput(
             success=True,
             plan=decision.model_dump(),
+            points=[point.model_dump() for point in decision.points],
             attempts={"model_attempts": self._planning_service.model_attempts},
         )

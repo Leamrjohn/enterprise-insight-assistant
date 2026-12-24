@@ -2,7 +2,15 @@ import re
 from typing import Literal
 
 from app.modules.analysis.data.query_contract import ClarificationSpec, QuestionIntent
-from pydantic import BaseModel, Field, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 PlanAction = Literal[
     "analyze",
@@ -60,6 +68,34 @@ def enforce_explicit_document_evidence_contract(
         or decision.route != "data_only"
         or not _EXPLICIT_DOCUMENT_EVIDENCE_QUESTION.search(question)
     ):
+        return decision
+    return decision.model_copy(update={"route": "hybrid"})
+
+
+class PlanPoint(BaseModel):
+    """W3-1: one thing the question asks for, and the sources that must answer it."""
+
+    point: str = Field(min_length=1, max_length=80)
+    sources: list[Literal["data", "knowledge"]] = Field(min_length=1)
+
+
+def route_over_points(decision: "PlannerDecision") -> "PlannerDecision":
+    """Only adds, like the document rule above: every point's sources are looked up.
+
+    A question about what a document says keeps its route even when a point also
+    names data: the two signs conflict, and the route is what was evaluated.
+    """
+    if decision.action != "analyze" or (
+        decision.route == "knowledge_only"
+        and decision.intent is not None
+        and decision.intent.kind == "document_question"
+    ):
+        return decision
+    named = {source for point in decision.points for source in point.sources}
+    missing = {"data_only": "knowledge", "knowledge_only": "data"}.get(
+        decision.route or ""
+    )
+    if missing not in named:
         return decision
     return decision.model_copy(update={"route": "hybrid"})
 
@@ -132,6 +168,23 @@ class PlannerDecision(BaseModel):
             "任务分析深度：point 单点问答；diagnostic 专题复盘/多维对比/经营诊断。"
         ),
     )
+
+    # Asked for only by the capability cards block.  Never dumped nor in the JSON
+    # schema: the plan goes into later prompts and tool texts, which stay as they were.
+    points: SkipJsonSchema[list[PlanPoint]] = Field(
+        default_factory=list, max_length=5, exclude=True
+    )
+
+    @field_validator("points", mode="wrap")
+    @classmethod
+    def _malformed_points_are_no_points(
+        cls, value: object, handler: ValidatorFunctionWrapHandler
+    ) -> list[PlanPoint]:
+        """An extra must not cost the plan, nor a repair call."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return []
 
     @model_validator(mode="after")
     def validate_action_contract(self) -> "PlannerDecision":

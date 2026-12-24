@@ -15,6 +15,10 @@ from app.core.redaction import REDACTED, redact_text
         ("redis://:r3dis@cache:6379/0", "r3dis"),
         ("OBJECT_STORAGE_SECRET_ACCESS_KEY=MyAwsSecret123", "MyAwsSecret123"),
         ("TOOL_CONTEXT_SIGNING_KEY=MySignKey123", "MySignKey123"),
+        # A provider answers a wrong key by quoting its two ends.
+        ("Incorrect API key provided: sk-ab12****wxyz. See", "wxyz"),
+        ("Incorrect API key provided: ab12****wxyz. See", "wxyz"),
+        ("Authentication Fails, Your api key: ****wxyz is invalid", "wxyz"),
     ],
 )
 def test_redacts_credentials_the_old_pattern_missed(text, secret):

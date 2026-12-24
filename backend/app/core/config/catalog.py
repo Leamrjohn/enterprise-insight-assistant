@@ -98,6 +98,15 @@ COMMENTS = {
         "报告开头是否写明本次回答了多少、每个来源有没有依据（按覆盖表生成）；默认关",
         "打开后有来源不足却没说明的报告会补一条限制，并从完整回答变成部分回答；打开前先付费对比",
     ],
+    "PLANNER_POINTS_ENABLED": [
+        "Planner 是否先看各来源的能力卡片，再把问题拆成要回答的点，路线包含每个点要的来源；默认关",
+        "打开前：重录 Planner 回放，并付费对比选路准确率和查询次数",
+    ],
+    "DIAGNOSTIC_DEPTH_ENABLED": [
+        "问原因的题是否由代码记为诊断题（Planner 提示词没提这个字段）；默认关",
+        "打开后诊断题自动出报告，严格审核的公司会因此转人工审批，用户说“不要报告”也还识别不到",
+        "打开前：先让系统识别“不要报告”，重录 SQL 和证据复核的回放，再和 INFERENCE_WRITER_ENABLED 一起付费评测",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "
@@ -190,6 +199,13 @@ def _prefixes(names: Iterable[str]) -> set[str]:
     return {name.split("_", 1)[0] + "_" for name in names}
 
 
+def setting_prefixes(credential_names: Iterable[str] = ()) -> tuple[str, ...]:
+    """How a name must start to be recognizably ours, misspelt or not."""
+    return tuple(
+        _prefixes(declared_names() | set(credential_names) | set(DEPRECATED_KEYS))
+    )
+
+
 def deprecated_keys(
     env_file_keys: Iterable[str],
     environ: Mapping[str, str],
@@ -209,7 +225,7 @@ def unknown_keys(
     variables that share a prefix with a declared name (PATH, HOME and the
     like are not the platform's to judge)."""
     declared = declared_names() | set(credential_names) | set(DEPRECATED_KEYS)
-    prefixes = tuple(_prefixes(declared))
+    prefixes = setting_prefixes(credential_names)
     candidates = {key.upper() for key in env_file_keys} | {
         key.upper() for key in environ if key.upper().startswith(prefixes)
     }

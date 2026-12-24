@@ -2,6 +2,7 @@
 
 import re
 
+from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -15,6 +16,8 @@ from app.modules.analysis.planner.assumptions import (
     time_assumption,
     time_blocker,
 )
+from app.modules.analysis.planner.capability import capability_cards
+from app.modules.analysis.planner.facts import CAUSAL_WORDS
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
@@ -53,6 +56,24 @@ _CLARIFICATION_SLOT_LABELS = {
 _INTERNAL_NAME = re.compile(r"[A-Za-z]+_[A-Za-z_]+|[A-Za-z_]+\.[A-Za-z_]+")
 
 
+def _with_depth(question: str, plan: dict) -> dict:
+    """Issue #290: the prompt never mentions analysis_depth, so code derives it.
+
+    Run once, on the plan that will be followed: a review may change the intent.
+    Both signs are needed: the model also calls "数字 + 文档" questions a cause, and
+    the words also appear in questions about what a document says.
+    """
+    asked = f"{question}\n{plan.get('resolved_question') or ''}"
+    if (
+        runtime_settings().diagnostic_depth_enabled
+        and plan.get("action") == "analyze"
+        and (plan.get("intent") or {}).get("kind") == "business_cause"
+        and any(word in asked for word in (*CAUSAL_WORDS, "诊断"))
+    ):
+        return {**plan, "analysis_depth": "diagnostic"}
+    return plan
+
+
 def _render_clarification(plan: dict) -> str:
     """Show the specific question when there is one; missing slots are the fallback."""
     question = plan.get("clarification_question")
@@ -87,6 +108,28 @@ def _time_assumption(
     return time_assumption(reply.data), time_blocker(reply.data)
 
 
+def _snapshot_catalog(state: WorkflowState) -> SnapshotCatalog | None:
+    catalog_data = state.get("schema_catalog")
+    return (
+        SnapshotCatalog.from_snapshot(catalog_data)
+        if isinstance(catalog_data, dict)
+        else None
+    )
+
+
+def _capabilities(state: WorkflowState) -> list[dict]:
+    """W3-1: cards of the sources this task froze; [] with the switch off."""
+    if not runtime_settings().planner_points_enabled:
+        return []
+    return capability_cards(
+        state["question"],
+        catalog=(
+            _snapshot_catalog(state) if state.get("business_data_source") else None
+        ),
+        document_ids=state.get("document_ids"),
+    )
+
+
 def _planner_node(state: WorkflowState) -> NodeStep:
     """
     Planner 节点：分析问题，输出计划。
@@ -95,12 +138,17 @@ def _planner_node(state: WorkflowState) -> NodeStep:
     写 state["plan"]。
     """
     # T11e: with model tools on, the planner's model may look things up first.
+    use_tools = state.get("tool_runtime") is not None and model_tools_enabled(
+        state.get("company_id")
+    )
     agent = (
         ToolCallingPlannerAgent(tools=build_toolset("planner", state))
-        if state.get("tool_runtime") is not None
-        and model_tools_enabled(state.get("company_id"))
+        if use_tools
         else PlannerAgent()
     )
+    # shortcut: the tool route plans without cards, its submit_plan has no points;
+    # add both when that route leaves its allowlist.
+    capabilities = [] if use_tools else _capabilities(state)
     memory = planning_context(state)
     context = {
         "conversation_context": memory.conversation_context,
@@ -111,6 +159,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
         ),
         **({"planner_memory": memory.planner_memory} if memory.planner_memory else {}),
         **({"core_memory": memory.core_memory} if memory.core_memory else {}),
+        **({"capabilities": capabilities} if capabilities else {}),
         **(
             {"attachment_context": state["attachment_context"]}
             if state.get("attachment_context")
@@ -152,10 +201,14 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             else:
                 assumption = None
     if result.success and result.plan:
+        if not state.get("semantic_review_enabled"):
+            result.plan = _with_depth(state["question"], result.plan)
         update = {
             "plan": result.plan,
             # Kept apart from the plan: semantic review may rebuild the plan.
             "assumptions": [assumption] if assumption is not None else [],
+            # Apart from the plan too: it goes into later prompts.
+            **({"points": result.points} if result.points else {}),
             "scope_fingerprint": build_scope_fingerprint(state, result.plan),
             "planner_result": {
                 "status": "ready",
@@ -203,12 +256,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
     """Let a second model pass check the Planner decision against the snapshot."""
     plan = state.get("plan")
     assert plan, "skip_if=_semantic_review_off keeps this node from running"
-    catalog_data = state.get("schema_catalog")
-    catalog = (
-        SnapshotCatalog.from_snapshot(catalog_data)
-        if isinstance(catalog_data, dict)
-        else None
-    )
+    catalog = _snapshot_catalog(state)
     memory = planning_context(state)
     service = SemanticReviewService()
     try:
@@ -283,7 +331,14 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             update=update,
         )
     update = {
-        "plan": reviewed_plan.model_dump(),
+        "plan": _with_depth(state["question"], reviewed_plan.model_dump()),
+        # The points split the question as it was before the review changed it.
+        **(
+            {"points": None}
+            if state.get("points")
+            and reviewed_plan.resolved_question != plan.get("resolved_question")
+            else {}
+        ),
         "scope_fingerprint": build_scope_fingerprint(state, reviewed_plan.model_dump()),
         "planner_result": {
             "status": "ready",
