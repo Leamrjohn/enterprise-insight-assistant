@@ -427,7 +427,7 @@ class DataAgent(Agent):
             )
             if (
                 input.context.get("semantic_review_enabled")
-                and metric_assessment.status != "supported"
+                and not metric_assessment.usable
             ):
                 _record_rejection(
                     attempts,
@@ -614,6 +614,13 @@ class DataAgent(Agent):
                 "time_column": metric_assessment.time_column,
                 "time_semantics": metric_assessment.time_semantics,
                 "lineage_columns": list(metric_assessment.lineage_columns),
+                # Only when set, so other evidence stays as before.
+                **(
+                    {"has_undeclared_figures": True}
+                    if metric_assessment.undeclared
+                    and runtime_settings().metric_gate_relaxed_enabled
+                    else {}
+                ),
             },
         }
 
@@ -644,7 +651,7 @@ class DataAgent(Agent):
         if (
             contract is not None
             and contract.metric_definition_ref is not None
-            and metric_assessment.status != "supported"
+            and not metric_assessment.usable
         ):
             return AgentOutput(
                 success=False,

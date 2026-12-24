@@ -1,0 +1,520 @@
+"""W2-0: unregistered queries run and are marked; registered figures stay registered."""
+
+import pytest
+from app.core.settings import get_settings
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.analysis.data.query_contract import QueryContract
+from app.modules.analysis.data.sql_validator import validate_sql
+from app.modules.analysis.metrics.metric_validation import assess_metric_query
+
+CATALOG = SnapshotCatalog(
+    tables={
+        "sales_orders": frozenset(
+            {"id", "customer_id", "total_amount", "subtotal", "discount_amount"}
+            | {"order_date", "status"}
+        ),
+        "sales_order_items": frozenset(
+            {"id", "order_id", "product_id", "quantity", "unit_cost", "line_amount"}
+        ),
+        "customers": frozenset({"id", "name", "region_code", "signup_date"}),
+        "service_tickets": frozenset(
+            {"id", "customer_id", "severity", "opened_date", "resolution_days"}
+        ),
+        "invoices": frozenset({"id", "order_id", "invoice_amount", "invoice_date"}),
+    },
+    joins=frozenset(
+        {
+            ("sales_orders", "customer_id", "customers", "id"),
+            ("sales_order_items", "order_id", "sales_orders", "id"),
+            ("service_tickets", "customer_id", "customers", "id"),
+            ("invoices", "order_id", "sales_orders", "id"),
+        }
+    ),
+    hidden_columns={"customers": frozenset({"phone"})},
+)
+AUG = "o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'"
+TICKETS = "t.opened_date >= DATE '2025-08-01' AND t.opened_date < DATE '2025-09-01'"
+ORDER_TIME = "sales_orders.order_date"
+AUGUST = {"period": "2025-08"}
+
+
+@pytest.fixture
+def relaxed(monkeypatch):
+    monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", True)
+
+
+def _contract(time_column=ORDER_TIME, ref=None) -> QueryContract:
+    return QueryContract.model_validate(
+        {
+            "required_concepts": ["x"],
+            "expected_columns": ["x"],
+            "result_kind": "records",
+            "metric_definition_ref": ref,
+            "time_scope_column": time_column,
+        }
+    )
+
+
+def _assess(sql, *, time_column=ORDER_TIME, ref=None, scope=None, all_time=False):
+    return assess_metric_query(
+        sql,
+        _contract(time_column, ref),
+        catalog=CATALOG,
+        evaluation_scope=scope,
+        all_time=all_time,
+    )
+
+
+# Details, dimensions and figures nobody registered.
+ACCEPTED = [
+    ("SELECT c.name, c.region_code FROM customers c", None),
+    ("SELECT COUNT(*) AS 客户数 FROM customers", None),
+    (f"SELECT o.id, o.total_amount FROM sales_orders o WHERE {AUG}", ORDER_TIME),
+    (f"SELECT * FROM sales_orders o WHERE {AUG}", ORDER_TIME),
+    (
+        f"SELECT MAX(o.total_amount) AS 最大订单金额 FROM sales_orders o WHERE {AUG}",
+        ORDER_TIME,
+    ),
+    (f"SELECT COUNT(o.id) AS 订单数量 FROM sales_orders o WHERE {AUG}", ORDER_TIME),
+    (
+        (
+            "SELECT to_char(o.order_date, 'YYYY-MM') AS month, COUNT(*) AS order_count "
+            f"FROM sales_orders o WHERE {AUG} GROUP BY 1"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT SUM(i.quantity * i.unit_cost) AS 成本 FROM sales_order_items i "
+            f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT ROUND(100.0 * COUNT(o.id) FILTER (WHERE o.status = 'cancelled') "
+            f"/ NULLIF(COUNT(*), 0), 2) AS 取消率 FROM sales_orders o WHERE {AUG}"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END)::numeric "
+            f"/ COUNT(*) AS 取消率 FROM sales_orders o WHERE {AUG}"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT o.status, COUNT(*) * 100.0 / SUM(COUNT(*)) OVER () AS share "
+            f"FROM sales_orders o WHERE {AUG} GROUP BY o.status"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT AVG(p.orders) AS 平均每客户订单 FROM (SELECT o.customer_id, "
+            f"COUNT(*) AS orders FROM sales_orders o WHERE {AUG} GROUP BY 1) p"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT c.name FROM customers c WHERE EXISTS (SELECT 1 FROM sales_orders o "
+            f"WHERE o.customer_id = c.id AND {AUG})"
+        ),
+        ORDER_TIME,
+    ),
+    (
+        (
+            "SELECT c.region_code, COUNT(DISTINCT o.customer_id) AS 下单客户数 "
+            f"FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE {AUG} "
+            "GROUP BY c.region_code"
+        ),
+        ORDER_TIME,
+    ),
+]
+
+
+@pytest.mark.parametrize(("sql", "time_column"), ACCEPTED)
+def test_unregistered_queries_pass_marked(relaxed, sql, time_column):
+    scope = AUGUST if time_column else None
+    assessment = _assess(sql, time_column=time_column, scope=scope)
+    assert assessment.status == "unregistered", assessment.reason
+    assert assessment.usable
+    assert assessment.reference is None
+    assert assessment.time_column == time_column
+    validate_sql(sql, set(CATALOG.tables), catalog=CATALOG)
+
+
+@pytest.mark.parametrize(("sql", "time_column"), ACCEPTED)
+def test_the_switch_is_off_by_default(sql, time_column):
+    assert get_settings().metric_gate_relaxed_enabled is False
+    assessment = _assess(sql, time_column=time_column)
+    assert assessment.status == "insufficient"
+    assert assessment.reason == "查询契约未声明指标定义引用。"
+
+
+def _orders(select: str) -> str:
+    return f"SELECT {select} FROM sales_orders o WHERE {AUG}"
+
+
+@pytest.mark.parametrize(
+    ("sql", "hint"),
+    [
+        # A registered metric's column, however it is reached.
+        (_orders("SUM(o.total_amount) AS 合计"), "revenue/v1"),
+        (_orders("sum(O.TOTAL_AMOUNT) AS 合计"), "revenue/v1"),
+        (_orders("SUM(total_amount) AS 合计"), "revenue/v1"),
+        (_orders("AVG(o.total_amount) AS 均值"), "avg_order_amount/v1"),
+        (_orders("SUM(o.subtotal - o.discount_amount) AS 合计"), "discount_amount/v1"),
+        (_orders("SUM(CASE WHEN o.id > 0 THEN o.total_amount END) AS a"), "revenue/v1"),
+        (
+            (
+                f"WITH t AS (SELECT o.total_amount AS x FROM sales_orders o WHERE {AUG}) "
+                "SELECT SUM(t.x) AS 合计 FROM t"
+            ),
+            "revenue/v1",
+        ),
+        (
+            (
+                "SELECT SUM(t.m) AS 合计 FROM (SELECT o.id, MAX(o.total_amount) AS m "
+                f"FROM sales_orders o WHERE {AUG} GROUP BY o.id) t"
+            ),
+            "revenue/v1",
+        ),
+        (
+            (
+                f"SELECT o.customer_id FROM sales_orders o WHERE {AUG} "
+                "GROUP BY 1 ORDER BY SUM(o.total_amount) DESC"
+            ),
+            "revenue/v1",
+        ),
+        (
+            f"SELECT COUNT(*) AS n FROM sales_orders o WHERE o.status = 'delivered' AND {AUG}",
+            "delivered_order_count/v1",
+        ),
+        (
+            f"SELECT COUNT(DISTINCT o.id) AS n FROM sales_orders o WHERE o.status = 'delivered' AND {AUG}",
+            "delivered_order_count/v1",
+        ),
+        # A registered name on another figure.
+        (_orders("MAX(o.total_amount) AS 销售额"), "登记指标的名字"),
+        (_orders("MAX(o.total_amount) AS total_sales"), "登记指标的名字"),
+        (_orders("COUNT(o.id) AS 已交付订单数"), "登记指标的名字"),
+        (_orders("o.subtotal AS discount_amount"), "登记指标的名字"),
+        # Products of totals.
+        (
+            (
+                "SELECT AVG(i.quantity) * COUNT(i.id) AS n FROM sales_order_items i "
+                f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
+            ),
+            "相乘",
+        ),
+        (
+            (
+                "SELECT t.a * t.n AS s FROM (SELECT AVG(i.quantity) AS a, COUNT(i.id) AS n "
+                "FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id "
+                f"WHERE {AUG}) t"
+            ),
+            "相乘",
+        ),
+    ],
+)
+def test_leaving_out_the_reference_does_not_bypass_a_metric(relaxed, sql, hint):
+    assessment = _assess(sql, scope=AUGUST)
+    assert not assessment.usable
+    assert hint in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "120",
+        "'120'",
+        "'较上月增长三成'",
+        "o.total_amount * 2",
+        "MAX(o.total_amount) * 100",
+        "MAX(o.total_amount) / 10000",
+        "MAX(o.total_amount) + 5",
+        "GREATEST(MAX(o.total_amount), 5000000)",
+        "COALESCE(MAX(o.total_amount), 0)",
+        "ROUND(MAX(o.total_amount), -6)",
+        "POWER(MAX(o.total_amount), 2)",
+        "MAX(o.total_amount) % 100",
+        "-MAX(o.total_amount)",
+        "CASE WHEN COUNT(*) > 0 THEN 7 END",
+        "CASE WHEN COUNT(*) > 0 THEN '增长' END",
+        "COUNT(CASE WHEN o.status = 'x' THEN 1 ELSE 0 END)",
+        "SUM(5)",
+        "LAG(o.total_amount, 1, 999) OVER (ORDER BY o.id)",
+        "to_number('128', '999')",
+        "to_char(o.order_date, '\"增长三成\"')",
+        "CURRENT_DATE",
+        "percentile_cont(0.5) WITHIN GROUP (ORDER BY o.total_amount)",
+        # x 100 twice, in the denominator, or on one term.
+        "COUNT(*) * 100.0 / COUNT(o.id) * 100",
+        "COUNT(*)::numeric / (COUNT(o.id) * 100)",
+        "(COUNT(*) * 100.0 - COUNT(o.id)) / COUNT(o.id)",
+        # Integer division gives 0.
+        "COUNT(o.id) FILTER (WHERE o.status = 'x') / COUNT(*)",
+        "(COUNT(o.id) / COUNT(*)) * 100.0",
+        "COUNT(o.id) * 100 / COUNT(*)",
+        # A window total beside a group, and a running total.
+        "SUM(COUNT(*)) OVER ()",
+        "COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (ORDER BY o.status)",
+    ],
+)
+def test_invented_or_rewritten_figures_are_refused(relaxed, figure):
+    assessment = _assess(_orders(f"{figure} AS x"), scope=AUGUST)
+    assert not assessment.usable, assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT t.x FROM (SELECT 120 AS x) t, customers c",
+        "SELECT t.x FROM unnest(ARRAY[120]) AS t(x), customers c",
+        "SELECT v.x FROM (VALUES (120)) AS v(x), customers c",
+        "SELECT c.name FROM customers c UNION ALL SELECT 'x' FROM customers",
+        "SELECT c.nope FROM customers c",
+        "SELECT c.phone FROM customers c",
+        "SELECT c.name FROM customers c; SELECT 1",
+        "WITH RECURSIVE t AS (SELECT c.id FROM customers c) SELECT t.id FROM t",
+        "SELECT c.name FROM customers c WHERE " + "NOT " * 4000 + "true",
+    ],
+)
+def test_untraceable_queries_are_refused(relaxed, sql):
+    assert not _assess(sql, time_column=None).usable
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The join sits below, beside or inside what is added up.
+        (
+            "WITH x AS (SELECT o.customer_id, i.quantity * i.unit_cost AS cost "
+            "FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id "
+            f"WHERE {AUG}) SELECT SUM(x.cost) AS 成本 FROM x "
+            "JOIN customers c ON c.id = x.customer_id"
+        ),
+        (
+            "WITH x AS (SELECT o.subtotal AS s FROM sales_orders o JOIN sales_order_items i "
+            f"ON i.order_id = o.id WHERE {AUG}) SELECT SUM(x.s) AS 小计 FROM x"
+        ),
+        (
+            "SELECT SUM(o.subtotal) AS 小计 FROM sales_orders o "
+            f"JOIN sales_order_items i ON i.order_id = o.id WHERE {AUG}"
+        ),
+        (
+            "SELECT COUNT(*) AS 客户数 FROM customers c JOIN sales_orders o "
+            f"ON o.customer_id = c.id WHERE {AUG}"
+        ),
+        (
+            "SELECT SUM(o.subtotal) AS 小计 FROM sales_orders o JOIN sales_orders p "
+            f"ON p.customer_id = o.customer_id WHERE {AUG} "
+            "AND p.order_date = DATE '2025-08-02'"
+        ),
+        (
+            "SELECT SUM(o.subtotal) AS 小计 FROM sales_orders o JOIN "
+            "(SELECT i.order_id FROM sales_order_items i) i ON i.order_id = o.id "
+            f"WHERE {AUG}"
+        ),
+    ],
+)
+def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
+    assessment = _assess(sql, scope=AUGUST)
+    assert not assessment.usable
+    assert "重复" in assessment.reason or "关联" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("sql", "time_column", "scope"),
+    [
+        # The action loop passes no scope: rows in time still need a limit.
+        ("SELECT MAX(o.total_amount) AS x FROM sales_orders o", ORDER_TIME, None),
+        ("SELECT MAX(o.total_amount) AS x FROM sales_orders o", None, None),
+        (
+            (
+                "SELECT MAX(o.total_amount) AS x FROM sales_orders o "
+                "WHERE o.order_date >= DATE '2025-08-01'"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+        # Orders invoiced in August are not the orders of August.
+        (
+            (
+                "SELECT MAX(o.total_amount) AS x FROM sales_orders o JOIN invoices v "
+                "ON v.order_id = o.id WHERE v.invoice_date >= DATE '2025-08-01' "
+                "AND v.invoice_date < DATE '2025-09-01'"
+            ),
+            "invoices.invoice_date",
+            None,
+        ),
+        (_orders("MAX(o.total_amount) AS x"), ORDER_TIME, {"period": "2025-07"}),
+        ("SELECT c.name FROM customers c", None, AUGUST),
+        # One layer is limited, the other is not.
+        (
+            (
+                "SELECT a.n, b.m FROM (SELECT COUNT(*) AS n FROM sales_orders o "
+                f"WHERE {AUG}) a CROSS JOIN (SELECT MAX(o.total_amount) AS m "
+                "FROM sales_orders o) b"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+        (
+            (
+                "SELECT MAX(i.quantity) AS q, (SELECT MAX(t.id) FROM service_tickets t "
+                f"WHERE {TICKETS}) AS n FROM sales_order_items i "
+                f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+    ],
+)
+def test_rows_in_time_need_the_right_time_limit(relaxed, sql, time_column, scope):
+    assessment = _assess(sql, time_column=time_column, scope=scope)
+    assert assessment.status == "incomplete", assessment.reason
+
+
+def test_all_time_is_allowed_only_when_the_user_asked(relaxed):
+    sql = "SELECT MAX(o.total_amount) AS x FROM sales_orders o"
+    assessment = _assess(sql, all_time=True)
+    assert assessment.status == "unregistered"
+    # The report then says "按全部历史数据统计": the time column is not in the lineage.
+    assert assessment.time_column not in assessment.lineage_columns
+
+
+def test_an_unknown_reference_is_unregistered_only_on_its_own(relaxed):
+    sql = _orders("COUNT(o.id) AS order_count")
+    assert _assess(sql, ref="order_count/v9").status == "unregistered"
+    assert _assess(sql, ref="revenue/v1,order_count/v9").status == "irrelevant"
+
+
+def test_a_long_chain_of_ctes_is_traced_in_steps_not_in_doublings(relaxed):
+    chain = [f"c0 AS (SELECT o.total_amount AS x FROM sales_orders o WHERE {AUG})"]
+    chain += [f"c{n} AS (SELECT a.x + a.x AS x FROM c{n - 1} a)" for n in range(1, 40)]
+    sql = f"WITH {', '.join(chain)} SELECT SUM(z.x) AS s FROM c39 z"
+    assert "revenue/v1" in _assess(sql, scope=AUGUST).reason
+
+
+def test_without_a_snapshot_nothing_is_unregistered(relaxed):
+    assert not assess_metric_query("SELECT c.id FROM customers c", _contract()).usable
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT c.phone FROM customers c",
+        "SELECT * FROM customers c",
+        "SELECT o.id FROM payroll o",
+        "DELETE FROM customers",
+        "SELECT pg_sleep(9) FROM customers",
+    ],
+)
+def test_the_sql_tool_still_refuses_what_it_refused(relaxed, sql):
+    # The gate looks at definitions only; closed columns stay the validator's job.
+    with pytest.raises(ValueError, match=r"."):
+        validate_sql(sql, set(CATALOG.tables), catalog=CATALOG)
+
+
+# Registered metrics: the arithmetic the plan names.
+S = "SUM(o.total_amount)"
+N = "COUNT(o.id)"
+
+
+def _registered(select: str, alias: str = "x"):
+    return _assess(
+        f'SELECT o.customer_id, {select} AS "{alias}" FROM sales_orders o '
+        f"WHERE o.status = 'delivered' AND {AUG} GROUP BY o.customer_id",
+        ref="revenue/v1",
+    )
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        f"{S} / {N} * 100",
+        f"{S} / {N} * 100.0",
+        f"{S} * 100 / {N}",
+        f"{S} * 100.0 / {N}",
+        f"100 * {S} / {N}",
+        f"100.0 * {S} / {N}",
+        f"100.0 * ({S} / {N})",
+        f"100::numeric * {S} / {N}",
+        f"ROUND({S} * 100.0 / NULLIF({N}, 0), 2)",
+        f"ROUND({S} / NULLIF({N}, 0), 4) * 100",
+        f"{S} * 100.0 / SUM({S}) OVER ()",
+        f"ROUND(100.0 * {S} / NULLIF(SUM({S}) OVER (), 0), 2)",
+        f"{S} / SUM({S}) OVER (PARTITION BY o.customer_id)",
+    ],
+)
+def test_percentages_and_shares_pass_in_any_order(relaxed, select):
+    assessment = _registered(select)
+    assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        f"{S} * 100",
+        f"{S} * 100.0",
+        f"{S} * 2",
+        f"{S} / 7",
+        f"{S} * 100 / 2",
+        f"{S} * 100.0 / {N} * 100",
+        f"{S} / ({N} * 100)",
+        f"({S} * 100.0 - {S}) / {S}",
+        f"ROUND({S} / {N}) * 100",
+        "SUM(o.total_amount * 2)",
+        # The company's total beside one customer is not that customer's revenue.
+        f"SUM({S}) OVER ()",
+        f"{S} * 100.0 / SUM({S}) OVER (ORDER BY o.customer_id)",
+        f"{S} / 10000",
+    ],
+)
+def test_other_rewrites_stay_refused(relaxed, select):
+    assert _registered(select).status == "insufficient"
+
+
+@pytest.mark.parametrize(
+    ("select", "alias", "accepted"),
+    [
+        (f"{S} / 10000", "销售额（万元）", True),
+        (f"ROUND({S} / 10000.0, 2)", "销售额（万元）", True),
+        (f"{S} / 100000000", "销售额（亿元）", True),
+        (f"{S} / 10000", "销售额", False),
+        (f"{S} / 10000", "销售额（百万元）", False),
+        (f"{S} / 100000000", "销售额（万元）", False),
+        (f"{S} / 1000", "销售额（千元）", False),
+        (f"{S} * 0.0001", "销售额（万元）", False),
+        (S, "销售额（万元）", False),
+    ],
+)
+def test_only_a_declared_and_named_unit_conversion_passes(
+    relaxed, select, alias, accepted
+):
+    assessment = _registered(select, alias)
+    assert (assessment.status == "supported") is accepted, assessment.reason
+    if accepted:
+        assert assessment.unit is None  # the column no longer holds yuan
+
+
+def test_a_count_ratio_must_not_divide_integers(relaxed):
+    contract = {"ref": "ticket_count/v1", "time_column": "service_tickets.opened_date"}
+    sql = "SELECT {} AS share FROM service_tickets t WHERE " + TICKETS
+    high = "COUNT(t.id) FILTER (WHERE t.opened_date < DATE '2025-08-15')"
+    whole = _assess(sql.format(f"{high} / COUNT(t.id) * 100"), **contract)
+    exact = _assess(sql.format(f"{high} * 100.0 / COUNT(t.id)"), **contract)
+    assert not whole.usable
+    assert "整数" in whole.reason
+    assert exact.status == "supported", exact.reason
+
+
+def test_a_figure_beside_the_metric_is_reported_as_undeclared(relaxed):
+    assert not _registered(S).undeclared
+    assert not _registered(f"{S} * 100.0 / SUM({S}) OVER ()").undeclared
+    assert _registered(f"{S} AS revenue, MAX(o.total_amount)").undeclared

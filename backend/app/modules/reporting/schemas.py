@@ -101,6 +101,7 @@ NOTE_CODES = frozenset(
         "all_time",
         "facts_first_rows",
         "documents_not_reranked",
+        "metric_unregistered",
     }
 )
 
@@ -116,8 +117,14 @@ def is_review_text(code: object) -> bool:
 class MetricAssessment(BaseModel):
     # W0-1: the same statuses metric validation produces ("incomplete": the
     # comparison scope is partial), so degraded evidence does not crash here.
-    status: Literal["supported", "insufficient", "irrelevant", "incomplete"]
+    # W2-0: "unregistered" passed its checks under the model's own definition.  Keep it
+    # readable even if the switch is removed: stored reports carry it.
+    status: Literal[
+        "supported", "unregistered", "insufficient", "irrelevant", "incomplete"
+    ]
     reason: str = Field(min_length=1)
+    # W2-0: beside the declared metric, the result shows a figure nobody registered.
+    has_undeclared_figures: bool = False
     metric_definition_ref: str | None = None
     unit: MetricUnit | None = None
     time_column: str | None = None

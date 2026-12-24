@@ -15,9 +15,10 @@ from app.modules.analysis.metrics.facts import (
     _metric_ref,
     build_data_evidence,
     column_labels,
-    render_evidence_purpose,
+    evidence_title,
     stated_rows,
 )
+from app.modules.analysis.metrics.metric_catalog import named_unit
 from app.modules.reporting.citation_patterns import has_citation
 from app.modules.reporting.numeric_validation import (
     _UNIT_SCALE,
@@ -318,13 +319,15 @@ def fact_figures(data_result: dict) -> Figures:
                     # Never converted: x / y and x * 100 / y both make a "rate".
                     if _PERCENT_NAME.search(evidence.columns[index]):
                         shown += "%"
+                    # W2-0: 128 in "销售额（万元）" must not be written as 128元.
+                    shown += named_unit(evidence.columns[index]) or ""
                     key = f"{fact_id}.{index + 1}"
                     figures.values[key] = shown
                     shown += f"{{{{{key}}}}}"
                 else:
                     figures.texts[fact_id].append(shown)
                 fields.append(f"{labels[index]}为{shown}")
-            purpose = render_evidence_purpose(evidence.purpose)
+            purpose = evidence_title(evidence)
             figures.shown[fact_id] = f"{purpose}：{'，'.join(fields)}。"
         for sentence in derived:
             derived_number += 1

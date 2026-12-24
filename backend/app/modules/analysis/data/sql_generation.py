@@ -87,14 +87,31 @@ SQL_JOIN_RULE = (
     "只为筛选时用 IN 或 EXISTS 子查询。"
     "登记指标的列要原样聚合，不要乘系数、套 COALESCE 或写 ELSE 0。"
 )
+_REGISTERED_ONLY = "只有列在上面的受控指标可以生成可确认事实；"
 SQL_NUMERIC_ASSERTION_RULE = (
-    "只有列在上面的受控指标可以生成可确认事实；业务日期不是时区时间戳。"
+    f"{_REGISTERED_ONLY}业务日期不是时区时间戳。"
     "numeric_assertion 只用于用户问题已给出数值阈值或等值结论的情形。"
 )
 SQL_DATE_RULE = (
     "业务时间列是 DATE 类型，按月存储的列存放当月 1 日；比较时写完整日期，"
     "例如 month = DATE '2025-08-01'，不要写 '2025-08'。"
 )
+
+
+# W2-0: what a query without a registered metric must look like to be accepted.
+SQL_UNREGISTERED_RULE = (
+    "问题要的是明细、名单、维度，或没有一致的登记指标时，metric_definition_ref 填 null 照常写查询，"
+    "结果会标注“口径未登记”。这类查询不得对登记指标的列求和或求平均，列名不得与登记指标重名；"
+    "输出列只写业务列、聚合及它们的差额和比率，不写常数、不乘系数、不用 COALESCE 补 0；"
+    "整数相除前先写 ::numeric；订单、工单、发票等按时间发生的数据必须用其业务时间列写明起止日期，"
+    "并把该列按“表名.列名”写进 time_scope_column。"
+)
+
+
+def numeric_assertion_rule() -> str:
+    if runtime_settings().metric_gate_relaxed_enabled:
+        return SQL_NUMERIC_ASSERTION_RULE.replace(_REGISTERED_ONLY, "")
+    return SQL_NUMERIC_ASSERTION_RULE
 
 
 def column_name_rule() -> str:
@@ -118,6 +135,8 @@ def metric_ref_rule() -> str:
         rule += SQL_MULTI_METRIC_RULE
     if settings.sql_join_rules_enabled:
         rule += SQL_JOIN_RULE
+    if settings.metric_gate_relaxed_enabled:
+        rule += SQL_UNREGISTERED_RULE
     return rule
 
 
@@ -308,7 +327,7 @@ def _build_snapshot_sql_generation_system_prompt(
             "可验证指标契约：",
             *contract_lines,
             metric_ref_rule(),
-            SQL_NUMERIC_ASSERTION_RULE,
+            numeric_assertion_rule(),
             SQL_DATE_RULE,
             "",
             "当前公司允许的表：",
@@ -377,6 +396,8 @@ def metric_contract_lines(
             f"- {definition.reference}: {definition.display_name}，"
             + "；".join(details)
         )
+    if not lines and runtime_settings().metric_gate_relaxed_enabled:
+        return ["- 无；快照没有已登记的可验证指标。"]
     return lines or ["- 无；快照没有已登记的可验证指标，必须说明数据不足。"]
 
 

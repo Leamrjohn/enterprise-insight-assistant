@@ -74,6 +74,12 @@ _PLAN_NULLABLE_FIELDS = (
 _MAX_CLARIFICATION_EXAMPLES = 3
 _REVIEW_HISTORY_TOKENS = 800
 _REVIEW_STATEMENT_CHARS = 200
+# W2-0: the check that marks such results runs in code, after this review.
+_UNREGISTERED_METRIC_NOTE = (
+    "候选的 metric_definition_ref 可以为空：没有一致登记指标的明细、名单、维度或其他统计，"
+    "结果会由系统标注“口径未登记”，不得仅因指标未登记而拒绝；"
+    "其余要求不变，仍不得用近似指标冒充用户要的指标。"
+)
 _REVIEW_HISTORY_NOTE = (
     "conversation_history 是用户在本会话更早说过的话，初始计划是看过它之后写的："
     "user_statements 按从早到晚排列，conversation_state 是系统记下的仍有效的范围要求，"
@@ -447,6 +453,8 @@ class SemanticReviewService:
         system_prompt = get_prompt_registry().render(
             "review.sql_system", other_tables_note=_OTHER_TABLES_NOTE
         )
+        if runtime_settings().metric_gate_relaxed_enabled:
+            system_prompt = f"{system_prompt}\n{_UNREGISTERED_METRIC_NOTE}"
         used = _tables_in_sql(candidate.sql)
         shown = (
             select_tables(catalog, [question]) | used

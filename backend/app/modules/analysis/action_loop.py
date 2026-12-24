@@ -38,11 +38,11 @@ from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
     SQL_DATE_RULE,
     SQL_NO_WRITE_RULE,
-    SQL_NUMERIC_ASSERTION_RULE,
     SQL_PURPOSE_RULE,
     column_name_rule,
     metric_contract_lines,
     metric_ref_rule,
+    numeric_assertion_rule,
     suspected_data_instruction,
 )
 from app.modules.analysis.data.tool_agent import (
@@ -216,7 +216,7 @@ def _build_system_prompt(
                 "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
                 *metric_contract_lines(catalog, brief=True, question=question),
                 metric_ref_rule(),
-                SQL_NUMERIC_ASSERTION_RULE,
+                numeric_assertion_rule(),
                 SQL_DATE_RULE,
                 "",
                 "当前公司可用业务表（字段用 describe_table 查看）：",
@@ -430,7 +430,7 @@ class _ActionLoopSession:
                     "repairable",
                     "sql_semantic_unsupported",
                 )
-            if metric_assessment.status != "supported":
+            if not metric_assessment.usable:
                 code = "metric_contract_" + metric_assessment.status
                 return ToolReply(
                     {"error": metric_assessment.reason}, "repairable", code

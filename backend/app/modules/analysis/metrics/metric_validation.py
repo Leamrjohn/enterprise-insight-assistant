@@ -3,16 +3,21 @@
 import re
 from dataclasses import dataclass, replace
 from datetime import date
+from decimal import Decimal
 
 import sqlglot
+from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_JOINS
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
     METRIC_DEFINITIONS,
+    UNIT_CONVERSIONS,
+    USABLE_METRIC_STATUSES,
     MetricDefinition,
     MetricUnit,
     get_metric_definition,
+    named_unit,
 )
 from sqlglot import exp
 from sqlglot.errors import ParseError, SqlglotError
@@ -26,6 +31,17 @@ class MetricQueryAssessment:
     lineage_columns: tuple[str, ...]
     # Set only when several declared metrics all passed; definition is then None.
     definitions: tuple[MetricDefinition, ...] = ()
+    # W2-0: the time column an unregistered query is limited by.
+    scope_time_column: str | None = None
+    # W2-0: shown aggregates that no declared metric covers.
+    undeclared: frozenset[str] = frozenset()
+    # W2-0: a column shows the metric in another unit; its name says which.
+    converted: bool = False
+
+    @property
+    def usable(self) -> bool:
+        """The query may run and its rows may be stated, marked if unregistered."""
+        return self.status in USABLE_METRIC_STATUSES
 
     @property
     def _metrics(self) -> tuple[MetricDefinition, ...]:
@@ -38,12 +54,16 @@ class MetricQueryAssessment:
     @property
     def unit(self) -> MetricUnit | None:
         """The unit all metrics share, if they share one."""
+        if self.converted:
+            return None
         units: set[MetricUnit] = {metric.unit for metric in self._metrics}
         return units.pop() if len(units) == 1 else None
 
     @property
     def time_column(self) -> str | None:
-        return self._metrics[0].time_column if self._metrics else None
+        if self._metrics:
+            return self._metrics[0].time_column
+        return self.scope_time_column
 
     @property
     def time_semantics(self) -> str | None:
@@ -148,6 +168,24 @@ def assess_metric_query(
     """
     declared = contract.metric_definition_ref if contract is not None else None
     references = [part.strip() for part in re.split("[,，、]", declared or "")]
+    if (
+        contract is not None
+        and len(references) == 1
+        and get_metric_definition(references[0]) is None
+        and runtime_settings().metric_gate_relaxed_enabled
+    ):
+        # Here, not above: that module is built on the checks of this one.
+        from app.modules.analysis.metrics.unregistered import (
+            assess_unregistered_query,
+        )
+
+        return assess_unregistered_query(
+            sql,
+            contract,
+            evaluation_scope=evaluation_scope,
+            catalog=catalog,
+            all_time=all_time,
+        )
     if contract is None or len(references) == 1:
         return _assess_one_metric(
             sql,
@@ -185,6 +223,8 @@ def assess_metric_query(
             for assessment in assessments
             if assessment.definition is not None
         ),
+        undeclared=frozenset.intersection(*(item.undeclared for item in assessments)),
+        converted=any(item.converted for item in assessments),
     )
 
 
@@ -282,7 +322,8 @@ def _assess_one_metric(
     # not carry a rewritten one (FILTER, * 2, CASE) in another column.
     aggregates = [node for node in aggregates if _is_reported(node)]
     if not aggregates or not all(
-        _reported_as_is(node, aliases, definition.time_column) for node in aggregates
+        _reported_as_is(node, aliases, definition.time_column, definition.unit)
+        for node in aggregates
     ):
         return MetricQueryAssessment(
             status="insufficient",
@@ -320,6 +361,10 @@ def _assess_one_metric(
     undeclared_reason = _undeclared_aggregate_reason(
         statement, aliases, definition, declared=aggregates, catalog=catalog
     )
+    if undeclared_reason is None and runtime_settings().metric_gate_relaxed_enabled:
+        undeclared_reason = _integer_division_reason(
+            statement, aliases
+        ) or misnamed_unit_reason(statement)
     if undeclared_reason is not None:
         return MetricQueryAssessment(
             status="insufficient",
@@ -373,6 +418,23 @@ def _assess_one_metric(
         reason="指标定义、业务时间列和 SQL 技术血缘一致。",
         definition=definition,
         lineage_columns=lineage_columns,
+        undeclared=_undeclared_figures(statement, aggregates),
+        converted=any(map(is_declared_conversion, statement.find_all(exp.Div))),
+    )
+
+
+def _undeclared_figures(
+    statement: exp.Select, declared: list[exp.Expression]
+) -> frozenset[str]:
+    declared_ids = {id(node) for node in declared}
+    return frozenset(
+        node.sql(dialect="postgres")
+        for node in statement.find_all(exp.AggFunc)
+        if id(node) not in declared_ids
+        and id(node.find_ancestor(exp.AggFunc)) not in declared_ids
+        # A total of a declared figure, the denominator of a share.
+        and id(node.this) not in declared_ids
+        and _is_reported(node)
     )
 
 
@@ -442,6 +504,8 @@ def _undeclared_aggregate_reason(
             or id(node.find_ancestor(exp.AggFunc)) in declared_ids
             or not _is_reported(node)
             or node.find_ancestor(exp.Where, exp.Having) is not None
+            # SUM(SUM(x)) OVER (): the inner aggregate is judged by itself.
+            or (is_plain_window(node.parent) and isinstance(node.this, exp.AggFunc))
         ):
             continue
         scope = node.find_ancestor(exp.Select) or statement
@@ -517,7 +581,8 @@ def _rewrites_metric_column(
     # A percentage may scale before dividing: x * 100.0 / y.
     scaled = node.parent
     if (
-        isinstance(scaled, exp.Mul)
+        not runtime_settings().metric_gate_relaxed_enabled
+        and isinstance(scaled, exp.Mul)
         and isinstance(scaled.parent, exp.Div)
         and scaled.arg_key == "this"
         and any(
@@ -527,7 +592,8 @@ def _rewrites_metric_column(
     ):
         node = scaled
     return not any(
-        _reported_as_is(node, aliases, metric.time_column) for metric in metrics
+        _reported_as_is(node, aliases, metric.time_column, metric.unit)
+        for metric in metrics
     )
 
 
@@ -545,8 +611,200 @@ def _is_reported(aggregate: exp.Expression) -> bool:
     return node.arg_key == "expressions"
 
 
+def _unwrapped(node: exp.Expression) -> exp.Expression:
+    while isinstance(node, (exp.Paren, exp.Cast)):
+        node = node.this
+    return node
+
+
+def is_number(node: exp.Expression) -> bool:
+    node = _unwrapped(node)
+    if isinstance(node, exp.Neg):
+        node = _unwrapped(node.this)
+    return isinstance(node, exp.Literal) and not node.is_string
+
+
+def _is_hundred(node: exp.Expression) -> bool:
+    node = _unwrapped(node)
+    return is_number(node) and node.is_number and Decimal(node.name) == 100
+
+
+def _to_decimal(node: exp.Expression) -> bool:
+    return isinstance(node, exp.Cast) and node.to.this in (
+        exp.DataType.Type.DECIMAL,
+        exp.DataType.Type.DOUBLE,
+        exp.DataType.Type.FLOAT,
+    )
+
+
+def scales_a_ratio(product: exp.Mul) -> bool:
+    """W2-0: x 100 over one whole ratio, once: 100.0 * a / b, a * 100 / b, a / b * 100.
+
+    Not one term of a numerator, nor a denominator: either is another number.
+    """
+    if _is_hundred(product.this) == _is_hundred(product.expression):
+        return False
+    figure = product.expression if _is_hundred(product.this) else product.this
+    if any(map(_is_hundred, figure.find_all(exp.Literal))):
+        return False
+    inner = figure
+    while (
+        isinstance(inner, exp.Paren)
+        or _to_decimal(inner)
+        # Rounded to a whole number first, a share would be 0 or 100.
+        or (
+            isinstance(inner, exp.Round)
+            and isinstance(inner.args.get("decimals"), exp.Literal)
+            and int(inner.args["decimals"].name) >= 2
+        )
+    ):
+        inner = inner.this
+    if isinstance(inner, exp.Div):
+        return True
+    top: exp.Expression = product
+    while isinstance(top.parent, exp.Paren) or (
+        top.parent is not None and _to_decimal(top.parent)
+    ):
+        top = top.parent
+    return isinstance(top.parent, exp.Div) and top.arg_key == "this"
+
+
+def is_plain_window(node: exp.Expression | None) -> bool:
+    """A total over a partition; ORDER BY or a frame makes it a running figure."""
+    return isinstance(node, exp.Window) and not (
+        node.args.get("order") or node.args.get("spec")
+    )
+
+
+def is_denominator(node: exp.Expression) -> bool:
+    while isinstance(node.parent, (exp.Nullif, exp.Paren, exp.Cast)):
+        if node.arg_key != "this":
+            return False
+        node = node.parent
+    return isinstance(node.parent, exp.Div) and node.arg_key == "expression"
+
+
+def is_declared_conversion(
+    division: exp.Div, units: tuple[MetricUnit, ...] = tuple(UNIT_CONVERSIONS)
+) -> bool:
+    """SUM(x) / 10000 AS "销售额（万元）": the catalog lists it and the name says so.
+
+    Only in the outermost SELECT, where no further query can rename the column.
+    """
+    if not runtime_settings().metric_gate_relaxed_enabled:
+        return False
+    divisor = _unwrapped(division.expression)
+    if not is_number(divisor) or not divisor.is_number:
+        return False
+    node: exp.Expression = division
+    while isinstance(node.parent, _VALUE_PRESERVING):
+        node = node.parent
+    if (
+        not isinstance(node, exp.Alias)
+        or not isinstance(node.parent, exp.Select)
+        or node.parent.parent is not None
+    ):
+        return False
+    return any(
+        Decimal(divisor.name) == size and named_unit(node.alias) == name
+        for unit in units
+        for size, name in UNIT_CONVERSIONS.get(unit, ())
+    )
+
+
+def misnamed_unit_reason(statement: exp.Select) -> str | None:
+    """A column called "销售额（万元）" must hold a declared conversion."""
+    for projection in statement.expressions:
+        if named_unit(projection.alias) and not any(
+            map(is_declared_conversion, projection.find_all(exp.Div))
+        ):
+            return (
+                f"列名 {projection.alias} 写了换算单位，但数值没有按指标目录声明的"
+                "换算得出；请直接查原单位，列名不要写万元或亿元。"
+            )
+    return None
+
+
+# Columns whose sums are known to have decimals, or known not to.
+_MONEY_COLUMNS = {
+    metric.aggregate_source_column
+    for metric in METRIC_DEFINITIONS.values()
+    if metric.unit == "CNY"
+}
+_WHOLE_COLUMNS = {
+    metric.aggregate_source_column
+    for metric in METRIC_DEFINITIONS.values()
+    if metric.unit != "CNY"
+}
+
+
+def loses_decimals(
+    division: exp.Div, aliases: dict[str, str], *, strict: bool = False
+) -> bool:
+    """PostgreSQL divides two integers into an integer: 3 / 10 is 0, not 0.3.
+
+    strict: a column of unknown type counts as an integer too.
+    """
+    unknown = False
+    for side in (division.this, division.expression):
+        for node in side.walk(prune=lambda n: isinstance(n, (exp.Where, exp.Select))):
+            if _picks_rows(node, side):
+                continue
+            if _to_decimal(node) or isinstance(node, exp.Avg):
+                return False
+            if isinstance(node, exp.Literal) and "." in node.name:
+                if node.is_number and node.find_ancestor(exp.AggFunc) is None:
+                    return False
+            elif isinstance(node, exp.Column) and not isinstance(
+                node.find_ancestor(exp.AggFunc), exp.Count
+            ):
+                name = _canonical_column(node, aliases)
+                if name in _MONEY_COLUMNS:
+                    return False
+                unknown = unknown or name not in _WHOLE_COLUMNS
+            elif isinstance(node, (exp.Select, exp.Subquery)):
+                unknown = True
+    return strict or not unknown
+
+
+def _picks_rows(node: exp.Expression, top: exp.Expression) -> bool:
+    """The node sits in a FILTER or CASE condition below top: it is no value."""
+    while node is not top and node.parent is not None:
+        child, node = node, node.parent
+        if isinstance(node, exp.Where) or (
+            isinstance(node, exp.If) and child is node.this
+        ):
+            return True
+    return False
+
+
+INTEGER_DIVISION_REASON = (
+    "两个整数相除会丢掉小数，请在除之前把分子写成 ::numeric 或先乘 100.0。"
+)
+
+
+def _integer_division_reason(
+    statement: exp.Select, aliases: dict[str, str]
+) -> str | None:
+    for division in statement.find_all(exp.Div):
+        if (
+            division.find_ancestor(exp.Where, exp.Having, exp.Order) is None
+            and division.find(exp.AggFunc) is not None
+            and loses_decimals(
+                division,
+                _select_table_aliases(division.find_ancestor(exp.Select) or statement)
+                or aliases,
+            )
+        ):
+            return INTEGER_DIVISION_REASON
+    return None
+
+
 def _reported_as_is(
-    aggregate: exp.Expression, aliases: dict[str, str], time_column: str
+    aggregate: exp.Expression,
+    aliases: dict[str, str],
+    time_column: str,
+    unit: MetricUnit,
 ) -> bool:
     """The aggregate reaches its SELECT unchanged, or as a figure derived from aggregates.
 
@@ -555,7 +813,11 @@ def _reported_as_is(
     denominator, optionally * 100) and a difference of aggregates are derived figures.
     A FILTER on the business time column alone splits periods (August vs July), the
     same as SUM(CASE WHEN order_date ... THEN amount END).
+
+    W2-0, when switched on: x 100 over a whole ratio in any order, a window total as
+    a denominator, and the unit conversions the catalog declares.
     """
+    relaxed = runtime_settings().metric_gate_relaxed_enabled
     node, in_ratio = aggregate, False
     while not isinstance(node.parent, exp.Select):
         child, node = node, node.parent
@@ -584,6 +846,19 @@ def _reported_as_is(
         ):
             in_ratio = True
             continue
+        if relaxed:
+            if (
+                (isinstance(node, exp.Mul) and scales_a_ratio(node))
+                or (isinstance(node, exp.Sum) and is_plain_window(node.parent))
+                or (is_plain_window(node) and is_denominator(node))
+                or (
+                    isinstance(node, exp.Div)
+                    and child is node.this
+                    and is_declared_conversion(node, (unit,))
+                )
+            ):
+                continue
+            return False
         other = node.expression if child is node.this else node.this
         if (
             in_ratio
