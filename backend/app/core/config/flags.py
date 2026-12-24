@@ -32,5 +32,8 @@ class FeatureFlags(ConfigDomain):
     # Whether a direct reply that states a figure is planned again or replaced, and
     # a declined question is told what can be asked (W3-4).
     direct_reply_check_enabled: bool = False
+    # Whether the plan's period also decides which document versions are valid, and an
+    # assumed period survives a replan (W3-5).
+    plan_period_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False

@@ -2,7 +2,9 @@
 
 from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.planner.period import plan_validity_window
 from app.modules.knowledge.agent import KnowledgeAgent
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.knowledge.tool_agent import ToolCallingKnowledgeAgent
 from app.modules.reporting.placeholders import fact_figures
 from app.modules.runtime.model_governance import model_node_scope
@@ -67,6 +69,15 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
                         fact_figures(state.get("data_result") or {})
                         if runtime_settings().number_placeholders_enabled
                         else None
+                    ),
+                    **(
+                        {
+                            "validity_window": plan_validity_window(
+                                question, state.get("plan"), business_today()
+                            ).to_parameter()
+                        }
+                        if runtime_settings().plan_period_enabled
+                        else {}
                     ),
                     **(
                         {"retry_context": state["retry_context"]}

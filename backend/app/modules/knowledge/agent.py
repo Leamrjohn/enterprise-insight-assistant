@@ -186,9 +186,9 @@ class KnowledgeAgent(Agent):
         parameters = {
             # From the user's question only: dates in confirmed facts describe
             # the data, not which rules apply.
-            "validity_window": resolve_validity_window(
-                input.question, business_today()
-            ).to_parameter(),
+            # W3-5: the node passes the plan's period when that is the one source.
+            "validity_window": input.context.get("validity_window")
+            or resolve_validity_window(input.question, business_today()).to_parameter(),
         }
         company_id = input.context.get("company_id")
         if company_id is not None:
