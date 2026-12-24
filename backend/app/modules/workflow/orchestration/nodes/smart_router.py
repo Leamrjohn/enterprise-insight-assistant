@@ -16,14 +16,18 @@ from app.modules.workflow.orchestration.router import (
     MAX_EXTERNAL_RETRIES,
     build_feedback,
     choose_next_action,
+    failure_fingerprint,
 )
 from app.modules.workflow.orchestration.state import WorkflowState
 
 RETRY_BUDGET_INSUFFICIENT = "retry_budget_insufficient"
 RETRY_COUNT_EXHAUSTED = "external_retry_budget_exhausted"
+REPEATED_FAILURE = "repeated_failure"
 # A round the router wanted to retry but could not: it was rejected, so it
 # must never publish as completed (decide_completion reads these reasons).
-BLOCKED_RETRY_REASONS = frozenset({RETRY_BUDGET_INSUFFICIENT, RETRY_COUNT_EXHAUSTED})
+BLOCKED_RETRY_REASONS = frozenset(
+    {RETRY_BUDGET_INSUFFICIENT, RETRY_COUNT_EXHAUSTED, REPEATED_FAILURE}
+)
 # shortcut: one round's cost per node, measured on p3b-default-v9-r1: calls per
 # round (data 2, knowledge 2, planner/reviewer 1) and p90 tokens per call
 # (model_call_records, task 5050-5440); recount if a node's repair loop changes.
@@ -121,8 +125,17 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
     retries = state.get("external_retry_count", 0)
     maximum = state.get("max_external_retries", MAX_EXTERNAL_RETRIES)
     rejected_by = reason
+    fingerprint = (
+        failure_fingerprint(state, action, reason) if action != "stop" else None
+    )
     if action != "stop" and retries >= maximum:
         action, reason = "stop", RETRY_COUNT_EXHAUSTED
+    # Decision 23: a retry that brought back the very same failure is not repeated.
+    if action != "stop" and any(
+        step.get("failure_fingerprint") == fingerprint
+        for step in state.get("loop_history") or []
+    ):
+        action, reason = "stop", REPEATED_FAILURE
     # P1: a retry the model budget cannot finish only fails later and loses
     # this round's result, so stop now instead.
     if action != "stop":
@@ -143,6 +156,8 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
             "reason": reason,
             "data_status": (state.get("data_result") or {}).get("status"),
             "knowledge_status": (state.get("knowledge_result") or {}).get("status"),
+            # Kept here because the history survives a new plan and a crash.
+            **({"failure_fingerprint": fingerprint} if fingerprint else {}),
         },
     ]
     if action == "stop":

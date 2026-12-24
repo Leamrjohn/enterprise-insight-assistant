@@ -184,6 +184,7 @@ ROUTING_TABLE: tuple[Rule, ...] = (
 |---|---|
 | 行为不变 | 先生成全部状态组合，比对旧 `choose_next_action` 和新表的结果（差异为 0） |
 | 重试有界 | 每个目标单独计数（`retry_data`、`retry_knowledge`、`replan` 都有上限），超限统一 `stop` |
+| 同样的失败不再重跑（已实现，W4-2） | `failure_fingerprint` 记下这一轮为什么失败、失败在什么上；重跑一次后又是同一个指纹就停，原因码 `repeated_failure`。换了 SQL、报错或校验结果的，照旧用到次数上限 |
 | 删除旧分支 | `router.py:112-168` 只在兼容旧检查点时需要；确认无进行中的旧任务后再删 |
 | 可解释 | 每次决策写规则编号和原因 |
 

@@ -62,6 +62,7 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     # The stops of workflow.lifecycle.publication; a test keeps the two in step.
     "retry_budget_insufficient": "incomplete",
     "external_retry_budget_exhausted": "incomplete",
+    "repeated_failure": "incomplete",
     "model_budget_exhausted": "incomplete",
     "task_deadline_exceeded": "incomplete",
     "task_attempts_exhausted": "incomplete",
