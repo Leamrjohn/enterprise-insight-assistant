@@ -17,7 +17,12 @@ from pydantic import ValidationError
 
 HEAD, TAIL = "Fakehead", "Faketail"
 FAKE = f"{HEAD}-not-a-key-{TAIL}"
-REQUIRED = {"database_password": "x", "business_database_password": "y"}
+# No env file: a failing test must not print a developer's real keys.
+REQUIRED = {
+    "database_password": "x",
+    "business_database_password": "y",
+    "_env_file": None,
+}
 
 
 def assert_no_key(text: str) -> None:
@@ -39,14 +44,14 @@ def output_hooks(monkeypatch):
         ({**REQUIRED, "jwt_secret": [FAKE]}, "jwt_secret"),
         ({**REQUIRED, "database_port": FAKE}, "database_port"),
         (
-            {"database_password": FAKE, "business_database_password": ""},
+            {**REQUIRED, "database_password": FAKE, "business_database_password": ""},
             "BUSINESS_DATABASE_PASSWORD must not be empty",
         ),
     ],
 )
 def test_validation_error_names_the_setting_but_not_its_value(values, reason):
     with pytest.raises(ValidationError, match=reason) as raised:
-        Settings(_env_file=None, **values)
+        Settings(**values)
 
     assert "input_value" not in str(raised.value)
     assert_no_key(f"{raised.value} {raised.value!r}")
@@ -138,12 +143,15 @@ def test_every_kind_of_secret_is_registered(monkeypatch):
         redis_url="redis://:fake%2Fredis@redis:6379/0",
     )
 
-    assert {
+    expected = {
         "fake-openai-key",
         "fake%2Fredis",
         "fake/redis",
         "fake-source-password",
-    } <= set(secret_values(settings))
+    }
+    # Keep the full list out of the assert: pytest would print real keys with it.
+    missing = expected.difference(secret_values(settings))
+    assert not missing
 
 
 def test_script_without_configured_logging_hides_keys():

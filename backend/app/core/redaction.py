@@ -41,8 +41,9 @@ def _print_uncaught(_kind, exc, _traceback) -> None:
 
 
 def hide_in_output(values: Iterable[str]) -> None:
-    """Hide these exact values in logs, and in the errors of a process without
-    configured logging (scripts, the tool service)."""
+    """Hide these exact values wherever redact_text runs, in uncaught errors, and in
+    the log of a script that sets up no logging.  A process that installs its own
+    plain handlers (tool service, metrics exporter, alembic) logs unredacted."""
     global _known_secrets
     # HTTP clients quote a rejected header with repr(), which escapes characters.
     forms = {form for value in values for form in (value.strip(), repr(value)[1:-1])}
