@@ -84,9 +84,13 @@ def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
         table, seen = _TOKENS_PER_CALL[node], sizes.get(node)
         if seen is None:
             return table
-        # Below the table only on a whole round.  Never for the Reviewer: a retry
-        # exists to show it evidence it has not read yet.
-        if node == "reviewer" or seen.calls < _ROUND_CALLS.get(node, 1):
+        # Below the table only on a whole round.  Never for the Reviewer, whom a
+        # retry shows evidence it has not read yet, nor for the plan review, whose
+        # node the action loop's SQL reviews share.
+        if (
+            node in ("reviewer", SEMANTIC_REVIEW_NODE)
+            or seen.calls < _ROUND_CALLS[node]
+        ):
             return max(table, seen.most_tokens)
         return seen.most_tokens
 
@@ -95,7 +99,7 @@ def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
         tokens += per_call(SEMANTIC_REVIEW_NODE)
     # The last call must fit as reserved, not as used, or the round is lost.
     output = frozen_max_output_tokens(get_settings().llm_max_output_tokens)
-    return tokens + max([output, *(seen.most_unused for seen in sizes.values())])
+    return tokens + max([output, *(seen.most_returned for seen in sizes.values())])
 
 
 def _keeps_other_side(state: WorkflowState, reason: str) -> bool:

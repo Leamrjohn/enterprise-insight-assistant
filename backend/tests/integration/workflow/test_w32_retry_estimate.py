@@ -28,7 +28,11 @@ def _call(db, task, node: str, tokens: int, *, unused: int = 0, **values) -> Non
             completion_tokens=100 if tokens else 0,
             reserved_prompt_tokens=tokens + unused,
             reserved_completion_tokens=0,
-            **{"result_category": "success", **values},
+            **{
+                "result_category": "success",
+                "billing_status": "settled",
+                **values,
+            },
         )
     )
     db.flush()
@@ -36,7 +40,7 @@ def _call(db, task, node: str, tokens: int, *, unused: int = 0, **values) -> Non
 
 @pytest.fixture
 def replan_needs(db_session, test_user, monkeypatch):
-    """The fewest tokens left with which the router still replans."""
+    """The fewest tokens left with which the router still starts another round."""
     monkeypatch.setattr(get_settings(), "retry_estimate_from_usage_enabled", True)
     task = create_task(db_session, user_id=test_user.id, question="估算")
     task.model_policy_snapshot = {
@@ -67,7 +71,7 @@ def replan_needs(db_session, test_user, monkeypatch):
                     **state,
                 }
             )
-        return result["routing_action"] == "replan"
+        return result["routing_action"] != "stop"
 
     def exactly(tokens: int, **state) -> bool:
         return retries(tokens, **state) and not retries(tokens - 1, **state)
@@ -94,9 +98,10 @@ def test_a_small_task_may_retry_where_the_table_would_stop_it(
     _call(db_session, task, "semantic_review", 1100)
     _call(db_session, task, "data", 1200)
     _call(db_session, task, "data", 1500)
-    # The Reviewer may read more next time, so it never goes below the table.
+    # The Reviewer may read more next time, and the action loop's SQL reviews
+    # share the plan review's node: neither goes below the table.
     _call(db_session, task, "reviewer", 900)
-    assert replan_needs.exactly(1000 + 1100 + 2 * 1500 + 3200 + OUTPUT)
+    assert replan_needs.exactly(1000 + 3000 + 2 * 1500 + 3200 + OUTPUT)
 
 
 def test_a_large_task_stops_where_the_table_would_let_it_run_dry(
@@ -115,8 +120,45 @@ def test_only_answered_model_calls_count(db_session, replan_needs) -> None:
     # Half a data round (no SQL review yet) may raise the estimate, not lower it.
     _call(db_session, task, "data", 1000)
     assert replan_needs.exactly(UNMEASURED_REPLAN)
+    _call(db_session, task, "knowledge", 9000)  # not in a data_only round
+    assert replan_needs.exactly(UNMEASURED_REPLAN)
     _call(db_session, create_task(db_session, task.user_id, "别的任务"), "data", 9000)
     assert replan_needs.exactly(UNMEASURED_REPLAN)
+
+
+def test_half_a_round_may_still_raise_the_estimate(db_session, replan_needs) -> None:
+    _call(db_session, replan_needs.task, "data", 4000)
+    assert replan_needs.exactly(UNMEASURED_REPLAN + 2 * (4000 - 2900))
+
+
+def test_a_call_without_a_price_counts_as_it_was_reserved(
+    db_session, replan_needs
+) -> None:
+    # The budget keeps the whole reservation of a call it cannot settle.
+    for _ in range(2):
+        _call(
+            db_session,
+            replan_needs.task,
+            "data",
+            1000,
+            unused=3000,
+            billing_status="unknown",
+        )
+    assert replan_needs.exactly(UNMEASURED_REPLAN + 2 * (4000 - 2900))
+
+
+def test_a_knowledge_retry_plans_nothing_again(replan_needs) -> None:
+    assert replan_needs.exactly(
+        2 * 2400 + 3200 + OUTPUT,
+        plan={"route": "hybrid"},
+        review_result={},
+        knowledge_outcome={
+            "status": "retryable_error",
+            "output": {},
+            "error_code": "knowledge_retrieval_failed",
+            "retry_hint": "retry",
+        },
+    )
 
 
 def test_the_last_call_must_fit_as_reserved(db_session, replan_needs) -> None:
