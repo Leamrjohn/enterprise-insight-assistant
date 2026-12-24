@@ -50,6 +50,7 @@ class DataEvidence(BaseModel):
     sql: str | None = None
     columns: list[str] = Field(default_factory=list)
     rows: list[list[object]] = Field(default_factory=list)
+    truncated: bool = False  # a system cap dropped rows (N-3)
     metric_assessment: "MetricAssessment | None" = None
     claim_assessment: "ClaimAssessment | None" = None
 

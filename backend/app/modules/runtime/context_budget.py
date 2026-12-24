@@ -62,6 +62,27 @@ def cap_data_rows(data_result: dict) -> dict:
     return {**data_result, "evidence": evidence}
 
 
+MODEL_FACT_ROWS = 5
+
+
+def first_facts(facts: list[Any]) -> list[dict]:
+    """The first facts of each query, for prompts and memories with tight budgets.
+
+    A report states more rows than this (FACT_ROWS); the knowledge prompts refuse
+    to answer when they do not fit, and an oversized memory is skipped whole.
+    """
+    seen: dict[tuple[str, ...], int] = {}
+    kept = []
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        source = tuple(fact.get("data_evidence_ids") or ())
+        seen[source] = seen.get(source, 0) + 1
+        if seen[source] <= MODEL_FACT_ROWS:
+            kept.append(fact)
+    return kept
+
+
 def cap_chunk_text(knowledge_result: dict) -> dict:
     """Shorten long chunks and mark them, so a model can't read absence as fact."""
     max_chars = runtime_settings().context_max_chunk_chars_when_compressed

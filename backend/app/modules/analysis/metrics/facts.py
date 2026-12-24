@@ -1,9 +1,11 @@
 """Deterministically derive facts from controlled data evidence only."""
 
 import re
+from typing import NamedTuple
 
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.reporting.schemas import ConfirmedFact, DataEvidence
+from app.modules.runtime.context_budget import MODEL_FACT_ROWS
 
 # Names any query may use; the SQL prompt lists them (sql_generation.py).
 GENERAL_COLUMN_NAMES = {
@@ -120,6 +122,7 @@ def build_data_evidence(data_result: dict) -> list[DataEvidence]:
                 sql=evidence.get("sql"),
                 columns=[str(column) for column in evidence.get("columns") or []],
                 rows=[list(row) for row in evidence.get("rows") or []],
+                truncated=bool(evidence.get("truncated")),
                 metric_assessment=evidence.get("metric_assessment"),
                 claim_assessment=evidence.get("claim_assessment"),
             )
@@ -127,12 +130,26 @@ def build_data_evidence(data_result: dict) -> list[DataEvidence]:
     return evidence_list
 
 
-FACT_ROWS = 5  # facts render this many rows; the report says so when there are more
+# W2-3: how much of the results a report states, in its facts and in its answer.
+# The row number equals the default of context_max_rows_when_compressed, which is
+# what the evidence review sees of a long result; nothing keeps the two in step.
+FACT_ROWS = 20
+FACT_CHARS = 4000
 
 
-def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFact]:
-    """No LLM is involved: a fact is a bounded rendering of one result row."""
-    facts: list[ConfirmedFact] = []
+class StatedRows(NamedTuple):
+    evidence: DataEvidence
+    rows: list[str]
+    cut: bool  # the result has more rows than are stated
+
+
+def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
+    """The rows a report states, for each result that may be stated at all.
+
+    Facts and answer text both read this, so they never list different rows.
+    """
+    stated: list[StatedRows] = []
+    used = 0
     for evidence in data_evidence:
         if (
             evidence.metric_assessment is not None
@@ -144,16 +161,33 @@ def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFa
             and evidence.claim_assessment.status in {"refuted", "irrelevant"}
         ):
             continue
-        for row in evidence.rows[:FACT_ROWS]:
-            if not evidence.columns or len(row) != len(evidence.columns):
-                continue
+        whole = [
+            row
+            for row in evidence.rows
+            if evidence.columns and len(row) == len(evidence.columns)
+        ]
+        rows: list[str] = []
+        for row in whole[:FACT_ROWS]:
+            text = render_data_fields(evidence.columns, row, _metric_ref(evidence))
+            # shortcut: each result states its first rows even past the limit, so
+            # huge cells can exceed it; cut cells if such columns appear.
+            if len(rows) >= MODEL_FACT_ROWS and used + len(text) > FACT_CHARS:
+                break
+            used += len(text)
+            rows.append(text)
+        stated.append(StatedRows(evidence, rows, len(rows) < len(whole)))
+    return stated
+
+
+def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFact]:
+    """No LLM is involved: a fact is a bounded rendering of one result row."""
+    facts: list[ConfirmedFact] = []
+    for evidence, rows, _cut in stated_rows(data_evidence):
+        for text in rows:
             facts.append(
                 ConfirmedFact(
                     fact_id=f"fact-{len(facts) + 1}",
-                    statement=(
-                        f"{render_evidence_purpose(evidence.purpose)}："
-                        f"{render_data_fields(evidence.columns, row, _metric_ref(evidence))}。"
-                    ),
+                    statement=f"{render_evidence_purpose(evidence.purpose)}：{text}。",
                     data_evidence_ids=[evidence.evidence_id],
                 )
             )

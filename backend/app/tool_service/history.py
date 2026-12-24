@@ -147,10 +147,11 @@ def report_search(
 def _render(report: dict[str, Any]) -> str:
     sections = [f"摘要：{report.get('executive_summary', '')}"]
     for title, items, field in (
+        # First, so that cutting a long export never hides what the report lacks.
+        ("限制", report.get("limitations"), "message"),
         ("已确认事实", report.get("confirmed_facts"), "statement"),
         ("假设", report.get("hypotheses"), "statement"),
         ("建议", report.get("recommendations"), "action"),
-        ("限制", report.get("limitations"), "message"),
     ):
         lines = [f"- {item[field]}" for item in items or [] if item.get(field)]
         if lines:

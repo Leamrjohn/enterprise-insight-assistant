@@ -41,6 +41,7 @@ from app.modules.runtime.context_budget import (
     EVIDENCE_REVIEW,
     EVIDENCE_REVIEW_V2,
     assemble,
+    first_facts,
 )
 from app.modules.runtime.model_governance import model_context_scope
 from app.modules.runtime.prompts import get_prompt_registry
@@ -504,6 +505,12 @@ class SemanticReviewService:
                     if key != "searched"
                 },
             }
+        # W2-3: the rows are in data_result; repeating all the stated ones here would
+        # get the document text shortened first.
+        report = {
+            **report,
+            "confirmed_facts": first_facts(report.get("confirmed_facts") or []),
+        }
         sentence_refs = runtime_settings().review_qualification_mode == "sentence_ref"
         qualification_rule = (
             "document_qualification_refs 只可填写已列引用 chunk 中方括号内的完整句子编号"
