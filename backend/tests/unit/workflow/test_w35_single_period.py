@@ -193,6 +193,16 @@ def test_a_replan_keeps_the_assumed_period_and_says_so(monkeypatch, switch, peri
     assert "2025-10 至 2025-12" in stated["message"]
 
 
+def test_a_period_compared_to_the_assumed_one_stays(monkeypatch, switch):
+    switch(True)
+    both = f"{QUARTER} compared_to 2025-07 to 2025-09"
+    update, _ = _replan(monkeypatch, ASSUMED, _plan(both))
+    assert update["plan"]["evaluation_scope"]["period"] == both
+    assert update["assumptions"] == ASSUMED["assumptions"]
+    window = plan_validity_window(QUESTION, update["plan"], TODAY)
+    assert window == ValidityWindow(date(2025, 7, 1), date(2025, 12, 31))
+
+
 def test_a_replan_that_asks_back_states_no_assumption(monkeypatch, switch):
     switch(True)
     update, _ = _replan(monkeypatch, ASSUMED, CLARIFY)
@@ -237,13 +247,19 @@ def test_a_replan_without_an_assumption_adds_none(monkeypatch, switch):
     assert update["plan"]["evaluation_scope"]["period"] == "2025-08"
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_plan_review_cannot_move_an_assumed_period(monkeypatch, switch, enabled):
+@pytest.mark.parametrize(
+    ("enabled", "resolved"),
+    [(False, QUESTION), (True, QUESTION), (True, "2025年8月哪类产品的利润最低？")],
+)
+def test_plan_review_cannot_move_an_assumed_period(
+    monkeypatch, switch, enabled, resolved
+):
     switch(enabled)
     seen: dict = {}
     reviewed = PlannerDecision.model_validate(
         _plan(
             "2025-08",
+            resolved_question=resolved,
             intent={"kind": "business_metric", "required_capabilities": ["利润"]},
         )
     )
@@ -256,9 +272,15 @@ def test_plan_review_cannot_move_an_assumed_period(monkeypatch, switch, enabled)
             return reviewed
 
     monkeypatch.setattr(planner, "SemanticReviewService", Review)
-    update = planner._planner_semantic_review_node(
+    step = planner._planner_semantic_review_node(
         {**ASSUMED, "plan": _plan(QUARTER)}  # type: ignore[typeddict-item]
-    ).update
+    )
+    update = step.update
+    if resolved != QUESTION:  # the review turned to other dates: ask the user
+        assert step.next_node == "planner_terminal_node"
+        assert update["assumptions"] == []
+        return
+    assert "assumptions" not in update
     period = update["plan"]["evaluation_scope"]["period"]
     assert period == (QUARTER if enabled else "2025-08")
     today = {"business_today": "2026-12-24"} if enabled else None

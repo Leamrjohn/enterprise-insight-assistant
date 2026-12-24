@@ -111,7 +111,9 @@ def with_assumed_period(plan: dict, assumption: dict, today: date) -> dict:
             "clarification_question": "请说明要分析的时间范围。",
             "clarification": {"missing_slots": ["time_range"], "examples": []},
         }
-    scope = plan.get("evaluation_scope") or {"entities": []}
+    scope: dict = plan.get("evaluation_scope") or {"entities": []}
+    if assumption["period"] in (scope.get("period") or "").split(" compared_to "):
+        return plan  # already there, alone or beside the period it is compared to
     return {**plan, "evaluation_scope": {**scope, "period": assumption["period"]}}
 
 
