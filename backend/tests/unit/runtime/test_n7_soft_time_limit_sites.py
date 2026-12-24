@@ -185,7 +185,7 @@ def test_the_memory_rerank_does_not_swallow_it():
             lambda db, record: tasks._queue_summary(db, record),
         ),
         (
-            "coverage_points",
+            "coverage_by_point",
             lambda db, record: tasks._save_coverage(db, record, {}, None),
         ),
     ],

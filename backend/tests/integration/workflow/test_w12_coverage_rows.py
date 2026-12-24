@@ -22,7 +22,16 @@ DATA = {
 DOWN = {"status": "failed", "error_code": "knowledge_invalid_output"}
 
 
-def _save(db, user, name, *, review_policy="auto", route="hybrid", knowledge=DOWN):
+def _save(
+    db,
+    user,
+    name,
+    *,
+    review_policy="auto",
+    route="hybrid",
+    knowledge=DOWN,
+    points=None,
+):
     """A task whose evidence went through the real Reviewer and router."""
     company = Company(name=name, review_policy=review_policy)
     db.add(company)
@@ -50,6 +59,7 @@ def _save(db, user, name, *, review_policy="auto", route="hybrid", knowledge=DOW
         "data_result": DATA,
         "knowledge_result": knowledge,
         "semantic_review_enabled": False,
+        "points": points,
     }
     if knowledge:  # what the Knowledge node writes beside its result
         state["knowledge_outcome"] = NodeOutcome(
@@ -83,6 +93,29 @@ def test_a_fully_covered_question_is_a_full_answer(db_session, test_user) -> Non
     )
     assert _rows(db_session) == [(task.id, "data", "evidence", None)]
     assert task.answer_result["kind"] == "full_answer"
+
+
+def test_a_split_question_has_rows_for_each_point(db_session, test_user) -> None:
+    points = [
+        # The model may name a source twice; the row's key allows it once.
+        {"point": "8月销售额", "sources": ["data", "data"]},
+        {"point": "8月销售下降的原因", "sources": ["data", "knowledge"]},
+    ]
+    task = _save(db_session, test_user, "coverage-points", points=points)
+    rows = db_session.query(TaskCoveragePoint).order_by(
+        TaskCoveragePoint.position, TaskCoveragePoint.source
+    )
+    assert [
+        (r.task_id, r.position, r.point, r.source, r.status, r.reason_code)
+        for r in rows
+    ] == [
+        (task.id, 1, "8月销售额", "data", "evidence", "point_not_checked"),
+        (task.id, 2, "8月销售下降的原因", "data", "evidence", "point_not_checked"),
+        (
+            *(task.id, 2, "8月销售下降的原因", "knowledge"),
+            *("unavailable", "knowledge_invalid_output"),
+        ),
+    ]
 
 
 def _review(db, user, task, decide):
@@ -170,7 +203,7 @@ def test_rows_that_cannot_be_saved_do_not_undo_the_answer(
     def broken(**_kwargs):
         db_session.execute(text("SELECT 1 FROM no_such_table"))
 
-    monkeypatch.setattr(analysis_tasks, "coverage_points", broken)
+    monkeypatch.setattr(analysis_tasks, "coverage_by_point", broken)
     task = _save(db_session, test_user, "coverage-broken")
     assert task.status == "completed"
     assert task.report is not None
@@ -183,6 +216,6 @@ def test_a_lost_connection_is_left_to_the_task_retry(
     def lost(**_kwargs):
         raise OperationalError("INSERT", {}, Exception("server closed"))
 
-    monkeypatch.setattr(analysis_tasks, "coverage_points", lost)
+    monkeypatch.setattr(analysis_tasks, "coverage_by_point", lost)
     with pytest.raises(OperationalError):
         _save(db_session, test_user, "coverage-lost")

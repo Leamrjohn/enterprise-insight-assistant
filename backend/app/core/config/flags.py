@@ -27,5 +27,7 @@ class FeatureFlags(ConfigDomain):
     number_placeholders_enabled: bool = False
     # Whether a report opens with how much of the question each source answered.
     report_coverage_opening_enabled: bool = False
+    # Whether the Planner sees what each source can answer and splits the question.
+    planner_points_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False

@@ -26,7 +26,10 @@ from app.modules.analysis.catalog.semantic_catalog import (
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.metrics.facts import GENERAL_COLUMN_NAMES
-from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
+from app.modules.analysis.metrics.metric_catalog import (
+    METRIC_DEFINITIONS,
+    MetricDefinition,
+)
 from app.modules.analysis.planner.facts import asks_current_balance
 from app.modules.runtime.context.engine import build_context, require_fit
 from app.modules.runtime.context.manifest import ContextManifest
@@ -320,29 +323,40 @@ def _build_snapshot_sql_generation_system_prompt(
     )
 
 
+def available_metrics(
+    catalog: SnapshotCatalog | None, question: str | None
+) -> list[MetricDefinition]:
+    """The registered metrics whose columns this snapshot opens.
+
+    question: lists an on_request metric (the balance) only when it asks for it.
+    None lists every metric; whoever answers a question must pass it.
+    """
+    return [
+        definition
+        for definition in METRIC_DEFINITIONS.values()
+        if not (
+            definition.on_request
+            and question is not None
+            and not asks_current_balance(question)
+        )
+        and (
+            catalog is None
+            or all(
+                _catalog_contains_column(catalog, column)
+                for column in definition.source_columns
+            )
+        )
+    ]
+
+
 def metric_contract_lines(
     catalog: SnapshotCatalog | None,
     *,
     brief: bool = False,
     question: str | None = None,
 ) -> list[str]:
-    """question: lists an on_request metric (the balance) only when it asks for it.
-
-    None lists every metric; whoever answers a question must pass it.
-    """
     lines = []
-    for definition in METRIC_DEFINITIONS.values():
-        if (
-            definition.on_request
-            and question is not None
-            and not asks_current_balance(question)
-        ):
-            continue
-        if catalog is not None and not all(
-            _catalog_contains_column(catalog, column)
-            for column in definition.source_columns
-        ):
-            continue
+    for definition in available_metrics(catalog, question):
         if brief:
             lines.append(f"- {definition.reference}: {definition.display_name}")
             continue
