@@ -179,7 +179,8 @@ def test_a_new_plan_starts_without_the_last_ones_points() -> None:
 
 
 def test_a_replan_that_does_not_split_leaves_no_old_points(monkeypatch) -> None:
-    # An empty result sends the graph back to the Planner once.
+    # Without a data_outcome the router takes its legacy path: an empty result
+    # sends the graph back to the Planner once.
     unsplit = AgentOutput(success=True, plan=_output())
     result = _run(monkeypatch, PLANNED, unsplit, data={"data_result": NO_ROWS})
     assert [step["action"] for step in result["loop_history"]] == ["replan", "stop"]
