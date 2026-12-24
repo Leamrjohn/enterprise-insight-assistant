@@ -14,6 +14,16 @@ from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
 
+def missing_columns(
+    contract: QueryContract | None, columns: list[object] | None
+) -> list[str]:
+    """Agreed columns a result lacks; none when it has no columns to compare."""
+    if contract is None or not columns:
+        return []
+    returned = {str(column) for column in columns}
+    return [name for name in contract.expected_columns if name not in returned]
+
+
 def assess_query_result(
     *,
     sql: str,
@@ -44,15 +54,13 @@ def assess_query_result(
             reason="查询结果的列数与记录内容不一致。",
         )
     if contract is not None:
-        missing_columns = [
-            column
-            for column in contract.expected_columns
-            if column not in normalized_columns
-        ]
-        if missing_columns:
+        if missing := missing_columns(contract, columns):
             return QueryResultAssessment(
                 status="invalid_result_shape",
-                reason="查询未返回约定的业务结果列：" + "、".join(missing_columns),
+                reason=(
+                    f"查询未返回约定的业务结果列：{'、'.join(missing)}；"
+                    f"实际返回的列：{'、'.join(normalized_columns)}"
+                ),
             )
         first_row = normalized_rows[0]
         assert isinstance(first_row, (list, tuple))

@@ -109,7 +109,7 @@ ALTER TABLE analysis_tasks ADD COLUMN semantic_model_id integer;  -- 随任务�
 | `BUSINESS_TABLES`（`semantic_catalog.py:18`） | `tables` |
 | `TABLE_TERMS`（`schema_selection.py:18`） | `tables.*.terms` |
 | `FILTER_VALUE_DEFINITIONS` | `columns.*.values` |
-| `_COLUMN_DISPLAY_NAMES`（`facts.py:5`） | `columns.*.display_name` |
+| `GENERAL_COLUMN_NAMES`、`_METRIC_SYNONYMS`（`metrics/facts.py`） | `columns.*.display_name` |
 
 **现有演示定义转成种子数据，** 内容不变，保证回放和评测的基线可比。
 

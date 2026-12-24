@@ -71,7 +71,8 @@ def _format_data_result(data_result: dict) -> str | None:
         if not columns or not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue
-        rendered_rows = [render_data_fields(columns, row) for row in rows]
+        metric_ref = (metric_assessment or {}).get("metric_definition_ref")
+        rendered_rows = [render_data_fields(columns, row, metric_ref) for row in rows]
         rendered_evidences.append(f"数据查询（{purpose}）：{'；'.join(rendered_rows)}")
 
     return "\n".join(rendered_evidences) or None

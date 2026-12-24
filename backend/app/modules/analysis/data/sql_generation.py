@@ -25,6 +25,7 @@ from app.modules.analysis.catalog.semantic_catalog import (
 )
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_candidate import SQLCandidate
+from app.modules.analysis.metrics.facts import GENERAL_COLUMN_NAMES
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
 from app.modules.analysis.planner.facts import asks_current_balance
 from app.modules.runtime.context.engine import build_context, require_fit
@@ -47,6 +48,10 @@ _REPAIR_GUIDANCE = {
         "必须严格采用指标口径中的聚合、固定筛选和业务时间列，"
         "且不得用 COALESCE 把空聚合改写成 0。"
     ),
+    "result_columns_missing": (
+        "上一次 SQL 能执行，但结果缺少 query_contract 约定的列。"
+        "expected_columns 保持不变，修改 SELECT 的列和别名，使每个约定的列名都逐字出现。"
+    ),
     "metric_contract_irrelevant": "上一次候选引用了未登记或不可验证的指标。",
     "metric_contract_incomplete": (
         "上一次候选未在 WHERE 条件中覆盖冻结的比较月份。"
@@ -58,6 +63,13 @@ _REPAIR_GUIDANCE = {
 SQL_ALIAS_RULE = (
     "每个会展示给用户的 SELECT 表达式都必须用中文业务别名，例如 "
     'COUNT(t.id) AS "订单数量"、SUM(t.amount) AS "销售额"；不要把英文原始字段名作为输出列名。'
+)
+# W2-6 (decision 58): the model names columns, code shows them in Chinese (facts.py).
+SQL_COLUMN_NAME_RULE = (
+    "每个输出列都必须用英文机器名作别名，只用小写字母和下划线，不带数字和日期；"
+    "登记指标的列用指标引用“/”前的部分，例如 revenue/v1 写成 SUM(o.total_amount) AS revenue；"
+    f"其余列优先用这些名字：{'、'.join(GENERAL_COLUMN_NAMES)}，都不合适时再起能说明含义的英文名。"
+    "expected_columns 必须与 SELECT 的别名逐字一致；中文名由系统显示，不要自己写。"
 )
 SQL_PURPOSE_RULE = "purpose 也必须是面向业务用户的简短中文说明，不得包含表名、字段名、SQL 或其他技术实现细节。"
 SQL_NO_WRITE_RULE = "禁止多条 SQL、Schema 或数据库前缀，以及任何写入或修改操作。"
@@ -80,6 +92,19 @@ SQL_DATE_RULE = (
     "业务时间列是 DATE 类型，按月存储的列存放当月 1 日；比较时写完整日期，"
     "例如 month = DATE '2025-08-01'，不要写 '2025-08'。"
 )
+
+
+def column_name_rule() -> str:
+    # Off by default: it changes prompts, so recorded replays would miss.
+    if runtime_settings().sql_machine_column_names_enabled:
+        return SQL_COLUMN_NAME_RULE
+    return SQL_ALIAS_RULE
+
+
+def _column_example() -> str:
+    if runtime_settings().sql_machine_column_names_enabled:
+        return "machine_name"
+    return "中文列名"
 
 
 def metric_ref_rule() -> str:
@@ -183,7 +208,8 @@ def build_sql_generation_system_prompt(
             "只返回 JSON 对象，不返回 Markdown 或额外文本。",
             (
                 'JSON 格式：{"sql": "...", "purpose": "...", "query_contract": '
-                '{"required_concepts":["..."],"expected_columns":["中文列名"],'
+                '{"required_concepts":["..."],'
+                f'"expected_columns":["{_column_example()}"],'
                 '"result_kind":"aggregate|records|comparison",'
                 '"empty_result_policy":"no_matching_records",'
                 '"metric_definition_ref":"...","time_scope_column":"..."}}'
@@ -263,13 +289,14 @@ def _build_snapshot_sql_generation_system_prompt(
                 "不要猜测字段含义。当快照不足以回答问题时，返回一个只查询可用字段的最小 SELECT，"
                 "并在 purpose 中用中文清楚说明缺少什么，绝不伪造结论。"
             ),
-            SQL_ALIAS_RULE,
+            column_name_rule(),
             SQL_PURPOSE_RULE,
             SQL_NO_WRITE_RULE,
             "只返回 JSON 对象，不返回 Markdown 或额外文本。",
             (
                 'JSON 格式：{"sql": "...", "purpose": "...", "query_contract": '
-                '{"required_concepts":["..."],"expected_columns":["中文列名"],'
+                '{"required_concepts":["..."],'
+                f'"expected_columns":["{_column_example()}"],'
                 '"result_kind":"aggregate|records|comparison",'
                 '"empty_result_policy":"no_matching_records",'
                 '"metric_definition_ref":"...","time_scope_column":"..."}}'
@@ -465,7 +492,8 @@ class SQLGenerationService:
                 f"{concepts_instruction}"
                 f"{scope_instruction}"
                 '重新生成完整 JSON：{"sql":"...","purpose":"...",'
-                '"query_contract":{"required_concepts":["..."],"expected_columns":["中文列名"],'
+                '"query_contract":{"required_concepts":["..."],'
+                f'"expected_columns":["{_column_example()}"],'
                 '"result_kind":"aggregate","empty_result_policy":"no_matching_records",'
                 '"metric_definition_ref":"...","time_scope_column":"..."}}。'
             )
@@ -474,12 +502,17 @@ class SQLGenerationService:
                 self._catalog, question=question
             )
         else:
+            result_columns = (
+                "机器名结果列"
+                if runtime_settings().sql_machine_column_names_enabled
+                else "中文结果列"
+            )
             prompt = (
                 "请针对以下用户问题生成候选 SQL。\n"
                 "<question>\n"
                 f"{inside_tag('question', question)}\n"
                 "</question>\n"
-                "同时在 query_contract 中说明回答该问题必需的业务概念、中文结果列、"
+                f"同时在 query_contract 中说明回答该问题必需的业务概念、{result_columns}、"
                 "结果类型、空结果策略、登记指标引用和业务时间列。\n"
                 f"{concepts_instruction}"
                 f"{scope_instruction}"
