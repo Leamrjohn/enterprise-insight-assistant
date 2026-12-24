@@ -104,6 +104,7 @@ def create_task(
         model_policy_snapshot={
             "primary_model": f"{settings.llm_provider}:{settings.llm_model}",
             "fallback_models": [],
+            **({"tier_models": tiers} if (tiers := settings.tier_models()) else {}),
             "require_json": False,
             "allow_tool_calling": False,
             "timeout_seconds": settings.llm_timeout_seconds,

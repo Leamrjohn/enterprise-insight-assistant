@@ -27,6 +27,7 @@ from app.modules.conversations.summary_update import (
 )
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import model_call_scope
+from app.modules.runtime.model_tiers import gateway_for
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.workflow.delivery.outbox import (
     claim_conversation_summary_event,
@@ -99,6 +100,7 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         node_name=SUMMARY.node,
         prompt_version=get_prompt_registry().prompt_set_version,
     ):
+        gateway = gateway_for(SUMMARY, gateway)
         result: Summarization | None = None
         if rewrite:
             everything = messages_to_summarize(

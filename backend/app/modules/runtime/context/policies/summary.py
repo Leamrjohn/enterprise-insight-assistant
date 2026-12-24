@@ -27,6 +27,7 @@ SUMMARY = ContextPolicy(
         "current_summary": SectionRule(required=True),
     },
     on_over_budget="reject",
+    tier="small",
 )
 # Calls a task may spend on its summary, outside its max_calls.
 SUMMARY_MAX_CALLS = 1

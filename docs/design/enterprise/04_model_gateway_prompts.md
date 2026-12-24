@@ -99,6 +99,8 @@ class ModelProfile:
 
 **整组配置档有版本（如 `default/3`）。** 建任务时连同内容复制进 `model_policy_snapshot`，运行中和恢复后都不变。这样也修复了“温度没有冻结”的问题。
 
+**已实现的分档（W3-2，2026-12-24，默认关）：** 每个调用的上下文策略（`ContextPolicy.tier`）写明用哪一档：`main` 做改变结果的事；`small` 做会话摘要和会话状态提议；`check` 核对文档回答，用和主模型不同的模型。`LLM_SMALL_MODEL`、`LLM_CHECK_MODEL` 写成 `供应商:模型名`，空着就用主模型；建任务时和价格表一起冻结进 `model_policy_snapshot.tier_models`，清空设置立即停用。该档模型超时、报错或返回的不是 JSON，都由主模型在剩余时间内重做一次，并在本进程内停用该档 10 分钟。走 LiteLLM 时模型名就是代理里的模型组。代码在 `backend/app/modules/runtime/model_tiers.py`。证据复核带记忆、规划复核带历史，仍用主模型。
+
 ### 2.2 调用流程（`ModelRouter.complete`）
 
 ```text

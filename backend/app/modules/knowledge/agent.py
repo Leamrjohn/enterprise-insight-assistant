@@ -35,11 +35,13 @@ from app.modules.runtime.context.engine import (
 )
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.knowledge import KNOWLEDGE_ANSWER
+from app.modules.runtime.context.policies.support import SUPPORT
 from app.modules.runtime.context_budget import first_facts
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_context_scope,
 )
+from app.modules.runtime.model_tiers import gateway_for
 from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 
 logger = logging.getLogger(__name__)
@@ -382,7 +384,7 @@ class KnowledgeAgent(Agent):
         if self._support_check:
             try:
                 outcome = check_support(
-                    gateway,
+                    gateway_for(SUPPORT, gateway),
                     question=input.question,
                     answer=answer,
                     evidences=evidences,

@@ -86,6 +86,24 @@ def test_only_a_task_with_a_frozen_state_gets_the_allowance(
     }
 
 
+def test_a_task_freezes_the_tier_models_only_when_set(
+    db_session, test_user, monkeypatch
+) -> None:
+    settings = get_settings().model_copy()
+    monkeypatch.setattr(workflow_repository, "get_settings", lambda: settings)
+
+    plain = create_task(db_session, user_id=test_user.id, question="不分档")
+    settings.llm_small_model = "minimax:MiniMax-M3.1-Flash"
+    tiered = create_task(db_session, user_id=test_user.id, question="分档")
+    settings.llm_small_model = ""
+
+    assert "tier_models" not in plain.model_policy_snapshot
+    assert tiered.model_policy_snapshot == {
+        **plain.model_policy_snapshot,
+        "tier_models": {"small": "minimax:MiniMax-M3.1-Flash"},
+    }
+
+
 def _reserve(node: str, outcomes: list) -> None:
     with model_node_scope(node):
         try:

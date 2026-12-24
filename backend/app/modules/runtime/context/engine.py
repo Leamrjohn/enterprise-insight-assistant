@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.core.config.model import ModelTier
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens as count_text_tokens
 from app.modules.runtime.context.manifest import (
@@ -54,6 +55,8 @@ class ContextPolicy:
     # Kept free for the model's answer.
     output_reserve_tokens: int = 0
     on_over_budget: Literal["reject", "clarify"] = "reject"
+    # Which model answers (W3-2, runtime/model_tiers.py); not part of the version.
+    tier: ModelTier = "main"
 
     @property
     def available_tokens(self) -> int:
