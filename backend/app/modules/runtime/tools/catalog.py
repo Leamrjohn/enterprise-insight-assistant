@@ -4,6 +4,7 @@ from app.modules.runtime.schemas import (
     CoreMemoryEditInputSchema,
     DataFlagSuspectInputSchema,
     DataFreshnessInputSchema,
+    DataWatermarkInputSchema,
     DimensionListInputSchema,
     DocIngestInputSchema,
     DocListInputSchema,
@@ -30,6 +31,7 @@ from app.modules.runtime.schemas import (
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.evidence import (
     DataFreshnessOutput,
+    DataWatermarkOutput,
     DimensionListOutput,
     DocListOutput,
     DocReadOutput,
@@ -141,6 +143,20 @@ TOOLS: tuple[ToolDefinition, ...] = (
             example={"metric": "销售额"},
             common_errors=("以为数据一定截止到今天",),
         ),
+    ),
+    # Worker-only, like memory_rerank: dates the business data for the report (W3-8).
+    ToolDefinition(
+        name="data_watermark",
+        # Longer than its own time limit plus one last connection and statement, so a
+        # slow business database never looks like an outage of the tool service.
+        timeout_ms=15_000,
+        contract_version="data_watermark/v1",
+        input_model=DataWatermarkInputSchema,
+        permission="data:catalog",
+        data_class="business_internal",
+        transport="mcp",
+        output_model=DataWatermarkOutput,
+        to_evidence=lookup_evidence,
     ),
     # T11a: the knowledge model browses the task's documents itself.
     ToolDefinition(

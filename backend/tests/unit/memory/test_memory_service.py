@@ -20,6 +20,7 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reporting.schemas import (
     DocumentCitation,
     FinalAnalysisReport,
+    Limitation,
     MetricAssessment,
 )
 from app.modules.workflow.models import AnalysisTask
@@ -366,10 +367,17 @@ def test_a_new_memory_stores_importance_and_validity_from_the_rules(
     )
     db_session.flush()
     report = _partial_report()
+    # W3-8: the data's date is about this report; later questions must not see it.
+    report.limitations.append(
+        Limitation(code="data_as_of", message="经营数据截至", next_step="重新提问")
+    )
 
     memory = persist_report_memory(db_session, task=task, report=report)
 
     assert memory is not None
+    assert [item["code"] for item in memory.content["limitations"]] == [
+        "insufficient_documents"
+    ]
     assert memory.importance == pytest.approx(memory_importance(report))
     assert memory.importance != 0.5
     assert memory.business_valid_until == business_today()

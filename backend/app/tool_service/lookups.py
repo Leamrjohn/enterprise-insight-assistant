@@ -7,9 +7,13 @@ the choices, so the model can correct it.
 """
 
 from collections.abc import Callable
+from time import monotonic
 from typing import Any
 
-from app.modules.analysis.catalog.semantic_catalog import FILTER_VALUE_DEFINITIONS
+from app.modules.analysis.catalog.semantic_catalog import (
+    FILTER_VALUE_DEFINITIONS,
+    TIME_COLUMNS,
+)
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_tool import SQLTool
 from app.modules.analysis.metrics.metric_catalog import (
@@ -20,6 +24,17 @@ from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from app.modules.organizations.models import BusinessDataSource
 
 MAX_VALUES = 50
+# W3-8: a watermark is a note on the report, so it may not hold up the answer.
+# shortcut: a table too big to count in this time never gets a date; estimate its
+# rows from the database statistics when a customer has one.
+WATERMARK_TABLE_MS = 2_000
+WATERMARK_SECONDS = 5
+# What one table's own trouble looks like; the other tables can still be read.
+_ONE_TABLE_FAILED = {
+    "sql_statement_timeout",
+    "sql_statement_rejected",
+    "business_db_permission_denied",
+}
 
 Handler = Callable[[dict[str, Any]], Any]
 ReadOnlySQL = Callable[[str], ToolOutput]
@@ -84,9 +99,11 @@ def _describe(definition: MetricDefinition) -> dict[str, Any]:
     return description
 
 
-def _readonly_sql(source: BusinessDataSource, catalog: SnapshotCatalog) -> ReadOnlySQL:
+def _readonly_sql(
+    source: BusinessDataSource, catalog: SnapshotCatalog, **limits: int
+) -> ReadOnlySQL:
     tool = SQLTool(data_source=source, snapshot_catalog=catalog)
-    return lambda sql: tool.execute(ToolInput(parameters={"sql": sql}))
+    return lambda sql: tool.execute(ToolInput(parameters={"sql": sql, **limits}))
 
 
 def metric_lookup(source: BusinessDataSource, catalog: SnapshotCatalog) -> Handler:
@@ -165,5 +182,34 @@ def data_freshness(source: BusinessDataSource, catalog: SnapshotCatalog) -> Hand
                 }
             )
         return {"metrics": coverage}
+
+    return run
+
+
+def data_watermark(source: BusinessDataSource, catalog: SnapshotCatalog) -> Handler:
+    """W3-8: the newest date and the row count of every dated table, for the worker."""
+    run_sql = _readonly_sql(source, catalog, _runtime_timeout_ms=WATERMARK_TABLE_MS)
+
+    def run(_arguments: dict[str, Any]) -> Any:
+        stop_at = monotonic() + WATERMARK_SECONDS
+        tables: dict[str, dict[str, Any]] = {}
+        for table, (column, _label) in TIME_COLUMNS.items():
+            if not _has(catalog, f"{table}.{column}"):
+                continue
+            if monotonic() >= stop_at:
+                break
+            result = run_sql(
+                f"SELECT MAX({column}) AS latest, COUNT(*) AS row_count FROM {table}"
+            )
+            if result.success:
+                latest, rows = result.data["rows"][0]
+                # Text: it is compared with a value that went through JSON.
+                tables[table] = {
+                    "latest": None if latest is None else str(latest),
+                    "rows": rows,
+                }
+            elif result.error_code not in _ONE_TABLE_FAILED:
+                return result
+        return {"tables": tables}
 
     return run

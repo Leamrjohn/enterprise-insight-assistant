@@ -195,6 +195,16 @@ class ToolRuntime:
         self._breaker_store = breaker_store
         self.gateway = ToolGateway(self)
 
+    @property
+    def attempt_id(self) -> int:
+        return self._attempt.id
+
+    def calls_left(self) -> int:
+        """How many more tool calls the task may make, for a call it can do without."""
+        task = self._task()
+        budget = ToolBudget.model_validate(task.tool_budget_snapshot)
+        return budget.max_calls - int((task.tool_budget_usage or {}).get("calls", 0))
+
     def wrap(self, tool: Tool) -> RuntimeTool:
         self.gateway.register(tool)
         return RuntimeTool(self.gateway, tool)

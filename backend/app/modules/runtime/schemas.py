@@ -65,6 +65,12 @@ class DataFreshnessInputSchema(BaseModel):
     )
 
 
+class DataWatermarkInputSchema(BaseModel):
+    """Worker-only: every dated table of the task's source (never shown to the model)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 def _registered_tool_names() -> tuple[str, ...]:
     # Imported here: the catalog itself imports the input schemas above.
     from app.modules.runtime.tools.registry import default_registry

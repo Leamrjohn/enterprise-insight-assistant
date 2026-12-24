@@ -18,7 +18,7 @@ def evidence_sql(data_result: Any) -> list[str]:
     ]
 
 
-def _tables(sql_texts: list[str]) -> set[str]:
+def tables_read(sql_texts: list[str]) -> set[str]:
     tables: set[str] = set()
     for text in sql_texts:
         try:
@@ -34,7 +34,7 @@ def suspected_limitations(
     marks: list[dict[str, Any]], sql_texts: list[str]
 ) -> list[dict[str, str]]:
     """One limitation per labelled cell whose table the evidence SQL read."""
-    used = _tables(sql_texts)
+    used = tables_read(sql_texts)
     return [
         {
             "code": "suspected_data",
