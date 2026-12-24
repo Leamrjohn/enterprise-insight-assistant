@@ -94,8 +94,13 @@ def _validate_final_answer(
     data_result: dict,
     knowledge_evidences: list[dict],
     citation_validator: Callable[..., tuple[bool, list[int]]] | None,
+    searched: str = "",
 ) -> tuple[bool, dict]:
-    """Run deterministic guards after composition, before exposing model-derived text."""
+    """Run deterministic guards after composition, before exposing model-derived text.
+
+    ``searched`` is the sentence code wrote about the searched documents: a year in
+    a document's name is no business figure, so only the number check skips it.
+    """
     citation_required = bool(knowledge_evidences)
     schema_valid, schema_errors = validate_schema(
         answer,
@@ -103,7 +108,7 @@ def _validate_final_answer(
         citation_required=citation_required,
     )
     numbers_valid, number_errors = validate_numbers(
-        answer,
+        answer.replace(searched, "") if searched else answer,
         data_result,
         knowledge_evidences=knowledge_evidences,
     )
@@ -414,6 +419,11 @@ class ReviewerAgent(Agent):
         knowledge_failed = knowledge_result.get("status") == "failed"
         knowledge_evidences = knowledge_result.get("evidences") or []
         knowledge_answer = knowledge_result.get("answer")
+        searched = (
+            knowledge_result["attempts"]["searched"]["statement"]
+            if knowledge_result.get("error_code") == "knowledge_confirmed_none"
+            else ""
+        )
         citation_chunk_ids = [
             evidence["chunk_id"]
             for evidence in knowledge_evidences
@@ -797,7 +807,7 @@ class ReviewerAgent(Agent):
                 else "未检索到足够的文档证据，未对原因作出结论。"
             )
             # 提前-1: the question may not be about a decline.
-            answer = f"{data_summary}\n无法根据现有文档说明原因。"
+            answer = f"{data_summary}\n{searched or '无法根据现有文档说明原因。'}"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
@@ -805,6 +815,7 @@ class ReviewerAgent(Agent):
                 data_result=data_result,
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
+                searched=searched,
             )
             return AgentOutput(
                 success=True,
@@ -954,7 +965,7 @@ class ReviewerAgent(Agent):
             )
 
         if knowledge_answer and not knowledge_failed:
-            answer = "未检索到可验证引用，无法根据现有文档形成原因判断。"
+            answer = searched or "未检索到可验证引用，无法根据现有文档形成原因判断。"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
@@ -962,6 +973,7 @@ class ReviewerAgent(Agent):
                 data_result=data_result,
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
+                searched=searched,
             )
             return AgentOutput(
                 success=True,

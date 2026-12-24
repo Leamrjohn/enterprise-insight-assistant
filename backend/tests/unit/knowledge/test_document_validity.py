@@ -267,7 +267,7 @@ def test_agent_takes_the_window_from_the_question_not_the_facts():
         )
     )
     assert seen[0]["validity_window"] == ["2024-06-01", "2024-06-30"]
-    assert "2025年3月" in seen[0]["question"]
+    assert seen[0]["question"] == "2024年6月时报销上限是多少？"
 
 
 def test_tool_rejects_a_malformed_window_before_touching_the_database():

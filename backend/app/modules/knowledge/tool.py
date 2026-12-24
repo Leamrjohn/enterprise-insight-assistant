@@ -240,6 +240,7 @@ class RAGTool(Tool):
                         "status": "insufficient_evidence",
                         "answer": "无法回答：资料不足",
                         "evidences": [],
+                        **({"degraded": True} if degraded else {}),
                         # antigravity #2009: here above all the user must hear
                         # that a chosen document was not searched.
                         **({"unindexed_document_ids": unindexed} if unindexed else {}),
@@ -277,6 +278,16 @@ class RAGTool(Tool):
                             "effective_from": evidence.effective_from,
                             "effective_to": evidence.effective_to,
                             "applies_to": evidence.applies_to,
+                            # W2-2: what the report's citation freezes.
+                            "source": {
+                                "document_name": evidence.document_name,
+                                "version_number": evidence.version_number,
+                                "page_number": evidence.page_number,
+                                "effective_from": evidence.effective_from,
+                                "effective_to": evidence.effective_to,
+                                "document_sha256": evidence.document_sha256,
+                                "content_sha256": evidence.content_sha256,
+                            },
                         }
                         for evidence in evidences
                     ],

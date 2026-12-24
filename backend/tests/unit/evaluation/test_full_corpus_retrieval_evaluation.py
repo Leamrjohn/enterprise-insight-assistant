@@ -31,7 +31,6 @@ from app.modules.knowledge.rag.reranker import (
     rerank_evidences,
 )
 from app.modules.knowledge.rag.retrieval import retrieve_evidence
-from app.modules.knowledge.schemas import RetrievalBrief
 from app.modules.organizations.models import Company
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
@@ -429,10 +428,9 @@ def test_frozen_east_contract_document_is_retrievable_for_its_gold_question(
     db_session.flush()
 
     settings = get_settings()
-    retrieval_query = RetrievalBrief(question=question).render_query()
     candidates = retrieve_evidence(
         db_session,
-        retrieval_query,
+        question,
         company.id,
         LocalEmbeddingProvider(),
         top_k=settings.rag_retrieval_top_k,
@@ -441,7 +439,7 @@ def test_frozen_east_contract_document_is_retrievable_for_its_gold_question(
         chunk_strategies=BASELINE_RETRIEVAL_POLICY.chunk_strategies,
     )
     reranked = rerank_evidences(
-        retrieval_query,
+        question,
         candidates,
         LocalCrossEncoderReranker(settings.reranker_model),
         top_k=settings.rag_rerank_top_k,
@@ -450,7 +448,7 @@ def test_frozen_east_contract_document_is_retrievable_for_its_gold_question(
         "FROZEN_EAST_CONTRACT_RETRIEVAL "
         f"candidates={len(candidates)} reranked={len(reranked)} "
         f"scores={[round(item.rerank_score or item.score, 4) for item in reranked]} "
-        f"sufficient={check_sufficiency(reranked, question=retrieval_query, min_avg_score=settings.rag_rerank_min_score)}"
+        f"sufficient={check_sufficiency(reranked, question=question, min_avg_score=settings.rag_rerank_min_score)}"
     )
     assert candidates
     assert reranked

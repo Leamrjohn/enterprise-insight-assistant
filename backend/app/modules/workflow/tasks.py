@@ -47,8 +47,6 @@ from app.modules.conversations.state import (
 from app.modules.conversations.state_update import set_subject
 
 # 导入所有模型确保 SQLAlchemy 能解析外键
-from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.models import Documents
 from app.modules.evaluation.result_fingerprint import (
     result_fingerprint_from_data_result,
     revenue_month_comparison_fingerprint_from_data_result,
@@ -74,7 +72,7 @@ from app.modules.organizations.models import (
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
 from app.modules.reporting.validation import ReportValidationError, validate_report
-from app.modules.reviews.service import create_review_request
+from app.modules.reviews.service import citable_chunk_ids, create_review_request
 from app.modules.runtime.model_governance import (
     ExecutionLeaseLost,
     ModelBudgetExceeded,
@@ -140,31 +138,15 @@ DEADLINE_GRACE_SECONDS = 2 * execution_heartbeat_interval_seconds()
 MISSED_SIGNAL_SECONDS = 5
 
 
-def _frozen_allowed_chunk_ids(db, *, task_id: int) -> set[int] | None:
+def _frozen_allowed_chunk_ids(
+    db, *, task_id: int, company_id: int | None = None, report: dict | None = None
+) -> set[int] | None:
     """Return the persisted scope; an empty scope denies every chunk."""
     if not hasattr(db, "query"):
         return None
-    document_ids = [
-        row[0]
-        for row in (
-            db.query(AnalysisTaskDocument.document_id)
-            .filter(AnalysisTaskDocument.task_id == task_id)
-            .all()
-        )
-    ]
-    return {
-        row[0]
-        for row in (
-            db.query(DocumentChunk.id)
-            .join(Documents, Documents.id == DocumentChunk.document_id)
-            .filter(
-                DocumentChunk.document_id.in_(document_ids),
-                # A document retired after approval is not published from.
-                Documents.retired_at.is_(None),
-            )
-            .all()
-        )
-    }
+    return citable_chunk_ids(
+        db, task_id=task_id, company_id=company_id, report=report or {}
+    )
 
 
 # Where a held task keeps its conversation state until approval.
@@ -604,7 +586,12 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
         # keeps its own reason (and stays retryable) instead.
         validate_report(
             copy.deepcopy(state["review_result"]["report"]),
-            allowed_chunk_ids=_frozen_allowed_chunk_ids(db, task_id=record.id),
+            allowed_chunk_ids=_frozen_allowed_chunk_ids(
+                db,
+                task_id=record.id,
+                company_id=record.company_id,
+                report=state["review_result"]["report"],
+            ),
         )
     except ReportValidationError:
         return False
@@ -798,10 +785,15 @@ def _save_workflow_result(
                 evidence_sql(workflow_result.get("data_result")),
             ),
         ]
-    allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
     report = None
     report_rejected = False
     if isinstance(raw_report, dict):
+        allowed_chunk_ids = _frozen_allowed_chunk_ids(
+            db,
+            task_id=record.id,
+            company_id=getattr(record, "company_id", None),
+            report=raw_report,
+        )
         try:
             report = validate_report(raw_report, allowed_chunk_ids=allowed_chunk_ids)
         except ReportValidationError as exc:
@@ -888,6 +880,7 @@ def _save_workflow_result(
         render_mode=render_mode,
         suspected_data_present=suspected_data_present,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -898,6 +891,7 @@ def _save_workflow_result(
         outcome=(terminal_result or {}).get("outcome"),
         report=report,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
     error_message = (
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
@@ -982,7 +976,9 @@ def _publish_approved_draft(
     draft = result_data.get("report_draft")
     if draft is None:
         raise ValueError("approved review task is missing its report draft")
-    allowed_chunk_ids = _frozen_allowed_chunk_ids(db, task_id=record.id)
+    allowed_chunk_ids = _frozen_allowed_chunk_ids(
+        db, task_id=record.id, company_id=record.company_id, report=draft
+    )
     report = validate_report(draft, allowed_chunk_ids=allowed_chunk_ids)
     if report.status not in ("completed", "partial"):
         raise ValueError("approved review draft is not a publishable report")
@@ -1004,7 +1000,9 @@ def _publish_approved_draft(
     # report without an answer does not make it one.
     ended = (
         "completed"
-        if report_has_answer(report, result_data.get("data_result"))
+        if report_has_answer(
+            report, result_data.get("data_result"), result_data.get("knowledge_result")
+        )
         else "incomplete"
     )
     approved = CompletionDecision(
@@ -1019,6 +1017,7 @@ def _publish_approved_draft(
         outcome=(result_data.get("terminal_result") or {}).get("outcome"),
         report=report,
         data_result=result_data.get("data_result"),
+        knowledge_result=result_data.get("knowledge_result"),
     )
     summary = result_data.get("answer") or report.executive_summary
     if not finish_execution(

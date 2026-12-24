@@ -1,7 +1,9 @@
+from dataclasses import replace
 from datetime import date
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import EmbeddingError, VectorSearchError
+from app.modules.documents.chunk_repository import passage_versions
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.rrf import fuse_rrf
 from app.modules.documents.search_tokens import TOKENIZERS
@@ -121,14 +123,23 @@ def retrieve_evidence(
                         ),
                     )
                 )
+        if len(routes) == 1:
+            label, rows = routes[0]
+            found = [_evidence(row, (label,)) for row in rows]
+        else:
+            found = _fuse_routes(routes)[:top_k]
+        versions = (
+            passage_versions(
+                db, company_id=company_id, chunk_ids=[e.chunk_id for e in found]
+            )
+            if found
+            else {}
+        )
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
     except Exception as exc:
         raise VectorSearchError("Failed to search document vectors") from exc
-    if len(routes) == 1:
-        label, rows = routes[0]
-        return [_evidence(row, (label,)) for row in rows]
-    return _fuse_routes(routes)[:top_k]
+    return [replace(e, **versions.get(e.chunk_id, {})) for e in found]
 
 
 def _evidence(row: dict, labels: tuple[str, ...]) -> EvidenceRef:
