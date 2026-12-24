@@ -2,10 +2,11 @@ from collections.abc import Generator
 from contextlib import suppress
 
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import URL, create_engine, event, text
+from sqlalchemy import URL, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.settings import get_settings
+from app.db.engine import create_value_free_engine
 
 settings = get_settings()
 
@@ -18,7 +19,7 @@ database_url = URL.create(
     database=settings.database_name,
 )
 
-engine = create_engine(
+engine = create_value_free_engine(
     database_url,
     echo=settings.database_echo,
     pool_pre_ping=True,
