@@ -23,6 +23,12 @@ MessageStatus = Literal[
 ]
 
 
+# The Planner restates the question in at most 1000 (resolved_question), and 2000
+# Chinese characters alone already exceed its prompt budget.  Long history on top
+# can still make a shorter question fail there.
+MAX_QUESTION_CHARS = 1000
+
+
 class ConversationCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -33,7 +39,7 @@ class ConversationCreate(BaseModel):
 class ConversationMessageCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    content: str = Field(min_length=1)
+    content: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     document_ids: list[int] | None = None
     artifact_version_ids: list[int] = Field(default_factory=list, max_length=20)
     # Decision 57: the user's own "deep analysis" switch for this question.

@@ -8,6 +8,7 @@ from app.core.settings import get_settings
 from app.db.clock import database_now
 from app.db.session import set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
+from app.modules.conversations.repository import get_recent_context_messages
 from app.modules.conversations.summary import empty_summary, load_summary, save_summary
 from app.modules.runtime.model_governance import reserve_model_call
 from app.modules.workflow import summary_tasks, tasks
@@ -123,6 +124,37 @@ def test_the_messages_that_left_the_window_are_summarized_and_charged(
 
     # Nothing new has left the window, so the next run calls nothing.
     assert run_summary(db_session, task.id, FakeGateway([])) == "up_to_date"
+
+
+def test_the_summary_counts_the_same_messages_as_the_planner(db_session) -> None:
+    """W3-3: notices about failed, cancelled or held answers are not history."""
+    task = _task(db_session, 12)
+    before = _ids(db_session, task)
+    for status in ("failed", "cancelled", "incomplete", "awaiting_review"):
+        db_session.add(
+            ConversationMessage(
+                conversation_id=task.conversation_id,
+                role="assistant",
+                content=f"提示：{status}",
+                status=status,
+            )
+        )
+    db_session.flush()
+    newest = _ids(db_session, task)[-1]
+    gateway = FakeGateway([{"text": "要点", "source_message_ids": [before[0]]}])
+
+    assert run_summary(db_session, task.id, gateway) == "saved"
+    assert "提示：" not in gateway.prompts[0]
+    # What the summary covers ends right where the next question's history starts.
+    planner = get_recent_context_messages(
+        db_session,
+        conversation_id=task.conversation_id,
+        before_message_id=newest + 1,
+        limit=8,
+    )
+    assert [m.id for m in planner] == before[4:]
+    covered = load_summary(db_session, task.conversation_id).summary["covered_through"]
+    assert covered == before[3]
 
 
 def test_a_task_without_the_allowance_is_skipped(db_session) -> None:
