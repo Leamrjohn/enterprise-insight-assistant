@@ -799,8 +799,8 @@ def reserve_model_call(
     own_allowance = _own_allowance(budget, scope.node_name)
     answer_calls = _answer_calls(budget, usage)
     if own_allowance is not None:
-        key, name = own_allowance
-        allowed = int(budget.get(key, 0))
+        allowance_key, name = own_allowance
+        allowed = int(budget.get(allowance_key, 0))
         if node_calls >= allowed + (allowed > 0 and _replaces_failed_tier.get()):
             raise ModelBudgetExceeded(f"{name} exhausted")
     else:
