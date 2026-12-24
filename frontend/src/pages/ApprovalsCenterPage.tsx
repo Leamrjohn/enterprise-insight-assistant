@@ -337,6 +337,7 @@ export function ApprovalsCenterPage({
                                 <li key={i}>
                                   {h.statement}
                                   {h.unverified && !h.statement?.includes("未核验") && "（未核验）"}
+                                  {h.reasoning && `（依据：${h.reasoning}）`}
                                 </li>
                               ))}
                             </ul>
@@ -385,7 +386,7 @@ export function ApprovalsCenterPage({
                           ?.filter((r) => r.kind === "direction")
                           .map((r, i) => (
                             <li key={i}>
-                              {r.action}（验证方法：{r.verification_metric}）
+                              {r.action}（{r.rationale}；验证方法：{r.verification_metric}）
                             </li>
                           ))}
                       </DraftSection>

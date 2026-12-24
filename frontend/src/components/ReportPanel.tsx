@@ -236,6 +236,7 @@ export function ReportView({
         statement?: string;
         action?: string;
         rationale?: string;
+        reasoning?: string | null;
         support_level?: string;
         unverified?: boolean;
         priority?: string;
@@ -318,7 +319,9 @@ export function ReportView({
               {items.map((item, idx) => (
                 <li key={`${key}-${idx}`}>
                   <strong>{item.statement || item.action}</strong>
-                  {item.rationale && <span className="v3-report-rationale">{item.rationale}</span>}
+                  {(item.rationale || item.reasoning) && (
+                    <span className="v3-report-rationale">{item.rationale || item.reasoning}</span>
+                  )}
                   {key === "directions" && (
                     <span className="v3-report-rationale">验证方法：{item.verification_metric}</span>
                   )}

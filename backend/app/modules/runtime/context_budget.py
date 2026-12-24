@@ -148,7 +148,7 @@ _REPORT_FIELDS = (
 # knowledge_result, which are in the same payload.
 EVIDENCE_REVIEW = ContextPolicy(
     node="evidence_review",
-    version="evidence_review/1",
+    version="evidence_review/1.1",
     budget_tokens=4000,
     sections={
         "data_result": Section(
@@ -160,6 +160,7 @@ EVIDENCE_REVIEW = ContextPolicy(
         ),
         "deterministic_report": Section(fields=_REPORT_FIELDS),
         "memories_used": Section(),
+        "inferences": Section(),  # W2-3: only when a model wrote some
         "plan": Section(fields=_PLAN_FIELDS),
         "question": Section(),
     },
@@ -169,6 +170,6 @@ EVIDENCE_REVIEW = ContextPolicy(
 # Counting it starts compression earlier, so shadow only records /2.
 EVIDENCE_REVIEW_V2 = replace(
     EVIDENCE_REVIEW,
-    version="evidence_review/2",
+    version="evidence_review/2.1",
     sections={**EVIDENCE_REVIEW.sections, "system": Section(required=True)},
 )

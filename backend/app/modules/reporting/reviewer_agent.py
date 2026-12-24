@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 
 from app.core.exceptions import (
     PermanentModelError,
@@ -18,6 +19,7 @@ from app.modules.reporting.citation_patterns import (
 )
 from app.modules.reporting.composer import (
     CAUSE_PREFIX,
+    UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
     keep_unverified_hypothesis,
@@ -25,17 +27,28 @@ from app.modules.reporting.composer import (
     with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
+from app.modules.reporting.inference import (
+    add_inferences,
+    attach_inferences,
+    inferences_for_review,
+)
 from app.modules.reporting.numeric_validation import validate_numbers
 from app.modules.reporting.qualification import resolve_references
 from app.modules.reporting.schema_validation import validate_schema
 from app.modules.reporting.schemas import (
     DocumentQualification,
     FinalAnalysisReport,
+    Hypothesis,
     Limitation,
 )
-from app.modules.reporting.semantic_review import EvidenceSemanticReview
+from app.modules.reporting.semantic_review import (
+    EvidenceSemanticReview,
+    InferenceReview,
+)
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.runtime.model_governance import ModelBudgetExceeded, retry_round_fits
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -69,16 +82,17 @@ def _format_data_result(data_result: dict) -> str | None:
     return "\n".join(rendered_evidences) or None
 
 
-def _hypothesis_lines(report: FinalAnalysisReport) -> str:
-    return "\n".join(
-        hypothesis.statement
-        if hypothesis.unverified
-        else (
-            f"可能原因（待核验，支持度：{_SUPPORT_LEVEL_LABELS[hypothesis.support_level]}）："
-            f"{hypothesis.statement.removeprefix(CAUSE_PREFIX)}"
-        )
-        for hypothesis in report.hypotheses
-    )
+def _hypothesis_lines(hypotheses: list[Hypothesis]) -> str:
+    lines = []
+    for hypothesis in hypotheses:
+        label = "未核验"
+        if not hypothesis.unverified:
+            label = f"待核验，支持度：{_SUPPORT_LEVEL_LABELS[hypothesis.support_level]}"
+        if hypothesis.basis == "data":
+            label += "，仅依据数据"
+        text = hypothesis.statement.removeprefix(CAUSE_PREFIX)
+        lines.append(f"可能原因（{label}）：{text.removeprefix(UNVERIFIED_PREFIX)}")
+    return "\n".join(lines)
 
 
 def _review_metadata(
@@ -302,6 +316,50 @@ def _verbatim_document_qualifications(
     return qualifications
 
 
+def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> AgentOutput:
+    """W2-3: the reviewed output plus the proposals that survive, or it unchanged.
+
+    Added last, so that nothing a model proposed can change what the review and the
+    checks above decided about the facts and the documents.
+    """
+    metadata = output.evidence[0] if output.evidence else {}
+    checks = metadata.get("answer_validation") or {}
+    try:
+        report = FinalAnalysisReport.model_validate(metadata.get("report"))
+    except ValidationError:
+        return output  # the gate before publication refuses it as it always did
+    if (
+        not report.confirmed_facts
+        or not all(
+            checks.get(key)
+            for key in ("schema_valid", "numbers_valid", "citations_valid")
+        )
+        # The writer read these passages.  A report that no longer cites them opens
+        # to colleagues who may not read them, so nothing written from them stays.
+        or not {item.chunk_id for item in proposed.document_citations}
+        <= {item.chunk_id for item in report.document_citations}
+    ):
+        return output
+    review = metadata.get("semantic_review") or {}
+    added = add_inferences(
+        report,
+        proposed,
+        [
+            InferenceReview.model_validate(item)
+            for item in review.get("inference_reviews") or []
+        ],
+        documents_contradicted=review.get("hypothesis_verdict") == "contradicted",
+    )
+    # Their references and numbers were checked one by one against what each cites
+    # (attach_inferences); the text before them passed the checks above.
+    lines = _hypothesis_lines(added.hypotheses[len(report.hypotheses) :])
+    return replace(
+        output,
+        answer=f"{output.answer}\n{lines}" if lines else output.answer,
+        evidence=[{**metadata, "report": added.model_dump(mode="json")}],
+    )
+
+
 class ReviewerAgent(Agent):
     """检查多个 Agent 的结果是否存在冲突，不直接生成新结论"""
 
@@ -349,6 +407,65 @@ class ReviewerAgent(Agent):
             knowledge_result=knowledge_result,
             route=plan.get("route"),
         )
+        proposed = self._propose_inferences(input, report)
+        output = self._review(input, report, proposed)
+        if proposed is None or not output.success:
+            return output
+        return _with_inferences(output, proposed)
+
+    def _propose_inferences(
+        self, input: AgentInput, report: FinalAnalysisReport
+    ) -> FinalAnalysisReport | None:
+        """The report with what a model proposes, checked by code; None: nothing."""
+        plan = input.context.get("plan") or {}
+        if (
+            not input.context.get("inference_writer_enabled")
+            or not input.context.get("semantic_review_enabled")
+            or plan.get("analysis_depth") != "diagnostic"
+            or _is_document_question(plan)
+            or not report.confirmed_facts
+            or _unsupported_claim_reason(input.context.get("data_result") or {})
+            # This call, the review and its one repair; tokens at the p90 per call
+            # (_TOKENS_PER_CALL in smart_router).  The review matters more.
+            or not retry_round_fits({"reviewer": 3}, 9_600)
+        ):
+            return None
+        if self._semantic_reviewer is None:
+            self._semantic_reviewer = SemanticReviewService()
+        knowledge_result = input.context.get("knowledge_result") or {}
+        try:
+            draft = self._semantic_reviewer.write_inferences(
+                question=input.question,
+                report=report,
+                document_answer=(
+                    knowledge_result.get("answer") or ""
+                    if report.document_citations
+                    else ""
+                ),
+            )
+        except (
+            PermanentModelError,
+            RetryableModelError,
+            StructuredOutputError,
+            ContextBudgetExceeded,
+            ModelBudgetExceeded,
+        ) as error:
+            logger.warning(
+                "Inferences not written", extra={"error_type": type(error).__name__}
+            )
+            return None
+        proposed = attach_inferences(report, draft)
+        return proposed if proposed.hypotheses else None
+
+    def _review(
+        self,
+        input: AgentInput,
+        report: FinalAnalysisReport,
+        proposed: FinalAnalysisReport | None,
+    ) -> AgentOutput:
+        data_result = input.context.get("data_result") or {}
+        knowledge_result = input.context.get("knowledge_result") or {}
+        plan = input.context.get("plan") or {}
         raw_incomplete = plan.get("action_loop_incomplete_reason")
         incomplete_reason = (
             raw_incomplete
@@ -387,6 +504,11 @@ class ReviewerAgent(Agent):
                     knowledge_result=knowledge_result,
                     report=report.model_dump(mode="json"),
                     memories_used=input.context.get("planner_memory"),
+                    **(
+                        {"inferences": inferences_for_review(proposed)}
+                        if proposed
+                        else {}
+                    ),
                 )
             except (
                 PermanentModelError,
@@ -407,6 +529,12 @@ class ReviewerAgent(Agent):
                     # stays in the checkpoint.
                     raise
                 semantic_review = None
+                semantic_review_error = f"证据语义复核未完成: {error}"
+            except ModelBudgetExceeded as error:
+                # W2-3: writing causes may have spent what the review needed; an
+                # extra must not cost the task its answer.
+                if not input.context.get("inference_writer_enabled"):
+                    raise
                 semantic_review_error = f"证据语义复核未完成: {error}"
             else:
                 semantic_review_error = None
@@ -608,7 +736,8 @@ class ReviewerAgent(Agent):
                 f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
             )
             answer = (
-                f"{data_summary}\n{_hypothesis_lines(kept)}\n文档引用：{citations_text}"
+                f"{data_summary}\n{_hypothesis_lines(kept.hypotheses)}\n"
+                f"文档引用：{citations_text}"
             )
             valid, validation = _validate_final_answer(
                 answer=answer,
@@ -747,7 +876,7 @@ class ReviewerAgent(Agent):
             )
             if report.hypotheses:
                 answer = (
-                    f"{data_summary}\n{_hypothesis_lines(report)}\n"
+                    f"{data_summary}\n{_hypothesis_lines(report.hypotheses)}\n"
                     f"文档引用：{citations_text}"
                 )
             else:

@@ -86,6 +86,10 @@ COMMENTS = {
         "是否让模型用英文机器名（如 revenue）作结果列名，中文名由代码按指标目录显示；默认关",
         "打开前：重录 SQL 回放，否则回放会找不到录音；并对比打开前后的 SQL 准确率",
     ],
+    "INFERENCE_WRITER_ENABLED": [
+        "诊断类问题是否让模型根据已确认事实写推断和待验证方向；默认关",
+        "打开后每个诊断题多一次模型调用；打开前先付费对比，看推断是否可靠、复核是否受影响",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "
