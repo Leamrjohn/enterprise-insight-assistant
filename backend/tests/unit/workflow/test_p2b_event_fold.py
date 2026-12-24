@@ -475,7 +475,7 @@ def test_pure_fold_sorts_by_attempt_started_id_sequence_and_enforces_whitelist()
         event_type=EVENT_TYPE_NODE_OBSERVATION,
         details=build_node_observation_details(
             checkpoint_id=101,
-            sequence=1,
+            step_id="planner_node#1",
             completed_node="planner_node",
             next_node="data_node",
             workflow_state=patch1,
@@ -490,7 +490,7 @@ def test_pure_fold_sorts_by_attempt_started_id_sequence_and_enforces_whitelist()
         event_type=EVENT_TYPE_NODE_OBSERVATION,
         details=build_node_observation_details(
             checkpoint_id=102,
-            sequence=1,
+            step_id="data_node#1",
             completed_node="data_node",
             next_node="knowledge_node",
             workflow_state=patch2,

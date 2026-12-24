@@ -986,6 +986,7 @@ def test_every_answer_the_worker_records_has_an_outcome() -> None:
                 ("retry_budget_insufficient", "incomplete"),
                 ("external_retry_budget_exhausted", "incomplete"),
                 ("repeated_failure", "incomplete"),
+                ("step_interrupted_twice", "incomplete"),
                 # Unknown or malformed: failed, never a guess.
                 ("made_up", "failed"),
                 (None, "failed"),

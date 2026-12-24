@@ -137,6 +137,11 @@ def test_nothing_kept_does_not_claim_a_kept_result(stopped, task_row):  # noqa: 
             {"publication": {"reason_code": "task_attempts_exhausted"}},
             True,
         ),
+        (
+            "completed",
+            {"publication": {"reason_code": "step_interrupted_twice"}},
+            True,
+        ),
         ("partial", {"type": "model_budget_exhausted"}, True),
         ("partial", {"publication": {"reason_code": "report_partial"}}, False),
     ],

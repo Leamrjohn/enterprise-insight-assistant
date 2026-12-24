@@ -428,6 +428,7 @@ def _stopped_early(task: AnalysisTask) -> bool:
         "model_budget_exhausted",
         "task_deadline_exceeded",
         "task_attempts_exhausted",
+        "step_interrupted_twice",
         "model_service_unavailable",
     }
 

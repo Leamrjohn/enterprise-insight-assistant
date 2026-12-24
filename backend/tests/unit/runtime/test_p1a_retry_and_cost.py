@@ -481,6 +481,9 @@ class _FakeAttemptsDb:
     def all(self):
         return self._rows
 
+    def __iter__(self):
+        return iter(())  # no step of the task was interrupted
+
 
 def test_approved_task_after_long_human_review_wait_is_not_killed_by_wall_limit(
     monkeypatch: pytest.MonkeyPatch,
