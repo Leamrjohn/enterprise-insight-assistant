@@ -10,6 +10,7 @@ import pytest
 from app.core.gateway import deepseek
 from app.core.gateway.base import ToolChatResponse
 from app.core.settings import get_settings
+from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution import recover_expired_executions
@@ -148,6 +149,36 @@ def test_a_step_that_failed_asks_again(
     _run_to_the_end(company_task)
     # Never the first attempt's answer: the failure may have come from it.
     assert answers == ["答1", "答2", "答2"]
+
+
+def test_a_node_with_its_own_allowance_reuses_its_answer(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """Issue #324: with its one call spent, the rerun got no answer at all."""
+    task = _task(company_task)
+    task.model_budget_snapshot = {
+        **task.model_budget_snapshot,
+        "state_extract_max_calls": 1,
+    }
+    company_task.db.commit()
+    answers = []
+
+    def attempt(then):
+        def run(*, stage_callback, **_kwargs):
+            stage_callback("planning", "planner_node")
+            with model_node_scope("state_extract"):
+                answers.append(provider.gateway.chat("问"))
+            raise then
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(ValueError("stop")))
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert answers == ["答1", "答1"]
+    assert len(provider.asked) == 1
 
 
 def test_a_call_outside_a_step_keeps_no_output(
