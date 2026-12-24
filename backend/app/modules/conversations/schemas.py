@@ -23,8 +23,9 @@ MessageStatus = Literal[
 ]
 
 
-# The Planner's resolved_question, all that later steps read, holds 1000, and 2000
-# Chinese characters alone already exceed the Planner's prompt budget.
+# The Planner restates the question in at most 1000 (resolved_question), and 2000
+# Chinese characters alone already exceed its prompt budget.  Long history on top
+# can still make a shorter question fail there.
 MAX_QUESTION_CHARS = 1000
 
 
