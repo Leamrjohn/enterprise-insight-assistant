@@ -84,8 +84,9 @@ def failure_fingerprint(
         "reason": reason,
         "error_codes": {side: results[side].get("error_code") for side in named},
         "validation": [
-            validation.get("schema_errors"),
-            validation.get("number_errors"),
+            # Some reviews record no checks at all: the same as nothing wrong.
+            validation.get("schema_errors") or [],
+            validation.get("number_errors") or [],
         ],
         "sql": sql,
         # Code works this list out; the one a semantic review gives is model text.

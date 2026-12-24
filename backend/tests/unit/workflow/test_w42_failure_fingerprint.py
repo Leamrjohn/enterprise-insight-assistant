@@ -89,6 +89,14 @@ def test_a_database_that_stays_down_is_not_asked_a_third_time(monkeypatch) -> No
     assert state["terminal_result"]["rejected_by"] == "retryable_data_failure"
 
 
+CHECKS_PASSED = {
+    "schema_valid": True,
+    "schema_errors": [],
+    "numbers_valid": True,
+    "number_errors": [],
+}
+
+
 def _unsupported(
     sql: str = SQL, *, question: str = "销售额是多少？", code="sql_semantic_unsupported"
 ) -> dict:
@@ -167,6 +175,11 @@ def _two_rounds(first: dict, second: dict) -> dict:
         (
             _data_down(),
             _data_down({"status": "failed", "error_code": "rag_search_unavailable"}),
+        ),
+        # A review that passed its checks, then one that recorded none.
+        (
+            {**_data_down(), "review_result": {"answer_validation": CHECKS_PASSED}},
+            _data_down(),
         ),
     ],
 )
