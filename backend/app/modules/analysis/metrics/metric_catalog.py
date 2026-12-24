@@ -40,6 +40,11 @@ class MetricDefinition:
     on_request: bool = False
 
     @property
+    def column_name(self) -> str:
+        """W2-6: the machine name a result column carries, revenue for revenue/v1."""
+        return self.reference.split("/", 1)[0]
+
+    @property
     def aggregate_display(self) -> str:
         argument = (
             self.aggregate_expressions[0]

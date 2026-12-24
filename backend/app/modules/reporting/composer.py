@@ -6,6 +6,7 @@ from app.modules.analysis.metrics.facts import (
     FACT_ROWS,
     build_confirmed_facts,
     build_data_evidence,
+    label_evidence_columns,
 )
 from app.modules.analysis.metrics.facts import (
     render_data_fields as _render_data_fields,
@@ -31,9 +32,11 @@ def render_evidence_purpose(purpose: object) -> str:
     return _render_evidence_purpose(purpose)
 
 
-def render_data_fields(columns: list[str], row: list[object]) -> str:
+def render_data_fields(
+    columns: list[str], row: list[object], metric_ref: str | None = None
+) -> str:
     """Compatibility export for existing Reviewer rendering."""
-    return _render_data_fields(columns, row)
+    return _render_data_fields(columns, row, metric_ref)
 
 
 def compose_report(
@@ -101,7 +104,7 @@ def compose_report(
         confirmed_facts=facts,
         hypotheses=hypotheses,
         recommendations=[],
-        data_evidence=data_evidence,
+        data_evidence=label_evidence_columns(data_evidence),
         document_citations=citations,
         document_findings=document_findings,
         limitations=limitations,
