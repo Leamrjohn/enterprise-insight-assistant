@@ -508,8 +508,9 @@ def _undeclared_aggregate_reason(
             or (
                 runtime_settings().metric_gate_relaxed_enabled
                 and is_plain_window(node.parent)
-                and isinstance(node.this, exp.AggFunc)
-                # One customer in three groups would be three customers.
+                # SUM and COUNT are checked by themselves.  One customer, or one order's
+                # MAX, in three groups would be added three times.
+                and isinstance(node.this, (exp.Sum, exp.Count))
                 and not _is_count_distinct(node.this)
             )
         ):

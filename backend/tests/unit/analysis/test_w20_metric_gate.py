@@ -565,18 +565,20 @@ def test_movements_without_a_registered_time_column_report_no_limit(relaxed):
     assert assessment.time_column is None
 
 
-def test_the_switch_also_guards_the_window_total_of_registered_metrics(monkeypatch):
+@pytest.mark.parametrize("inner", ["COUNT(DISTINCT o.customer_id)", "MAX(o.subtotal)"])
+def test_a_window_total_beside_a_registered_metric_repeats_no_row(monkeypatch, inner):
+    # A customer who bought three products would be counted three times.
     sql = (
-        "SELECT o.status, COUNT(DISTINCT t.id) * 100.0 / "
-        "SUM(COUNT(DISTINCT t.id)) OVER () AS share FROM service_tickets t "
-        "JOIN customers c ON c.id = t.customer_id JOIN sales_orders o "
-        f"ON o.customer_id = c.id WHERE {TICKETS} GROUP BY o.status"
+        "SELECT i.product_id, SUM(i.line_amount) AS order_item_amount, "
+        f"SUM({inner}) OVER () AS total "
+        "FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id "
+        f"WHERE o.status = 'delivered' AND {AUG} GROUP BY i.product_id"
     )
+    without = sql.replace(f", SUM({inner}) OVER () AS total", "")
     for on in (False, True):
         monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", on)
-        assert not _assess(
-            sql, ref="ticket_count/v1", time_column="service_tickets.opened_date"
-        ).usable
+        assert _assess(without, ref="order_item_amount/v1").status == "supported"
+        assert not _assess(sql, ref="order_item_amount/v1").usable
 
 
 def test_without_a_snapshot_nothing_is_unregistered(relaxed):
