@@ -6,10 +6,11 @@ from typing import Literal
 from app.modules.analysis.metrics.metric_catalog import MetricUnit
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-# Digits, and the usual Chinese ways to write a share or a multiple.  "成本" is
-# not one: "统一成本口径".
+# Digits, and the usual Chinese ways to write a share, a multiple or an amount.
+# "统一成" and "成本" are not such.
 _QUANTITY = re.compile(
-    r"\d|百分之|一半|[一二三四五六七八九十百两半几]+(?:成(?!本)|倍|折|个百分点)"
+    r"\d|分之|一半|翻番|(?<!统)[一二三四五六七八九十两半几][一二三四五六七八九十百千万亿两半]*"
+    r"(?:成(?!本)|倍|折|个百分点|元)"
 )
 
 

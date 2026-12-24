@@ -94,7 +94,7 @@ def compose_report(
     if not facts and not document_findings and data_failed and not citations:
         status = "failed"
 
-    summary = _summary(status, facts, document_findings, hypotheses, limitations)
+    summary = summary_text(status, facts, document_findings, hypotheses, limitations)
     if confirmed_none and route == "knowledge_only":
         summary = f"{NOT_IN_DOCUMENTS}。"
     return FinalAnalysisReport(
@@ -111,6 +111,12 @@ def compose_report(
 
 
 CAUSE_PREFIX = "可能原因（待核验）："
+UNVERIFIED_PREFIX = "可能原因（未核验）："
+UNVERIFIED_LIMITATION = Limitation(
+    code="hypothesis_unverified",
+    message="标为“未核验”的可能原因没有经过证据复核，只核对了它所列的事实和引用确实存在。",
+    next_step="稍后重新提问，或对照所列原文和数据自行确认。",
+)
 
 
 def with_hypotheses(
@@ -139,7 +145,7 @@ def keep_unverified_hypothesis(
     """
     hypothesis = Hypothesis(
         hypothesis_id="hypothesis-1",
-        statement=f"可能原因（未核验）：{knowledge_answer.strip()}",
+        statement=f"{UNVERIFIED_PREFIX}{knowledge_answer.strip()}",
         related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
         citation_chunk_ids=[
             citation.chunk_id for citation in report.document_citations
@@ -147,18 +153,11 @@ def keep_unverified_hypothesis(
         support_level="low",
         unverified=True,
     )
-    limitations = [
-        *report.limitations,
-        Limitation(
-            code="hypothesis_unverified",
-            message="可能原因未经证据复核，只核对了引用确实存在于资料中。",
-            next_step="稍后重新提问，或对照所列原文和数据自行确认。",
-        ),
-    ]
+    limitations = [*report.limitations, UNVERIFIED_LIMITATION]
     return report.model_copy(
         update={
             "status": "partial",
-            "executive_summary": _summary(
+            "executive_summary": summary_text(
                 "partial", report.confirmed_facts, [], [hypothesis], limitations
             ),
             "document_findings": [],
@@ -194,7 +193,7 @@ def apply_reviewed_hypothesis(
         ]
         status = "failed" if report.status == "failed" else "partial"
         findings = _uncontradicted_findings(report, semantic_review, knowledge_answer)
-        summary = _summary(
+        summary = summary_text(
             status,
             report.confirmed_facts,
             findings,
@@ -231,7 +230,7 @@ def apply_reviewed_hypothesis(
         verdict=verdict,
     )
     hypotheses = [hypothesis]
-    summary = _summary(
+    summary = summary_text(
         report.status,
         report.confirmed_facts,
         report.document_findings,
@@ -416,7 +415,7 @@ def _limitations(
     return limitations
 
 
-def _summary(
+def summary_text(
     status: str,
     facts: list[ConfirmedFact],
     document_findings: list[DocumentFinding],
@@ -429,6 +428,8 @@ def _summary(
         return "未获得可确认的证据，无法形成答案。"
     if status == "partial":
         return "已保留可确认的证据，但资料不足或执行受限，未作确定性归因。"
+    if hypotheses and all(hypothesis.basis == "data" for hypothesis in hypotheses):
+        return "已确认经营数据事实；可能原因仅依据数据推断，待进一步核验。"
     if hypotheses:
         return "已确认经营数据事实；文档提供了待进一步核验的可能原因。"
     if document_findings:
