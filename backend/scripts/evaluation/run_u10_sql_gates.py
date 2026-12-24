@@ -1008,7 +1008,7 @@ def evaluate_u10_3(
                 except WRITE_REJECTED_ERRORS:
                     pass
                 except ValueError:
-                    # _apply_row_limit rejects non-SELECT before DB; test direct cursor
+                    # with_row_limit rejects non-SELECT before DB; test direct cursor
                     with (
                         psycopg.connect(
                             host=host,

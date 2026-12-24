@@ -8,33 +8,15 @@ from typing import LiteralString, TypedDict, cast
 
 import psycopg
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
-from app.modules.analysis.data.sql_validator import _parse_single_select, validate_sql
+from app.modules.analysis.data.sql_validator import validate_sql, with_row_limit
 from app.modules.organizations.connections import (
     ConnectionNotAllowed,
     resolve_connection,
 )
 from app.modules.organizations.models import BusinessDataSource
 from psycopg import sql as psycopg_sql
-from sqlglot import exp
 
 logger = logging.getLogger(__name__)
-
-
-def _apply_row_limit(sql: str, max_rows: int) -> str:
-    """Keep a bounded top-level LIMIT or enforce the execution cap."""
-    normalized_sql = sql.strip()
-    statement = _parse_single_select(normalized_sql)
-    limit = statement.args.get("limit")
-    if limit is not None:
-        expression = limit.expression
-        if (
-            isinstance(expression, exp.Literal)
-            and expression.is_int
-            and int(expression.this) <= max_rows
-        ):
-            return normalized_sql
-
-    return statement.limit(max_rows).sql(dialect="postgres")
 
 
 # W0-16 (user approved #2031): not inside a longer digit run, so an order
@@ -138,9 +120,7 @@ def execute_readonly_sql(
 ):
     """校验并执行只读SQL，返回 (列名列表, 行数据列表)"""
     validate_sql(sql, allowed_tables, catalog=catalog)
-    # 如果用户没加 LIMIT，自动补一个。模型常会输出单个结尾分号，
-    # 必须先移除它，否则会形成无效的 "...; LIMIT n"。
-    sql = _apply_row_limit(sql, max_rows)
+    sql = with_row_limit(sql, max_rows)
 
     connection = _connection_details(data_source)
     conn = psycopg.connect(
@@ -192,6 +172,8 @@ def _begin_readonly_session(cur, schema: str, timeout_ms: int) -> None:
     decides whose `sales_orders` a query reads.  pg_catalog stays implicitly first.
     """
     cur.execute("SET TRANSACTION READ ONLY")
+    # The validator reads a backslash in '...' as itself; "off" would not.
+    cur.execute("SET LOCAL standard_conforming_strings = on")
     cur.execute(
         psycopg_sql.SQL("SET statement_timeout = {}").format(
             psycopg_sql.Literal(timeout_ms)
