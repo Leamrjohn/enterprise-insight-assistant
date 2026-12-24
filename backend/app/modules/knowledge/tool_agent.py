@@ -209,6 +209,7 @@ class _KnowledgeToolSession:
             validity_window=self.parameters["validity_window"],
             brief=self.brief,
             attempts=self.attempts,
+            search_complete=not (self.degraded or self.unindexed or self.failure),
         )
         return ToolReply({"accepted": True}, "finish")
 

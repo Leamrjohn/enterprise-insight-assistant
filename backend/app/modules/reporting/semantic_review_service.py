@@ -494,6 +494,16 @@ class SemanticReviewService:
                     for item in knowledge_result["evidences"]
                 ],
             }
+        if "searched" in (knowledge_result.get("attempts") or {}):
+            # Issue #276: names and hashes for the asker and for audits only.
+            knowledge_result = {
+                **knowledge_result,
+                "attempts": {
+                    key: value
+                    for key, value in knowledge_result["attempts"].items()
+                    if key != "searched"
+                },
+            }
         sentence_refs = runtime_settings().review_qualification_mode == "sentence_ref"
         qualification_rule = (
             "document_qualification_refs 只可填写已列引用 chunk 中方括号内的完整句子编号"
