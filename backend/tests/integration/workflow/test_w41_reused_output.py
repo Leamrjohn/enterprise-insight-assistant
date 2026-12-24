@@ -24,12 +24,14 @@ from tests.integration.workflow.test_w04_timeout_recover import (
     company_task,  # noqa: F401
 )
 from tests.integration.workflow.test_w05_outage_keeps_data import (
-    REFUSED,
     WRITTEN,
     outage,  # noqa: F401
     worker,  # noqa: F401
 )
 
+SUPPORTED = json.dumps(
+    {"verdicts": [{"index": 0, "verdict": "supported", "chunk_ids": [7]}]}
+)
 TOOLS = [{"type": "function", "function": {"name": "sql_query", "parameters": {}}}]
 
 
@@ -173,7 +175,7 @@ def test_the_real_knowledge_node_asks_the_same_question_again(
     """Whether a rerun builds the very same prompt decides whether any of this helps."""
     from app.modules.workflow.orchestration import node_runner
 
-    calls = outage(WRITTEN, REFUSED)
+    calls = outage(WRITTEN, SUPPORTED)  # the answer, then its support check
     # The node is done but its result is not saved; the second time, just stop there.
     stops = iter([Killed(), ValueError("stop")])
 
@@ -192,4 +194,4 @@ def test_the_real_knowledge_node_asks_the_same_question_again(
         .filter_by(task_id=task_id, event_type="model_output_reused")
         .all()
     )
-    assert asked == len(calls) == len(reused) == 1
+    assert asked == len(calls) == len(reused) == 2

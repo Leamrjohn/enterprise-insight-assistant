@@ -691,13 +691,15 @@ def _interrupted_run_answer(scope: ModelCallScope, key: str) -> ModelCallRecord 
     )
 
 
-def _stored_output(output: str | ToolChatResponse) -> dict:
-    if isinstance(output, str):
-        return {"text": output}
-    return {
-        "text": output.text,
-        "tool_calls": [asdict(call) for call in output.tool_calls],
-    }
+def _stored_output(output: str | ToolChatResponse) -> dict | None:
+    """None for text PostgreSQL refuses: keeping an answer must not cost the task."""
+    stored: dict = {"text": output if isinstance(output, str) else output.text}
+    if isinstance(output, ToolChatResponse):
+        stored["tool_calls"] = [asdict(call) for call in output.tool_calls]
+    written = json.dumps(stored, ensure_ascii=False)
+    if "\\u0000" in written or any("\ud800" <= char <= "\udfff" for char in written):
+        return None
+    return stored
 
 
 def _restored_output(stored: dict) -> str | ToolChatResponse:

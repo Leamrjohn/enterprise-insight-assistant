@@ -23,7 +23,17 @@ CALL = ToolCall(id="c1", name="sql_query", arguments='{"sql": "SELECT 1"}')
     ],
 )
 def test_an_output_is_restored_as_it_was(output) -> None:
-    assert _restored_output(_stored_output(output)) == output
+    stored = _stored_output(output)
+    assert stored is not None
+    assert _restored_output(stored) == output
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\ud83d"])
+def test_an_output_the_database_refuses_is_not_stored(bad) -> None:
+    call = ToolCall(id="c1", name="sql_query", arguments=bad)
+    assert _stored_output(f"销售额{bad}") is None
+    assert _stored_output(ToolChatResponse(text=None, tool_calls=(call,))) is None
+    assert _stored_output("普通表情 😀") is not None
 
 
 def _refuse(**_kwargs):
