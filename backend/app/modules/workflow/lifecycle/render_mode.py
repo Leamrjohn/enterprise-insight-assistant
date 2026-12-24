@@ -15,6 +15,7 @@ Code decides, never the model. The order is fixed (first match wins):
 from typing import Literal
 
 from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX
 
 RenderMode = Literal["answer", "report"]
 RenderReason = Literal[
@@ -60,7 +61,12 @@ def resolve_render_mode(
     if analysis_depth == "diagnostic":
         return "report", "auto_diagnostic"
     if (
-        len(report.confirmed_facts) + len(report.document_citations)
+        # Not the facts computed from the rows: they add no evidence.
+        sum(
+            not fact.fact_id.startswith(DERIVED_FACT_PREFIX)
+            for fact in report.confirmed_facts
+        )
+        + len(report.document_citations)
         >= EVIDENCE_VOLUME_THRESHOLD
     ):
         return "report", "auto_evidence_volume"

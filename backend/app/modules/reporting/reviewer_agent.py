@@ -49,7 +49,7 @@ def _format_data_result(data_result: dict) -> str | None:
     The notes carry no digits: the number check only knows the query's values.
     """
     rendered_evidences = []
-    for evidence, rows, cut in stated_rows(build_data_evidence(data_result)):
+    for evidence, rows, cut, derived in stated_rows(build_data_evidence(data_result)):
         purpose = render_evidence_purpose(evidence.purpose)
         if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
@@ -59,6 +59,8 @@ def _format_data_result(data_result: dict) -> str | None:
             text += "\n以上只列出了查询结果的前面一部分，其余见数据证据。"
         if evidence.truncated:
             text += "\n查询结果超过系统上限，只保留了前面一部分，结论只基于这些行。"
+        if derived:
+            text += f"\n计算得出：{''.join(derived)}"
         rendered_evidences.append(text)
 
     return "\n".join(rendered_evidences) or None
@@ -93,8 +95,14 @@ def _validate_final_answer(
         len(knowledge_evidences),
         citation_required=citation_required,
     )
+    # W2-3: sentences code computed are taken out whole.  Their numbers never join
+    # the values an answer may use, or a share of 5.8% would vouch for a made-up 6%.
+    checked = answer.replace(searched, "") if searched else answer
+    for item in stated_rows(build_data_evidence(data_result)):
+        for sentence in item.derived:
+            checked = checked.replace(sentence, " ")
     numbers_valid, number_errors = validate_numbers(
-        answer.replace(searched, "") if searched else answer,
+        checked,
         data_result,
         knowledge_evidences=knowledge_evidences,
     )

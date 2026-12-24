@@ -3,9 +3,11 @@
 import re
 from typing import NamedTuple
 
+from app.modules.analysis.metrics.derived import derive_statements
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
+from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.schemas import ConfirmedFact, DataEvidence
-from app.modules.runtime.context_budget import MODEL_FACT_ROWS
+from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX, MODEL_FACT_ROWS
 
 # Names any query may use; the SQL prompt lists them (sql_generation.py).
 GENERAL_COLUMN_NAMES = {
@@ -141,6 +143,7 @@ class StatedRows(NamedTuple):
     evidence: DataEvidence
     rows: list[str]
     cut: bool  # the result has more rows than are stated
+    derived: list[str]  # sentences code computed from all of the rows
 
 
 def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
@@ -175,14 +178,28 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
                 break
             used += len(text)
             rows.append(text)
-        stated.append(StatedRows(evidence, rows, len(rows) < len(whole)))
+        derived: list[str] = []
+        # A share or an extreme needs every row, and the reader must see them all.
+        if len(rows) == len(evidence.rows) and not evidence.truncated:
+            for text in derive_statements(
+                evidence.sql,
+                evidence.columns,
+                column_labels(evidence.columns, _metric_ref(evidence)),
+                whole,
+                today=business_today(),
+            ):
+                if used + len(text) <= FACT_CHARS:
+                    used += len(text)
+                    derived.append(text)
+        stated.append(StatedRows(evidence, rows, len(rows) < len(whole), derived))
     return stated
 
 
 def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFact]:
-    """No LLM is involved: a fact is a bounded rendering of one result row."""
+    """No LLM is involved: a fact renders one result row, or what code computed."""
     facts: list[ConfirmedFact] = []
-    for evidence, rows, _cut in stated_rows(data_evidence):
+    derived_facts: list[ConfirmedFact] = []
+    for evidence, rows, _cut, derived in stated_rows(data_evidence):
         for text in rows:
             facts.append(
                 ConfirmedFact(
@@ -191,4 +208,12 @@ def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFa
                     data_evidence_ids=[evidence.evidence_id],
                 )
             )
-    return facts
+        for text in derived:
+            derived_facts.append(
+                ConfirmedFact(
+                    fact_id=f"{DERIVED_FACT_PREFIX}{len(derived_facts) + 1}",
+                    statement=text,
+                    data_evidence_ids=[evidence.evidence_id],
+                )
+            )
+    return facts + derived_facts
