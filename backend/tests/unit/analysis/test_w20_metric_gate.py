@@ -114,20 +114,6 @@ ACCEPTED = [
     ),
     (
         (
-            "SELECT AVG(p.orders) AS 平均每客户订单 FROM (SELECT o.customer_id, "
-            f"COUNT(*) AS orders FROM sales_orders o WHERE {AUG} GROUP BY 1) p"
-        ),
-        ORDER_TIME,
-    ),
-    (
-        (
-            "SELECT c.name FROM customers c WHERE EXISTS (SELECT 1 FROM sales_orders o "
-            f"WHERE o.customer_id = c.id AND {AUG})"
-        ),
-        ORDER_TIME,
-    ),
-    (
-        (
             "SELECT c.region_code, COUNT(DISTINCT o.customer_id) AS 下单客户数 "
             f"FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE {AUG} "
             "GROUP BY c.region_code"
@@ -172,20 +158,6 @@ def _orders(select: str) -> str:
         (_orders("SUM(CASE WHEN o.id > 0 THEN o.total_amount END) AS a"), "revenue/v1"),
         (
             (
-                f"WITH t AS (SELECT o.total_amount AS x FROM sales_orders o WHERE {AUG}) "
-                "SELECT SUM(t.x) AS 合计 FROM t"
-            ),
-            "revenue/v1",
-        ),
-        (
-            (
-                "SELECT SUM(t.m) AS 合计 FROM (SELECT o.id, MAX(o.total_amount) AS m "
-                f"FROM sales_orders o WHERE {AUG} GROUP BY o.id) t"
-            ),
-            "revenue/v1",
-        ),
-        (
-            (
                 f"SELECT o.customer_id FROM sales_orders o WHERE {AUG} "
                 "GROUP BY 1 ORDER BY SUM(o.total_amount) DESC"
             ),
@@ -209,14 +181,6 @@ def _orders(select: str) -> str:
             (
                 "SELECT AVG(i.quantity) * COUNT(i.id) AS n FROM sales_order_items i "
                 f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
-            ),
-            "相乘",
-        ),
-        (
-            (
-                "SELECT t.a * t.n AS s FROM (SELECT AVG(i.quantity) AS a, COUNT(i.id) AS n "
-                "FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id "
-                f"WHERE {AUG}) t"
             ),
             "相乘",
         ),
@@ -292,17 +256,6 @@ def test_untraceable_queries_are_refused(relaxed, sql):
 @pytest.mark.parametrize(
     "sql",
     [
-        # The join sits below, beside or inside what is added up.
-        (
-            "WITH x AS (SELECT o.customer_id, i.quantity * i.unit_cost AS cost "
-            "FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id "
-            f"WHERE {AUG}) SELECT SUM(x.cost) AS 成本 FROM x "
-            "JOIN customers c ON c.id = x.customer_id"
-        ),
-        (
-            "WITH x AS (SELECT o.subtotal AS s FROM sales_orders o JOIN sales_order_items i "
-            f"ON i.order_id = o.id WHERE {AUG}) SELECT SUM(x.s) AS 小计 FROM x"
-        ),
         (
             "SELECT SUM(o.subtotal) AS 小计 FROM sales_orders o "
             f"JOIN sales_order_items i ON i.order_id = o.id WHERE {AUG}"
@@ -316,17 +269,26 @@ def test_untraceable_queries_are_refused(relaxed, sql):
             f"ON p.customer_id = o.customer_id WHERE {AUG} "
             "AND p.order_date = DATE '2025-08-02'"
         ),
+        # Tables without a time column may still be nested.
         (
-            "SELECT SUM(o.subtotal) AS 小计 FROM sales_orders o JOIN "
-            "(SELECT i.order_id FROM sales_order_items i) i ON i.order_id = o.id "
-            f"WHERE {AUG}"
+            "SELECT SUM(x.n) AS n FROM (SELECT m.product_id, COUNT(DISTINCT m.id) AS n "
+            "FROM inventory_movements m GROUP BY 1) x"
+        ),
+        (
+            "SELECT SUM(x.q) AS q FROM (SELECT a.quantity AS q FROM inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id) x"
         ),
     ],
 )
 def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
-    assessment = _assess(sql, scope=AUGUST)
+    timed = "sales_orders" in sql
+    assessment = _assess(
+        sql,
+        time_column=ORDER_TIME if timed else None,
+        scope=AUGUST if timed else None,
+    )
     assert not assessment.usable
-    assert "重复" in assessment.reason or "关联" in assessment.reason
+    assert "重复" in assessment.reason
 
 
 @pytest.mark.parametrize(
@@ -355,42 +317,6 @@ def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
         ),
         (_orders("MAX(o.total_amount) AS x"), ORDER_TIME, {"period": "2025-07"}),
         ("SELECT c.name FROM customers c", None, AUGUST),
-        # One layer is limited, the other is not.
-        (
-            (
-                "SELECT a.n, b.m FROM (SELECT COUNT(*) AS n FROM sales_orders o "
-                f"WHERE {AUG}) a CROSS JOIN (SELECT MAX(o.total_amount) AS m "
-                "FROM sales_orders o) b"
-            ),
-            ORDER_TIME,
-            None,
-        ),
-        (
-            (
-                "SELECT MAX(i.quantity)::numeric / (SELECT MAX(t.id) FROM "
-                f"service_tickets t WHERE {TICKETS}) AS n FROM sales_order_items i "
-                f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
-            ),
-            ORDER_TIME,
-            None,
-        ),
-        # A LEFT JOIN keeps the items and tickets of every month.
-        (
-            (
-                "SELECT MAX(i.quantity) AS q FROM sales_order_items i "
-                f"LEFT JOIN sales_orders o ON o.id = i.order_id AND {AUG}"
-            ),
-            ORDER_TIME,
-            None,
-        ),
-        (
-            (
-                "SELECT o.id, c.name FROM sales_orders o "
-                f"LEFT JOIN customers c ON c.id = o.customer_id AND {AUG}"
-            ),
-            ORDER_TIME,
-            None,
-        ),
         # The table joined to itself is limited under one name only.
         (
             (
@@ -422,19 +348,13 @@ def test_an_unknown_reference_is_unregistered_only_on_its_own(relaxed):
 
 
 def test_a_long_chain_of_ctes_is_traced_in_steps_not_in_doublings(relaxed):
-    def assess(column):
-        chain = [
-            f"c0 AS (SELECT o.{column} AS x, o.id AS y FROM sales_orders o WHERE {AUG})"
-        ]
-        chain += [
-            f"c{n} AS (SELECT a.x + a.y AS x, a.x - a.y AS y FROM c{n - 1} a)"
-            for n in range(1, 40)
-        ]
-        sql = f"WITH {', '.join(chain)} SELECT SUM(z.x) AS s FROM c39 z"
-        return _assess(sql, scope=AUGUST)
-
-    assert "revenue/v1" in assess("total_amount").reason
-    assert assess("subtotal").usable
+    chain = ["c0 AS (SELECT m.quantity AS x, m.id AS y FROM inventory_movements m)"]
+    chain += [
+        f"c{n} AS (SELECT a.x + a.y AS x, a.x - a.y AS y FROM c{n - 1} a)"
+        for n in range(1, 40)
+    ]
+    sql = f"WITH {', '.join(chain)} SELECT SUM(z.x) AS s FROM c39 z"
+    assert _assess(sql, time_column=None).usable
 
 
 ITEMS = "JOIN sales_order_items i ON i.order_id = o.id"
@@ -450,24 +370,11 @@ BY_REGION = "FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE"
             "SELECT SUM(CASE WHEN i.quantity > 1 THEN o.subtotal END) AS x "
             f"FROM sales_orders o {ITEMS} WHERE {AUG}"
         ),
-        # One customer in two months is counted twice.
-        (
-            "SELECT SUM(t.n) AS 客户数 FROM (SELECT o.status, COUNT(DISTINCT "
-            f"o.customer_id) AS n FROM sales_orders o WHERE {AUG} GROUP BY 1) t"
-        ),
+        # One customer in two groups is counted twice.
         (
             "SELECT o.status, COUNT(DISTINCT o.customer_id) * 100.0 / "
             "SUM(COUNT(DISTINCT o.customer_id)) OVER () AS 占比 "
             f"FROM sales_orders o WHERE {AUG} GROUP BY 1"
-        ),
-        # MAX around a repeated value, then added up.
-        (
-            "SELECT SUM(t.m) AS x FROM (SELECT i.product_id, MAX(o.subtotal) AS m "
-            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1) t"
-        ),
-        (
-            "SELECT COUNT(t.id) AS 订单数 FROM (SELECT o.id, i.product_id "
-            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1, 2) t"
         ),
         # Text and numbers cut short.
         _orders("MAX(o.subtotal)::varchar(2) AS x"),
@@ -481,15 +388,6 @@ BY_REGION = "FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE"
         (
             "SELECT o.status, COUNT(*) * 100.0 / SUM(COUNT(*)) OVER () AS 占比 "
             f"FROM sales_orders o WHERE {AUG} GROUP BY 1 HAVING COUNT(*) > 5"
-        ),
-        # The company's figure beside every region.
-        (
-            f"SELECT c.region_code, (SELECT COUNT(*) FROM sales_orders o WHERE {AUG}) "
-            "AS 订单数 FROM customers c"
-        ),
-        (
-            "SELECT c.region_code, t.n AS 订单数 FROM customers c CROSS JOIN "
-            f"(SELECT COUNT(*) AS n FROM sales_orders o WHERE {AUG}) t"
         ),
         # A registered name with something around it.
         _orders("MAX(o.subtotal) AS 总销售额"),
@@ -507,27 +405,6 @@ def test_wrong_figures_found_in_review_stay_refused(relaxed, sql):
 @pytest.mark.parametrize(
     "sql",
     [
-        (
-            "SELECT c.region_code, COUNT(o.id) AS 订单数 FROM customers c LEFT JOIN "
-            f"sales_orders o ON o.customer_id = c.id AND {AUG} GROUP BY 1"
-        ),
-        (
-            "SELECT c.name, (SELECT COUNT(*) FROM sales_orders o "
-            f"WHERE o.customer_id = c.id AND {AUG}) AS 订单数 FROM customers c"
-        ),
-        (
-            "SELECT a.n, b.m FROM (SELECT COUNT(*) AS n FROM sales_orders o "
-            f"WHERE {AUG}) a CROSS JOIN (SELECT MAX(o.subtotal) AS m "
-            f"FROM sales_orders o WHERE {AUG}) b"
-        ),
-        (
-            "SELECT o.status, COUNT(*) * 100.0 / (SELECT COUNT(*) FROM sales_orders o "
-            f"WHERE {AUG}) AS 占比 FROM sales_orders o WHERE {AUG} GROUP BY 1"
-        ),
-        (
-            "SELECT COUNT(*) AS 组合数 FROM (SELECT o.id, i.product_id "
-            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1, 2) t"
-        ),
         f"SELECT c.region_code, SUM(o.subtotal) AS 小计 {BY_REGION} {AUG} GROUP BY 1",
         _orders("ROUND(MAX(o.subtotal)) AS x"),
         _orders("ROUND(COUNT(o.customer_id) * 100.0 / COUNT(*), 1) AS 占比"),
@@ -543,136 +420,288 @@ def test_right_figures_near_them_still_pass(relaxed, sql):
     [
         (
             "SELECT c.name, t.n FROM customers c CROSS JOIN LATERAL (SELECT COUNT(*) AS n "
+            "FROM inventory_movements m WHERE m.product_id = c.id) t"
+        ),
+        "SELECT c.name, ARRAY(SELECT m.id FROM inventory_movements m) FROM customers c",
+        "SELECT c.name FROM customers c ORDER BY (SELECT COUNT(*) FROM inventory_movements m)",
+        "SELECT c.name FROM customers c WHERE c.id = ANY(SELECT m.id FROM inventory_movements m)",
+        "SELECT c.name FROM customers c, (SELECT m.id FROM inventory_movements m) t (k)",
+        # A company-wide figure beside every row.
+        (
+            "SELECT c.region_code, (SELECT COUNT(*) FROM inventory_movements m) AS n "
+            "FROM customers c"
+        ),
+        (
+            "SELECT c.region_code, t.n FROM customers c CROSS JOIN "
+            "(SELECT COUNT(*) AS n FROM inventory_movements m) t"
+        ),
+        # A product of totals from below.
+        (
+            "SELECT t.a * t.n AS s FROM (SELECT AVG(m.quantity) AS a, COUNT(m.id) AS n "
+            "FROM inventory_movements m) t"
+        ),
+    ],
+)
+def test_nested_queries_get_an_answer_not_an_exception(relaxed, sql):
+    assert _assess(sql, time_column=None).status in ("unregistered", "insufficient")
+
+
+SINGLE_LAYER = "只能写一层 SELECT"
+AUG_ORDERS = f"SELECT o.id, o.customer_id FROM sales_orders o WHERE {AUG}"
+BARE_AUG = AUG.replace("o.", "")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Fourth review: each of these passed as "limited to August" but was not.
+        # A mistyped column names the outer table, so nothing is filtered.
+        (
+            "SELECT COUNT(DISTINCT product_id) AS n FROM sales_order_items WHERE order_id "
+            f"IN (SELECT order_id FROM sales_orders WHERE {BARE_AUG})"
+        ),
+        (
+            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE EXISTS (SELECT 1 "
+            "FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id "
+            f"WHERE i.order_id = o.id AND {AUG})"
+        ),
+        (
+            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE EXISTS (SELECT 1 "
+            f"FROM sales_orders o WHERE o.id = i.order_id AND {AUG} HAVING COUNT(*) = 0)"
+        ),
+        # One output is limited, the one beside it is not.
+        (
+            "SELECT COUNT(DISTINCT t.id) AS a, SUM(t.n) AS b FROM (SELECT c.id, "
+            "COUNT(o.id) AS n FROM customers c LEFT JOIN sales_orders o "
+            f"ON o.customer_id = c.id AND {AUG} GROUP BY 1) t"
+        ),
+        (
+            "SELECT a.q, b.n FROM (SELECT SUM(m.quantity) AS q FROM inventory_movements m) a "
+            f"CROSS JOIN (SELECT COUNT(*) AS n FROM sales_orders o WHERE {AUG}) b"
+        ),
+        # Every other way to write a second layer or an outer join, right or wrong.
+        (
+            "SELECT AVG(p.n) AS 平均每客户订单 FROM (SELECT o.customer_id, COUNT(*) AS n "
+            f"FROM sales_orders o WHERE {AUG} GROUP BY 1) p"
+        ),
+        f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(*) AS n FROM aug",
+        f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(*) AS n FROM customers",
+        f"WITH sales_orders AS ({AUG_ORDERS}) SELECT COUNT(*) AS n FROM sales_orders",
+        f"SELECT c.name FROM customers c WHERE c.id IN (SELECT o.customer_id FROM sales_orders o WHERE {AUG})",
+        f"SELECT c.name FROM customers c WHERE c.id = ANY(SELECT o.id FROM sales_orders o WHERE {AUG})",
+        f"SELECT c.name, (SELECT COUNT(*) FROM sales_orders o WHERE o.customer_id = c.id AND {AUG}) AS n FROM customers c",
+        f"SELECT c.name, ARRAY(SELECT o.id FROM sales_orders o WHERE {AUG}) AS n FROM customers c",
+        (
+            "SELECT c.name, t.n FROM customers c CROSS JOIN LATERAL (SELECT COUNT(*) AS n "
             f"FROM sales_orders o WHERE o.customer_id = c.id AND {AUG}) t"
         ),
-        f"SELECT c.name, ARRAY(SELECT o.id FROM sales_orders o WHERE {AUG}) FROM customers c",
         (
             "SELECT c.name FROM customers c ORDER BY (SELECT COUNT(*) FROM sales_orders o "
             f"WHERE o.customer_id = c.id AND {AUG})"
         ),
-        f"SELECT c.name FROM customers c WHERE c.id = ANY(SELECT o.id FROM sales_orders o WHERE {AUG})",
-        f"SELECT c.name FROM customers c, (SELECT o.id FROM sales_orders o WHERE {AUG}) t (k)",
+        f"SELECT MAX(o.subtotal) AS x FROM (sales_orders o JOIN customers c ON c.id = o.customer_id) WHERE {AUG}",
+        f"SELECT o.id FROM sales_orders o, generate_series(1, 2) g WHERE {AUG}",
+        f"SELECT o.id FROM sales_orders o NATURAL JOIN customers c WHERE {AUG}",
+        f"SELECT MAX(o.subtotal) AS x FROM sales_orders o TABLESAMPLE BERNOULLI(5) WHERE {AUG}",
+        f"SELECT MAX(o.subtotal) AS x FROM sales_orders AS o(a, b, c, d) WHERE {AUG}",
+        *(
+            f"SELECT COUNT(o.id) AS n FROM customers c {side} JOIN sales_orders o "
+            f"ON o.customer_id = c.id WHERE {AUG}"
+            for side in ("LEFT", "RIGHT", "FULL")
+        ),
     ],
 )
-def test_unusual_subqueries_get_an_answer_not_an_exception(relaxed, sql):
-    assert _assess(sql, scope=AUGUST).status in (
-        "unregistered",
-        "insufficient",
-        "incomplete",
-    )
-
-
-AUG_ORDERS = f"SELECT o.id, o.customer_id FROM sales_orders o WHERE {AUG}"
-LEFT_ORDERS = (
-    f"FROM customers c LEFT JOIN sales_orders o ON o.customer_id = c.id AND {AUG}"
+@pytest.mark.parametrize(
+    "context",
+    [{"scope": AUGUST}, {}, {"time_column": None}, {"all_time": True}],
+    ids=["planned", "loop", "undeclared", "all_time"],
 )
+def test_rows_in_time_are_read_in_one_layer_only(relaxed, sql, context):
+    assessment = _assess(sql, **context)
+    assert assessment.status == "insufficient"
+    assert SINGLE_LAYER in assessment.reason
+
+
+def test_a_declared_time_column_also_means_one_layer(relaxed):
+    # Movements have no registered time column; the claim comes from the contract.
+    sql = (
+        "SELECT t.q, MAX(m.quantity) AS x FROM inventory_movements m CROSS JOIN "
+        "(SELECT MAX(n.quantity) AS q FROM inventory_movements n WHERE n.moved_at >= "
+        "DATE '2025-08-01' AND n.moved_at < DATE '2025-09-01') t GROUP BY 1"
+    )
+    assessment = _assess(sql, time_column="inventory_movements.moved_at")
+    assert SINGLE_LAYER in assessment.reason
 
 
 @pytest.mark.parametrize(
     "sql",
     [
-        # LEFT JOIN keeps every customer and every item.
-        f"SELECT COUNT(DISTINCT c.id) AS 下单客户数 {LEFT_ORDERS}",
-        f"SELECT c.region_code, COUNT(o.id) AS a, COUNT(DISTINCT c.id) AS b {LEFT_ORDERS} GROUP BY 1",
-        f"SELECT c.region_code, COUNT(o.id) AS a {LEFT_ORDERS} GROUP BY 1 HAVING COUNT(DISTINCT c.id) > 5",
-        f"SELECT c.name {LEFT_ORDERS}",
-        f"SELECT t.n AS 客户数 FROM (SELECT COUNT(DISTINCT c.id) AS n {LEFT_ORDERS}) t",
-        f"SELECT COUNT(DISTINCT t.id) AS 客户数 FROM (SELECT c.id, COUNT(o.id) AS n {LEFT_ORDERS} GROUP BY 1) t",
         (
-            f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(DISTINCT i.product_id) AS 动销产品数 "
-            "FROM sales_order_items i LEFT JOIN aug ON aug.id = i.order_id"
+            "SELECT AVG(t.n) AS 平均每区客户数 FROM (SELECT c.region_code, COUNT(*) AS n "
+            "FROM customers c GROUP BY 1) t"
         ),
         (
-            f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(DISTINCT c.id) AS 下单客户数 "
-            "FROM customers c LEFT JOIN aug ON aug.customer_id = c.id"
+            "SELECT m.product_id, m.quantity FROM inventory_movements m WHERE m.quantity > "
+            "(SELECT AVG(n.quantity) FROM inventory_movements n)"
         ),
-        (
-            "SELECT COUNT(DISTINCT c.id) AS n FROM sales_orders o "
-            f"RIGHT JOIN customers c ON c.id = o.customer_id AND {AUG}"
-        ),
-        (
-            "SELECT COUNT(DISTINCT c.id) AS n FROM sales_orders o "
-            f"FULL JOIN customers c ON c.id = o.customer_id WHERE {AUG} OR o.id IS NULL"
-        ),
-        # Named but not used, or not joined.
-        f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(*) AS n FROM customers",
-        f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(DISTINCT i.product_id) AS n FROM sales_order_items i",
-        f"WITH aug AS ({AUG_ORDERS}) SELECT MAX(i.quantity) AS n FROM sales_order_items i CROSS JOIN aug",
+    ],
+)
+def test_tables_without_a_time_column_may_still_be_nested(relaxed, sql):
+    assessment = _assess(sql, time_column=None)
+    assert assessment.usable, assessment.reason
+    assert assessment.time_column is None  # the report says no limit was used
+
+
+MOVES = "JOIN inventory_movements m ON m.product_id = i.product_id"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Beside the orders of August, rows that do not hang on them by a key.
+        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i CROSS JOIN sales_orders o WHERE {AUG}",
         f"SELECT MAX(i.quantity) AS n FROM sales_order_items i, sales_orders o WHERE {AUG}",
-        # Negated, optional, or always true.
-        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE i.order_id NOT IN (SELECT o.id FROM sales_orders o WHERE {AUG})",
+        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i JOIN sales_orders o ON o.id = i.id WHERE {AUG}",
+        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i JOIN sales_orders o ON o.id >= i.order_id WHERE {AUG}",
         (
-            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE NOT EXISTS "
-            f"(SELECT 1 FROM sales_orders o WHERE o.id = i.order_id AND {AUG})"
+            "SELECT MAX(i.quantity) AS n FROM sales_order_items i JOIN sales_orders o "
+            f"ON o.id = i.order_id OR i.quantity > 1 WHERE {AUG}"
         ),
         (
-            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE i.quantity > 1 OR EXISTS "
-            f"(SELECT 1 FROM sales_orders o WHERE o.id = i.order_id AND {AUG})"
+            "SELECT MAX(i.quantity) AS n FROM sales_order_items i JOIN sales_orders o "
+            f"ON NOT (o.id = i.order_id) WHERE {AUG}"
         ),
-        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE EXISTS (SELECT 1 FROM sales_orders o WHERE {AUG})",
+        # Products sold in August lead to their items and movements of every month.
+        f"SELECT COUNT(DISTINCT o.id) AS a, MAX(m.quantity) AS b FROM sales_orders o {ITEMS} {MOVES} WHERE {AUG}",
         (
-            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE EXISTS "
-            f"(SELECT COUNT(*) FROM sales_orders o WHERE o.id = i.order_id AND {AUG})"
+            f"SELECT MAX(p.quantity) AS n FROM sales_orders o {ITEMS} "
+            f"JOIN sales_order_items p ON p.product_id = i.product_id WHERE {AUG}"
         ),
-        # Products sold in August lead to their items of every month.
+        # The tickets of those customers, of every month.
         (
-            "SELECT MAX(i.quantity) AS n FROM sales_order_items i JOIN (SELECT p.product_id "
-            f"FROM sales_order_items p JOIN sales_orders o ON o.id = p.order_id WHERE {AUG}) t "
-            "ON t.product_id = i.product_id"
-        ),
-        # Not a period: every year's August, or another column.
-        "SELECT MAX(o.subtotal) AS n FROM sales_orders o WHERE EXTRACT(MONTH FROM o.order_date) = 8",
-        "SELECT MAX(o.subtotal) AS n FROM sales_orders o WHERE to_char(o.order_date, 'MM') = '08'",
-        (
-            "SELECT MAX(o.subtotal) AS n FROM sales_orders o JOIN customers c "
-            "ON c.id = o.customer_id WHERE o.order_date = c.signup_date"
+            "SELECT o.id, t.severity FROM sales_orders o JOIN customers c ON c.id = "
+            f"o.customer_id JOIN service_tickets t ON t.customer_id = c.id WHERE {AUG}"
         ),
     ],
 )
 @pytest.mark.parametrize("scope", [AUGUST, None])
-def test_a_time_limit_that_does_not_reach_the_figure_is_refused(relaxed, sql, scope):
+def test_rows_that_do_not_hang_on_the_period_are_refused(relaxed, sql, scope):
     assessment = _assess(sql, scope=scope)
     assert assessment.status == "incomplete", (assessment.status, assessment.reason)
+
+
+def _where(condition: str) -> str:
+    return f"SELECT MAX(o.subtotal) AS n FROM sales_orders o WHERE {condition}"
+
+
+FROM_AUG = "o.order_date >= DATE '2025-08-01'"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        f"{FROM_AUG}",
+        "o.order_date < DATE '2025-09-01'",
+        # An end that is no written date.
+        f"{FROM_AUG} AND o.order_date <= CURRENT_DATE",
+        f"{FROM_AUG} AND o.order_date <= DATE '2025-08-31' + INTERVAL '1 year'",
+        f"{FROM_AUG} AND o.order_date < o.order_date + 1",
+        f"{FROM_AUG} AND o.order_date < '2025-13-01'",
+        f"{FROM_AUG} AND o.id < 9",
+        # Negated or optional.
+        f"NOT ({AUG})",
+        f"{AUG} OR o.id > 0",
+        f"({AUG}) OR ({FROM_AUG})",
+        "o.order_date NOT BETWEEN DATE '2025-08-01' AND DATE '2025-08-31'",
+        "o.order_date <> DATE '2025-08-01'",
+        f"({AUG}) IS NOT NULL",
+        # Every year's August.
+        "EXTRACT(MONTH FROM o.order_date) = 8",
+        "to_char(o.order_date, 'MM') = '08'",
+        "o.order_date = o.order_date",
+    ],
+)
+@pytest.mark.parametrize("scope", [AUGUST, None])
+def test_only_two_written_dates_make_a_time_limit(relaxed, condition, scope):
+    assessment = _assess(_where(condition), scope=scope)
+    assert assessment.status == "incomplete", (assessment.status, assessment.reason)
+
+
+@pytest.mark.parametrize(
+    ("condition", "period"),
+    [
+        ("o.order_date BETWEEN '2025-08-01' AND '2025-08-31'", "2025-08"),
+        (
+            "o.order_date::date >= '2025-08-01'::date AND DATE '2025-08-31' >= o.order_date",
+            "2025-08",
+        ),
+        ("o.order_date = DATE '2025-08-01'", "2025-08"),
+        (
+            f"o.id > 3 AND ({FROM_AUG} AND (o.order_date < DATE '2025-09-01'))",
+            "2025-08",
+        ),
+        (
+            "o.order_date >= '2025-08-01' AND o.order_date <= TIMESTAMP '2025-08-31 23:59:59'",
+            "2025-08",
+        ),
+        ("o.order_date BETWEEN '2025-07-01' AND '2025-09-30'", "2025-Q3"),
+        (
+            "o.order_date BETWEEN '2025-07-01' AND '2025-08-31'",
+            "2025-08 compared_to 2025-07",
+        ),
+        (
+            f"({AUG}) OR (o.order_date BETWEEN '2024-08-01' AND '2024-08-31')",
+            "2025-08 compared_to 2024-08",
+        ),
+        ("o.order_date BETWEEN '2025-01-01' AND '2025-03-31'", "最近的一个季度"),
+    ],
+)
+def test_written_periods_pass(relaxed, condition, period):
+    assessment = _assess(_where(condition), scope={"period": period})
+    assert assessment.usable, assessment.reason
+    assert assessment.time_column == ORDER_TIME
+
+
+@pytest.mark.parametrize(
+    ("condition", "period"),
+    [
+        # All of 2025 around August: the figure beside the August one is another period's.
+        ("o.order_date BETWEEN '2025-01-01' AND '2025-12-31'", "2025-08"),
+        ("o.order_date BETWEEN '2025-08-01' AND '2025-09-01'", "2025-08"),
+        ("o.order_date > '2025-07-31' AND o.order_date < '2025-09-01'", "2025-08"),
+        (AUG, "2025-Q3"),
+        (AUG, "2025-08 compared_to 2025-07"),
+        # The eleven months between them are neither.
+        (
+            "o.order_date BETWEEN '2024-08-01' AND '2025-08-31'",
+            "2025-08 compared_to 2024-08",
+        ),
+        (f"({AUG}) OR (o.order_date = '2025-10-01')", "2025-08"),
+    ],
+)
+def test_another_period_than_the_planned_one_is_refused(relaxed, condition, period):
+    sql = _where(condition).replace(
+        "SELECT", f"SELECT COUNT(o.id) FILTER (WHERE {AUG}) AS a,"
+    )
+    assessment = _assess(sql, scope={"period": period})
+    assert assessment.status == "incomplete"
+    assert "计划的期间" in assessment.reason
 
 
 @pytest.mark.parametrize(
     "sql",
     [
-        f"SELECT c.region_code, COUNT(o.id) AS 订单数 {LEFT_ORDERS} GROUP BY 1",
-        f"SELECT c.name, o.id {LEFT_ORDERS}",
-        (
-            "SELECT c.name, t.n AS 订单数 FROM customers c LEFT JOIN (SELECT o.customer_id, "
-            f"COUNT(*) AS n FROM sales_orders o WHERE {AUG} GROUP BY 1) t ON t.customer_id = c.id"
-        ),
-        f"WITH t AS (SELECT c.name, COUNT(o.id) AS n {LEFT_ORDERS} GROUP BY 1) SELECT t.name, t.n FROM t",
-        # WHERE drops the customers without an order.
-        (
-            "SELECT COUNT(DISTINCT c.id) AS 下单客户数 FROM customers c LEFT JOIN "
-            f"sales_orders o ON o.customer_id = c.id WHERE {AUG}"
-        ),
-        (
-            f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(DISTINCT i.product_id) AS 动销产品数 "
-            "FROM sales_order_items i JOIN aug ON aug.id = i.order_id"
-        ),
-        f"WITH aug AS ({AUG_ORDERS}) SELECT COUNT(DISTINCT c.id) AS n FROM customers c JOIN aug ON aug.customer_id = c.id",
-        f"SELECT COUNT(DISTINCT c.id) AS n FROM customers c WHERE c.id IN (SELECT o.customer_id FROM sales_orders o WHERE {AUG})",
-        f"SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE i.order_id IN (SELECT o.id FROM sales_orders o WHERE {AUG})",
-        (
-            "SELECT MAX(i.quantity) AS n FROM sales_order_items i WHERE EXISTS "
-            f"(SELECT 1 FROM sales_orders o WHERE o.id = i.order_id AND {AUG})"
-        ),
-        (
-            "SELECT MAX(i.quantity) AS n FROM sales_orders o "
-            f"LEFT JOIN sales_order_items i ON i.order_id = o.id WHERE {AUG}"
-        ),
         f"SELECT MAX(i.quantity) AS n FROM sales_order_items i, sales_orders o WHERE o.id = i.order_id AND {AUG}",
+        f"SELECT COUNT(DISTINCT c.id) AS n FROM sales_orders o JOIN customers c ON o.customer_id = c.id WHERE {AUG}",
+        f"SELECT c.name FROM customers c JOIN sales_orders o ON o.customer_id = c.id WHERE {AUG}",
         (
-            "SELECT MAX(o.subtotal) AS n FROM sales_orders o WHERE o.order_date >= "
-            "DATE '2025-08-01' AND (o.order_date < DATE '2025-09-01')"
+            f"SELECT c.name, MAX(i.quantity) AS n FROM sales_order_items i "
+            "JOIN sales_orders o ON o.id = i.order_id JOIN customers c "
+            f"ON c.id = o.customer_id WHERE {AUG} GROUP BY 1 HAVING COUNT(DISTINCT o.id) > 1"
         ),
     ],
 )
-def test_a_time_limit_that_reaches_the_figure_passes(relaxed, sql):
+def test_rows_that_hang_on_the_period_pass(relaxed, sql):
     assessment = _assess(sql, scope=AUGUST)
     assert assessment.usable, assessment.reason
     assert assessment.time_column == ORDER_TIME

@@ -438,7 +438,11 @@ class DataAgent(Agent):
                 if attempt_index < _max_data_attempts() - 1:
                     repair_reason = "metric_contract_" + metric_assessment.status
                     # Off by default: it changes prompts, so recorded replays would miss.
-                    if runtime_settings().sql_repair_detail_enabled:
+                    if (
+                        runtime_settings().sql_repair_detail_enabled
+                        # W2-0: the general hint is about registered metrics only.
+                        or runtime_settings().metric_gate_relaxed_enabled
+                    ):
                         repair_detail = metric_assessment.reason
                     previous_sql = candidate.sql
                     continue

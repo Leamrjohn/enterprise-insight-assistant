@@ -208,6 +208,38 @@ def test_every_route_runs_and_marks_it_only_when_switched_on(
     assert build_data_evidence({"evidence": evidence})
 
 
+def test_the_fixed_route_hands_the_reason_to_the_next_attempt(monkeypatch):
+    nested = (
+        f"SELECT MAX(t.x) AS 最大订单金额 FROM ({SQL.replace('最大订单金额', 'x')}) t"
+    )
+
+    class _Recorder:
+        def __init__(self):
+            self.details = []
+
+        def generate(self, *_args, **kwargs):
+            self.details.append(kwargs.get("repair_detail"))
+            sql = SQL if len(self.details) > 1 else nested
+            return SQLCandidate(sql=sql, purpose="查询", query_contract=CONTRACT)
+
+    for switch in (False, True):
+        monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", switch)
+        tool, generator = _Sql(), _Recorder()
+        agent = DataAgent(
+            sql_generator=generator,
+            tools=Toolset.of(tool),
+            semantic_reviewer=_Reviewer(),
+        )
+        agent._snapshot_catalog = CATALOG
+        agent.run(
+            AgentInput(
+                question=QUESTION, user_id=1, context={"semantic_review_enabled": True}
+            )
+        )
+        assert tool.seen == ([SQL] if switch else [])
+        assert ("只能写一层 SELECT" in (generator.details[1] or "")) is switch
+
+
 def _result(status="unregistered", rows=((98000,),), **metric):
     return {
         "status": "ready",
