@@ -190,6 +190,13 @@ def _prefixes(names: Iterable[str]) -> set[str]:
     return {name.split("_", 1)[0] + "_" for name in names}
 
 
+def setting_prefixes(credential_names: Iterable[str] = ()) -> tuple[str, ...]:
+    """How a name must start to be recognizably ours, misspelt or not."""
+    return tuple(
+        _prefixes(declared_names() | set(credential_names) | set(DEPRECATED_KEYS))
+    )
+
+
 def deprecated_keys(
     env_file_keys: Iterable[str],
     environ: Mapping[str, str],
@@ -209,7 +216,7 @@ def unknown_keys(
     variables that share a prefix with a declared name (PATH, HOME and the
     like are not the platform's to judge)."""
     declared = declared_names() | set(credential_names) | set(DEPRECATED_KEYS)
-    prefixes = tuple(_prefixes(declared))
+    prefixes = setting_prefixes(credential_names)
     candidates = {key.upper() for key in env_file_keys} | {
         key.upper() for key in environ if key.upper().startswith(prefixes)
     }

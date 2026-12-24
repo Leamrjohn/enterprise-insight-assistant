@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import SecretStr, field_validator
 
@@ -47,6 +49,28 @@ class InfraConfig(ConfigDomain):
     def infra_validate_tool_server_timeout(cls, value: float) -> float:
         if value <= 0:
             raise ValueError("tool_server_timeout_seconds must be positive")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def infra_validate_redis_url(cls, value: str) -> str:
+        # An unescaped / # or ? in the password moves part of it into the port, the
+        # database number or an option name, which redis-py and Celery then quote.
+        try:
+            parts = urlsplit(value)
+            _ = parts.port
+            if parts.scheme in ("redis", "rediss"):
+                int(parts.path.strip("/") or 0)
+            options_ok = all(
+                re.fullmatch("[a-z_]+", name) for name, _ in parse_qsl(parts.query)
+            )
+        except ValueError:
+            options_ok = False
+        if not options_ok:
+            raise ValueError(
+                "REDIS_URL is not a valid URL; "
+                "percent-encode special characters in its password"
+            )
         return value
 
     @field_validator("storage_dir", mode="before")

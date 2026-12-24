@@ -16,7 +16,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[3]
 
 
 class ConfigDomain(BaseModel):
-    model_config = ConfigDict(protected_namespaces=())
+    # Pydantic quotes the rejected input by default, and here that can be a key.
+    model_config = ConfigDict(protected_namespaces=(), hide_input_in_errors=True)
 
 
 def require_positive(value: int) -> int:
