@@ -13,9 +13,10 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import TypeVar
+from urllib.parse import unquote, urlsplit
 
-from dotenv import dotenv_values
-from pydantic import model_validator
+from dotenv.parser import parse_stream
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing_extensions import Self
 
@@ -38,6 +39,7 @@ from app.core.config.security import (
     SecurityConfig,
 )
 from app.core.config.tool import ToolConfig
+from app.core.redaction import hide_in_output
 
 DOMAINS: tuple[type[ConfigDomain], ...] = (
     AppConfig,
@@ -189,11 +191,27 @@ def check_known_keys(
 ) -> list[str]:
     """K2: refuse names no setting declares; the test environment only warns.
 
-    Only names are reported, never values.
+    Only names are reported, never values.  A value broken over two lines parses
+    as a name too, so a name unlike any setting is reported by line number.
     """
-    from app.core.config.catalog import DEPRECATED_KEYS, deprecated_keys, unknown_keys
+    from app.core.config.catalog import (
+        DEPRECATED_KEYS,
+        deprecated_keys,
+        setting_prefixes,
+        unknown_keys,
+    )
 
-    env_keys = list(dotenv_values(env_file)) if env_file.is_file() else []
+    env_keys: dict[str, int] = {}
+    if env_file.is_file():
+        with env_file.open(encoding="utf-8") as stream:
+            env_keys = {
+                # The parser counts from the blank lines above a name.
+                binding.key.upper(): binding.original.line
+                + binding.original.string.count("\n")
+                - binding.original.string.lstrip().count("\n")
+                for binding in parse_stream(stream)
+                if binding.key is not None
+            }
     effective_environ = os.environ if environ is None else environ
     deprecated = deprecated_keys(env_keys, effective_environ)
     if deprecated:
@@ -207,8 +225,12 @@ def check_known_keys(
         credential_names=settings.data_source_credential_env_allowlist,
     )
     if unknown:
+        prefixes = setting_prefixes(settings.data_source_credential_env_allowlist)
         message = "Unknown configuration keys (misspelt or removed): " + ", ".join(
-            unknown
+            name
+            if name.startswith(prefixes)
+            else f"unrecognized name on line {env_keys[name]} of the env file"
+            for name in unknown
         )
         if settings.app_env != "test":
             raise ValueError(message)
@@ -216,8 +238,22 @@ def check_known_keys(
     return unknown
 
 
+def secret_values(settings: Settings) -> list[str]:
+    redis_password = urlsplit(settings.redis_url).password or ""
+    return [
+        *(v.get_secret_value() for _, v in settings if isinstance(v, SecretStr)),
+        redis_password,
+        unquote(redis_password),
+        *(
+            os.environ.get(name, "")
+            for name in settings.data_source_credential_env_allowlist
+        ),
+    ]
+
+
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
+    hide_in_output(secret_values(settings))
     check_known_keys(settings)
     return settings
