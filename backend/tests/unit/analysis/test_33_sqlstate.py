@@ -46,6 +46,11 @@ def _tool_output(monkeypatch, error: Exception) -> ToolOutput:
         errors.UndefinedColumn("x"),  # 42703
         errors.UndefinedTable("x"),  # 42P01
         errors.UndefinedFunction("x"),  # 42883
+        # W4-2: these were replayed unchanged as if the database had been down.
+        errors.DatatypeMismatch("x"),  # 42804
+        errors.AmbiguousColumn("x"),  # 42702
+        errors.CardinalityViolation("x"),  # 21000
+        errors.FeatureNotSupported("x"),  # 0A000
     ],
 )
 def test_a_wrong_statement_is_repairable_with_the_database_reason(
@@ -56,6 +61,12 @@ def test_a_wrong_statement_is_repairable_with_the_database_reason(
     assert output.repairable is True
     assert output.model_feedback
     assert output.error_code not in RETRYABLE_DATA_CODES  # never replayed as-is
+
+
+def test_a_wrong_schema_name_is_not_blamed_on_the_statement(monkeypatch) -> None:
+    output = _tool_output(monkeypatch, errors.InvalidSchemaName("x"))  # 3F000
+    assert output.error_code == "business_db_execution_failed"
+    assert output.repairable is False
 
 
 def test_a_missing_privilege_is_not_retried_and_drops_only_the_data_side(

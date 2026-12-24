@@ -35,6 +35,7 @@ STOPPED_EARLY_REASONS = frozenset(
     {
         "retry_budget_insufficient",
         "external_retry_budget_exhausted",
+        "repeated_failure",
         "model_budget_exhausted",
         "task_deadline_exceeded",
         "task_attempts_exhausted",

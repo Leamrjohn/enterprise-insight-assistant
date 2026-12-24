@@ -74,11 +74,12 @@ def _run(route: str, data_result: dict | None) -> tuple[dict, CompletionDecision
 def test_a_failed_search_without_an_answer_ends_as_failed(searches) -> None:
     terminal, decision = _run("knowledge_only", None)
 
-    assert len(searches) == 3  # the first try and both retries
+    # Decision 23: the retry brought back the same failure, so it is not repeated.
+    assert len(searches) == 2
     assert decision.task_status == "failed"
     assert terminal == {
         "outcome": "failed",
-        "reason": "external_retry_budget_exhausted",
+        "reason": "repeated_failure",
         "rejected_by": "retryable_knowledge_failure",
     }
 
@@ -98,7 +99,7 @@ def test_a_retry_the_budget_cannot_pay_for_also_ends_as_failed(
 def test_a_failed_search_keeps_the_answer_the_data_gave(searches) -> None:
     terminal, decision = _run("hybrid", READY_DATA)
 
-    assert len(searches) == 3
+    assert len(searches) == 2
     assert terminal["outcome"] == "completed"
     assert decision.task_status == "completed"
     assert decision.publication == "published_partial"
