@@ -17,6 +17,7 @@ from app.modules.analysis.planner.assumptions import (
     time_blocker,
 )
 from app.modules.analysis.planner.capability import capability_cards
+from app.modules.analysis.planner.facts import CAUSAL_WORDS
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
@@ -53,6 +54,24 @@ _CLARIFICATION_SLOT_LABELS = {
 }
 # Table and column names such as invoices.status or due_date never reach users.
 _INTERNAL_NAME = re.compile(r"[A-Za-z]+_[A-Za-z_]+|[A-Za-z_]+\.[A-Za-z_]+")
+
+
+def _with_depth(question: str, plan: dict) -> dict:
+    """Issue #290: the prompt never mentions analysis_depth, so code derives it.
+
+    Run once, on the plan that will be followed: a review may change the intent.
+    Both signs are needed: the model also calls "数字 + 文档" questions a cause, and
+    the words also appear in questions about what a document says.
+    """
+    asked = f"{question}\n{plan.get('resolved_question') or ''}"
+    if (
+        runtime_settings().diagnostic_depth_enabled
+        and plan.get("action") == "analyze"
+        and (plan.get("intent") or {}).get("kind") == "business_cause"
+        and any(word in asked for word in (*CAUSAL_WORDS, "诊断"))
+    ):
+        return {**plan, "analysis_depth": "diagnostic"}
+    return plan
 
 
 def _render_clarification(plan: dict) -> str:
@@ -182,6 +201,8 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             else:
                 assumption = None
     if result.success and result.plan:
+        if not state.get("semantic_review_enabled"):
+            result.plan = _with_depth(state["question"], result.plan)
         update = {
             "plan": result.plan,
             # Kept apart from the plan: semantic review may rebuild the plan.
@@ -308,7 +329,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             update=update,
         )
     update = {
-        "plan": reviewed_plan.model_dump(),
+        "plan": _with_depth(state["question"], reviewed_plan.model_dump()),
         "scope_fingerprint": build_scope_fingerprint(state, reviewed_plan.model_dump()),
         "planner_result": {
             "status": "ready",

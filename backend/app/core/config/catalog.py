@@ -102,6 +102,11 @@ COMMENTS = {
         "Planner 是否先看各来源的能力卡片，再把问题拆成要回答的点，路线包含每个点要的来源；默认关",
         "打开前：重录 Planner 回放，并付费对比选路准确率和查询次数",
     ],
+    "DIAGNOSTIC_DEPTH_ENABLED": [
+        "问原因的题是否由代码记为诊断题（Planner 提示词没提这个字段）；默认关",
+        "打开后诊断题自动出报告，严格审核的公司会因此转人工审批，用户说“不要报告”也还识别不到",
+        "打开前：先让系统识别“不要报告”，重录 SQL 和证据复核的回放，再和 INFERENCE_WRITER_ENABLED 一起付费评测",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "
