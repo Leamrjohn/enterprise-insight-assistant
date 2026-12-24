@@ -98,6 +98,14 @@ NOTE_CODES = frozenset(
 )
 
 
+def is_review_text(code: object) -> bool:
+    """A limitation the review model wrote, after reading the documents."""
+    return isinstance(code, str) and (
+        code == "semantic_support_insufficient"
+        or code.startswith("semantic_limitation_")
+    )
+
+
 class MetricAssessment(BaseModel):
     # W0-1: the same statuses metric validation produces ("incomplete": the
     # comparison scope is partial), so degraded evidence does not crash here.
