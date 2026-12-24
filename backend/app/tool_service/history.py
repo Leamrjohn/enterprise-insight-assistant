@@ -19,7 +19,7 @@ from app.modules.memory.service import (
     select_planner_memories,
 )
 from app.modules.organizations.models import CompanyMember
-from app.modules.reviews.service import may_read_sources
+from app.modules.reviews.service import may_read_sources, readable_tasks
 from app.modules.runtime.tools.context import RuntimeContext
 from app.modules.workflow.lifecycle.coverage import without_coverage_opening
 from app.modules.workflow.models import (
@@ -70,9 +70,15 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
 
 
 def report_readable_by(
-    db: Session, *, company_id: int, actor_id: int, task: AnalysisTask
+    db: Session,
+    *,
+    company_id: int,
+    actor_id: int,
+    task: AnalysisTask,
+    readable: set[int] | None = None,
 ) -> bool:
-    """report_readable for a caller known by ids, as a write handler is (T11c)."""
+    """report_readable for a caller known by ids, as a write handler is (T11c).
+    readable: as in may_read_sources."""
     if task.company_id != company_id:
         return False
     result_data = task.result_data or {}  # an unfinished task may have none
@@ -99,7 +105,11 @@ def report_readable_by(
     if document_ids - visible:  # some cited document is not readable now
         return False
     if not may_read_sources(
-        db, task=task, report=result_data["report"], user_id=actor_id
+        db,
+        task=task,
+        report=result_data["report"],
+        user_id=actor_id,
+        readable=readable,
     ):
         return False
     used_attachment = (
@@ -129,15 +139,32 @@ def report_search(
         .limit(SCAN_LIMIT)
         .all()
     )
-    found = []
+    matched = []
     for task in candidates:
         summary = without_coverage_opening(
             ((task.result_data or {}).get("report") or {}).get("executive_summary", "")
         )
         relevance = memory_relevance(arguments["query"], f"{task.question} {summary}")
         # Cheap words first; the permission check runs only on a match.
-        if relevance >= MIN_RELEVANCE and report_readable(db, context, task):
-            found.append((relevance, task, summary))
+        if relevance >= MIN_RELEVANCE:
+            matched.append((relevance, task, summary))
+    readable = readable_tasks(
+        db,
+        company_id=context.company_id,
+        user_id=context.actor_id,
+        task_ids={task.id for _relevance, task, _summary in matched},
+    )
+    found = [
+        match
+        for match in matched
+        if report_readable_by(
+            db,
+            company_id=context.company_id,
+            actor_id=context.actor_id,
+            task=match[1],
+            readable=readable,
+        )
+    ]
     found.sort(key=lambda item: item[0], reverse=True)  # ties stay newest first
     return {
         "reports": [

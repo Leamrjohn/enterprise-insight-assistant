@@ -28,6 +28,7 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reporting import reviewer_agent
 from app.modules.reporting.inference import InferenceDraft
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
+from app.modules.reviews.api import list_review_requests_endpoint
 from app.modules.reviews.service import reviewer_may_see
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.workflow.audit.events import append_workflow_event
@@ -41,7 +42,11 @@ from app.modules.workflow.models import (
 from app.modules.workflow.orchestration.nodes import reviewer as reviewer_nodes
 from app.modules.workflow.orchestration.nodes.reviewer import reviewer_node
 from app.modules.workflow.orchestration.nodes.smart_router import smart_router_node
-from app.tool_service.history import report_export, report_readable_by
+from app.tool_service.history import (
+    report_export,
+    report_readable_by,
+    report_search,
+)
 from sqlalchemy import func
 
 SECRET = "计划裁撤华东仓"
@@ -119,11 +124,13 @@ def world(db_session, test_user, monkeypatch):
         written=None,
         conversation=None,
         memories=(),
+        manifests=None,
         **plan,
     ):
         """A task that went through the real tool gateway, Reviewer, router and
         saving.  reads: (tool, parameters, data) for each call its models made;
-        memories: the tasks whose memories its Planner was given."""
+        memories: the tasks whose memories its Planner was given; manifests:
+        what the real selection recorded instead."""
         company.review_policy = policy
 
         class Reviewer:
@@ -178,7 +185,8 @@ def world(db_session, test_user, monkeypatch):
             attempt=execution.attempt,
             company_id=company.id,
             event_type="context_selected",
-            details={
+            details=manifests
+            or {
                 "planner_memory": {
                     "fragments": [
                         {"source_task_id": source.id, "decision": "selected"}
@@ -340,12 +348,18 @@ def test_documents_read_by_the_action_loop_count_without_a_document_answer(world
     assert not world.readable(task, world.colleague)
 
 
+def _memories_of_the_colleague(world) -> list:
+    context = SimpleNamespace(company=world.company, user=world.colleague, role="admin")
+    return list_memories(status=None, limit=50, context=context, db=world.db)
+
+
 def test_a_memory_does_not_repeat_what_the_review_wrote(world):
     secret = world.document("owners-only", "owner", f"{SECRET}。")
     task = world.save(_ready(secret), review=_review(), scope=[secret])
     # Only who may read the documents behind it sees the memory at all.
     context = SimpleNamespace(company=world.company, user=world.asker, role="owner")
     (row,) = list_memories(status=None, limit=50, context=context, db=world.db)
+    assert _memories_of_the_colleague(world) == []
     shown = MemoryOut.model_validate(row).content
     assert row.source_task_id == task.id and shown["confirmed_facts"]
     assert SECRET not in str(shown)
@@ -370,6 +384,7 @@ def test_a_memory_audit_does_not_repeat_the_model_reason(world):
     # Only who may read the documents behind it sees the memory at all.
     context = SimpleNamespace(company=world.company, user=world.asker, role="owner")
     (row,) = list_memories(status=None, limit=50, context=context, db=world.db)
+    assert _memories_of_the_colleague(world) == []
     flag_memories_from_model(
         world.db,
         company_id=world.company.id,
@@ -634,6 +649,50 @@ def test_a_report_planned_with_a_memory_keeps_its_limits(world, drawn):
     )
 
 
+def test_the_selection_the_planner_really_records_is_followed(world, drawn):
+    # The link reads this record by its key names; a renamed key would open it.
+    memory = analysis_tasks.select_planning_memory(
+        world.db,
+        company_id=world.company.id,
+        user_id=world.asker.id,
+        question="销售额为什么下降？",
+        reranker=None,
+    )
+    used = [m["source_task_id"] for m in memory.planner_memory]
+    assert used == [drawn.restricted.id]
+    task = drawn.data_only(manifests=memory.manifests)
+    assert world.readable(task, world.asker)
+    assert not world.readable(task, world.colleague)
+
+
+def test_the_lists_show_what_the_single_check_would(world, drawn):
+    open_task = drawn.data_only()
+    closed = drawn.data_only(reads=[drawn.exported(drawn.restricted)])
+    drafts = [
+        world.save(None, review=None, scope=[], policy="strict", **fields)
+        for fields in ({}, {"memories": [drawn.restricted]})
+    ]
+    assert {draft.status for draft in drafts} == {"awaiting_review"}
+
+    def found(user):
+        caller = SimpleNamespace(
+            company_id=world.company.id, actor_id=user.id, task_id=drafts[0].id
+        )
+        reports = report_search(world.db, caller, {"query": "销售额为什么下降？"})
+        context = SimpleNamespace(company=world.company, user=user)
+        queue = list_review_requests_endpoint("pending", context=context, db=world.db)
+        return (
+            {report["task_id"] for report in reports["reports"]},
+            {request.task_id for request in queue},
+        )
+
+    assert found(world.colleague) == ({open_task.id}, {drafts[0].id})
+    assert found(world.asker) == (
+        {open_task.id, closed.id, drawn.restricted.id},
+        {draft.id for draft in drafts},
+    )
+
+
 def test_limits_follow_every_link_and_a_circle_ends(world, drawn):
     conversation = drawn.conversation()
     first = drawn.data_only(
@@ -722,6 +781,14 @@ def test_an_older_search_counts_the_whole_scope(world, documents, drawn):
 def test_an_answer_without_any_recorded_search_counts_the_whole_scope(world, documents):
     shared, secret = documents
     task = world.save(_answer(shared), review=CAUSE, scope=[shared, secret])
+    assert world.readable(task, world.asker)
+    assert not world.readable(task, world.colleague)
+
+
+def test_a_source_without_even_a_recorded_scope_closes_the_report(world, drawn):
+    shared = world.document("shared too", "any", "客户减少采购。")
+    earlier = world.save(_answer(shared), review=CAUSE, scope=[])
+    task = drawn.data_only(reads=[drawn.exported(earlier)])
     assert world.readable(task, world.asker)
     assert not world.readable(task, world.colleague)
 

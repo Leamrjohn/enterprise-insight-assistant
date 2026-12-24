@@ -161,14 +161,14 @@ def readable_tasks(
     ids = [source_id for source_id in drawn_on_by if source_id is not None]
 
     documents: dict[int, set[int]] = defaultdict(set)
-    recorded, whole_scope, asker_only = set(), set(), set()
+    recorded, whole_scope, read_unknown, asker_only = set(), set(), set(), set()
     for task_id, tool_name, metadata in db.execute(_SUCCEEDED_CALLS, {"task_ids": ids}):
         if tool_name in DOCUMENT_TOOLS:
             recorded.add(task_id)
             if "document_ids" in metadata:
                 documents[task_id].update(metadata["document_ids"])
             elif metadata.get("result_status") != "insufficient_evidence":
-                whole_scope.add(task_id)
+                read_unknown.add(task_id)
         elif tool_name in EARLIER_RESULT_TOOLS and "source_task_ids" not in metadata:
             asker_only.add(task_id)
 
@@ -181,17 +181,19 @@ def readable_tasks(
         AnalysisTask.result_data[("data_result", "attempts", "action_loop")],
     ).filter(AnalysisTask.id.in_(ids), AnalysisTask.company_id == company_id):
         asker_of[task_id] = asker_id
+        if task_id not in recorded and _holds_document_words(knowledge or {}):
+            read_unknown.add(task_id)
         # The action loop's prompt lists the titles of all the task's documents.
-        if (
-            loop_calls
-            or loop_data
-            or (task_id not in recorded and _holds_document_words(knowledge or {}))
-        ):
+        if loop_calls or loop_data:
             whole_scope.add(task_id)
+    whole_scope |= read_unknown
     for task_id, document_id in db.query(
         AnalysisTaskDocument.task_id, AnalysisTaskDocument.document_id
     ).filter(AnalysisTaskDocument.task_id.in_(whole_scope)):
         documents[task_id].add(document_id)
+        read_unknown.discard(task_id)
+    # What is left read documents, and not even the scope it had is on record.
+    asker_only |= read_unknown
     asker_only.update(
         task_id
         for (task_id,) in db.query(AnalysisTaskInputArtifactVersion.task_id).filter(
@@ -223,7 +225,12 @@ def readable_tasks(
 
 
 def may_read_sources(
-    db: Session, *, task: AnalysisTask, report: dict, user_id: int
+    db: Session,
+    *,
+    task: AnalysisTask,
+    report: dict,
+    user_id: int,
+    readable: set[int] | None = None,
 ) -> bool:
     """May this user read every document whose words the report may carry?
 
@@ -232,6 +239,9 @@ def may_read_sources(
     what was recorded as read.  With text the review model wrote, all the
     documents frozen for the task count, as they do for an evidence row without
     a document id.  Retired documents count too: retiring one hides nothing.
+
+    readable: for a list, readable_tasks of all its tasks for this same company
+    and user, asked once instead of once per task.
     """
     if task.company_id is None:
         return False
@@ -265,21 +275,32 @@ def may_read_sources(
         include_retired=True,
     ):
         return False
-    return task.id in readable_tasks(
-        db, company_id=task.company_id, user_id=user_id, task_ids=[task.id]
-    )
+    if readable is None:
+        readable = readable_tasks(
+            db, company_id=task.company_id, user_id=user_id, task_ids=[task.id]
+        )
+    return task.id in readable
 
 
-def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bool:
+def reviewer_may_see(
+    db: Session,
+    *,
+    task: AnalysisTask,
+    reviewer_id: int,
+    readable: set[int] | None = None,
+) -> bool:
     """W0-2b: a reviewer sees, approves or rejects a draft only if they may read
     everything it cites or draws on: every such document now, and the asker's
-    private attachments (only the asker may read those)."""
+    private attachments (only the asker may read those).  readable: as in
+    may_read_sources."""
     if task.company_id is None:
         return False
     if reviewer_id != task.user_id and _has_input_artifacts(db, task.id):
         return False
     draft = (task.result_data or {}).get("report_draft") or {}
-    if not may_read_sources(db, task=task, report=draft, user_id=reviewer_id):
+    if not may_read_sources(
+        db, task=task, report=draft, user_id=reviewer_id, readable=readable
+    ):
         return False
     chunk_ids = _cited_chunk_ids(draft)
     if not chunk_ids:
