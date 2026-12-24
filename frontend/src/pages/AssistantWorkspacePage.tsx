@@ -23,6 +23,9 @@ export const POLL_BACKOFF_MS = [2000, 4000, 8000, 10000] as const;
 export const REVIEW_POLL_MS = 30000;
 export const MAX_POLL_ERRORS = 3;
 
+// Same number as the API (conversations/schemas.py MAX_QUESTION_CHARS).
+const MAX_QUESTION_CHARS = 1000;
+
 const POLL_STOP_STATUSES = new Set([
   "completed",
   "partial",
@@ -348,9 +351,13 @@ export function AssistantWorkspacePage({
     handlePossibleAuthError,
   ]);
 
+  // Counted like the API does: by character, so an emoji is one.
+  const questionLength = [...question.trim()].length;
+  const questionTooLong = questionLength > MAX_QUESTION_CHARS;
+
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    if (!canAnalyze || !question.trim() || !sourceId) return;
+    if (!canAnalyze || !question.trim() || !sourceId || questionTooLong) return;
     setSending(true);
     setError("");
     setDocumentNotice("");
@@ -684,6 +691,11 @@ export function AssistantWorkspacePage({
                 }
                 disabled={sending}
               />
+              {questionTooLong && (
+                <p className="v3-alert-error" role="alert">
+                  {`一次最多 ${MAX_QUESTION_CHARS} 字，现在 ${questionLength} 字。请精简，或分几次问。`}
+                </p>
+              )}
               <div className="v3-chat-composer-foot">
                 <span>
                   {selectedSource
@@ -702,7 +714,7 @@ export function AssistantWorkspacePage({
                 <button
                   type="submit"
                   className="v3-btn-primary"
-                  disabled={sending || !sourceId || !question.trim()}
+                  disabled={sending || !sourceId || !question.trim() || questionTooLong}
                 >
                   {sending ? "正在提交…" : needsClarification ? "补充并继续" : "发起分析"}
                 </button>

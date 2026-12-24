@@ -16,6 +16,7 @@ from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
+from app.modules.conversations.repository import history_messages
 from app.modules.conversations.review_hold import held_in_conversation
 from app.modules.conversations.service import context_window_start
 from app.modules.conversations.summarizer import OVER_BUDGET, Summarization, summarize
@@ -68,11 +69,9 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         return "skipped"
     # conversation_summaries has forced RLS; scope to the task's company.
     set_tenant_scope(db, record.company_id)
-    rows = db.execute(
-        select(ConversationMessage)
-        .where(ConversationMessage.conversation_id == record.conversation_id)
-        .order_by(ConversationMessage.id)
-    ).scalars()
+    rows = history_messages(db, conversation_id=record.conversation_id).order_by(
+        ConversationMessage.id
+    )
     # W0-2a: the summary model reads a held report as its shown text.
     held = held_in_conversation(db, record.conversation_id)
     messages = [
