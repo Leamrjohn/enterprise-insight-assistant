@@ -1,10 +1,11 @@
 """W3-2: which model answers a call, by the tier its context policy names.
 
 The main model does what changes a result; the small one does chores
-(summaries, state proposals); the check tier, a model other than the main one,
-judges the main model's claims.  Whatever goes wrong with a tier's model, the
-main model redoes the call in the time that is left.  Both settings are empty by
-default, and then every call goes to the main model as before.
+(summaries, state proposals); the check tier, which should be a model other than
+the main one, judges the main model's claims.  When a tier's model times out,
+fails or answers no JSON, the main model redoes the call in the time that is
+left.  Both settings are empty by default, and then every call goes to the main
+model as before.
 """
 
 import json

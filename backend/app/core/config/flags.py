@@ -35,5 +35,7 @@ class FeatureFlags(ConfigDomain):
     # Whether the plan's period also decides which document versions are valid, and an
     # assumed period survives a replan (W3-5).
     plan_period_enabled: bool = False
+    # Whether the router sizes a retry round by what this task's calls really took (W3-2).
+    retry_estimate_from_usage_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False
