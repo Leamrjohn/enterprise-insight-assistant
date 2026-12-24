@@ -30,6 +30,7 @@ from app.modules.runtime.context.engine import (
 )
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.knowledge import KNOWLEDGE_ANSWER
+from app.modules.runtime.context_budget import first_facts
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_context_scope,
@@ -132,7 +133,7 @@ class KnowledgeAgent(Agent):
 
     @staticmethod
     def _retrieval_brief(input: AgentInput) -> tuple[RetrievalBrief, list]:
-        facts = input.context.get("confirmed_facts") or []
+        facts = first_facts(input.context.get("confirmed_facts") or [])
         brief = RetrievalBrief(
             question=input.question,
             confirmed_fact_ids=[

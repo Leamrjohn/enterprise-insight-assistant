@@ -7,6 +7,7 @@ from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
     label_evidence_columns,
+    stated_rows,
 )
 from app.modules.analysis.metrics.facts import (
     render_data_fields as _render_data_fields,
@@ -75,13 +76,8 @@ def compose_report(
         data_failed=data_failed,
         knowledge_failed=knowledge_failed,
         documents_confirmed_none=confirmed_none,
-        truncated=any(
-            isinstance(item, dict) and item.get("truncated")
-            for item in data_result.get("evidence") or []
-        ),
-        rows_listed=FACT_ROWS
-        if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
-        else 0,
+        truncated=any(item.truncated for item in data_evidence),
+        rows_cut=any(item.cut for item in stated_rows(data_evidence)),
         unindexed=len(_unindexed(data_result, knowledge_result)),
         not_reranked="rerank"
         in ((knowledge_result.get("attempts") or {}).get("degraded") or []),
@@ -296,7 +292,7 @@ def _limitations(
     knowledge_failed: bool,
     documents_confirmed_none: bool = False,
     truncated: bool = False,
-    rows_listed: int = 0,
+    rows_cut: bool = False,
     unindexed: int = 0,
     not_reranked: bool = False,
 ) -> list[Limitation]:
@@ -319,12 +315,15 @@ def _limitations(
                 next_step="等资料处理完成后重新提问。",
             )
         )
-    if rows_listed:
+    if rows_cut:
         # N-3: a note, not a gap: the facts list only the first rows.
         limitations.append(
             Limitation(
                 code="facts_first_rows",
-                message=f"确认事实只列出了查询结果的前 {rows_listed} 行，完整结果见数据证据。",
+                message=(
+                    "确认事实和回答只列出了查询结果的前面一部分"
+                    f"（每项查询最多 {FACT_ROWS} 行），其余见数据证据。"
+                ),
                 next_step="需要逐行结论时请缩小范围。",
             )
         )

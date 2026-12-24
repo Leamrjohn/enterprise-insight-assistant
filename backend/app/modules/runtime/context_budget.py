@@ -62,6 +62,34 @@ def cap_data_rows(data_result: dict) -> dict:
     return {**data_result, "evidence": evidence}
 
 
+MODEL_FACT_ROWS = 5
+
+
+def first_facts(facts: list[Any]) -> list[dict]:
+    """The first facts of each query, for prompts and memories with tight budgets.
+
+    A report states more rows than this (FACT_ROWS); the knowledge prompts refuse
+    to answer when they do not fit, and an oversized memory is skipped whole.
+    """
+    seen: dict[tuple[str, ...], int] = {}
+    kept = []
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        source = tuple(fact.get("data_evidence_ids") or ())
+        seen[source] = seen.get(source, 0) + 1
+        if seen[source] <= MODEL_FACT_ROWS:
+            kept.append(fact)
+    return kept
+
+
+def cap_report_facts(report: dict) -> dict:
+    return {
+        **report,
+        "confirmed_facts": first_facts(report.get("confirmed_facts") or []),
+    }
+
+
 def cap_chunk_text(knowledge_result: dict) -> dict:
     """Shorten long chunks and mark them, so a model can't read absence as fact."""
     max_chars = runtime_settings().context_max_chunk_chars_when_compressed
@@ -122,7 +150,7 @@ _REPORT_FIELDS = (
 # knowledge_result, which are in the same payload.
 EVIDENCE_REVIEW = ContextPolicy(
     node="evidence_review",
-    version="evidence_review/1",
+    version="evidence_review/1.1",
     budget_tokens=4000,
     sections={
         "data_result": Section(
@@ -132,7 +160,9 @@ EVIDENCE_REVIEW = ContextPolicy(
             fields=("status", "answer", "evidences", "error_code"),
             compress=cap_chunk_text,
         ),
-        "deterministic_report": Section(fields=_REPORT_FIELDS),
+        "deterministic_report": Section(
+            fields=_REPORT_FIELDS, compress=cap_report_facts
+        ),
         "memories_used": Section(),
         "plan": Section(fields=_PLAN_FIELDS),
         "question": Section(),
@@ -143,6 +173,6 @@ EVIDENCE_REVIEW = ContextPolicy(
 # Counting it starts compression earlier, so shadow only records /2.
 EVIDENCE_REVIEW_V2 = replace(
     EVIDENCE_REVIEW,
-    version="evidence_review/2",
+    version="evidence_review/2.1",
     sections={**EVIDENCE_REVIEW.sections, "system": Section(required=True)},
 )

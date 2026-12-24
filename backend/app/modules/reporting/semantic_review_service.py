@@ -263,8 +263,8 @@ def _evidence_context(
 ) -> tuple[dict[str, Any], ContextManifest | None]:
     """The evidence review's payload and the manifest recorded with it (C5d).
 
-    off: evidence_review/1 as before.  shadow: /1 is still sent; the manifest
-    is /2, which also counts the system prompt, marked ":shadow".  enforce: /2
+    off: evidence_review/1.1 as before.  shadow: /1.1 is still sent; the manifest
+    is /2.1, which also counts the system prompt, marked ":shadow".  enforce: /2.1
     is sent, or ContextBudgetExceeded.
     """
     mode = runtime_settings().context_review_mode

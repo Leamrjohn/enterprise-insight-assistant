@@ -9,6 +9,7 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
+from app.modules.analysis.metrics.facts import build_data_evidence, stated_rows
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.reporting.citation_patterns import (
     citation_ids,
@@ -18,7 +19,6 @@ from app.modules.reporting.citation_patterns import (
 from app.modules.reporting.composer import (
     apply_reviewed_hypothesis,
     compose_report,
-    render_data_fields,
     render_evidence_purpose,
 )
 from app.modules.reporting.coverage import calculate_coverage
@@ -44,36 +44,22 @@ _SUPPORT_LEVEL_LABELS = {
 
 
 def _format_data_result(data_result: dict) -> str | None:
-    evidences = data_result.get("evidence") or []
-    if not evidences:
-        return None
+    """The answer's data text: the same rows as the report's confirmed facts.
 
+    The notes carry no digits: the number check only knows the query's values.
+    """
     rendered_evidences = []
-    for evidence in evidences:
-        assessment = evidence.get("result_assessment")
-        if isinstance(assessment, dict) and assessment.get("status") != "supported":
-            continue
-        metric_assessment = evidence.get("metric_assessment")
-        if (
-            isinstance(metric_assessment, dict)
-            and metric_assessment.get("status") != "supported"
-        ):
-            continue
-        claim_assessment = evidence.get("claim_assessment")
-        if isinstance(claim_assessment, dict) and claim_assessment.get("status") in {
-            "refuted",
-            "irrelevant",
-        }:
-            continue
-        columns = evidence.get("columns") or []
-        rows = evidence.get("rows") or []
-        purpose = render_evidence_purpose(evidence.get("purpose"))
-        if not columns or not rows:
+    for evidence, rows, cut in stated_rows(build_data_evidence(data_result)):
+        purpose = render_evidence_purpose(evidence.purpose)
+        if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue
-        metric_ref = (metric_assessment or {}).get("metric_definition_ref")
-        rendered_rows = [render_data_fields(columns, row, metric_ref) for row in rows]
-        rendered_evidences.append(f"数据查询（{purpose}）：{'；'.join(rendered_rows)}")
+        text = f"数据查询（{purpose}）：{'；'.join(rows)}"
+        if cut:
+            text += "\n以上只列出了查询结果的前面一部分，其余见数据证据。"
+        if evidence.truncated:
+            text += "\n查询结果超过系统上限，只保留了前面一部分，结论只基于这些行。"
+        rendered_evidences.append(text)
 
     return "\n".join(rendered_evidences) or None
 

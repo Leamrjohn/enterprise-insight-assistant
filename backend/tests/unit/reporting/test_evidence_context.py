@@ -1,4 +1,4 @@
-"""C5d: evidence_review/2 counts the system prompt; shadow still sends /1."""
+"""C5d: evidence_review/2 counts the system prompt; shadow still sends /1.1."""
 
 import json
 
@@ -60,10 +60,10 @@ def test_shadow_sends_what_off_sends_even_where_v2_would_compress(monkeypatch):
         off["prompt"],
         off["system_prompt"],
     )
-    assert off["manifest"].policy == "evidence_review/1"
+    assert off["manifest"].policy == "evidence_review/1.1"
     assert _actions(off["manifest"])["data_result"] == "kept"
     manifest = shadow["manifest"]
-    assert manifest.policy == "evidence_review/2:shadow"
+    assert manifest.policy == "evidence_review/2.1:shadow"
     assert _actions(manifest)["data_result"] == "compressed"
     system = next(entry for entry in manifest.sections if entry.name == "system")
     assert system.action == "kept" and system.final_tokens > 0
@@ -76,7 +76,7 @@ def test_enforce_sends_v2_with_the_system_prompt_kept_apart(monkeypatch):
     assert len(payload["data_result"]["evidence"][0]["rows"]) == (
         MAX_ROWS_WHEN_COMPRESSED
     )
-    assert call["manifest"].policy == "evidence_review/2"
+    assert call["manifest"].policy == "evidence_review/2.1"
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
