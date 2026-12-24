@@ -133,7 +133,7 @@ export interface MembershipApplication {
 export interface Conversation { id: number; title: string | null; data_source_id: number | null; created_at: string; updated_at: string; }
 export interface ConversationMessage { id: number; role: "user" | "assistant"; content: string | null; status: TaskStatus; analysis_task_id: number | null; created_at: string; updated_at: string; }
 
-export interface ReportItem { statement?: string; action?: string; rationale?: string; support_level?: string; priority?: string; verification_metric?: string; }
+export interface ReportItem { statement?: string; action?: string; rationale?: string; support_level?: string; unverified?: boolean; priority?: string; verification_metric?: string; kind?: "action" | "direction"; }
 export interface DataEvidence {
   evidence_id: string;
   purpose: string;

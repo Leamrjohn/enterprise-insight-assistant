@@ -1,9 +1,16 @@
 """Persistable, evidence-bound contract for a business analysis response."""
 
+import re
 from typing import Literal
 
 from app.modules.analysis.metrics.metric_catalog import MetricUnit
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+
+# Digits, and the usual Chinese ways to write a share or a multiple.  "成本" is
+# not one: "统一成本口径".
+_QUANTITY = re.compile(
+    r"\d|百分之|一半|[一二三四五六七八九十百两半几]+(?:成(?!本)|倍|折|个百分点)"
+)
 
 
 class ConfirmedFact(BaseModel):
@@ -20,11 +27,23 @@ class Hypothesis(BaseModel):
     attachment_citation_ids: list[str] = Field(default_factory=list)
     support_level: Literal["low", "medium", "high"]
     verdict: Literal["supported", "weak"] | None = None
+    reasoning: str | None = None
+    # W2-3: no evidence review judged it.  Not a verdict value, so that code from
+    # before this field can still open a published report.
+    unverified: bool = False
+
+    @computed_field
+    @property
+    def basis(self) -> Literal["data", "data_document", "data_attachment"]:
+        """What it rests on beside the facts, read off its citations."""
+        if self.citation_chunk_ids:
+            return "data_document"
+        return "data_attachment" if self.attachment_citation_ids else "data"
 
     @model_validator(mode="after")
-    def requires_document_or_attachment_evidence(self) -> "Hypothesis":
-        if not self.citation_chunk_ids and not self.attachment_citation_ids:
-            raise ValueError("假设必须关联至少一条文档或附件引用")
+    def unverified_claims_no_support(self) -> "Hypothesis":
+        if self.unverified and (self.verdict or self.support_level != "low"):
+            raise ValueError("未核验的推断不能带核验结论或更高的支持度")
         return self
 
 
@@ -36,11 +55,20 @@ class Recommendation(BaseModel):
     basis_fact_ids: list[str] = Field(default_factory=list)
     basis_hypothesis_ids: list[str] = Field(default_factory=list)
     verification_metric: str | None = None
+    # W2-3: a "direction" is something still to be checked, not advice; its
+    # verification_metric says how to check it.
+    kind: Literal["action", "direction"] = "action"
 
     @model_validator(mode="after")
     def requires_a_basis(self) -> "Recommendation":
         if not self.basis_fact_ids and not self.basis_hypothesis_ids:
             raise ValueError("建议必须关联至少一条事实或假设")
+        if self.kind == "direction":
+            method = (self.verification_metric or "").strip()
+            if not method:
+                raise ValueError("待验证方向必须写明验证方法")
+            if _QUANTITY.search(f"{self.action}{self.rationale}{method}"):
+                raise ValueError("待验证方向不能带数字")
         return self
 
 
@@ -218,6 +246,12 @@ class FinalAnalysisReport(BaseModel):
             for qualification in finding.qualifications:
                 if not set(qualification.citation_chunk_ids).issubset(citation_ids):
                     raise ValueError("文档限定语必须关联已有文档引用")
+        if not self.hypotheses and any(
+            item.kind == "direction" for item in self.recommendations
+        ):
+            # Strict review holds a report for its hypotheses, so a direction
+            # never travels without one.
+            raise ValueError("待验证方向必须和推断一起出现")
         for recommendation in self.recommendations:
             if not set(recommendation.basis_fact_ids).issubset(fact_ids):
                 raise ValueError("建议关联了不存在的事实")

@@ -17,9 +17,12 @@ from app.modules.reporting.citation_patterns import (
     has_unparsed_citation,
 )
 from app.modules.reporting.composer import (
+    CAUSE_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
+    keep_unverified_hypothesis,
     render_evidence_purpose,
+    with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
 from app.modules.reporting.numeric_validation import validate_numbers
@@ -64,6 +67,18 @@ def _format_data_result(data_result: dict) -> str | None:
         rendered_evidences.append(text)
 
     return "\n".join(rendered_evidences) or None
+
+
+def _hypothesis_lines(report: FinalAnalysisReport) -> str:
+    return "\n".join(
+        hypothesis.statement
+        if hypothesis.unverified
+        else (
+            f"可能原因（待核验，支持度：{_SUPPORT_LEVEL_LABELS[hypothesis.support_level]}）："
+            f"{hypothesis.statement.removeprefix(CAUSE_PREFIX)}"
+        )
+        for hypothesis in report.hypotheses
+    )
 
 
 def _review_metadata(
@@ -576,6 +591,52 @@ class ReviewerAgent(Agent):
                 }
             )
         if (
+            semantic_review is None
+            and data_summary
+            and report.confirmed_facts
+            and plan.get("analysis_depth") == "diagnostic"
+            and not _is_document_question(plan)
+            and isinstance(knowledge_answer, str)
+            and knowledge_answer.strip()
+            and report.document_citations
+            # Each sentence was checked against its chunks; without that nothing
+            # at all has judged this text.
+            and (knowledge_result.get("attempts") or {}).get("support_checked")
+        ):
+            kept = keep_unverified_hypothesis(report, knowledge_answer)
+            citations_text = " ".join(
+                f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
+            )
+            answer = (
+                f"{data_summary}\n{_hypothesis_lines(kept)}\n文档引用：{citations_text}"
+            )
+            valid, validation = _validate_final_answer(
+                answer=answer,
+                question=input.question,
+                user_id=input.user_id,
+                data_result=data_result,
+                knowledge_evidences=knowledge_evidences,
+                citation_validator=self._citation_validator,
+            )
+            # Not valid: go on as before this rule, which drops the document half.
+            if valid:
+                return AgentOutput(
+                    success=True,
+                    answer=answer,
+                    evidence=[
+                        _review_metadata(
+                            kept,
+                            review_status="partial",
+                            data_available=True,
+                            knowledge_available=True,
+                            citation_chunk_ids=citation_chunk_ids,
+                            limitations=[item.message for item in kept.limitations],
+                            answer_validation=validation,
+                            **semantic_metadata,
+                        )
+                    ],
+                )
+        if (
             review_enabled
             and (
                 _is_document_question(plan)
@@ -589,7 +650,7 @@ class ReviewerAgent(Agent):
             report = report.model_copy(
                 update={
                     "status": "partial",
-                    "hypotheses": [],
+                    **with_hypotheses(report, []),
                     "document_findings": [],
                     "document_citations": [],
                     "limitations": [
@@ -685,12 +746,8 @@ class ReviewerAgent(Agent):
                 f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
             )
             if report.hypotheses:
-                support_label = _SUPPORT_LEVEL_LABELS[
-                    report.hypotheses[0].support_level
-                ]
                 answer = (
-                    f"{data_summary}\n"
-                    f"可能原因（待核验，支持度：{support_label}）：{knowledge_answer}\n"
+                    f"{data_summary}\n{_hypothesis_lines(report)}\n"
                     f"文档引用：{citations_text}"
                 )
             else:
@@ -711,7 +768,7 @@ class ReviewerAgent(Agent):
                 report = report.model_copy(
                     update={
                         "status": "partial",
-                        "hypotheses": [],
+                        **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
                         "limitations": [
@@ -861,7 +918,7 @@ class ReviewerAgent(Agent):
                 report = report.model_copy(
                     update={
                         "status": "partial",
-                        "hypotheses": [],
+                        **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
                         "limitations": [

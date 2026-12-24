@@ -87,9 +87,13 @@ def coverage_points(
     # the gaps; write its rows when it reports what it answered (decision 51).
     if any("action_loop" in (r.get("attempts") or {}) for r in (data, knowledge)):
         return []
+    # An unverified cause carries its documents in its own citations (W2-3).
+    documents = report and (
+        report.document_findings or any(h.citation_chunk_ids for h in report.hypotheses)
+    )
     found = {
         "data": (data, bool(report and report.confirmed_facts)),
-        "knowledge": (knowledge, bool(report and report.document_findings)),
+        "knowledge": (knowledge, bool(documents)),
     }
     points = []
     for source in _ROUTE_SOURCES.get(plan.get("route") or "", ()):
