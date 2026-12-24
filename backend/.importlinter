@@ -55,6 +55,7 @@ ignore_imports =
     app.modules.reviews.service -> app.modules.workflow.delivery.outbox
     app.modules.reviews.service -> app.modules.workflow.lifecycle.task_state
     app.modules.reviews.service -> app.modules.workflow.models
+    app.modules.runtime.model_governance -> app.modules.workflow.audit.events
     app.modules.runtime.model_governance -> app.modules.workflow.audit.model_call
     app.modules.runtime.model_governance -> app.modules.workflow.lifecycle.execution_attempt
     app.modules.runtime.model_governance -> app.modules.workflow.models

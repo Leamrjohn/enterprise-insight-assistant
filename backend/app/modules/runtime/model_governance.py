@@ -1,14 +1,16 @@
 """Task-scoped model budget enforcement and privacy-safe call auditing."""
 
+import json
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
+from app.core.gateway.base import ToolCall, ToolChatResponse
 from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.runtime.context.manifest import ContextManifest
@@ -19,6 +21,12 @@ from app.modules.runtime.context_measurement import (
     context_usage,
     gateway_sections,
     take_declared_sections,
+)
+from app.modules.workflow.audit.events import (
+    EVENT_TYPE_OUTPUT_REUSED,
+    append_workflow_event,
+    open_step,
+    reused_outputs,
 )
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -283,6 +291,8 @@ class ModelCallScope:
     # False only for work done after publication (the conversation summary),
     # when the task has no live execution any more.
     fenced: bool = True
+    # W4-1: the answer an interrupted run of this step already got; use it, no call.
+    reused_output: str | ToolChatResponse | None = None
 
 
 _scope: ContextVar[ModelCallScope | None] = ContextVar("model_call_scope", default=None)
@@ -626,6 +636,79 @@ def _priced_cost(
     )
 
 
+def _idempotency_key(
+    scope: ModelCallScope,
+    *,
+    provider: str,
+    model_name: str,
+    parameters: Mapping[str, Any],
+    request_identity: Any,
+) -> str | None:
+    """W4-1: this request of this step, named the same in every attempt."""
+    if request_identity is None or not hasattr(scope.db, "query"):
+        return None
+    step = open_step(scope.db, attempt_id=scope.attempt.id)
+    if step is None:
+        return None
+    # The time limit follows the time left, not what is asked.
+    asked = {k: v for k, v in parameters.items() if k != "timeout_seconds"}
+    parts = [scope.task.id, step, scope.node_name, provider, model_name]
+    material = json.dumps([*parts, asked, request_identity], sort_keys=True)
+    return sha256(material.encode("utf-8")).hexdigest()
+
+
+def _interrupted_run_answer(scope: ModelCallScope, key: str) -> ModelCallRecord | None:
+    """The answer the attempt just before this one got to the same request.
+
+    Only when that attempt crashed: one that failed may have failed because of
+    this very answer, so its rerun must ask again.
+    """
+    db, attempt = scope.db, scope.attempt
+    previous = (
+        db.query(TaskExecutionAttempt)
+        .filter(
+            TaskExecutionAttempt.task_id == attempt.task_id,
+            TaskExecutionAttempt.id < attempt.id,
+        )
+        .order_by(TaskExecutionAttempt.id.desc())
+        .first()
+    )
+    if previous is None or previous.status != "expired":
+        return None
+    # The same request may be made twice in a step: take its answers in order.
+    used = reused_outputs(db, attempt_id=attempt.id, idempotency_key=key)
+    return (
+        db.query(ModelCallRecord)
+        .filter(
+            ModelCallRecord.execution_attempt_id == previous.id,
+            ModelCallRecord.idempotency_key == key,
+            ModelCallRecord.result_category == "success",
+            ModelCallRecord.recorded_output.is_not(None),
+        )
+        .order_by(ModelCallRecord.id)
+        .offset(used)
+        .first()
+    )
+
+
+def _stored_output(output: str | ToolChatResponse) -> dict:
+    if isinstance(output, str):
+        return {"text": output}
+    return {
+        "text": output.text,
+        "tool_calls": [asdict(call) for call in output.tool_calls],
+    }
+
+
+def _restored_output(stored: dict) -> str | ToolChatResponse:
+    if "tool_calls" not in stored:
+        return stored["text"]
+    return ToolChatResponse(
+        text=stored["text"],
+        tool_calls=tuple(ToolCall(**call) for call in stored["tool_calls"]),
+    )
+
+
 def reserve_model_call(
     *,
     provider: str,
@@ -635,6 +718,7 @@ def reserve_model_call(
     pricing_parameters: dict | None = None,
     charge_kind: str = "provider_model",
     request_parts: Mapping[str, Any] | None = None,
+    request_identity: Any = None,
 ) -> ModelCallScope | None:
     """Atomically consume a call slot before contacting an external provider.
 
@@ -642,6 +726,9 @@ def reserve_model_call(
     messages, tools).  When the call site declared nothing, C2 splits it with
     ``gateway_sections`` here, so gateways need not import the measurement
     module (core must not import business modules).
+
+    ``request_identity`` (JSON) is what else tells this request from another; a
+    gateway that passes it must return ``reused_output`` when it is set.
     """
     scope = _scope.get()
     if scope is None:
@@ -658,6 +745,31 @@ def reserve_model_call(
     if scope.fenced:
         refuse_unless_current(task, scope.attempt, "model_call")
     parameters = pricing_parameters or {}
+    key = _idempotency_key(
+        scope,
+        provider=provider,
+        model_name=model_name,
+        parameters=parameters,
+        request_identity=request_identity,
+    )
+    answered = _interrupted_run_answer(scope, key) if key is not None else None
+    if answered is not None and answered.recorded_output is not None:
+        take_declared_sections()  # they describe a call that is not made
+        output = _restored_output(answered.recorded_output)
+        append_workflow_event(
+            scope.db,
+            attempt=scope.attempt,
+            company_id=task.company_id,
+            event_type=EVENT_TYPE_OUTPUT_REUSED,
+            node_name=scope.node_name,
+            status="succeeded",
+            details={
+                "idempotency_key": key,
+                "model_call_id": answered.model_call_id,
+            },
+        )
+        scope.db.commit()  # and release the task row
+        return replace(scope, reused_output=output)
     price_version, pricing_key, prompt_price, completion_price = _price_for_call(
         task.model_policy_snapshot or {},
         provider=provider,
@@ -760,6 +872,7 @@ def reserve_model_call(
         # written stops the call before it is sent.
         context_policy=manifest.policy if manifest else None,
         context_manifest=manifest.to_record() if manifest else None,
+        idempotency_key=key,
         result_category="reserved",
     )
     task.model_budget_usage = usage
@@ -866,6 +979,7 @@ def record_model_call(
     prompt_hash: str | None = None,
     model_parameters: dict | None = None,
     resource_usage: dict | None = None,
+    output: str | ToolChatResponse | None = None,
 ) -> None:
     if scope is None or scope.record is None:
         return
@@ -992,6 +1106,9 @@ def record_model_call(
     if resource_usage is not None:
         # Merge: keep what was stored at reservation (C2 context_tokens).
         record.resource_usage = {**(record.resource_usage or {}), **resource_usage}
+    # Same commit as the settlement: an answer is paid for and kept, or neither.
+    if output is not None and record.idempotency_key is not None:
+        record.recorded_output = _stored_output(output)
     record.result_category = result_category
     record.error_code = error_code
     record.billing_status = billing_status
