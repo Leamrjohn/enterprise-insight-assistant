@@ -11,10 +11,12 @@ from app.core.exceptions import (
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.planner.assumptions import (
+    assumed_quarter,
     may_assume_time,
     planner_feedback,
     time_assumption,
     time_blocker,
+    with_assumed_period,
 )
 from app.modules.analysis.planner.capability import capability_cards, what_i_can_do
 from app.modules.analysis.planner.direct_reply import (
@@ -82,6 +84,28 @@ def _with_depth(question: str, plan: dict) -> dict:
     ):
         return {**plan, "analysis_depth": "diagnostic"}
     return plan
+
+
+def _with_today(conversation_context: dict | None) -> dict | None:
+    """W3-5: relative periods can only be worked out from today's date."""
+    if not runtime_settings().plan_period_enabled:
+        return conversation_context
+    return {**(conversation_context or {}), "business_today": str(business_today())}
+
+
+def _keep_assumed_period(
+    plan: dict, assumptions: list[dict]
+) -> tuple[dict, list[dict]]:
+    """W3-5: what the report says was assumed is what the plan analyses."""
+    if (
+        assumptions
+        and plan.get("action") == "analyze"
+        and runtime_settings().plan_period_enabled
+    ):
+        plan = with_assumed_period(plan, assumptions[0], business_today())
+        if plan["action"] != "analyze":
+            return plan, []
+    return plan, assumptions
 
 
 def _render_clarification(plan: dict) -> str:
@@ -200,7 +224,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
     capabilities = [] if use_tools else _capabilities(state)
     memory = planning_context(state)
     context = {
-        "conversation_context": memory.conversation_context,
+        "conversation_context": _with_today(memory.conversation_context),
         **(
             {"history_summary": memory.history_summary}
             if memory.history_summary
@@ -251,12 +275,17 @@ def _planner_node(state: WorkflowState) -> NodeStep:
                 assumption = None
         result = _replan_figure_reply(state, agent, context, result)
     if result.success and result.plan:
+        carried = (state.get("routing_feedback") or {}).get("time_assumption")
+        if carried and result.plan.get("action") == "analyze":
+            assumption = assumed_quarter(carried["period"])
+        assumptions = [assumption] if assumption is not None else []
+        result.plan, assumptions = _keep_assumed_period(result.plan, assumptions)
         if not state.get("semantic_review_enabled"):
             result.plan = _with_depth(state["question"], result.plan)
         update = {
             "plan": result.plan,
             # Kept apart from the plan: semantic review may rebuild the plan.
-            "assumptions": [assumption] if assumption is not None else [],
+            "assumptions": assumptions,
             # Apart from the plan too: it goes into later prompts.
             **({"points": result.points} if result.points else {}),
             "scope_fingerprint": build_scope_fingerprint(state, result.plan),
@@ -316,7 +345,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
                 proposed_plan=plan,
                 catalog=catalog,
                 # What the user said, never long-term memory: this is a check.
-                conversation_context=memory.conversation_context,
+                conversation_context=_with_today(memory.conversation_context),
                 history_summary=memory.history_summary,
                 assumptions=state.get("assumptions"),
             )
@@ -380,8 +409,11 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             next_node="planning_failure_node",
             update=update,
         )
+    assumed = state.get("assumptions") or []
+    followed, kept = _keep_assumed_period(reviewed_plan.model_dump(), assumed)
     update = {
-        "plan": _with_depth(state["question"], reviewed_plan.model_dump()),
+        **({"assumptions": []} if assumed and not kept else {}),
+        "plan": _with_depth(state["question"], followed),
         # The points split the question as it was before the review changed it.
         **(
             {"points": None}
@@ -389,7 +421,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             and reviewed_plan.resolved_question != plan.get("resolved_question")
             else {}
         ),
-        "scope_fingerprint": build_scope_fingerprint(state, reviewed_plan.model_dump()),
+        "scope_fingerprint": build_scope_fingerprint(state, followed),
         "planner_result": {
             "status": "ready",
             "attempts": {

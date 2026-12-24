@@ -15,7 +15,8 @@ PLANNER = ContextPolicy(
     # 6: the user's confirmed core memory blocks (P3-3); never dropped.
     # 7: what the system's last question still lacked (W1-3).
     # 8: the capability cards (W3-1).
-    version="planner/8",
+    # 9: today's date, for the plan's period (W3-5).
+    version="planner/9",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -31,6 +32,7 @@ PLANNER = ContextPolicy(
                 "standing_constraints",
                 "conversation_state",
                 "clarification_missing_fields",
+                "business_today",
             ),
             compress=compress_history,
         ),

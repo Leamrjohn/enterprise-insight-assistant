@@ -77,15 +77,42 @@ def time_assumption(freshness: Any) -> dict | None:
     except (KeyError, TypeError, ValueError):
         return None
     start, end = latest_full_quarter(latest)
-    period = f"{start:%Y-%m} to {end:%Y-%m}"
+    return assumed_quarter(f"{start:%Y-%m} to {end:%Y-%m}")
+
+
+def assumed_quarter(period: str) -> dict:
+    """The assumption for "YYYY-MM to YYYY-MM"; a replan rebuilds it from that."""
+    start, end = period.split(" to ")
     return {
         "slot": "time_range",
         "period": period,
         "message": (
-            f"问题未指定时间，按数据中最近一个完整季度（{start:%Y-%m} 至 {end:%Y-%m}）分析。"
+            f"问题未指定时间，按数据中最近一个完整季度（{start} 至 {end}）分析。"
         ),
         "next_step": "如需其他时间范围，请在问题中说明。",
     }
+
+
+def with_assumed_period(plan: dict, assumption: dict, today: date) -> dict:
+    """W3-5: the plan with the period the report says was assumed, whatever the model
+    wrote.  A plan whose question is about other dates asks the user instead."""
+    first, last = assumption["period"].split(" to ")
+    named = extract_question_facts(plan.get("resolved_question") or "", today).periods
+    if named and not any(
+        first <= f"{start:%Y-%m}" and f"{end:%Y-%m}" <= last for start, end in named
+    ):
+        return {
+            **plan,
+            "action": "needs_clarification",
+            "route": None,
+            "resolved_question": None,
+            "intent": None,
+            "evaluation_scope": None,
+            "clarification_question": "请说明要分析的时间范围。",
+            "clarification": {"missing_slots": ["time_range"], "examples": []},
+        }
+    scope = plan.get("evaluation_scope") or {"entities": []}
+    return {**plan, "evaluation_scope": {**scope, "period": assumption["period"]}}
 
 
 def planner_feedback(assumption: dict) -> dict:

@@ -215,9 +215,15 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
 
 def resolve_validity_window(question: str, today: date) -> ValidityWindow:
     """The period to keep documents for, widened rather than guessed when unclear."""
+    return window_around(explicit_periods(question, today), question, today)
+
+
+def window_around(
+    periods: list[tuple[date, date]], question: str, today: date
+) -> ValidityWindow:
+    """The window for periods already read; the question's words only widen it."""
     if _ANY_VERSION.search(question):
         return ValidityWindow(date.min, today)
-    periods = explicit_periods(question, today)
     if not periods:
         return ValidityWindow(today, today)
     start = min(period[0] for period in periods)

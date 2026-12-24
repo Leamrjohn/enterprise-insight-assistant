@@ -141,6 +141,25 @@ def _clarification_note(conversation_context: dict | None) -> str:
     )
 
 
+def _period_note(conversation_context: dict | None) -> str:
+    """Only with PLAN_PERIOD_ENABLED (W3-5), so every other prompt stays as it was."""
+    if not (conversation_context or {}).get("business_today"):
+        return ""
+    return (
+        "\nconversation_context.business_today 是系统给出的今天（北京时间）。"
+        "action=analyze 时，evaluation_scope.period 同时决定查哪段数据和用哪个时期"
+        "有效的文档，只能写成：2025、2025-Q3、2025-08、2025-07 to 2025-09；"
+        "两段对比写成 2025-08 compared_to 2025-07，较新的在前。"
+        "period 只写要分析的经营数据的期间，数据之外另提到的制度年份不要写进去；"
+        "只问文档规定、不查数据时，才写所问规定的时期。"
+        "“去年”“上季度”“上个月”等相对说法按 business_today 换算，“至今”写到本月，"
+        "没写年份的季度或月份取已经开始的最近一个，换算后的期间也写进 resolved_question。"
+        "问题没提时间、只说“现在”“目前”“现行”，或问旧版规定而没说时期时，"
+        "period 写 null，不要把今天当成期间。"
+        "这里只规定 period 怎么填，是否需要追问时间仍按前面的规则。"
+    )
+
+
 def _history_summary_block(history_summary: list[str] | None) -> str:
     """Only with a summary (C9c), so every other prompt stays as it was.
 
@@ -224,6 +243,7 @@ def build_planning_user_prompt(
         f"{_standing_constraints_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
+        f"{_period_note(conversation_context)}"
         f"{_history_summary_block(history_summary)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"
@@ -424,6 +444,7 @@ def build_planning_repair_prompt(
         f"{_standing_constraints_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
+        f"{_period_note(conversation_context)}"
         f"{_history_summary_block(history_summary)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"

@@ -1,5 +1,7 @@
 """智能路由节点。"""
 
+from app.core.config.snapshot import runtime_settings
+from app.modules.analysis.planner.assumptions import planner_feedback
 from app.modules.reporting.schemas import has_gaps
 from app.modules.runtime.model_governance import retry_round_fits
 from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
@@ -147,6 +149,10 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
         )
 
     feedback = build_feedback(state, action, reason)
+    assumptions = state.get("assumptions")
+    if action == "replan" and assumptions and runtime_settings().plan_period_enabled:
+        # Kept in the feedback: a new plan clears "assumptions", also on a resume.
+        feedback = {**(feedback or {}), **planner_feedback(assumptions[0])}
     failed_node = {
         "retry_data": "data_node",
         "retry_knowledge": "knowledge_node",
