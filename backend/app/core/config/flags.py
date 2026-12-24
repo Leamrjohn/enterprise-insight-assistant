@@ -27,3 +27,5 @@ class FeatureFlags(ConfigDomain):
     number_placeholders_enabled: bool = False
     # Whether a report opens with how much of the question each source answered.
     report_coverage_opening_enabled: bool = False
+    # Whether the Planner sees what each source can answer and splits the question.
+    planner_points_enabled: bool = False

@@ -2,6 +2,7 @@
 
 import re
 
+from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -15,6 +16,7 @@ from app.modules.analysis.planner.assumptions import (
     time_assumption,
     time_blocker,
 )
+from app.modules.analysis.planner.capability import capability_cards
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     enforce_explicit_document_evidence_contract,
@@ -87,6 +89,28 @@ def _time_assumption(
     return time_assumption(reply.data), time_blocker(reply.data)
 
 
+def _snapshot_catalog(state: WorkflowState) -> SnapshotCatalog | None:
+    catalog_data = state.get("schema_catalog")
+    return (
+        SnapshotCatalog.from_snapshot(catalog_data)
+        if isinstance(catalog_data, dict)
+        else None
+    )
+
+
+def _capabilities(state: WorkflowState) -> list[dict]:
+    """W3-1: cards of the sources this task froze; [] with the switch off."""
+    if not runtime_settings().planner_points_enabled:
+        return []
+    return capability_cards(
+        state["question"],
+        catalog=(
+            _snapshot_catalog(state) if state.get("business_data_source") else None
+        ),
+        document_ids=state.get("document_ids"),
+    )
+
+
 def _planner_node(state: WorkflowState) -> NodeStep:
     """
     Planner 节点：分析问题，输出计划。
@@ -95,12 +119,17 @@ def _planner_node(state: WorkflowState) -> NodeStep:
     写 state["plan"]。
     """
     # T11e: with model tools on, the planner's model may look things up first.
+    use_tools = state.get("tool_runtime") is not None and model_tools_enabled(
+        state.get("company_id")
+    )
     agent = (
         ToolCallingPlannerAgent(tools=build_toolset("planner", state))
-        if state.get("tool_runtime") is not None
-        and model_tools_enabled(state.get("company_id"))
+        if use_tools
         else PlannerAgent()
     )
+    # shortcut: the tool route plans without cards, its submit_plan has no points;
+    # add both when that route leaves its allowlist.
+    capabilities = [] if use_tools else _capabilities(state)
     memory = planning_context(state)
     context = {
         "conversation_context": memory.conversation_context,
@@ -111,6 +140,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
         ),
         **({"planner_memory": memory.planner_memory} if memory.planner_memory else {}),
         **({"core_memory": memory.core_memory} if memory.core_memory else {}),
+        **({"capabilities": capabilities} if capabilities else {}),
         **(
             {"attachment_context": state["attachment_context"]}
             if state.get("attachment_context")
@@ -203,12 +233,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
     """Let a second model pass check the Planner decision against the snapshot."""
     plan = state.get("plan")
     assert plan, "skip_if=_semantic_review_off keeps this node from running"
-    catalog_data = state.get("schema_catalog")
-    catalog = (
-        SnapshotCatalog.from_snapshot(catalog_data)
-        if isinstance(catalog_data, dict)
-        else None
-    )
+    catalog = _snapshot_catalog(state)
     memory = planning_context(state)
     service = SemanticReviewService()
     try:

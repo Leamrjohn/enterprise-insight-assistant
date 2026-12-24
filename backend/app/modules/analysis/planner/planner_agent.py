@@ -45,6 +45,8 @@ def planning_kwargs(input: AgentInput) -> dict:
         kwargs["attachment_context"] = input.context["attachment_context"]
     if input.context.get("history_summary"):
         kwargs["history_summary"] = input.context["history_summary"]
+    if input.context.get("capabilities"):
+        kwargs["capabilities"] = input.context["capabilities"]
     return kwargs
 
 

@@ -98,6 +98,10 @@ COMMENTS = {
         "报告开头是否写明本次回答了多少、每个来源有没有依据（按覆盖表生成）；默认关",
         "打开后有来源不足却没说明的报告会补一条限制，并从完整回答变成部分回答；打开前先付费对比",
     ],
+    "PLANNER_POINTS_ENABLED": [
+        "Planner 是否先看各来源的能力卡片，再把问题拆成要回答的点，路线包含每个点要的来源；默认关",
+        "打开前：重录 Planner 回放，并付费对比选路准确率和查询次数",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

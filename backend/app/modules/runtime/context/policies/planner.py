@@ -14,7 +14,8 @@ PLANNER = ContextPolicy(
     # 5: the summary of messages that left the history window (C9c).
     # 6: the user's confirmed core memory blocks (P3-3); never dropped.
     # 7: what the system's last question still lacked (W1-3).
-    version="planner/7",
+    # 8: the capability cards (W3-1).
+    version="planner/8",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -34,6 +35,8 @@ PLANNER = ContextPolicy(
             compress=compress_history,
         ),
         "core_memory": SectionRule(),
+        # planner_context() leaves these out before anything else gives way.
+        "capabilities": SectionRule(),
         "feedback": SectionRule(),
         "retry": SectionRule(),
         "system": SectionRule(required=True),
