@@ -70,8 +70,9 @@ DERIVED_FACT_PREFIX = "derived-"
 def first_facts(facts: list[Any]) -> list[dict]:
     """The first facts of each query, for prompts and memories with tight budgets.
 
-    A report states more rows than this (FACT_ROWS) and facts computed from them; the knowledge prompts refuse
-    to answer when they do not fit, and an oversized memory is skipped whole.
+    A report states more rows than this (FACT_ROWS), and facts computed from them;
+    the knowledge prompts refuse to answer when they do not fit, and an oversized
+    memory is skipped whole.
     """
     seen: dict[tuple[str, ...], int] = {}
     kept = []

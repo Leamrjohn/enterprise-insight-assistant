@@ -1,8 +1,9 @@
 """W2-3: differences, extremes and shares computed by code from one whole result.
 
 Written only when the SQL shows what the numbers are: one plain SELECT grouped by
-the one column it displays, beside bare SUM, COUNT or AVG columns.  Anything else
-derives nothing, because a wrong derived number would be published as a fact.
+the one thing it displays, a column or the month of a date column, beside bare SUM,
+COUNT or AVG columns.  Everything here lists what is accepted; anything else derives
+nothing, because a wrong derived number would be published as a fact.
 """
 
 import re
@@ -18,7 +19,7 @@ from sqlglot.errors import SqlglotError
 # (CASE) a column only part of each group.
 _PARTIAL = (
     *(exp.Limit, exp.Fetch, exp.Offset, exp.Having),
-    *(exp.Window, exp.Distinct, exp.Case),
+    *(exp.Window, exp.Distinct, exp.Case, exp.TableSample),
 )
 # All a condition may be made of when months are compared: other functions and
 # operators (now(), interval, OR, NOT) could cut a month short unseen.
@@ -27,9 +28,10 @@ _PLAIN_CONDITION = (
     *(exp.LTE, exp.Between, exp.Column, exp.Identifier, exp.Literal, exp.Cast),
     *(exp.DataType, exp.Table, exp.TableAlias),
 )
-_WRAPPERS = (exp.Alias, exp.Paren, exp.Round, exp.Coalesce, exp.Cast)
+_BOUNDS = (exp.GTE, exp.LT, exp.LTE, exp.Between)
 _MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_LIKE_A_DATE = re.compile(r"\d{4}\D?\d{2}")
 _CENT = Decimal("0.01")
 
 
@@ -63,15 +65,25 @@ def derive_statements(
     if key is None or any(row[key] is None for row in rows):
         return []
     names = [str(row[key]) for row in rows]
-    months = _months(query.expressions[key], names)
-    if months is None and any(re.match(r"\d{4}", name) for name in names):
-        return []  # days, quarters and years: neither a category nor a month
-    if months is not None and not _whole_months(query, max(months), today):
-        return []
+    if len(set(names)) != len(names):
+        return []  # grouped by something finer than what is shown
+    shown = query.expressions[key].unalias()
+    months: list[str] | None = None
+    if not isinstance(shown, exp.Column):
+        date_column = _month_of(shown)
+        months = [name[:7] for name in names]
+        if (
+            date_column is None
+            or not all(_MONTH.fullmatch(month) for month in months)
+            or not _whole_months(query, date_column, max(months), today)
+        ):
+            return []
+    elif any(_decimal(name) is not None or _LIKE_A_DATE.match(name) for name in names):
+        return []  # days, quarters, month numbers: a period, not a category
     statements: list[str] = []
     for index, projection in enumerate(query.expressions):
-        aggregate = _bare(projection)
-        if index == key or not isinstance(aggregate, (exp.Sum, exp.Count, exp.Avg)):
+        aggregate = _bare_aggregate(projection)
+        if index == key or aggregate is None:
             continue
         values = [_decimal(row[index]) for row in rows]
         known = [value for value in values if value is not None]
@@ -86,10 +98,28 @@ def derive_statements(
     return statements
 
 
-def _bare(expression: exp.Expression) -> exp.Expression:
-    while isinstance(expression, _WRAPPERS):
-        expression = expression.this
-    return expression
+def _bare_aggregate(expression: exp.Expression) -> exp.Expression | None:
+    """The SUM, COUNT or AVG a column shows as it is, or None.
+
+    Rounding to whole numbers or thousands would make the differences wrong.
+    """
+    node = expression.unalias()
+    while True:
+        if isinstance(node, (exp.Sum, exp.Count, exp.Avg)):
+            return node
+        if isinstance(node, exp.Round):
+            digits = node.args.get("decimals")
+            if not (isinstance(digits, exp.Literal) and digits.name in {"2", "3", "4"}):
+                return None
+        elif isinstance(node, exp.Coalesce):
+            if [item.name for item in node.expressions] != ["0"]:
+                return None
+        elif isinstance(node, exp.Cast):
+            if node.to.this != exp.DataType.Type.DECIMAL or node.to.expressions:
+                return None
+        elif not isinstance(node, exp.Paren):
+            return None
+        node = node.this
 
 
 def _displayed_group(query: exp.Select, grouped: exp.Expression) -> int | None:
@@ -111,21 +141,24 @@ def _displayed_group(query: exp.Select, grouped: exp.Expression) -> int | None:
     return None
 
 
-def _months(displayed: exp.Expression, names: list[str]) -> list[str] | None:
-    if all(_MONTH.fullmatch(name) for name in names):
-        return names
-    bare = _bare(displayed)
-    truncated = isinstance(bare, (exp.DateTrunc, exp.TimestampTrunc))
-    if (
-        truncated
-        and str(bare.args.get("unit") or "").strip("'").upper() == "MONTH"
-        and all(re.match(r"\d{4}-\d{2}-01(?!\d)", name) for name in names)
-    ):
-        return [name[:7] for name in names]
-    return None
+def _month_of(shown: exp.Expression) -> exp.Column | None:
+    """The date column whose month is shown: to_char 'YYYY-MM' or date_trunc."""
+    node = shown.this if isinstance(shown, exp.Cast) else shown
+    if isinstance(node, exp.TimeToStr):
+        # Not IYYY-IW, which also looks like 2025-09 but counts weeks.
+        if node.args["format"].name != "%Y-%m":
+            return None
+    elif isinstance(node, (exp.DateTrunc, exp.TimestampTrunc)):
+        if node.args["unit"].name.upper() != "MONTH":
+            return None
+    else:
+        return None
+    return node.this if isinstance(node.this, exp.Column) else None
 
 
-def _whole_months(query: exp.Select, last: str, today: date) -> bool:
+def _whole_months(
+    query: exp.Select, column: exp.Column, last: str, today: date
+) -> bool:
     """Whether every month in the result covers all its days.
 
     Data that arrives late cannot be seen from here; that needs a watermark.
@@ -133,49 +166,45 @@ def _whole_months(query: exp.Select, last: str, today: date) -> bool:
     year, month = int(last[:4]), int(last[5:7])
     if date(year, month, monthrange(year, month)[1]) >= today:
         return False
-    conditions = [query.args.get("where"), *(query.args.get("joins") or [])]
     starts = False
-    for condition in conditions:
+    for condition in (query.args.get("where"), *(query.args.get("joins") or [])):
         for node in condition.walk() if condition is not None else ():
             if not isinstance(node, _PLAIN_CONDITION):
                 return False
-            if not (isinstance(node, exp.Literal) and _DAY.match(str(node.this))):
-                continue
-            edge = _month_edge(node)
-            if edge is None:
+            if isinstance(node, _BOUNDS):
+                if not _bounds_whole_months(node, column):
+                    return False
+                starts = starts or isinstance(node, (exp.GTE, exp.Between))
+            elif (
+                isinstance(node, exp.Literal)
+                and _LIKE_A_DATE.match(node.name)
+                and node.find_ancestor(*_BOUNDS) is None
+            ):
                 return False
-            starts = starts or edge == "start"
     return starts
 
 
-def _month_edge(literal: exp.Literal) -> str | None:
-    """ "start" or "end" when this date bounds whole months, None when it cuts one."""
-    if not _DAY.fullmatch(literal.this):
-        return None
-    try:
-        day = date.fromisoformat(literal.this)
-    except ValueError:
-        return None
-    node: exp.Expression = literal
-    while isinstance(node.parent, (exp.Cast, exp.Paren)):
-        node = node.parent
-    first = day.day == 1
-    last = day.day == monthrange(day.year, day.month)[1]
-    parent, side = node.parent, node.arg_key
-    if first and (
-        (isinstance(parent, exp.GTE) and side == "expression")
-        or (isinstance(parent, exp.Between) and side == "low")
-    ):
-        return "start"
-    if (first and isinstance(parent, exp.LT) and side == "expression") or (
-        last
-        and (
-            (isinstance(parent, exp.LTE) and side == "expression")
-            or (isinstance(parent, exp.Between) and side == "high")
+def _bounds_whole_months(node: exp.Expression, column: exp.Column) -> bool:
+    """Whether this comparison bounds the shown column at the edge of a month."""
+    if node.this != column:
+        return False
+    if isinstance(node, exp.Between):
+        return _is_month_edge(node.args["low"], first=True) and _is_month_edge(
+            node.args["high"], first=False
         )
-    ):
-        return "end"
-    return None
+    return _is_month_edge(node.expression, first=not isinstance(node, exp.LTE))
+
+
+def _is_month_edge(node: exp.Expression, *, first: bool) -> bool:
+    while isinstance(node, (exp.Cast, exp.Paren)):
+        node = node.this
+    if not (isinstance(node, exp.Literal) and _DAY.fullmatch(node.name)):
+        return False
+    try:
+        day = date.fromisoformat(node.name)
+    except ValueError:
+        return False
+    return day.day == (1 if first else monthrange(day.year, day.month)[1])
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -200,7 +229,7 @@ def _changes(label: str, by_month: dict[str, Decimal]) -> list[str]:
     for earlier in dict.fromkeys((ordered[-2], ordered[0])):
         before, after = by_month[earlier], by_month[last]
         if after == before:
-            statements.append(f"{label}：{last} 与 {earlier} 持平。")
+            statements.append(f"{label}：{last} 与 {earlier} 相同。")
             continue
         grew = after > before
         text = f"{label}：{last} 比 {earlier} {'增加' if grew else '减少'} {abs(after - before):f}"

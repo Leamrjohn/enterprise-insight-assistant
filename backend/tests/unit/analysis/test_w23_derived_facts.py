@@ -61,6 +61,11 @@ def test_date_trunc_months_are_read_as_months():
     "sql",
     [
         SALES + " LIMIT 3",
+        SALES.replace("sales_orders o", "sales_orders o TABLESAMPLE SYSTEM (10)"),
+        SALES.replace("SUM(o.total_amount)", "ROUND(SUM(o.total_amount))"),
+        SALES.replace("SUM(o.total_amount)", "ROUND(SUM(o.total_amount), -4)"),
+        SALES.replace("SUM(o.total_amount)", "SUM(o.total_amount)::int"),
+        SALES.replace("c.region_code", "upper(c.region_code)"),
         SALES + " FETCH FIRST 3 ROWS ONLY",
         SALES + " OFFSET 1",
         SALES + " HAVING SUM(o.total_amount) > 10",
@@ -90,6 +95,14 @@ def test_a_query_that_may_show_part_of_the_groups_derives_nothing(sql):
         ("DATE '2025-07-01'", "DATE '2025-07-02'"),
         ("< DATE '2025-10-01'", "<= DATE '2025-10-01'"),
         ("DATE '2025-10-01'", "CURRENT_DATE"),
+        ("DATE '2025-10-01'", "'20250915'"),
+        ("DATE '2025-10-01'", "'2025/09/15'"),
+        ("DATE '2025-10-01'", "o.due_date"),
+        ("o.status = 'delivered'", "o.order_date = '2025-08-03'"),
+        # Filtered by one date, shown by another: the last month is only a tail.
+        ("to_char(o.order_date", "to_char(o.delivered_date"),
+        # ISO weeks look like months.
+        ("'YYYY-MM'", "'IYYY-IW'"),
         ("DATE '2025-10-01'", "DATE '2025-07-01' + INTERVAL '3 months'"),
         ("o.order_date >= DATE '2025-07-01' AND ", ""),
         ("o.status = 'delivered'", "NOT o.status = 'x'"),
@@ -98,6 +111,31 @@ def test_a_query_that_may_show_part_of_the_groups_derives_nothing(sql):
 def test_a_period_that_may_cut_a_month_derives_nothing(old, new):
     assert old in MONTHLY
     assert _derive(MONTHLY.replace(old, new), MONTHS) == []
+
+
+def test_rows_finer_than_what_is_shown_derive_nothing():
+    # PostgreSQL groups by the input column of that name, so by day.
+    sql = MONTHLY.replace("AS month", "AS order_date").replace(
+        "GROUP BY 1", "GROUP BY order_date"
+    )
+    assert _derive(sql, [["2025-07", 100], ["2025-07", 900], ["2025-08", 50]]) == []
+
+
+def test_month_numbers_are_not_a_category():
+    sql = SALES.replace("c.region_code", "EXTRACT(MONTH FROM o.order_date)")
+    assert _derive(sql, [["11", 900], ["12", 300]]) == []
+    assert _derive(SALES, [["11", 900], ["12", 300]]) == []
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "ROUND(SUM(o.total_amount)::numeric, 2)",
+        "COALESCE(SUM(o.total_amount), 0)",
+    ],
+)
+def test_harmless_wrappers_still_count(shown):
+    assert len(_derive(SALES.replace("SUM(o.total_amount)", shown), REGIONS)) == 2
 
 
 def test_a_month_that_is_not_over_derives_nothing():
