@@ -8,6 +8,7 @@ from app.core.exceptions import RetryableModelError
 from app.core.settings import get_settings
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY, empty_state
 from app.modules.conversations.state_extractor import MODEL_ERROR
+from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.workflow import tasks
 from app.modules.workflow.orchestration import graph, nodes
 
@@ -114,6 +115,21 @@ def test_checked_proposals_become_the_state_and_are_checkpointed(monkeypatch):
     ((completed, next_node, saved),) = checkpoints
     assert (completed, next_node) == ("state_extract_node", "planner_node")
     assert saved["conversation_state"] == update["conversation_state"]
+
+
+def test_the_extraction_goes_to_the_small_tier(monkeypatch):
+    main, small = FakeGateway(), FakeGateway([SOUTH])
+    asked: list = []
+    monkeypatch.setattr(
+        nodes.state_extract,
+        "gateway_for",
+        lambda *args: asked.append(args) or small,
+    )
+    update, _ = run_node(monkeypatch, main, context())
+
+    assert update["state_extraction"]["proposed"] == 1
+    assert asked == [(STATE_EXTRACT, main)]
+    assert (main.calls, small.calls) == (0, 1)
 
 
 def test_a_failed_extraction_keeps_the_frozen_state(monkeypatch):

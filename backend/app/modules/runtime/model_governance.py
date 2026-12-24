@@ -197,6 +197,15 @@ def frozen_timeout_seconds(default: int) -> int:
     return value
 
 
+def frozen_tier_model(tier: str) -> str | None:
+    """W3-2: the "provider:model" this task froze for a tier; None: the main model."""
+    scope = _scope.get()
+    if scope is None:
+        return None
+    tiers = (scope.task.model_policy_snapshot or {}).get("tier_models") or {}
+    return tiers.get(tier)
+
+
 def estimate_chat_prompt_tokens(
     token_counter: Callable[[str], int],
     prompt: str,
@@ -234,6 +243,9 @@ _scope: ContextVar[ModelCallScope | None] = ContextVar("model_call_scope", defau
 _fallback_models_tried: ContextVar[tuple[str, ...] | None] = ContextVar(
     "fallback_models_tried", default=None
 )
+_replaces_failed_tier: ContextVar[bool] = ContextVar(
+    "replaces_failed_tier", default=False
+)
 _context_manifest: ContextVar[ContextManifest | None] = ContextVar(
     "context_manifest", default=None
 )
@@ -247,6 +259,20 @@ def model_context_scope(manifest: ContextManifest | None) -> Iterator[None]:
         yield
     finally:
         _context_manifest.reset(token)
+
+
+@contextmanager
+def tier_fallback_scope() -> Iterator[None]:
+    """W3-2: the main model redoes a call its tier's model just failed.
+
+    Only here may a node go one over its own allowance.  A redelivery after a
+    crash starts outside this scope, so it still cannot pay a second time.
+    """
+    token = _replaces_failed_tier.set(True)
+    try:
+        yield
+    finally:
+        _replaces_failed_tier.reset(token)
 
 
 @contextmanager
@@ -614,7 +640,8 @@ def reserve_model_call(
     answer_calls = _answer_calls(budget, usage)
     if own_allowance is not None:
         key, name = own_allowance
-        if node_calls >= int(budget.get(key, 0)):
+        allowed = int(budget.get(key, 0))
+        if node_calls >= allowed + (allowed > 0 and _replaces_failed_tier.get()):
             raise ModelBudgetExceeded(f"{name} exhausted")
     else:
         max_calls = int(budget.get("max_calls", 0))
