@@ -629,8 +629,7 @@ def _enforce_monthly_cap(
         if Decimal(str(spent or 0)) + pending <= limit:
             return
     logger.warning(
-        "model call refused by a monthly cost cap",
-        extra={"budget_layer": layer, "company_id": company_id},
+        "model call refused by the %s monthly cost cap (company %s)", layer, company_id
     )
     raise ModelBudgetExceeded(f"{layer} monthly model cost budget exhausted")
 
@@ -740,7 +739,8 @@ def _enforce_platform_monthly_budget(
     except ModelBudgetExceeded:
         # Some nodes carry on without this call: do not hold the lock meanwhile.
         db.commit()
-        raise
+        # A company may get to read this text; only the log names the platform.
+        raise ModelBudgetExceeded("monthly model cost budget exhausted") from None
 
 
 def _priced_cost(

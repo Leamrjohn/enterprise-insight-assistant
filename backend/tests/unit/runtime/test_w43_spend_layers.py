@@ -3,6 +3,7 @@
 import json
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from app.core.settings import get_settings
 from app.db.clock import database_now
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
+from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     model_call_scope,
@@ -103,7 +105,7 @@ def _task(db, company, user) -> tuple[AnalysisTask, TaskExecutionAttempt]:
     return task, _attempt(db, task)
 
 
-def _spent(db, task, attempt, cost: str) -> None:
+def _spent(db, task, attempt, cost: str, *, when=None) -> None:
     db.add(
         ModelCallRecord(
             task_id=task.id,
@@ -114,7 +116,7 @@ def _spent(db, task, attempt, cost: str) -> None:
             billing_status="settled",
             cost=Decimal(cost),
             result_category="success",
-            created_at=database_now(db),
+            created_at=when or database_now(db),
         )
     )
     db.commit()
@@ -186,6 +188,18 @@ def test_the_systems_rerun_is_neither_counted_nor_held_back(db_session, layers) 
     _call(db_session, *_task(db_session, company, user))
 
 
+def test_a_rerun_in_the_next_month_is_still_a_rerun(db_session, layers) -> None:
+    company = _company(db_session, member_monthly_model_max_cost="0.05")
+    user = _member(db_session, company)
+    task, first = _task(db_session, company, user)
+    last_month = database_now(db_session).replace(day=1) - timedelta(days=2)
+    _spent(db_session, task, first, "0.01", when=last_month)
+    rerun = _attempt(db_session, task)
+    _spent(db_session, task, rerun, "9")
+    _call(db_session, task, rerun)
+    _call(db_session, *_task(db_session, company, user))
+
+
 def test_a_rerun_of_an_execution_that_paid_nothing_counts(db_session, layers) -> None:
     company = _company(db_session, member_monthly_model_max_cost="0.05")
     task, first = _task(db_session, company, _member(db_session, company))
@@ -220,7 +234,10 @@ def test_a_companys_own_cap_only_tightens(db_session, layers, own, overall) -> N
         _call(db_session, task, attempt)
 
 
-def test_the_platform_cap_adds_up_all_companies(db_session, layers) -> None:
+@pytest.mark.parametrize("has_company", [True, False])
+def test_the_platform_cap_adds_up_all_companies(
+    db_session, layers, monkeypatch, has_company
+) -> None:
     layers(platform="1000")
     other = _company(db_session)
     _spent(
@@ -228,8 +245,16 @@ def test_the_platform_cap_adds_up_all_companies(db_session, layers) -> None:
     )
     company = _company(db_session)
     task, attempt = _task(db_session, company, _member(db_session, company))
-    with pytest.raises(ModelBudgetExceeded, match="platform monthly"):
+    if not has_company:  # deleted since
+        task.company_id = None
+        db_session.commit()
+    logged = Mock()
+    monkeypatch.setattr(model_governance.logger, "warning", logged)
+    # The company may read the error, so it does not say whose cap it was.
+    with pytest.raises(ModelBudgetExceeded, match="^monthly model cost budget"):
         _call(db_session, task, attempt)
+    message, *values = logged.call_args.args
+    assert "the platform monthly cost cap" in message % tuple(values)
     # The refusal commits: the call that was not made must not be in the ledger.
     db_session.expire_all()
     assert not task.model_budget_usage.get("calls")
