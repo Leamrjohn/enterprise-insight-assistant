@@ -9,6 +9,7 @@ against what was really retrieved, and the support check runs as on the fixed ro
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import RetryableModelError
@@ -20,8 +21,10 @@ from app.modules.knowledge.agent import (
     CONFIRMED_FACTS_DATA_NOTE,
     CONFIRMED_FACTS_RULES,
     KnowledgeAgent,
+    _shown_facts,
 )
-from app.modules.knowledge.analysis_result import AnalysisCitation
+from app.modules.knowledge.analysis_result import AnalysisCitation, QuotedCitation
+from app.modules.knowledge.number_check import NumberCheck
 from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
@@ -48,6 +51,14 @@ class SubmitAnswerArgs(BaseModel):
     answer: str = Field(min_length=1, description="只基于资料的回答")
     citations: list[AnalysisCitation] = Field(
         min_length=1, description="支撑答案的 chunk_id"
+    )
+
+
+class SubmitQuotedAnswerArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answer: str = Field(min_length=1, description="只基于资料的回答")
+    citations: list[QuotedCitation] = Field(
+        min_length=1, description="支撑答案的 chunk_id 和原文片段"
     )
 
 
@@ -103,6 +114,31 @@ KNOWLEDGE_TOOLS: tuple[ToolDefinition, ...] = (
 KNOWLEDGE_TOOL_SPECS = [
     ToolSpec.from_definition(definition) for definition in KNOWLEDGE_TOOLS
 ]
+# W2-4: with number placeholders on, an answer comes with the words it rests on.
+QUOTED_TOOL_SPECS = [
+    KNOWLEDGE_TOOL_SPECS[0],
+    ToolSpec.from_definition(
+        replace(
+            KNOWLEDGE_TOOLS[1],
+            contract_version="submit_answer/v2",
+            input_model=SubmitQuotedAnswerArgs,
+            model_text=ModelText(
+                purpose="提交基于资料的回答，以及它引用的 chunk_id 和原文片段，结束检索。",
+                example={
+                    "answer": "退货需要主管审批。",
+                    "citations": [{"chunk_id": 123, "quote": "退货须经主管审批"}],
+                },
+                when_to_use="资料能支持回答时。",
+                when_not_to_use="资料不足时，不要凭常识作答。",
+                common_errors=(
+                    "引用了没有出现过的 chunk_id",
+                    "quote 不是逐字照抄，或没有包含答案用到的数字",
+                ),
+            ),
+        )
+    ),
+    KNOWLEDGE_TOOL_SPECS[2],
+]
 SYSTEM_PROMPT = get_prompt_registry().text("knowledge.tool_system")
 
 
@@ -135,6 +171,8 @@ class _KnowledgeToolSession:
         self.unindexed: set[int] = set()
         self.switched_from: str | None = None
         self.attempts: dict = {}
+        # Its passages are filled in when the answer comes.
+        self.numbers: NumberCheck | None = agent._number_check(input, self.brief, [])
         self.final: AgentOutput | None = None
         self.failure: ToolOutput | None = None
 
@@ -191,7 +229,9 @@ class _KnowledgeToolSession:
             )
         return ToolReply(self.render(result))
 
-    def submit_answer(self, args: SubmitAnswerArgs) -> ToolReply:
+    def submit_answer(
+        self, args: SubmitAnswerArgs | SubmitQuotedAnswerArgs
+    ) -> ToolReply:
         cited = [citation.chunk_id for citation in args.citations]
         unknown = sorted(set(cited) - set(self.retrieved))
         if unknown:
@@ -200,6 +240,11 @@ class _KnowledgeToolSession:
                 "repairable",
                 "citation_unknown",
             )
+        if self.numbers is not None:
+            self.numbers.contents = {
+                chunk_id: evidence["content"]
+                for chunk_id, evidence in self.retrieved.items()
+            }
         self.final = self._agent._cited_output(
             input=self._input,
             gateway=self._gateway,
@@ -209,6 +254,12 @@ class _KnowledgeToolSession:
             validity_window=self.parameters["validity_window"],
             brief=self.brief,
             attempts=self.attempts,
+            numbers=self.numbers,
+            quotes=[
+                (citation.chunk_id, citation.quote)
+                for citation in args.citations
+                if isinstance(citation, QuotedCitation)
+            ],
             search_complete=not (self.degraded or self.unindexed or self.failure),
         )
         return ToolReply({"accepted": True}, "finish")
@@ -249,7 +300,7 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
                 "<confirmed_data_facts>\n- "
                 + inside_tag(
                     "confirmed_data_facts",
-                    "\n- ".join(session.brief.confirmed_fact_statements),
+                    "\n- ".join(_shown_facts(session.brief, session.numbers)),
                 )
                 + f"\n</confirmed_data_facts>\n{CONFIRMED_FACTS_DATA_NOTE}"
             )
@@ -272,9 +323,17 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
         loop = run_tool_loop(
             gateway,
             system_prompt=SYSTEM_PROMPT
+            + (
+                get_prompt_registry().text("knowledge.number_rule")
+                if session.numbers
+                else ""
+            )
             + (CONFIRMED_FACTS_RULES if session.facts else ""),
             user_prompt=self._user_prompt(input, session, first),
-            specs=[*KNOWLEDGE_TOOL_SPECS, *direct_specs],
+            specs=[
+                *(QUOTED_TOOL_SPECS if session.numbers else KNOWLEDGE_TOOL_SPECS),
+                *direct_specs,
+            ],
             handlers={**session.handlers, **direct_handlers},
             limits=self._limits,
         )

@@ -4,6 +4,7 @@ from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.tool_agent import ToolCallingKnowledgeAgent
+from app.modules.reporting.placeholders import fact_figures
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.orchestration.dispatch import (
     DispatchContext,
@@ -61,6 +62,12 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
                 context={
                     "company_id": state.get("company_id"),
                     "confirmed_facts": state.get("confirmed_facts") or [],
+                    # W2-4: with these the answer points at figures by number.
+                    "figures": (
+                        fact_figures(state.get("data_result") or {})
+                        if runtime_settings().number_placeholders_enabled
+                        else None
+                    ),
                     **(
                         {"retry_context": state["retry_context"]}
                         if state.get("retry_context") is not None

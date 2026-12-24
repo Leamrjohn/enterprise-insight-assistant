@@ -75,6 +75,9 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
         reviewer_context["inference_writer_enabled"] = (
             runtime_settings().inference_writer_enabled
         )
+        reviewer_context["number_placeholders_enabled"] = (
+            runtime_settings().number_placeholders_enabled
+        )
     if state.get("planner_memory"):
         reviewer_context["planner_memory"] = state["planner_memory"]
     with model_node_scope("reviewer"):
