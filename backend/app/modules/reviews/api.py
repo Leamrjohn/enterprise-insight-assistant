@@ -11,6 +11,7 @@ from app.modules.reviews.schemas import (
 )
 from app.modules.reviews.service import (
     approve_review_request,
+    readable_tasks,
     reject_review_request,
     reviewer_may_see,
 )
@@ -65,11 +66,19 @@ def list_review_requests_endpoint(
         .order_by(ReviewRequest.created_at.desc(), ReviewRequest.id.desc())
         .all()
     )
+    readable = readable_tasks(
+        db,
+        company_id=context.company.id,
+        user_id=context.user.id,
+        task_ids={record.task_id for record in records},
+    )
     # W0-2b: only drafts this reviewer may read in full are listed.
     return [
         _review_request_out(record)
         for record in records
-        if reviewer_may_see(db, task=record.task, reviewer_id=context.user.id)
+        if reviewer_may_see(
+            db, task=record.task, reviewer_id=context.user.id, readable=readable
+        )
     ]
 
 

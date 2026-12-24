@@ -8,7 +8,12 @@ from app.modules.runtime.tool_runtime import ToolRuntime
 from app.modules.runtime.tools import catalog
 from app.modules.runtime.tools.definition import ModelText
 from app.modules.runtime.tools.errors import ErrorClass, classify
-from app.modules.runtime.tools.evidence import Evidence
+from app.modules.runtime.tools.evidence import (
+    DOCUMENT_TOOLS,
+    EARLIER_RESULT_TOOLS,
+    Evidence,
+    sources_read,
+)
 from app.modules.runtime.tools.registry import validate_definitions
 
 
@@ -102,6 +107,58 @@ def test_a_result_that_breaks_its_contract_becomes_an_infra_failure(name, data):
     assert not result.success
     assert result.error_code == "tool_output_contract_invalid"
     assert classify(result.error_code) is ErrorClass.INFRA
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "kept"),
+    [
+        ("rag_search", RAG_RESULT, {"document_ids": [3]}),
+        ("rag_search", {"evidences": []}, {"document_ids": []}),
+        # One passage of an unknown document: what was read is unknown.
+        ("rag_search", {"evidences": [{"document_id": 3}, {"chunk_id": 8}]}, {}),
+        (
+            "doc_list",
+            {"documents": [{"document_id": 5}, {"document_id": 4}]},
+            {"document_ids": [4, 5]},
+        ),
+        ("doc_read", {"document_id": 4, "content": "x"}, {"document_ids": [4]}),
+        (
+            "doc_version_diff",
+            {"document_id": 4, "other_document_id": 5},
+            {"document_ids": [4, 5]},
+        ),
+        (
+            "report_search",
+            {"reports": [{"task_id": 9}, {"task_id": 8}]},
+            {"source_task_ids": [8, 9]},
+        ),
+        ("report_export", {"task_id": 9, "text": "x"}, {"source_task_ids": [9]}),
+        (
+            "memory_search",
+            {"memories": [{"memory_id": 1, "source_task_id": 9}]},
+            {"source_task_ids": [9]},
+        ),
+        ("sql_query", SQL_RESULT, {}),
+    ],
+)
+def test_a_call_keeps_only_the_ids_of_what_was_read(name, data, kept):
+    assert sources_read(name, data) == kept
+
+
+def test_every_read_tool_is_known_to_carry_documents_or_not():
+    # A new tool that returns document text must join DOCUMENT_TOOLS (or
+    # EARLIER_RESULT_TOOLS) and sources_read; otherwise reports built on it are
+    # open to colleagues who may not read the document.
+    carries_none = {
+        "sql_query",
+        "template_query",
+        "metric_lookup",
+        "dimension_list",
+        "data_freshness",
+        "memory_rerank",
+    }
+    names = {d.name for d in catalog.TOOLS if d.side_effect == "read"}
+    assert names == carries_none | DOCUMENT_TOOLS | EARLIER_RESULT_TOOLS
 
 
 def test_every_registered_runtime_tool_declares_its_contract():

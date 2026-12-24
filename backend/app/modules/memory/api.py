@@ -32,6 +32,7 @@ from app.modules.organizations.access import (
     get_current_company_context,
     require_admin,
 )
+from app.modules.reviews.service import readable_tasks
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy.orm import Session
@@ -120,10 +121,23 @@ def _is_admin(context: CurrentCompanyContext) -> bool:
 def _sources_visible(
     db: Session, memories: list[AnalysisMemory], context: CurrentCompanyContext
 ) -> list[AnalysisMemory]:
-    """R4 M6: content derived from documents the caller cannot see stays hidden."""
-    return memories_with_visible_sources(
+    """R4 M6: content derived from documents the caller cannot see stays hidden.
+
+    A colleague's memory names only the documents its report cited, and a column
+    name in it is the model's own words: check all that its task read.
+    """
+    memories = memories_with_visible_sources(
         db, company_id=context.company.id, user_id=context.user.id, memories=memories
     )
+    others = {m.source_task_id for m in memories if m.user_id != context.user.id}
+    readable = readable_tasks(
+        db, company_id=context.company.id, user_id=context.user.id, task_ids=others
+    )
+    return [
+        m
+        for m in memories
+        if m.user_id == context.user.id or m.source_task_id in readable
+    ]
 
 
 def _visible_memory(

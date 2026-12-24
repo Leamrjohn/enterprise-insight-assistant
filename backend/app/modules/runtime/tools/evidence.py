@@ -169,6 +169,37 @@ def rag_search_evidence(output: RAGSearchOutput) -> list[Evidence]:
     ]
 
 
+# Tools that hand a model words from documents, or from an earlier task's result.
+DOCUMENT_TOOLS = frozenset({"rag_search", "doc_list", "doc_read", "doc_version_diff"})
+EARLIER_RESULT_TOOLS = frozenset({"report_search", "report_export", "memory_search"})
+
+
+def sources_read(tool_name: str, data: Any) -> dict[str, list[int]]:
+    """The ids behind a successful result, kept with the call: whoever reads the
+    report later must be allowed to read them (reviews.service.readable_tasks).
+
+    No key when an id is missing, or for any other tool; for the tools above the
+    reader takes a missing key as "unknown" and is stricter.
+    """
+    if tool_name == "rag_search":
+        key, ids = "document_ids", [e.get("document_id") for e in data["evidences"]]
+    elif tool_name == "doc_list":
+        key, ids = "document_ids", [d["document_id"] for d in data["documents"]]
+    elif tool_name == "doc_read":
+        key, ids = "document_ids", [data["document_id"]]
+    elif tool_name == "doc_version_diff":
+        key, ids = "document_ids", [data["document_id"], data["other_document_id"]]
+    elif tool_name == "report_search":
+        key, ids = "source_task_ids", [r["task_id"] for r in data["reports"]]
+    elif tool_name == "report_export":
+        key, ids = "source_task_ids", [data["task_id"]]
+    elif tool_name == "memory_search":
+        key, ids = "source_task_ids", [m["source_task_id"] for m in data["memories"]]
+    else:
+        return {}
+    return {} if None in ids else {key: sorted(set(ids))}
+
+
 def lookup_evidence(_output: BaseModel) -> list[Evidence]:
     """T11a: a lookup only guides the model; the report cites the query it led to."""
     return []

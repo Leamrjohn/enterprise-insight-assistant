@@ -36,6 +36,7 @@ from app.modules.runtime.tools.context import (
 )
 from app.modules.runtime.tools.definition import ToolDefinition
 from app.modules.runtime.tools.errors import classify
+from app.modules.runtime.tools.evidence import sources_read
 from app.modules.runtime.tools.mcp_client import call_tool
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.result_size import fit_rows, result_tokens
@@ -819,7 +820,8 @@ class ToolRuntime:
                 attempt_no=attempt_no,
                 error_class=error_class,
                 metadata_json={
-                    key: value for key, value in details.items() if key != "duration_ms"
+                    **{k: v for k, v in details.items() if k != "duration_ms"},
+                    **(sources_read(tool.name, result.data) if result.success else {}),
                 },
             )
         )
