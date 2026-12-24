@@ -25,6 +25,7 @@ from app.modules.memory.service import (
     flag_memory,
     memories_with_visible_sources,
     review_memory,
+    without_review_text,
 )
 from app.modules.organizations.access import (
     CurrentCompanyContext,
@@ -32,10 +33,12 @@ from app.modules.organizations.access import (
     require_admin,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy.orm import Session
 
 router = APIRouter()
+
+MODEL_SUSPICION_TEXT = "模型认为这条记忆可能与新的证据矛盾，请对照来源报告核对。"
 
 
 class MemoryOut(BaseModel):
@@ -55,6 +58,11 @@ class MemoryOut(BaseModel):
     superseded_by_id: int | None
     created_at: datetime
 
+    @field_validator("content")
+    @classmethod
+    def hide_review_text(cls, content: dict) -> dict:
+        return without_review_text(content)
+
 
 class MemoryAuditOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -66,6 +74,12 @@ class MemoryAuditOut(BaseModel):
     reason: str | None
     details: dict
     created_at: datetime
+
+    @field_validator("reason")
+    @classmethod
+    def hide_model_reason(cls, reason: str | None, info: ValidationInfo) -> str | None:
+        """The review model wrote it after reading documents this reader may not."""
+        return MODEL_SUSPICION_TEXT if info.data["actor_kind"] == "model" else reason
 
 
 class FlagRequest(BaseModel):

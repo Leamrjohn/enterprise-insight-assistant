@@ -9,7 +9,7 @@ from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import visible_document_ids
 from app.modules.identity.models import User
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
 from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.models import ReviewRequest
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
@@ -77,15 +77,66 @@ def _has_input_artifacts(db: Session, task_id: int) -> bool:
     )
 
 
+def may_read_sources(
+    db: Session, *, task: AnalysisTask, report: dict, user_id: int
+) -> bool:
+    """May this user read every document whose words the report may carry?
+
+    Asked besides the check on citations: a report can lose its citations and
+    keep what the review model wrote after reading the documents.  Its evidence
+    rows name only what the answer cited, so with such text all the documents
+    frozen for the task count, as they do for a row without a document id.
+    Retired documents count too: retiring one hides nothing.
+    """
+    result = task.result_data or {}
+    knowledge = result.get("knowledge_result") or {}
+    evidences = knowledge.get("evidences") or []
+    documents_read = (
+        evidences
+        # That code's answer is a fixed sentence, not drawn from a document.
+        or (
+            knowledge.get("answer")
+            and knowledge.get("error_code") != "insufficient_evidence"
+        )
+        # The loop may have searched and kept only its data.
+        or "action_loop" in ((result.get("data_result") or {}).get("attempts") or {})
+    )
+    document_ids = {evidence.get("document_id") for evidence in evidences}
+    if None in document_ids or (
+        documents_read
+        and any(
+            is_review_text(item.get("code")) for item in report.get("limitations") or []
+        )
+    ):
+        document_ids.discard(None)
+        document_ids.update(
+            document_id
+            for (document_id,) in db.query(AnalysisTaskDocument.document_id).filter(
+                AnalysisTaskDocument.task_id == task.id
+            )
+        )
+    if not document_ids:
+        return True
+    return task.company_id is not None and document_ids <= visible_document_ids(
+        db,
+        company_id=task.company_id,
+        user_id=user_id,
+        document_ids=document_ids,
+        include_retired=True,
+    )
+
+
 def reviewer_may_see(db: Session, *, task: AnalysisTask, reviewer_id: int) -> bool:
     """W0-2b: a reviewer sees, approves or rejects a draft only if they may read
-    everything it cites: every cited document now, and the asker's private
-    attachments (only the asker may read those)."""
+    everything it cites or draws on: every such document now, and the asker's
+    private attachments (only the asker may read those)."""
     if task.company_id is None:
         return False
     if reviewer_id != task.user_id and _has_input_artifacts(db, task.id):
         return False
     draft = (task.result_data or {}).get("report_draft") or {}
+    if not may_read_sources(db, task=task, report=draft, user_id=reviewer_id):
+        return False
     chunk_ids = _cited_chunk_ids(draft)
     if not chunk_ids:
         return True

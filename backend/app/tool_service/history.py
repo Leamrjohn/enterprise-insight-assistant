@@ -19,6 +19,7 @@ from app.modules.memory.service import (
     select_planner_memories,
 )
 from app.modules.organizations.models import CompanyMember
+from app.modules.reviews.service import may_read_sources
 from app.modules.runtime.tools.context import RuntimeContext
 from app.modules.workflow.models import (
     AnalysisTask,
@@ -50,7 +51,7 @@ def memory_search(
 def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) -> bool:
     """True only if the caller may read this task's report now.
 
-    All four must hold (the user's rule, T11b):
+    All five must hold (the user's rule, T11b, and 5):
     1. task.company_id is context.company_id;
     2. task.status is in FINISHED and task.result_data holds a "report";
     3. every document the report cites (report["document_citations"], each
@@ -58,7 +59,9 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
        current role (CompanyMember, as in documents.readable_document_ids);
        a citation without a document_id cannot be checked, so it denies;
     4. if the task used any attachment (AnalysisTaskInputArtifactVersion rows
-       of task.id), the caller is the task's own user (task.user_id).
+       of task.id), the caller is the task's own user (task.user_id);
+    5. the caller may read the documents behind it that it no longer cites
+       (reviews.service.may_read_sources).
     """
     return report_readable_by(
         db, company_id=context.company_id, actor_id=context.actor_id, task=task
@@ -93,6 +96,10 @@ def report_readable_by(
         db, company_id=company_id, user_id=actor_id, document_ids=document_ids
     )
     if document_ids - visible:  # some cited document is not readable now
+        return False
+    if not may_read_sources(
+        db, task=task, report=result_data["report"], user_id=actor_id
+    ):
         return False
     used_attachment = (
         db.query(AnalysisTaskInputArtifactVersion.task_id)
