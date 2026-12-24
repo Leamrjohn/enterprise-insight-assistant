@@ -20,12 +20,10 @@ from app.modules.analysis.metrics.metric_validation import (
     INTEGER_DIVISION_REASON,
     MetricQueryAssessment,
     _comparison_scope_reason,
-    _expr_references_time_column,
     _fan_out_tables,
     _has_required_equality,
-    _is_bounded_time_predicate,
     _is_count_distinct,
-    _scope_time_conditions,
+    _time_bound_flags,
     decimals_of,
     is_denominator,
     is_number,
@@ -132,6 +130,8 @@ class _Query:
         self.scopes = {id(scope.expression): scope for scope in root.traverse()}
         self._terms: dict[int, set[str]] = {}
         self._once: dict[int, bool] = {}
+        self._limits: dict[int, set[str]] = {}
+        self._shows: dict[int, bool] = {}
         self.selects = list(statement.find_all(exp.Select))
         # A subquery in a condition picks rows; what it selects is never shown.
         self.reported = [
@@ -236,7 +236,7 @@ class _Query:
             if {name.lower(), plain} & REGISTERED_COLUMN_NAMES:
                 raise _Refused(
                     f"列名 {name} 是登记指标的名字：请在 metric_definition_ref 声明该指标，"
-                    "算的是别的数时，列名要写明区别（例如含全部状态）。"
+                    "算的是别的数时，列名要在括号外写明区别（例如含全部状态的）。"
                 )
 
     def check_outputs(self) -> None:
@@ -553,21 +553,29 @@ class _Query:
             for select, tables in read.items()
             if time_column and time_column.split(".", 1)[0] in tables
         ]
-        bounded = bool(timed) and all(
-            self._is_bounded(select, str(time_column)) for select in timed
+        table = (time_column or "").split(".", 1)[0]
+        bounded = (
+            bool(timed)
+            and all(
+                alias in self._limited(select, str(time_column))
+                for select in timed
+                for alias, name in self.tables(select).items()
+                if name == table
+            )
+            and any(
+                self._shows_limited(output, str(time_column))
+                for output in self.statement.selects
+            )
         )
         if required:
             if not bounded:
-                raise _Refused(f"请用 {time_column} 写明开始和结束日期。", "incomplete")
-            limited = {id(select) for select in timed}
-            for select, tables in read.items():
-                if tables & _TIME_COLUMNS.keys() and not any(
-                    id(inner) in limited for inner in select.find_all(exp.Select)
-                ):
-                    raise _Refused(
-                        f"有一层查询没有用 {time_column} 限定时间：{_shown(select)}",
-                        "incomplete",
-                    )
+                raise _Refused(
+                    f"请用 {time_column} 写明开始和结束日期，并输出这段时间内的数据"
+                    "（LEFT JOIN 不会去掉左表里期间外的行）。",
+                    "incomplete",
+                )
+            for select in self.selects:
+                self._check_limited(select, str(time_column))
         reason = _comparison_scope_reason(
             self.statement,
             aliases={},
@@ -580,41 +588,168 @@ class _Query:
         # None makes the report say that no time limit was used.
         return time_column if bounded else None
 
-    def _is_bounded(self, select: exp.Select, time_column: str) -> bool:
-        aliases = self.tables(select)
-        shown = {
-            aliases.get(column.table)
-            for projection in select.selects
-            for column in projection.find_all(exp.Column)
-        }
-        for join in select.args.get("joins") or []:
-            on = join.args.get("on")
-            if (
-                join.side
-                and on is not None
-                and _expr_references_time_column(on, aliases, time_column)
-                # customers LEFT JOIN orders ON ... AND <August> limits the orders;
-                # items LEFT JOIN orders keeps the items of every month.
-                and not (
-                    join.side.upper() == "LEFT"
-                    and join.this.name == time_column.split(".", 1)[0]
-                    and shown & _TIME_COLUMNS.keys() <= {join.this.name}
-                )
-            ):
+    def _check_limited(self, select: exp.Select, time_column: str) -> None:
+        limited = self._limited(select, time_column)
+        for alias, table in self.tables(select).items():
+            if table in _TIME_COLUMNS and alias not in limited:
                 raise _Refused(
-                    "外连接的 ON 不会去掉期间外的数据，时间条件请写在 WHERE 里。",
+                    f"有一层查询没有用 {time_column} 限定 {table}：{_shown(select)}",
                     "incomplete",
                 )
-        table = time_column.split(".", 1)[0]
-        # Joined to itself, a table needs the limit under each of its names.
-        return all(
-            any(
-                _is_bounded_time_predicate(condition, own, time_column)
-                for condition in _scope_time_conditions(select, own, time_column)
+        if not limited:
+            return
+        sources = set(self.sources(select))
+        for node in select.find_all(exp.AggFunc):
+            if node.find_ancestor(exp.Select) is not select:
+                continue
+            read = {column.table for column in node.find_all(exp.Column)} & sources
+            if not (read or sources) <= limited:
+                raise _Refused(
+                    f"{_shown(node)} 还算进了没有用 {time_column} 限定的行；"
+                    "请只汇总期间内的数据，或改用内连接。",
+                    "incomplete",
+                )
+
+    def _limited(self, select: exp.Select, time_column: str) -> set[str]:
+        """The sources of one SELECT whose rows all belong to the time limit.
+
+        It starts at the time table's own condition, or at a subquery that is limited
+        as a whole, and follows keys: orders of August -> their items, customers.
+        LEFT JOIN passes it to the joined side only; NOT, OR and a CTE that is not
+        joined pass nothing.
+        """
+        if id(select) in self._limits:
+            return self._limits[id(select)]
+        found = self._limits[id(select)] = set()
+        joins = select.args.get("joins") or []
+        if any(join.side and join.side.upper() != "LEFT" for join in joins):
+            return found
+        time_table = time_column.split(".", 1)[0]
+        tables = self.tables(select)
+        filters = _conjuncts(select.args.get("where"))
+        outer: dict[str, list[exp.Expression]] = {}
+        for join in joins:
+            if join.side:
+                outer[join.this.alias_or_name] = _conjuncts(join.args.get("on"))
+            else:
+                filters += _conjuncts(join.args.get("on"))
+
+        # column = column terms, as (from, to): the limit passes from -> to.
+        links = [
+            pair for term in filters if isinstance(term, exp.EQ) for pair in _ways(term)
+        ]
+        for alias, source in self.sources(select).items():
+            on = outer.get(alias, [])
+            # WHERE also drops the rows LEFT JOIN kept without a match.
+            by_where = _is_bounded(filters, alias, time_column)
+            if (
+                self._all_limited(source.expression, time_column)
+                if isinstance(source, Scope)
+                else source.name == time_table
+                and (by_where or _is_bounded(on, alias, time_column))
+            ):
+                found.add(alias)
+            links += [
+                (here, there)
+                for term in on
+                if isinstance(term, exp.EQ)
+                for here, there in _ways(term)
+                if (alias in found and by_where)
+                or (isinstance(there, exp.Column) and there.table == alias)
+            ]
+
+        def reach(here: exp.Expression, there: exp.Expression) -> bool:
+            if (
+                not isinstance(there, exp.Column)
+                or there.table in found
+                # Joined to itself, the time table needs a condition for each name.
+                or tables.get(there.table) in (None, time_table)
+                or not self._follows_key(
+                    here, tables[there.table], there.name, time_table
+                )
+            ):
+                return False
+            found.add(there.table)
+            return True
+
+        for term in filters:
+            query = term.args.get("query") if isinstance(term, exp.In) else None
+            inner = query.unnest() if query is not None else None
+            if isinstance(term, exp.Exists):
+                inner = term.this.unnest()
+            if (
+                not isinstance(inner, exp.Select)
+                or not self._all_limited(inner, time_column)
+                or _is_one_row(inner)  # EXISTS (SELECT COUNT(*) ...) is always true
+            ):
+                continue
+            if isinstance(term, exp.In):
+                reach(inner.selects[0].unalias(), term.this)
+                continue
+            for pair in _conjuncts(inner.args.get("where")):
+                if isinstance(pair, exp.EQ):
+                    for here, there in _ways(pair):
+                        reach(here, there)
+        while any(
+            reach(here, there)
+            for here, there in links
+            if isinstance(here, exp.Column) and here.table in found
+        ):
+            pass  # one step can open another: orders -> items -> products
+        return found
+
+    def _all_limited(self, select: exp.Expression, time_column: str) -> bool:
+        if not isinstance(select, exp.Select):
+            return False
+        sources = set(self.sources(select))
+        return bool(sources) and sources == self._limited(select, time_column)
+
+    def _follows_key(
+        self, here: exp.Expression, table: str, column: str, time_table: str
+    ) -> bool:
+        """Joined on `here`, the rows of `table` are the parents of limited rows, or
+        belong to one row of the time table.  A product sold in August leads to the
+        product, not to the items of every month."""
+        origin: str | exp.Expression = here
+        while isinstance(origin, exp.Column):
+            origin = self.origin(origin)
+        if not isinstance(origin, str):
+            return False
+        name, _, key = origin.partition(".")
+        targets = {
+            (parent, parent_key)
+            for child, child_key, parent, parent_key in self.catalog.joins
+            if (child, child_key) == (table, column) and parent == time_table
+        }
+        is_parent = any(join[2:] == (table, column) for join in self.catalog.joins)
+        return (
+            (name, key, table, column) in self.catalog.joins
+            or (name, key) in targets
+            or ((name, key) == (table, column) and (is_parent or bool(targets)))
+        )
+
+    def _shows_limited(self, node: exp.Expression, time_column: str) -> bool:
+        """An output reads limited rows, itself or through the subquery it names."""
+        if isinstance(node, exp.Subquery) and isinstance(node.this, exp.Select):
+            return any(
+                self._shows_limited(output, time_column) for output in node.this.selects
             )
-            for alias, name in aliases.items()
-            if name == table
-            for own in [{a: t for a, t in aliases.items() if t != table or a == alias}]
+        select = node.find_ancestor(exp.Select)
+        if isinstance(node, exp.Count) and node.find(exp.Column) is None:
+            return select is not None and self._all_limited(select, time_column)
+        if isinstance(node, exp.Column):
+            if select is None or node.table not in self.sources(select):
+                return False
+            if node.table in self._limited(select, time_column):
+                return True
+            origin = self.origin(node)
+            if isinstance(origin, str):
+                return False
+            if id(origin) not in self._shows:
+                self._shows[id(origin)] = self._shows_limited(origin, time_column)
+            return self._shows[id(origin)]
+        return any(
+            self._shows_limited(child, time_column) for child in node.iter_expressions()
         )
 
     def _shown_times(self) -> tuple[set[str], set[str]]:
@@ -635,6 +770,35 @@ class _Query:
                     if node.find_ancestor(exp.AggFunc) is not None:
                         aggregated |= times
         return aggregated, shown
+
+
+def _conjuncts(node: exp.Expression | None) -> list[exp.Expression]:
+    if isinstance(node, (exp.Where, exp.Paren)):
+        return _conjuncts(node.this)
+    if isinstance(node, exp.And):
+        return _conjuncts(node.this) + _conjuncts(node.expression)
+    return [] if node is None else [node]
+
+
+def _ways(term: exp.EQ) -> list[tuple[exp.Expression, exp.Expression]]:
+    return [(term.this, term.expression), (term.expression, term.this)]
+
+
+def _is_bounded(terms: list[exp.Expression], alias: str, time_column: str) -> bool:
+    """The terms give this alias a start and an end that are not another column.
+    EXTRACT(MONTH ...) = 8 is the August of every year."""
+    table = time_column.split(".", 1)[0]
+    flags = [
+        _time_bound_flags(term, {alias: table}, time_column)
+        for term in terms
+        if all(column.table == alias for column in term.find_all(exp.Column))
+        and all(part.name.upper() == "YEAR" for part in term.find_all(exp.Extract))
+        and all(
+            "Y" in str(part.args.get("format")).upper()
+            for part in term.find_all(exp.TimeToStr)
+        )
+    ]
+    return any(low for low, _ in flags) and any(high for _, high in flags)
 
 
 def _branches(case: exp.Case) -> list[exp.Expression]:
