@@ -61,7 +61,7 @@ def test_the_data_side_still_answers(reviewer):
     assert "1847604.72" in (result.answer or "")
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
     assert report.confirmed_facts
-    assert report.status == "partial" and report.limitations
+    assert not report.complete and report.limitations
 
 
 def test_a_document_question_is_answered_as_partial_when_review_is_off():
@@ -84,7 +84,7 @@ def test_a_document_question_is_answered_as_partial_when_review_is_off():
     )
     assert "尚未续约" in (result.answer or "")
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
-    assert report.status == "partial"
+    assert not report.complete
     assert "semantic_review_disabled" in {item.code for item in report.limitations}
 
 
@@ -104,5 +104,5 @@ def test_a_documents_only_answer_of_another_intent_is_partial_when_review_is_off
         )
     )
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
-    assert report.status == "partial"
+    assert not report.complete
     assert "semantic_review_disabled" in {item.code for item in report.limitations}

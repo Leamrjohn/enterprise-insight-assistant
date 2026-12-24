@@ -148,9 +148,9 @@ def test_a_hybrid_answer_keeps_its_documents_when_the_grant_is_missing() -> None
         },
         "review_result": {
             "report": {
-                "status": "partial",
                 "confirmed_facts": [],
                 "document_findings": [{"finding_id": "d1"}],
+                "limitations": [{"code": "data_unavailable"}],
             }
         },
     }

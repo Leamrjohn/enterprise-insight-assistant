@@ -20,7 +20,7 @@ def test_a_report_that_failed_validation_is_never_published(policy):
         final_answer="x",
         terminal_outcome="completed",
         review_status="completed",
-        report=SimpleNamespace(status="completed", hypotheses=[]),
+        report=SimpleNamespace(complete=True, hypotheses=[]),
         company_id=1,
         deterministic_validation={"status": "failed", "checks": {}},
         review_policy=policy,
@@ -34,7 +34,7 @@ def test_a_partial_report_on_suspected_data_waits_for_review():
         final_answer="x",
         terminal_outcome="completed",
         review_status="partial",
-        report=SimpleNamespace(status="partial", hypotheses=[]),
+        report=SimpleNamespace(complete=False, hypotheses=[]),
         company_id=1,
         render_mode="report",
         suspected_data_present=True,
@@ -50,7 +50,6 @@ def test_the_worker_keeps_no_copy_of_a_report_that_failed_validation(monkeypatch
     )
     record = FakeTaskRecord()
     report = {
-        "status": "completed",
         "executive_summary": "销售额为1亿元。",
         "data_evidence": [
             {"evidence_id": "d1", "purpose": "p", "columns": ["s"], "rows": [[1]]}

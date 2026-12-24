@@ -212,7 +212,7 @@ def test_the_report_says_a_document_was_skipped():
         route="knowledge_only",
     )
     assert "documents_not_indexed" in {item.code for item in report.limitations}
-    assert report.status == "partial"
+    assert not report.complete
 
 
 # antigravity #2009 follow-ups

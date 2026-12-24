@@ -393,7 +393,7 @@ def observation_from_persisted_task(
         )
         outcome: Outcome = (
             "completed"
-            if draft_report is not None and draft_report.status == "completed"
+            if draft_report is not None and draft_report.complete
             else "partial"
         )
     else:

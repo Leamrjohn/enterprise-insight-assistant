@@ -100,7 +100,9 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
             if key.endswith("_valid")
         ):
             review_outcome = "validation_failed"
-        elif isinstance(report, dict) and report.get("status") == "failed":
+        elif (
+            isinstance(report, dict) and review_result.get("review_status") == "failed"
+        ):
             review_outcome = "exhausted"
         elif review_result.get("review_status") in {"complete", "completed"}:
             review_outcome = "passed"

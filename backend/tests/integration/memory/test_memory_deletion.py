@@ -34,7 +34,6 @@ _TABLES = (
 def _report(statement: str) -> FinalAnalysisReport:
     return FinalAnalysisReport.model_validate(
         {
-            "status": "partial",
             "executive_summary": "回款风险。",
             "confirmed_facts": [
                 {"fact_id": "f1", "statement": statement, "data_evidence_ids": ["d1"]}

@@ -128,7 +128,7 @@ def test_a_reviewed_cause_and_its_direction_are_published():
     [direction] = run.report.recommendations
     assert direction.kind == "direction"
     assert direction.basis_hypothesis_ids == ["inference-1"]
-    assert run.report.status == "completed"
+    assert run.report.complete
     assert (
         "可能原因（待核验，支持度：中，仅依据数据）：华东对少数客户依赖" in run.answer
     )
@@ -275,7 +275,7 @@ def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
     assert run.report.confirmed_facts and "300.5" in run.answer
     assert CAUSE["statement"] not in run.answer
     # The asker never saw it, so the answer is no less complete.
-    assert run.report.status == "completed"
+    assert run.report.complete
 
 
 @pytest.mark.parametrize("verdict", ["irrelevant", "contradicted"])
@@ -300,7 +300,7 @@ def test_a_cause_nobody_judged_stays_marked_and_directions_go(second):
     [cause] = run.report.hypotheses
     assert (cause.unverified, cause.support_level) == (True, "low")
     assert run.report.recommendations == []
-    assert run.report.status == "partial"
+    assert not run.report.complete
     codes = [item.code for item in run.report.limitations]
     assert codes.count("hypothesis_unverified") == 1
     assert "可能原因（未核验，仅依据数据）：" in run.answer

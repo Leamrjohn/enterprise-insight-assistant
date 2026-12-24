@@ -12,7 +12,6 @@ from pydantic import ValidationError
 def test_completed_report_rejects_fact_without_data_evidence():
     with pytest.raises(ValidationError, match="事实必须关联已有数据证据"):
         FinalAnalysisReport(
-            status="completed",
             executive_summary="This is a summary.",
             confirmed_facts=[
                 ConfirmedFact(
@@ -43,7 +42,6 @@ def test_completed_report_recommendation_without_basis_hypothesis_id():
 
 def test_completed_document_finding_can_carry_a_citation_bound_qualification() -> None:
     report = FinalAnalysisReport(
-        status="completed",
         executive_summary="资料支持两个候选因素，但不支持单一归因。",
         document_citations=[
             {
@@ -66,7 +64,7 @@ def test_completed_document_finding_can_carry_a_citation_bound_qualification() -
         ],
     )
 
-    assert report.status == "completed"
+    assert report.complete
     assert report.limitations == []
     assert report.document_findings[0].qualifications[0].citation_chunk_ids == [42]
 
@@ -74,7 +72,6 @@ def test_completed_document_finding_can_carry_a_citation_bound_qualification() -
 def test_document_qualification_rejects_an_uncited_chunk() -> None:
     with pytest.raises(ValidationError, match="文档限定语必须关联已有文档引用"):
         FinalAnalysisReport(
-            status="completed",
             executive_summary="测试。",
             document_citations=[{"chunk_id": 42, "excerpt": "已引用。"}],
             document_findings=[

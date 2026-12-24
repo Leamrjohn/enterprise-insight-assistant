@@ -25,3 +25,5 @@ class FeatureFlags(ConfigDomain):
     inference_writer_enabled: bool = False
     # Whether models write business figures as placeholders and quote what they cite.
     number_placeholders_enabled: bool = False
+    # Whether a report opens with how much of the question each source answered.
+    report_coverage_opening_enabled: bool = False

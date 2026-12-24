@@ -20,6 +20,7 @@ from app.modules.knowledge.tool_agent import (
 )
 from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import has_gaps
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import ModelCallCancelled
 from app.modules.runtime.prompts import get_prompt_registry
@@ -187,7 +188,7 @@ def test_a_sentence_that_stays_wrong_goes_and_the_report_says_so(rewrite):
     checks = review.evidence[0]["answer_validation"]
     assert checks["numbers_valid"] and checks["citations_valid"]
     report = review.evidence[0]["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert "document_sentences_removed" in [i["code"] for i in report["limitations"]]
 
 

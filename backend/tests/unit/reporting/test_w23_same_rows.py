@@ -144,5 +144,5 @@ def test_a_result_cut_down_to_nothing_still_marks_the_report():
         }
     )
     report = compose_report(data_result=data, knowledge_result={}, route="data_only")
-    assert report.status == "partial"
+    assert not report.complete
     assert "data_rows_truncated" in {item.code for item in report.limitations}

@@ -217,7 +217,6 @@ EMPTY_ROUND = {
         "review_status": "partial",
         "review_outcome": "partial",
         "report": {
-            "status": "partial",
             "executive_summary": "数据不足。",
             "limitations": [
                 {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}

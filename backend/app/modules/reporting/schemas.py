@@ -1,10 +1,17 @@
 """Persistable, evidence-bound contract for a business analysis response."""
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from app.modules.analysis.metrics.metric_catalog import MetricUnit
-from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    computed_field,
+    model_validator,
+)
 
 # Digits, and the usual Chinese ways to write a share, a multiple or an amount.
 # "统一成", "成本", "部分之间" and "单一元素" are not such.
@@ -210,11 +217,22 @@ class Limitation(BaseModel):
     next_step: str = Field(min_length=1)
 
 
+# Versions that carried a status field.
+_OLDER = ("1.0", "1.1", "1.2")
+
+
+def has_gaps(limitations: list[dict[str, Any]]) -> bool:
+    """Whether a dumped report's limitations leave part of the question open."""
+    return any(item.get("code") not in NOTE_CODES for item in limitations)
+
+
 class FinalAnalysisReport(BaseModel):
+    """What was found and what is missing (decision 43): whether that is a full
+    answer follows from the content, so no field can contradict it."""
+
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    schema_version: Literal["1.0", "1.1", "1.2"] = "1.2"
-    status: Literal["completed", "partial", "failed"]
+    schema_version: Literal["1.0", "1.1", "1.2", "1.3"] = "1.3"
     executive_summary: str = Field(min_length=1)
     confirmed_facts: list[ConfirmedFact] = Field(default_factory=list)
     hypotheses: list[Hypothesis] = Field(default_factory=list)
@@ -224,6 +242,16 @@ class FinalAnalysisReport(BaseModel):
     document_findings: list[DocumentFinding] = Field(default_factory=list)
     attachment_citations: list[AttachmentCitation] = Field(default_factory=list)
     limitations: list[Limitation] = Field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        # T9c: a stated assumption is a premise, not a gap in the evidence.
+        # P0.5: so is a suspected-data label (T14); the review policy, not this,
+        # decides whether such a report waits for a person.
+        # "all_time" only states that the user asked for the whole history.
+        return bool(self.confirmed_facts or self.document_findings) and all(
+            item.code in NOTE_CODES for item in self.limitations
+        )
 
     @model_validator(mode="after")
     def validate_evidence_contract(self) -> "FinalAnalysisReport":
@@ -235,8 +263,8 @@ class FinalAnalysisReport(BaseModel):
         }
         if len(attachment_citation_ids) != len(self.attachment_citations):
             raise ValueError("附件引用不能重复")
-        if self.attachment_citations and self.schema_version not in {"1.1", "1.2"}:
-            raise ValueError("附件引用只能出现在 schema_version 1.1 或 1.2 的报告中")
+        if self.attachment_citations and self.schema_version == "1.0":
+            raise ValueError("附件引用只能出现在 schema_version 1.1 及以后的报告中")
 
         for fact in self.confirmed_facts:
             if not set(fact.data_evidence_ids).issubset(data_evidence_ids):
@@ -271,26 +299,37 @@ class FinalAnalysisReport(BaseModel):
             if not set(recommendation.basis_hypothesis_ids).issubset(hypothesis_ids):
                 raise ValueError("建议关联了不存在的假设")
 
-        # T9c: a stated assumption is a premise, not a gap in the evidence.
-        # P0.5: so is a suspected-data label (T14); the review policy, not the
-        # report status, decides whether such a report waits for a person.
-        # "all_time" only states that the user asked for the whole history.
-        gaps = [item for item in self.limitations if item.code not in NOTE_CODES]
-        if self.status == "completed":
-            if not self.confirmed_facts and not self.document_findings:
-                raise ValueError("completed 状态必须包含确认事实或文档事实")
-            if gaps:
-                raise ValueError("completed 状态不能包含限制")
-        if self.status == "partial" and not gaps:
-            raise ValueError("partial 状态必须说明资料或执行限制")
-        if self.status == "failed":
-            if (
-                self.confirmed_facts
-                or self.hypotheses
-                or self.document_findings
-                or self.recommendations
-            ):
-                raise ValueError("failed 状态不能包含分析结论")
-            if not gaps:
-                raise ValueError("failed 状态必须说明失败原因")
+        if not (self.confirmed_facts or self.document_findings) and all(
+            item.code in NOTE_CODES for item in self.limitations
+        ):
+            raise ValueError("没有结论的报告必须说明原因")
         return self
+
+    # Declared last, so the rules above still see the version it was written in.
+    @model_validator(mode="wrap")
+    @classmethod
+    def open_older_versions(
+        cls, data: Any, handler: ModelWrapValidatorHandler["FinalAnalysisReport"]
+    ) -> "FinalAnalysisReport":
+        """Reports, drafts and checkpoints from before 1.3 carry a status.  It must
+        still agree with the content, as their own version required."""
+        if not isinstance(data, dict) or data.get("schema_version") not in _OLDER:
+            return handler(data)
+        content = {key: value for key, value in data.items() if key != "status"}
+        status = data.get("status")
+        report = handler(content)
+        if status not in ("completed", "partial", "failed"):
+            raise ValueError("旧版报告缺少有效的 status")
+        if status == "completed" and not report.complete:
+            raise ValueError("completed 状态不能包含限制")
+        if status != "completed" and report.complete:
+            raise ValueError("partial 状态必须说明资料或执行限制")
+        if status == "failed" and (
+            report.confirmed_facts
+            or report.hypotheses
+            or report.document_findings
+            or report.recommendations
+        ):
+            raise ValueError("failed 状态不能包含分析结论")
+        report.schema_version = "1.3"
+        return report

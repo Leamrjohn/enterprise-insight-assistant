@@ -4,7 +4,6 @@ from app.modules.reporting.validation import ReportValidationError, validate_rep
 
 def _draft(chunk_id: int = 8) -> dict:
     return {
-        "status": "partial",
         "executive_summary": "发现销售下降。",
         "confirmed_facts": [
             {
@@ -32,7 +31,7 @@ def _draft(chunk_id: int = 8) -> dict:
 
 
 def test_report_validator_accepts_schema_and_frozen_citation_scope() -> None:
-    assert validate_report(_draft(), allowed_chunk_ids={8}).status == "partial"
+    assert not validate_report(_draft(), allowed_chunk_ids={8}).complete
 
 
 def test_report_validator_rejects_citation_outside_frozen_scope() -> None:

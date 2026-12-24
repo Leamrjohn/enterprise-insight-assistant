@@ -159,7 +159,13 @@ def decide_completion(
             render_mode=render_mode,
             suspected_data_present=suspected_data_present,
         )
-        if report is not None and company_id is not None
+        if report is not None
+        and company_id is not None
+        # Neither source gave anything: there is nothing to approve.
+        and not (
+            review_status == "failed"
+            and not report_has_answer(report, data_result, knowledge_result)
+        )
         else None
     )
     if review_reason is not None:
@@ -201,9 +207,7 @@ def decide_completion(
             "report",
             EMPTY_REPORT_REASON,
         )
-    if review_status == "partial" or (
-        report is not None and report.status == "partial"
-    ):
+    if review_status == "partial" or (report is not None and not report.complete):
         # Codex #2202: a reviewed partial reply delivered an answer even without
         # a report.  Decision 42 step 2a-2: completed, with a partial answer.
         return CompletionDecision(
@@ -232,6 +236,31 @@ def decide_completion(
             "completed", "completed", "not_applicable", "none", "direct_response"
         )
     assert_never(outcome)  # failed, cancelled, needs_clarification returned above
+
+
+def approved_decision(
+    report: FinalAnalysisReport,
+    data_result: dict | None,
+    knowledge_result: dict | None,
+) -> CompletionDecision:
+    """What approving a held draft publishes (codex #2181): the report's own result,
+    not a rerun of decide_completion, which would hold the draft for review again.
+
+    Step 2a-2: completed even if partial (answer_result says so), but approving a
+    report without an answer does not make it one.
+    """
+    ended = (
+        "completed"
+        if report_has_answer(report, data_result, knowledge_result)
+        else "incomplete"
+    )
+    return CompletionDecision(
+        ended,
+        ended,
+        "published" if report.complete else "published_partial",
+        "report",
+        "report_validated" if report.complete else "report_partial",
+    )
 
 
 def _registered(

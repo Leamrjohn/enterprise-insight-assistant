@@ -9,7 +9,6 @@ from app.modules.workflow.lifecycle.render_mode import (
 def _report(fact_count: int = 1, citation_count: int = 0) -> FinalAnalysisReport:
     return FinalAnalysisReport.model_validate(
         {
-            "status": "completed",
             "executive_summary": "已完成。",
             "confirmed_facts": [
                 {

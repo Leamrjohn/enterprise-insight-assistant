@@ -88,20 +88,12 @@ def compose_report(
                 next_step="请对照所列原文确认后再使用该结论。",
             )
         )
-    status = (
-        "completed"
-        if (facts or document_findings)
-        and not [item for item in limitations if item.code not in NOTE_CODES]
-        else "partial"
-    )
-    if not facts and not document_findings and data_failed and not citations:
-        status = "failed"
-
-    summary = summary_text(status, facts, document_findings, hypotheses, limitations)
+    summary = summary_text(facts, document_findings, hypotheses, limitations)
+    if data_failed and not (facts or document_findings or citations):
+        summary = "本次未能取得可确认的经营数据，无法形成经营结论。"
     if confirmed_none and route == "knowledge_only":
         summary = f"{NOT_IN_DOCUMENTS}。"
     return FinalAnalysisReport(
-        status=status,
         executive_summary=summary,
         confirmed_facts=facts,
         hypotheses=hypotheses,
@@ -159,9 +151,8 @@ def keep_unverified_hypothesis(
     limitations = [*report.limitations, UNVERIFIED_LIMITATION]
     return report.model_copy(
         update={
-            "status": "partial",
             "executive_summary": summary_text(
-                "partial", report.confirmed_facts, [], [hypothesis], limitations
+                report.confirmed_facts, [], [hypothesis], limitations
             ),
             "document_findings": [],
             "limitations": limitations,
@@ -194,10 +185,8 @@ def apply_reviewed_hypothesis(
                 next_step="核验指标口径与文档时间/对象范围后重新分析。",
             ),
         ]
-        status = "failed" if report.status == "failed" else "partial"
         findings = _uncontradicted_findings(report, semantic_review, knowledge_answer)
         summary = summary_text(
-            status,
             report.confirmed_facts,
             findings,
             [],
@@ -205,7 +194,6 @@ def apply_reviewed_hypothesis(
         )
         return report.model_copy(
             update={
-                "status": status,
                 "executive_summary": summary,
                 **with_hypotheses(report, []),
                 "document_findings": findings,
@@ -215,7 +203,6 @@ def apply_reviewed_hypothesis(
         )
     if (
         (verdict != "supported" and verdict != "weak")
-        or report.status == "failed"
         or not report.confirmed_facts
         or not report.document_citations
         or not isinstance(knowledge_answer, str)
@@ -234,7 +221,6 @@ def apply_reviewed_hypothesis(
     )
     hypotheses = [hypothesis]
     summary = summary_text(
-        report.status,
         report.confirmed_facts,
         report.document_findings,
         hypotheses,
@@ -429,17 +415,14 @@ def _limitations(
 
 
 def summary_text(
-    status: str,
     facts: list[ConfirmedFact],
     document_findings: list[DocumentFinding],
     hypotheses: list[Hypothesis],
     limitations: list[Limitation],
 ) -> str:
-    if status == "failed":
-        return "本次未能取得可确认的经营数据，无法形成经营结论。"
-    if status == "partial" and not (facts or document_findings or hypotheses):
+    if not (facts or document_findings or hypotheses):
         return "未获得可确认的证据，无法形成答案。"
-    if status == "partial":
+    if any(item.code not in NOTE_CODES for item in limitations):
         return "已保留可确认的证据，但资料不足或执行受限，未作确定性归因。"
     if hypotheses and all(hypothesis.basis == "data" for hypothesis in hypotheses):
         return "已确认经营数据事实；可能原因仅依据数据推断，待进一步核验。"

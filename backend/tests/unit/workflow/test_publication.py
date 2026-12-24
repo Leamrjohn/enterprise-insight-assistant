@@ -5,7 +5,6 @@ from app.modules.workflow.lifecycle.publication import decide_completion
 
 def _report(**overrides: object) -> FinalAnalysisReport:
     values = {
-        "status": "completed",
         "executive_summary": "已完成。",
         "confirmed_facts": [
             {
@@ -138,7 +137,6 @@ def test_partial_report_waits_for_review_under_strict_policy() -> None:
     # W0-2b (A5-02): a partial report no longer skips the review policy.
     decision = _decide(
         _report(
-            status="partial",
             limitations=[
                 {
                     "code": "data_partial",

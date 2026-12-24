@@ -929,7 +929,6 @@ def test_cli_reads_persisted_task_and_preserves_unknown_fields(
     monkeypatch,
 ) -> None:
     report = FinalAnalysisReport(
-        status="completed",
         executive_summary="测试报告。",
         confirmed_facts=[
             {

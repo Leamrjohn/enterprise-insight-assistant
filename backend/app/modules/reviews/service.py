@@ -48,7 +48,7 @@ def human_review_reason(
     # shortcut: no irreversible external write exists yet; when one is added it
     # must always require review, whatever the policy.
     # W0-2b: partial reports follow the same policy (they used to skip it).
-    if report.status not in ("completed", "partial") or review_policy == "off":
+    if review_policy == "off":
         return None
     if review_policy == "strict" and (
         bool(report.hypotheses) or render_mode == "report"
@@ -284,9 +284,7 @@ def approve_review_request(
         raise ValueError("review request is not awaiting approval")
     if not reviewer_may_see(db, task=task, reviewer_id=reviewer.id):
         raise PermissionError("reviewer may not read everything the draft cites")
-    report = _validated_draft(db, task)
-    if report.status not in ("completed", "partial"):
-        raise ValueError("only a completed or partial report draft can be approved")
+    _validated_draft(db, task)
 
     now = datetime.now(timezone.utc)
     request.status = "approved"

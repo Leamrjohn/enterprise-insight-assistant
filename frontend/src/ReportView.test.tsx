@@ -8,7 +8,6 @@ import { ReportView } from "./App";
 import type { Report, Task } from "./types";
 
 const report = {
-  status: "completed",
   executive_summary: "华东区销售额为 100 万元。",
   confirmed_facts: [{ fact_id: "fact-1", statement: "华东区销售额为 100 万元。", data_evidence_ids: ["data-1"] }],
   hypotheses: [],

@@ -1,9 +1,10 @@
 """Coverage: what each source had for each point of the question (decision 42)."""
 
+import re
 from typing import Any
 
 from app.db.base import Base
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, Limitation
 from app.modules.workflow.orchestration.failure_kinds import failure_kind
 from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -109,3 +110,72 @@ def coverage_points(
             }
         )
     return points
+
+
+_SOURCE_NAMES = {"data": "经营数据", "knowledge": "公司资料"}
+_STATUS_WORDS = {
+    "evidence": "有证据",
+    "confirmed_none": "确认没有",
+    "insufficient": "不足",
+    "unavailable": "不可用",
+}
+_COVERED = ("evidence", "confirmed_none")
+# Limitations that already say a source is missing.
+_SOURCE_LIMITATIONS = {
+    "data": {"data_unavailable", "data_empty"},
+    "knowledge": {
+        "knowledge_unavailable",
+        "insufficient_documents",
+        "citation_relevance_unverified",
+    },
+}
+_KIND_WORDS = {
+    "full_answer": "本次问题已完整回答",
+    "partial_answer": "本次只回答了一部分",
+    "confirmed_none": "本次核对后确认没有相关内容",
+    "cannot_answer": "本次没有得到答案",
+}
+_OPENING = re.compile(rf"\A(?:{'|'.join(_KIND_WORDS.values())})（[^（）\n]*）。\n")
+
+
+def with_coverage_limitations(
+    report: FinalAnalysisReport, points: list[dict[str, Any]]
+) -> FinalAnalysisReport:
+    """Decision 43: a source that fell short is named in the report, which is then
+    not complete."""
+    stated = {item.code for item in report.limitations}
+    missing = [
+        Limitation(
+            code="coverage_gap",
+            message=f"{_SOURCE_NAMES[point['source']]}没有为本次问题提供可用的依据。",
+            next_step="补充相关数据或资料，或换一种问法后重新提问。",
+        )
+        for point in points
+        if point["status"] not in _COVERED
+        and not stated & _SOURCE_LIMITATIONS[point["source"]]
+    ]
+    return report.model_copy(update={"limitations": [*report.limitations, *missing]})
+
+
+def with_coverage_opening(
+    report: FinalAnalysisReport, points: list[dict[str, Any]], kind: str | None
+) -> FinalAnalysisReport:
+    """Decision 43: the report opens with how much of the question it answers.
+
+    Never the point's own words: they carry conversation content that a colleague
+    reading the report may not see.
+    """
+    if not points or kind not in _KIND_WORDS:
+        return report  # coverage was not computed, or nothing was answered with it
+    if kind == "confirmed_none" and any(p["status"] not in _COVERED for p in points):
+        kind = "partial_answer"  # one source is silent, the other was not read
+    rows = "；".join(
+        f"{_SOURCE_NAMES[p['source']]}：{_STATUS_WORDS[p['status']]}" for p in points
+    )
+    summary = f"{_KIND_WORDS[kind]}（{rows}）。\n{report.executive_summary}"
+    return report.model_copy(update={"executive_summary": summary})
+
+
+def without_coverage_opening(summary: str) -> str:
+    """The same words open every report, so they say nothing about this one."""
+    return _OPENING.sub("", summary)

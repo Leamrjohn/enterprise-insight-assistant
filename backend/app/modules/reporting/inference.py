@@ -228,7 +228,6 @@ def add_inferences(
         item.code == UNVERIFIED_LIMITATION.code for item in limitations
     ):
         limitations.append(UNVERIFIED_LIMITATION)
-    status = "partial" if len(limitations) > len(report.limitations) else report.status
     logger.info(
         "Inferences reviewed",
         extra={"verdicts": [review.verdict for review in reviews]},
@@ -236,9 +235,7 @@ def add_inferences(
     hypotheses = [*report.hypotheses, *kept["hypotheses"]]
     return report.model_copy(
         update={
-            "status": status,
             "executive_summary": summary_text(
-                status,
                 report.confirmed_facts,
                 report.document_findings,
                 hypotheses,

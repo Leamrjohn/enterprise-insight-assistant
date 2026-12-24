@@ -370,7 +370,6 @@ def test_observation_reads_only_persisted_terminal_task_facts(
     db_session, test_user
 ) -> None:
     report = FinalAnalysisReport(
-        status="completed",
         executive_summary="华东销售下降。",
         confirmed_facts=[
             {
@@ -728,7 +727,6 @@ def test_observation_reads_all_evaluation_fields_and_rechecks_frozen_scope(
     db_session.add(chunk)
     db_session.flush()
     report = FinalAnalysisReport(
-        status="completed",
         executive_summary="华东销售下降。",
         confirmed_facts=[
             {
@@ -828,7 +826,6 @@ def test_observation_fails_when_report_cites_chunk_outside_frozen_scope(
     db_session.add(cited_chunk)
     db_session.flush()
     report = FinalAnalysisReport(
-        status="completed",
         executive_summary="测试报告。",
         confirmed_facts=[
             {

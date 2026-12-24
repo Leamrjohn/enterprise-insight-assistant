@@ -17,7 +17,6 @@ from sqlalchemy import text
 
 def _completed_draft(*, chunk_id: int) -> dict:
     return {
-        "status": "completed",
         "executive_summary": "已确认销售下降，待审核可能原因。",
         "confirmed_facts": [
             {
