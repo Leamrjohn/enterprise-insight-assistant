@@ -108,6 +108,7 @@ def _validate_final_answer(
     *,
     answer: str,
     question: str,
+    asked: str,
     user_id: int,
     data_result: dict,
     knowledge_evidences: list[dict],
@@ -118,6 +119,7 @@ def _validate_final_answer(
 
     ``searched`` is the sentence code wrote about the searched documents: a year in
     a document's name is no business figure, so only the number check skips it.
+    ``question`` may be the Planner's wording; ``asked`` is what the user typed.
     """
     citation_required = bool(knowledge_evidences)
     schema_valid, schema_errors = validate_schema(
@@ -135,6 +137,7 @@ def _validate_final_answer(
         checked,
         data_result,
         knowledge_evidences=knowledge_evidences,
+        asked=asked,
     )
     if citation_required:
         citations_valid, invalid_citation_ids = (
@@ -194,6 +197,7 @@ def _validated_failure_answer(
     valid, _ = _validate_final_answer(
         answer=data_summary,
         question=input.question,
+        asked=input.context.get("asked_question", ""),
         user_id=input.user_id,
         data_result=data_result,
         knowledge_evidences=[],
@@ -666,6 +670,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences
@@ -759,6 +764,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -820,6 +826,7 @@ class ReviewerAgent(Agent):
                 valid, validation = _validate_final_answer(
                     answer=answer,
                     question=input.question,
+                    asked=input.context.get("asked_question", ""),
                     user_id=input.user_id,
                     data_result=data_result,
                     knowledge_evidences=[],
@@ -903,6 +910,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -950,6 +958,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=data_summary,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1004,6 +1013,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1051,6 +1061,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -1132,6 +1143,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1161,6 +1173,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
