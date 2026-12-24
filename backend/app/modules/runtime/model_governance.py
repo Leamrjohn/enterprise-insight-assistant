@@ -150,6 +150,45 @@ def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class CallSizes:
+    """What a node's calls took in this task so far."""
+
+    calls: int
+    most_tokens: int
+    # The most a reservation asked for beyond what the call then used.
+    most_unused: int
+
+
+def task_call_sizes() -> dict[str, CallSizes]:
+    """Per node, the active task's answered calls; empty outside a governed task."""
+    scope = _scope.get()
+    if scope is None:
+        return {}
+    used = ModelCallRecord.prompt_tokens + ModelCallRecord.completion_tokens
+    reserved = (
+        ModelCallRecord.reserved_prompt_tokens
+        + ModelCallRecord.reserved_completion_tokens
+    )
+    rows = (
+        scope.db.query(
+            ModelCallRecord.node_name,
+            func.count(),
+            func.max(used),
+            func.max(reserved - used),
+        )
+        .filter(
+            ModelCallRecord.task_id == scope.task.id,
+            ModelCallRecord.result_category == "success",
+            # Embedding and rerank rows share the table and carry no tokens.
+            used > 0,
+        )
+        .group_by(ModelCallRecord.node_name)
+        .all()
+    )
+    return {node: CallSizes(*sizes) for node, *sizes in rows}
+
+
 def compute_action_loop_budget(
     *, max_rounds: int, max_total_tokens: int
 ) -> tuple[int, int]:
