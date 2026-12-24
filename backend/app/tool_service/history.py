@@ -61,7 +61,7 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
        a citation without a document_id cannot be checked, so it denies;
     4. if the task used any attachment (AnalysisTaskInputArtifactVersion rows
        of task.id), the caller is the task's own user (task.user_id);
-    5. the caller may read the documents behind it that it no longer cites
+    5. the caller may read all that the models read to write it, cited or not
        (reviews.service.may_read_sources).
     """
     return report_readable_by(

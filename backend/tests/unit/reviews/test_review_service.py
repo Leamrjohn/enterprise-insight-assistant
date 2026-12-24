@@ -3,6 +3,7 @@ import pytest
 from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
+from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reviews.models import ReviewRequest
@@ -421,14 +422,19 @@ def test_a_reviewer_must_be_able_to_read_every_cited_document(
     )
     db_session.add(chunk)
     db_session.flush()
+    asker = User(name="asker", api_key=f"review-asker-{role}")
+    db_session.add(asker)
+    db_session.flush()
     task = AnalysisTask(
-        user_id=test_user.id + 1000,  # someone else asked
+        user_id=asker.id,  # someone else asked
         company_id=company.id,
         question="q",
         status="awaiting_review",
         stage="awaiting_review",
         result_data={"report_draft": _completed_draft(chunk_id=chunk.id)},
     )
+    db_session.add(task)
+    db_session.flush()
     assert reviewer_may_see(db_session, task=task, reviewer_id=test_user.id) is may_see
 
 
@@ -441,6 +447,7 @@ def test_only_the_asker_may_review_a_draft_built_on_private_attachments(
     from app.modules.reviews import service
 
     monkeypatch.setattr(service, "_has_input_artifacts", lambda *_a: True)
+    monkeypatch.setattr(service, "readable_tasks", lambda *_a, **_k: {1})
     task = SimpleNamespace(id=1, user_id=7, company_id=3, result_data={})
     reviewer_id = 7 if asker else 8
     assert service.reviewer_may_see(None, task=task, reviewer_id=reviewer_id) is may_see

@@ -1,5 +1,7 @@
 """Deterministic human-review policy and approval state transitions."""
 
+from collections import defaultdict
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -12,6 +14,7 @@ from app.modules.identity.models import User
 from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
 from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.models import ReviewRequest
+from app.modules.runtime.tools.evidence import DOCUMENT_TOOLS, EARLIER_RESULT_TOOLS
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
 from app.modules.workflow.lifecycle.task_state import require_task_transition
 from app.modules.workflow.models import (
@@ -20,6 +23,7 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from pydantic import ValidationError
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 HIGH_RISK_REASON = "causal_hypothesis_requires_human_review"
@@ -77,27 +81,165 @@ def _has_input_artifacts(db: Session, task_id: int) -> bool:
     )
 
 
-def may_read_sources(
-    db: Session, *, task: AnalysisTask, report: dict, user_id: int
-) -> bool:
-    """May this user read every document whose words the report may carry?
+# Who drew on whom, from the given tasks back to the first: the earlier results
+# their tools returned, the task before in the conversation (the Planner reads its
+# answers) and the tasks their memories came from.  UNION drops repeats, so tasks
+# that name each other end the search.  An id that names no task stays in the
+# result: the caller must see that a source is missing.
+# SQL, not the models: reviews may not import workflow.audit (.importlinter).
+# If deleting a conversation is ever added, its link is lost with it
+# (conversation_id becomes NULL).
+_LINKS = text("""
+WITH RECURSIVE link(task_id, source_id) AS (
+    SELECT given.id, given.id FROM unnest(CAST(:task_ids AS integer[])) AS given(id)
+    UNION
+    SELECT link.source_id, source.id
+    FROM link CROSS JOIN LATERAL (
+        (
+            SELECT earlier.id
+            FROM analysis_tasks AS task
+            JOIN analysis_tasks AS earlier
+              ON earlier.conversation_id = task.conversation_id
+             AND earlier.id < task.id
+            WHERE task.id = link.source_id
+            ORDER BY earlier.id DESC LIMIT 1
+        )
+        UNION ALL
+        SELECT CAST(result_id #>> '{}' AS integer)
+        FROM tool_call_records AS call
+        CROSS JOIN LATERAL jsonb_path_query(
+            call.metadata_json, '$.source_task_ids[*]'
+        ) AS result_id
+        WHERE call.task_id = link.source_id
+        UNION ALL
+        SELECT CAST(memory ->> 'source_task_id' AS integer)
+        FROM workflow_events AS event
+        CROSS JOIN LATERAL jsonb_path_query(
+            event.details,
+            '$.planner_memory.fragments[*] ? (@.decision == "selected")'
+        ) AS memory
+        WHERE event.task_id = link.source_id
+          AND event.event_type = 'context_selected'
+    ) AS source(id)
+)
+SELECT task_id, source_id FROM link
+""")
+_SUCCEEDED_CALLS = text(
+    "SELECT task_id, tool_name, metadata_json FROM tool_call_records "
+    "WHERE status = 'succeeded' AND task_id = ANY(:task_ids)"
+)
 
-    Asked besides the check on citations: a report can lose its citations and
-    keep what the review model wrote after reading the documents.  Its evidence
-    rows name only what the answer cited, so with such text all the documents
-    frozen for the task count, as they do for a row without a document id.
-    Retired documents count too: retiring one hides nothing.
-    """
-    result = task.result_data or {}
-    knowledge = result.get("knowledge_result") or {}
-    evidences = knowledge.get("evidences") or []
-    documents_read = (
-        evidences
+
+def _holds_document_words(knowledge: dict) -> bool:
+    return bool(
+        knowledge.get("evidences")
         # That code's answer is a fixed sentence, not drawn from a document.
         or (
             knowledge.get("answer")
             and knowledge.get("error_code") != "insufficient_evidence"
         )
+    )
+
+
+def readable_tasks(
+    db: Session, *, company_id: int, user_id: int, task_ids: Collection[int]
+) -> set[int]:
+    """The tasks among these whose every source this user may read now.
+
+    What a model wrote may repeat anything the models of the task read, cited or
+    not, so the documents recorded with each tool call count, and those behind
+    every earlier task it drew on.  Where the record cannot say what was read
+    (calls from before it was kept), all the documents frozen for that task
+    count.  Private attachments, and earlier results that cannot be named, leave
+    a task to its asker alone.  Retired documents count: retiring hides nothing.
+    """
+    if not task_ids:
+        return set()
+    drawn_on_by: dict[int | None, set[int]] = defaultdict(set)
+    for task_id, source_id in db.execute(_LINKS, {"task_ids": list(task_ids)}):
+        drawn_on_by[source_id].add(task_id)
+    ids = [source_id for source_id in drawn_on_by if source_id is not None]
+
+    documents: dict[int, set[int]] = defaultdict(set)
+    recorded, whole_scope, asker_only = set(), set(), set()
+    for task_id, tool_name, metadata in db.execute(_SUCCEEDED_CALLS, {"task_ids": ids}):
+        if tool_name in DOCUMENT_TOOLS:
+            recorded.add(task_id)
+            if "document_ids" in metadata:
+                documents[task_id].update(metadata["document_ids"])
+            elif metadata.get("result_status") != "insufficient_evidence":
+                whole_scope.add(task_id)
+        elif tool_name in EARLIER_RESULT_TOOLS and "source_task_ids" not in metadata:
+            asker_only.add(task_id)
+
+    asker_of = {}
+    for task_id, asker_id, knowledge, loop_calls, loop_data in db.query(
+        AnalysisTask.id,
+        AnalysisTask.user_id,
+        AnalysisTask.result_data["knowledge_result"],
+        AnalysisTask.model_budget_usage[("calls_by_node", "action_loop")],
+        AnalysisTask.result_data[("data_result", "attempts", "action_loop")],
+    ).filter(AnalysisTask.id.in_(ids), AnalysisTask.company_id == company_id):
+        asker_of[task_id] = asker_id
+        # The action loop's prompt lists the titles of all the task's documents.
+        if (
+            loop_calls
+            or loop_data
+            or (task_id not in recorded and _holds_document_words(knowledge or {}))
+        ):
+            whole_scope.add(task_id)
+    for task_id, document_id in db.query(
+        AnalysisTaskDocument.task_id, AnalysisTaskDocument.document_id
+    ).filter(AnalysisTaskDocument.task_id.in_(whole_scope)):
+        documents[task_id].add(document_id)
+    asker_only.update(
+        task_id
+        for (task_id,) in db.query(AnalysisTaskInputArtifactVersion.task_id).filter(
+            AnalysisTaskInputArtifactVersion.task_id.in_(ids)
+        )
+    )
+
+    visible = visible_document_ids(
+        db,
+        company_id=company_id,
+        user_id=user_id,
+        document_ids=set().union(*documents.values()),
+        include_retired=True,
+    )
+    readable = {
+        task_id
+        for task_id, asker_id in asker_of.items()
+        if (task_id not in asker_only or asker_id == user_id)
+        and documents[task_id] <= visible
+    }
+    # A source that is gone, or another company's, is not in asker_of: closed too.
+    closed = drawn_on_by.keys() - readable
+    pending = list(closed)
+    while pending:
+        reached = drawn_on_by[pending.pop()] - closed
+        closed |= reached
+        pending.extend(reached)
+    return set(task_ids) - closed
+
+
+def may_read_sources(
+    db: Session, *, task: AnalysisTask, report: dict, user_id: int
+) -> bool:
+    """May this user read every document whose words the report may carry?
+
+    Asked besides the check on citations: what a model wrote after reading a
+    document can stay in the report without citing it.  readable_tasks checks
+    what was recorded as read.  With text the review model wrote, all the
+    documents frozen for the task count, as they do for an evidence row without
+    a document id.  Retired documents count too: retiring one hides nothing.
+    """
+    if task.company_id is None:
+        return False
+    result = task.result_data or {}
+    knowledge = result.get("knowledge_result") or {}
+    evidences = knowledge.get("evidences") or []
+    documents_read = (
+        _holds_document_words(knowledge)
         # The loop may have searched and kept only its data.
         or "action_loop" in ((result.get("data_result") or {}).get("attempts") or {})
     )
@@ -115,14 +257,16 @@ def may_read_sources(
                 AnalysisTaskDocument.task_id == task.id
             )
         )
-    if not document_ids:
-        return True
-    return task.company_id is not None and document_ids <= visible_document_ids(
+    if document_ids and not document_ids <= visible_document_ids(
         db,
         company_id=task.company_id,
         user_id=user_id,
         document_ids=document_ids,
         include_retired=True,
+    ):
+        return False
+    return task.id in readable_tasks(
+        db, company_id=task.company_id, user_id=user_id, task_ids=[task.id]
     )
 
 
