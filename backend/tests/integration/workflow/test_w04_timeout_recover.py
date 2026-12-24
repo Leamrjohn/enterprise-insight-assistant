@@ -5,6 +5,7 @@ import socket
 import time
 from contextlib import suppress
 from datetime import datetime, timedelta
+from threading import Thread
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -458,8 +459,20 @@ def _in_a_model_call(company_task, monkeypatch, **kwargs):
             base_url=f"http://127.0.0.1:{silent.getsockname()[1]}",
             max_retries=0,
         )
-        _arm()  # building the client is slow; only the request may be cut
-        gateway.chat("q")
+        held = []
+
+        def arm_on_arrival():
+            held.append(silent.accept()[0])
+            _arm()
+
+        # Building the client is slow and may collect garbage; Python drops an
+        # error raised in a callback of that.  Only the waiting request may be cut.
+        Thread(target=arm_on_arrival, daemon=True).start()
+        try:
+            gateway.chat("q")
+        finally:
+            for connection in held:
+                connection.close()
 
 
 def _in_the_model_ledger(company_task, monkeypatch, **kwargs):
