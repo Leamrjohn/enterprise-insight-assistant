@@ -6,8 +6,10 @@ from uuid import uuid4
 
 import pytest
 from app.core.settings import get_settings
+from app.modules.workflow.lifecycle import explanation
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
+from sqlalchemy import text
 from tests.integration.conversations.test_conversation_state_snapshot import (
     _conversation,
     _send,
@@ -99,6 +101,13 @@ def test_a_finished_task_has_none(view):
     assert view("completed") is None
 
 
-def test_the_switch_is_off_by_default(view, monkeypatch):
+def test_a_failed_query_leaves_the_rest_of_the_view(view, monkeypatch):
+    monkeypatch.setattr(
+        explanation, "_journal", lambda db, *, task_id: db.execute(text("SELECT 1/0"))
+    )
+    assert view("failed") is None  # and the view itself still answered 200
+
+
+def test_nothing_when_the_switch_is_off(view, monkeypatch):
     monkeypatch.setattr(get_settings(), "unfinished_explanation_enabled", False)
     assert view("failed") is None

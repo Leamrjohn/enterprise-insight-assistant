@@ -13,6 +13,7 @@ from logging import getLogger
 from typing import TYPE_CHECKING, Any
 
 from app.core.settings import get_settings
+from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
 from app.modules.workflow.lifecycle.coverage import ROUTE_SOURCES
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -28,7 +29,6 @@ UNFINISHED_STATUSES = frozenset({"incomplete", "failed", "cancelled"})
 MAX_QUESTION_CHARS = 200
 
 _SOURCES = {"data": ("经营数据", "查询"), "knowledge": ("公司资料", "检索")}
-_CONFIRMED_NONE = ("no_matching_records", "knowledge_confirmed_none")
 
 _LATER = "请稍后重新提问；多次出现时请联系管理员。"
 _NARROWER = "把问题拆小，或缩小时间范围、指标和对象后重新提问。"
@@ -55,6 +55,12 @@ STOPS: dict[str, tuple[str, str]] = {
     "insufficient_evidence_empty_report": _NOT_ENOUGH,
     "insufficient_evidence_without_report": _NOT_ENOUGH,
     "workflow_failed": ("没有得到可以发布的结果，所以停止。", _MORE_EVIDENCE),
+    # Read from the journal: publication says workflow_failed for both.
+    "planning_too_long": (
+        "问题或对话太长，一次分析放不下，所以停止。",
+        "请缩小问题范围后重新提问。",
+    ),
+    "planning_failed": ("没能定下查询计划，所以停止。", _LATER),
     "unregistered_terminal_outcome": _UNEXPECTED,
     "retry_budget_insufficient": (
         "剩余的模型用量不够再完整试一轮，所以停止。",
@@ -114,6 +120,11 @@ def explain_unfinished(
             met.append(f"{verb}{name}这一步没有完成。")
     if withheld or journal.get("review_outcome"):
         done.append("核对查到的内容。")
+    if reason == "workflow_failed" and not route:
+        if journal.get("planning_too_long"):
+            reason = "planning_too_long"
+        elif journal.get("planning_failed") and not met:
+            reason = "planning_failed"
 
     asked = " ".join(question.split())
     if len(asked) > MAX_QUESTION_CHARS:
@@ -121,8 +132,8 @@ def explain_unfinished(
     stopped, advice = STOPS.get(reason or "", _UNEXPECTED)
     return {
         "wanted": f"回答你的问题：{asked}",
-        "done": done or ["还没有完成任何一步。"],
-        "met": [withheld] if withheld else met or ["在开始查询之前就停下了。"],
+        "done": done or ["没有留下已完成步骤的记录。"],
+        "met": [withheld] if withheld else met or ["没有留下可以说明的查询结果。"],
         "stopped": stopped,
         "advice": advice,
     }
@@ -143,12 +154,9 @@ def _last_result(
 
 
 def _met(name: str, verb: str, status: str, code: str | None) -> str:
-    # "Confirmed none" is an answer, and nobody reviewed it: say only "not enough".
-    kind = (
-        "insufficient_evidence"
-        if code in _CONFIRMED_NONE
-        else failure_kind(code) or status
-    )
+    # Only a failure needs its code: what was found may carry one too.  "Confirmed
+    # none" is an answer nobody reviewed, so it reads as "not enough" like the rest.
+    kind = (failure_kind(code) or status) if status == "failed" else status
     if kind == "insufficient_evidence":
         return f"{name}没有提供足够回答这个问题的依据。"
     if kind == "timeout":
@@ -170,6 +178,12 @@ def _journal(db: Session, *, task_id: int) -> dict[str, Any]:
             state["knowledge_result"]["status"].astext.label("knowledge_status"),
             state["knowledge_result"]["error_code"].astext.label("knowledge_code"),
             state["review_result"]["review_outcome"].astext.label("review_outcome"),
+            (state["planner_failure"]["answer"].astext == CONTEXT_TOO_LONG_TEXT).label(
+                "planning_too_long"
+            ),
+            state["planner_failure"]["code"]
+            .astext.is_not(None)
+            .label("planning_failed"),
             state["loop_history"].label("loop_history"),
         )
         .join(

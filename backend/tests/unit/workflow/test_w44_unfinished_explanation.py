@@ -72,6 +72,12 @@ def test_a_denied_source_reads_like_a_failed_one():
             "query_contract_incomplete",
             "经营数据没有提供足够回答这个问题的依据。",
         ),
+        # Found, though its check did not finish.
+        (
+            "ready",
+            "knowledge_support_unverified",
+            "经营数据查到了内容，但没有形成可以发布的结论。",
+        ),
         ("failed", "sql_statement_timeout", "查询经营数据超时。"),
         ("failed", "a_code_nobody_registered", "经营数据这次没有取到可用的结果。"),
         (None, None, "查询经营数据这一步没有完成。"),
@@ -119,8 +125,27 @@ def test_a_refused_result_is_not_described(reason, journal):
 
 def test_a_task_that_never_started():
     note = _explain(reason="DeliveryExhausted")
-    assert note["done"] == ["还没有完成任何一步。"]
-    assert note["met"] == ["在开始查询之前就停下了。"]
+    assert note["done"] == ["没有留下已完成步骤的记录。"]
+    assert note["met"] == ["没有留下可以说明的查询结果。"]
+
+
+@pytest.mark.parametrize(
+    ("journal", "reason"),
+    [
+        ({"planning_too_long": True, "planning_failed": True}, "planning_too_long"),
+        ({"planning_failed": True}, "planning_failed"),
+        # The first plan was carried out; a later one failed.
+        (
+            {"planning_failed": True, "loop_history": [{"data_status": "ready"}]},
+            "workflow_failed",
+        ),
+        # An old failure followed by a plan that worked.
+        ({"planning_failed": True, "route": "data_only"}, "workflow_failed"),
+    ],
+)
+def test_a_failed_plan_is_not_blamed_on_missing_evidence(journal, reason):
+    note = _explain(reason="workflow_failed", **journal)
+    assert (note["stopped"], note["advice"]) == STOPS[reason]
 
 
 def test_a_long_question_is_cut():
