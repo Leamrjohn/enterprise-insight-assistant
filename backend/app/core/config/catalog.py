@@ -90,6 +90,10 @@ COMMENTS = {
         "诊断类问题是否让模型根据已确认事实写推断和待验证方向；默认关",
         "打开后每个诊断题多一次模型调用；打开前先付费对比，看推断是否可靠、复核是否受影响",
     ],
+    "NUMBER_PLACEHOLDERS_ENABLED": [
+        "文档回答和推断里的经营数字是否只写占位符、由代码填值，其余数字连同单位照抄所引原文；默认关",
+        "打开后数字对不上的句子会重写一次（多一次模型调用），仍不对就删掉；打开前先付费对比误删比例",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

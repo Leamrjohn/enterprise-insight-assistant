@@ -31,6 +31,18 @@
     "variables": [],
     "sha256": "cc28c937b11f876f6df897caa1d7f02e042d606a8481c42601ce5b3bf4adada1"
   },
+  "knowledge.number_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/number_rule.md",
+    "variables": [],
+    "sha256": "467585a55e141ee5f85acf8c27a5279837d88658a7a467f4e95daa129baa3a57"
+  },
+  "knowledge.number_repair": {
+    "version": "1.0.0",
+    "file": "knowledge/number_repair.md",
+    "variables": [],
+    "sha256": "a8c30d82b214b0cf8647b80f53db9bfc71ce2336eb8489b857a3b64cea125af6"
+  },
   "review.plan_system": {
     "version": "1.1.0",
     "file": "review/plan_system.md",
@@ -75,6 +87,12 @@
     "file": "review/inference_system.md",
     "variables": [],
     "sha256": "154b000bc79ea65f2dd0e8a5843afbc6524baeb91e25272548b716d7cb9ae307"
+  },
+  "review.inference_number_rule": {
+    "version": "1.0.0",
+    "file": "review/inference_number_rule.md",
+    "variables": [],
+    "sha256": "09e24f852133396bb16967718c661766423feb79676a3b1724a2b588e448a645"
   },
   "conversation.state_extract": {
     "version": "1.0.0",

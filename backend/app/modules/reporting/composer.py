@@ -73,6 +73,9 @@ def compose_report(
         ),
         rows_cut=any(item.cut for item in stated_rows(data_evidence)),
         unindexed=len(_unindexed(data_result, knowledge_result)),
+        sentences_removed=(knowledge_result.get("attempts") or {}).get(
+            "sentences_removed", 0
+        ),
         not_reranked="rerank"
         in ((knowledge_result.get("attempts") or {}).get("degraded") or []),
     )
@@ -346,9 +349,19 @@ def _limitations(
     truncated: bool = False,
     rows_cut: bool = False,
     unindexed: int = 0,
+    sentences_removed: int = 0,
     not_reranked: bool = False,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if sentences_removed and citations:
+        # W2-4: a gap, so the report is partial.
+        limitations.append(
+            Limitation(
+                code="document_sentences_removed",
+                message=f"文档回答中有 {sentences_removed} 句话的数字与所引原文对不上，已删去。",
+                next_step="请对照所列原文，或换一种问法重新提问。",
+            )
+        )
     if not_reranked and citations:
         # Decision 55 item 7: a note, not a gap; the excerpts are still sound.
         limitations.append(

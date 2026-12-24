@@ -95,3 +95,10 @@ def has_unparsed_citation(text: str) -> bool:
     return bool(
         _UNPARSED_CITATION.search(remainder) or _LOOSE_CITATION.search(remainder)
     )
+
+
+def has_citation(text: str) -> bool:
+    """Any reference written into prose, whether or not a parser can read it."""
+    return bool(
+        citation_ids(text) or has_loose_citation(text) or has_unparsed_citation(text)
+    )

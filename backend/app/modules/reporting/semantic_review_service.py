@@ -27,6 +27,7 @@ from app.modules.analysis.data.sql_generation import metric_contract_lines
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.knowledge.rag.support import split_sentences
 from app.modules.reporting.inference import InferenceDraft
+from app.modules.reporting.placeholders import Figures
 from app.modules.reporting.qualification import with_numbered_sentences
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.semantic_review import (
@@ -486,20 +487,35 @@ class SemanticReviewService:
             )
 
     def write_inferences(
-        self, *, question: str, report: FinalAnalysisReport, document_answer: str
+        self,
+        *,
+        question: str,
+        report: FinalAnalysisReport,
+        document_answer: str,
+        figures: Figures | None = None,
     ) -> InferenceDraft:
         """Propose causes and open questions; nothing here is trusted yet.
 
         One try: the report stands without them, and the review needs the calls.
         """
         system_prompt = get_prompt_registry().text("review.inference_system")
+        if figures is not None:
+            system_prompt += get_prompt_registry().text("review.inference_number_rule")
         payload, manifest = _review_context(
             WRITE_INFERENCES,
             system_prompt,
             {
                 "question": question,
                 "facts": [
-                    {"id": fact.fact_id, "statement": fact.statement}
+                    {
+                        "id": fact.fact_id,
+                        "statement": fact.statement,
+                        **(
+                            {"figures": own.lines()}
+                            if figures and (own := figures.of([fact.fact_id])).values
+                            else {}
+                        ),
+                    }
                     for fact in report.confirmed_facts
                 ],
                 "passages": [

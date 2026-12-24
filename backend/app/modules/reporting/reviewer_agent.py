@@ -33,6 +33,7 @@ from app.modules.reporting.inference import (
     inferences_for_review,
 )
 from app.modules.reporting.numeric_validation import validate_numbers
+from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.qualification import resolve_references
 from app.modules.reporting.schema_validation import validate_schema
 from app.modules.reporting.schemas import (
@@ -433,6 +434,11 @@ class ReviewerAgent(Agent):
         if self._semantic_reviewer is None:
             self._semantic_reviewer = SemanticReviewService()
         knowledge_result = input.context.get("knowledge_result") or {}
+        figures = (
+            fact_figures(input.context.get("data_result") or {})
+            if input.context.get("number_placeholders_enabled")
+            else None
+        )
         try:
             draft = self._semantic_reviewer.write_inferences(
                 question=input.question,
@@ -442,6 +448,7 @@ class ReviewerAgent(Agent):
                     if report.document_citations
                     else ""
                 ),
+                figures=figures,
             )
         except (
             PermanentModelError,
@@ -454,7 +461,7 @@ class ReviewerAgent(Agent):
                 "Inferences not written", extra={"error_type": type(error).__name__}
             )
             return None
-        proposed = attach_inferences(report, draft)
+        proposed = attach_inferences(report, draft, figures)
         return proposed if proposed.hypotheses else None
 
     def _review(

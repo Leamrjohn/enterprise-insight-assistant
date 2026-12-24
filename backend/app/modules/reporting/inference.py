@@ -7,17 +7,14 @@ caps how well supported a cause may be called; the evidence review can only lowe
 import logging
 from typing import Any
 
-from app.modules.reporting.citation_patterns import (
-    citation_ids,
-    has_loose_citation,
-    has_unparsed_citation,
-)
+from app.modules.reporting.citation_patterns import has_citation
 from app.modules.reporting.composer import (
     UNVERIFIED_LIMITATION,
     summary_text,
     with_hypotheses,
 )
 from app.modules.reporting.numeric_validation import numbers_backed_by
+from app.modules.reporting.placeholders import Figures, check_text, read_quantities
 from app.modules.reporting.schemas import (
     QUANTITY,
     FinalAnalysisReport,
@@ -59,7 +56,9 @@ class InferenceDraft(BaseModel):
 
 
 def attach_inferences(
-    report: FinalAnalysisReport, draft: InferenceDraft
+    report: FinalAnalysisReport,
+    draft: InferenceDraft,
+    figures: Figures | None = None,
 ) -> FinalAnalysisReport:
     """The report with the drafts that hold up, all of them unverified so far.
 
@@ -75,18 +74,31 @@ def attach_inferences(
             item = HypothesisDraft.model_validate(raw)
         except ValidationError:
             continue
-        text = f"{item.statement} {item.reasoning}"
         if (
             not set(item.fact_ids) <= facts.keys()
             or not set(item.citation_chunk_ids) <= excerpts.keys()
-            or _cites(text)
-            # Only what it refers to may vouch for its numbers.
-            or not _numbers_backed(
-                text,
-                [facts[fact_id] for fact_id in item.fact_ids]
-                + [excerpts[chunk_id] for chunk_id in item.citation_chunk_ids],
-            )
         ):
+            continue
+        # Only what it refers to may vouch for its numbers.
+        passages = [excerpts[chunk_id] for chunk_id in item.citation_chunk_ids]
+        sources = [facts[fact_id] for fact_id in item.fact_ids] + passages
+        if figures is not None:
+            own = figures.of(item.fact_ids)
+            quantities = [
+                quantity
+                for text in [
+                    *passages,
+                    *(t for cell in own.texts.values() for t in cell),
+                ]
+                for quantity in read_quantities(text)
+            ]
+            item.statement, bad = check_text(item.statement, own.values, quantities)
+            item.reasoning, worse = check_text(item.reasoning, own.values, quantities)
+            if bad or worse:
+                continue
+            sources += own.values.values()
+        text = f"{item.statement} {item.reasoning}"
+        if has_citation(text) or not _numbers_backed(text, sources):
             continue
         hypothesis_id = f"inference-{len(hypotheses) + 1}"
         if item.ref:
@@ -106,7 +118,7 @@ def attach_inferences(
     for raw in draft.directions[:MAX_ITEMS] if hypotheses else []:
         try:
             item = DirectionDraft.model_validate(raw)
-            if not set(item.basis) <= facts.keys() | ids_by_ref.keys() or _cites(
+            if not set(item.basis) <= facts.keys() | ids_by_ref.keys() or has_citation(
                 f"{item.action} {item.rationale} {item.method}"
             ):
                 continue
@@ -244,13 +256,6 @@ def _numbers_backed(text: str, sources: list[str]) -> bool:
     return numbers_backed_by(text, sources) and all(
         quantity.isdigit() or any(quantity in source for source in sources)
         for quantity in QUANTITY.findall(text)
-    )
-
-
-def _cites(text: str) -> bool:
-    """The report carries the references; one written in the text was made up."""
-    return bool(
-        citation_ids(text) or has_loose_citation(text) or has_unparsed_citation(text)
     )
 
 

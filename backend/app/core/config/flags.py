@@ -23,3 +23,5 @@ class FeatureFlags(ConfigDomain):
     sql_machine_column_names_enabled: bool = False
     # Whether a model proposes causes and open questions for diagnostic questions.
     inference_writer_enabled: bool = False
+    # Whether models write business figures as placeholders and quote what they cite.
+    number_placeholders_enabled: bool = False
