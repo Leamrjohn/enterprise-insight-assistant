@@ -19,7 +19,7 @@ from app.modules.conversations.state import (
     load_state,
     save_state,
 )
-from app.modules.workflow.audit.events import append_workflow_event
+from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
@@ -41,7 +41,6 @@ from app.modules.workflow.lifecycle.event_fold import (
     canonical_state_patch_sha256,
     fold_workflow_events,
     step_identity,
-    unfinished_step,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.lifecycle.recovery import (
@@ -539,17 +538,7 @@ def _record_interrupted_step(
     db: Session, *, task: AnalysisTask, attempt: TaskExecutionAttempt
 ) -> None:
     """W4-1: note the step an expired attempt started and never finished."""
-    step = unfinished_step(
-        db.query(WorkflowEvent)
-        .filter(
-            WorkflowEvent.execution_attempt_id == attempt.id,
-            WorkflowEvent.event_type.in_(
-                (EVENT_TYPE_STAGE_STARTED, EVENT_TYPE_NODE_OBSERVATION)
-            ),
-        )
-        .order_by(WorkflowEvent.sequence)
-        .all()
-    )
+    step = open_step(db, attempt_id=attempt.id)
     if step is None:
         return
     append_workflow_event(

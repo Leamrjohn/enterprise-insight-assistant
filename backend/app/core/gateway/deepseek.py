@@ -290,7 +290,10 @@ class DeepSeekGateway(ModelGateway):
                 "messages": messages,
                 "tools": tools,
             },
+            request_identity=[provenance["prompt_hash"], tool_choice],
         )
+        if governance_scope is not None and governance_scope.reused_output is not None:
+            return governance_scope.reused_output
         try:
             if messages is None:
                 request_messages = []
@@ -379,6 +382,11 @@ class DeepSeekGateway(ModelGateway):
                         "completion_tokens": record.completion_tokens,
                     },
                 )
+            output = (
+                ToolChatResponse(text=result or None, tool_calls=tool_calls)
+                if tools is not None
+                else result
+            )
             record_model_call(
                 governance_scope,
                 provider=self.provider_name,
@@ -388,11 +396,10 @@ class DeepSeekGateway(ModelGateway):
                 duration_ms=duration_ms,
                 result_category="success",
                 resource_usage=response_details,
+                output=output,
                 **provenance,
             )
-            if tools is not None:
-                return ToolChatResponse(text=result or None, tool_calls=tool_calls)
-            return result
+            return output
         except (
             APIConnectionError,
             APITimeoutError,
