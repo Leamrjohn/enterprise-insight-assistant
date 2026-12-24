@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from app.db.base import Base
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -23,12 +26,24 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 class Company(Base):
     __tablename__ = "companies"
+    __table_args__ = (
+        CheckConstraint("monthly_model_max_cost >= 0", name="monthly_cap"),
+        CheckConstraint(
+            "member_monthly_model_max_cost >= 0", name="member_monthly_cap"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     # P0.5: off | auto | strict; only owner/admin may change it.
     review_policy: Mapped[str] = mapped_column(
         String(10), nullable=False, default="auto", server_default="auto"
+    )
+    # W4-3, USD a month: the company's own cap (None: the global one, which it can
+    # only tighten) and what each member may spend (None: no cap of their own).
+    monthly_model_max_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    member_monthly_model_max_cost: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 6)
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -37,7 +52,10 @@ class Company(Base):
 
 class CompanyMember(Base):
     __tablename__ = "company_members"
-    __table_args__ = (UniqueConstraint("user_id", name="uq_company_members_user"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_company_members_user"),
+        CheckConstraint("monthly_model_max_cost >= 0", name="monthly_cap"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(
@@ -50,6 +68,8 @@ class CompanyMember(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="approved", server_default="approved"
     )
+    # W4-3: replaces the company's member cap for this one; 0 allows no calls.
+    monthly_model_max_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
