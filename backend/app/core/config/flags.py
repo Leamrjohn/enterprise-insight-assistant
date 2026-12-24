@@ -39,3 +39,5 @@ class FeatureFlags(ConfigDomain):
     retry_estimate_from_usage_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False
+    # Whether an unfinished task shows what was done, why it stopped and what to do (W4-4).
+    unfinished_explanation_enabled: bool = False

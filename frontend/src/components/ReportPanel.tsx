@@ -1,7 +1,7 @@
 /** Structured report & evidence panel with icon+text status badges and strict draft isolation. */
 
 import { useState } from "react";
-import type { DocumentCitation, Report, Task, TaskStatus } from "../types";
+import type { DocumentCitation, Report, Task, TaskStatus, UnfinishedExplanation } from "../types";
 
 /** The cited document as it was when retrieved: name, version, page, validity. */
 export function citationSource({ document_id, source }: DocumentCitation): string {
@@ -85,6 +85,29 @@ const reviewReasonNotices: Record<string, string> = {
 const defaultReviewNotice =
   "草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“审批中心”处理。";
 
+function UnfinishedNote({ note }: { note?: UnfinishedExplanation | null }) {
+  if (!note) return null;
+  const parts: Array<[string, string[]]> = [
+    ["想做什么", [note.wanted]],
+    ["做了什么", note.done],
+    ["遇到什么", note.met],
+    ["为什么停", [note.stopped]],
+    ["建议", [note.advice]],
+  ];
+  return (
+    <dl className="v3-unfinished-note" aria-label="未完成说明">
+      {parts.map(([title, lines]) => (
+        <div key={title}>
+          <dt>{title}</dt>
+          {lines.map((line) => (
+            <dd key={line}>{line}</dd>
+          ))}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function ReportView({
   report,
   task,
@@ -109,6 +132,7 @@ export function ReportView({
   const partialAnswer =
     task.status === "completed" && task.answer_result?.kind === "partial_answer";
   const endedLabel = partialAnswer ? "部分回答" : meta.label;
+  const note = task.unfinished_explanation;
 
   if (!TERMINAL_STATUSES.has(task.status)) {
     return (
@@ -132,6 +156,7 @@ export function ReportView({
         </div>
         <h3>报告未发布</h3>
         <p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p>
+        <UnfinishedNote note={note} />
       </section>
     );
   }
@@ -157,7 +182,11 @@ export function ReportView({
           <TaskStatusBadge status={task.status} />
         </div>
         <h3>{task.error_message || "本次分析没有生成报告"}</h3>
-        <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
+        {note ? (
+          <UnfinishedNote note={note} />
+        ) : (
+          <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
+        )}
       </section>
     );
   }
@@ -186,7 +215,7 @@ export function ReportView({
           <TaskStatusBadge status={task.status} />
         </div>
         <h3>{task.result_summary || "分析已结束"}</h3>
-        <p>后端尚未返回可展示的结构化报告。</p>
+        {note ? <UnfinishedNote note={note} /> : <p>后端尚未返回可展示的结构化报告。</p>}
       </section>
     );
   }
@@ -212,6 +241,7 @@ export function ReportView({
         <p className="v3-report-summary">
           {task.assistant_content || task.result_summary || report.executive_summary}
         </p>
+        <UnfinishedNote note={note} />
         {reasonLabel && (
           <small className="v3-report-reason">展示为简答：{reasonLabel}</small>
         )}
@@ -310,6 +340,8 @@ export function ReportView({
       <p className="v3-report-summary">
         {report.executive_summary || task.result_summary}
       </p>
+
+      <UnfinishedNote note={note} />
 
       {groups.map(([title, key, items]) =>
         items?.length ? (
