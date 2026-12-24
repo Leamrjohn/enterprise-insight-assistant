@@ -63,18 +63,23 @@ def cap_data_rows(data_result: dict) -> dict:
 
 
 MODEL_FACT_ROWS = 5
+# The ids of facts code computed from several rows (W2-3); row facts are "fact-N".
+DERIVED_FACT_PREFIX = "derived-"
 
 
 def first_facts(facts: list[Any]) -> list[dict]:
     """The first facts of each query, for prompts and memories with tight budgets.
 
-    A report states more rows than this (FACT_ROWS); the knowledge prompts refuse
-    to answer when they do not fit, and an oversized memory is skipped whole.
+    A report states more rows than this (FACT_ROWS), and facts computed from them;
+    the knowledge prompts refuse to answer when they do not fit, and an oversized
+    memory is skipped whole.
     """
     seen: dict[tuple[str, ...], int] = {}
     kept = []
     for fact in facts:
-        if not isinstance(fact, dict):
+        if not isinstance(fact, dict) or str(fact.get("fact_id")).startswith(
+            DERIVED_FACT_PREFIX
+        ):
             continue
         source = tuple(fact.get("data_evidence_ids") or ())
         seen[source] = seen.get(source, 0) + 1

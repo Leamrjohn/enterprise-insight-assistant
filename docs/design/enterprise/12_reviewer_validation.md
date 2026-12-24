@@ -11,7 +11,7 @@
 ```text
 reviewer_node        nodes.py 约 :812
 compose_report       composer.py  代码组装报告
-build_confirmed_facts metrics/facts.py:63  无模型：把结果行渲染成事实（最多 20 行，正文用同一批行）
+build_confirmed_facts metrics/facts.py:63  无模型：把结果行渲染成事实（最多 20 行，正文用同一批行）；差额、最高最低、占比由 metrics/derived.py 计算
 证据语义复核          semantic_review_service.py:349  模型判断 supported/partial/unsupported
 限定条件              reviewer_agent.py:191  只保留文档中逐字存在的句子
 最终校验              reviewer_agent.py:74

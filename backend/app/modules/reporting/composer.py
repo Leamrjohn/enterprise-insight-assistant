@@ -10,9 +10,6 @@ from app.modules.analysis.metrics.facts import (
     stated_rows,
 )
 from app.modules.analysis.metrics.facts import (
-    render_data_fields as _render_data_fields,
-)
-from app.modules.analysis.metrics.facts import (
     render_evidence_purpose as _render_evidence_purpose,
 )
 from app.modules.knowledge.rag.support import split_sentences
@@ -36,13 +33,6 @@ NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
 def render_evidence_purpose(purpose: object) -> str:
     """Compatibility export for existing Reviewer rendering."""
     return _render_evidence_purpose(purpose)
-
-
-def render_data_fields(
-    columns: list[str], row: list[object], metric_ref: str | None = None
-) -> str:
-    """Compatibility export for existing Reviewer rendering."""
-    return _render_data_fields(columns, row, metric_ref)
 
 
 def compose_report(
