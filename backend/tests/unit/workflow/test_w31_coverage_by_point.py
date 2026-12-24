@@ -121,7 +121,7 @@ def test_the_agent_hands_the_points_over_beside_the_plan() -> None:
     assert output.plan is not None and "points" not in output.plan
 
 
-def _run(monkeypatch, *outputs, resolved=QUESTION, resume=None):
+def _run(monkeypatch, *outputs, resolved=QUESTION, resume=None, data=None):
     """The graph from the Planner to the end, with a real plan review."""
     replies = iter(outputs)
 
@@ -143,7 +143,8 @@ def _run(monkeypatch, *outputs, resolved=QUESTION, resume=None):
         "SemanticReviewService",
         lambda: SemanticReviewService(gateway=RecordingGateway([reply])),
     )
-    for name in ("data_node", "knowledge_node", "reviewer_node"):
+    monkeypatch.setattr(graph, "data_node", lambda _state: data or {})
+    for name in ("knowledge_node", "reviewer_node"):
         monkeypatch.setattr(graph, name, lambda _state: {})
     monkeypatch.setattr(graph, "workflow", graph.build_workflow().compile())
     return graph.run_analysis(QUESTION, user_id=7, **(resume or {}))
@@ -175,6 +176,14 @@ def test_a_resume_at_the_plan_review_still_has_them(monkeypatch) -> None:
 def test_a_new_plan_starts_without_the_last_ones_points() -> None:
     decision = recovery_decision_for_node("planner_node")
     assert decision is not None and "points" in decision.invalidated_state_keys
+
+
+def test_a_replan_that_does_not_split_leaves_no_old_points(monkeypatch) -> None:
+    # An empty result sends the graph back to the Planner once.
+    unsplit = AgentOutput(success=True, plan=_output())
+    result = _run(monkeypatch, PLANNED, unsplit, data={"data_result": NO_ROWS})
+    assert [step["action"] for step in result["loop_history"]] == ["replan", "stop"]
+    assert result["points"] is None
 
 
 def test_an_unsplit_question_adds_no_state(monkeypatch) -> None:
