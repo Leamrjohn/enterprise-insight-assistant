@@ -11,7 +11,7 @@
 ```text
 reviewer_node        nodes.py 约 :812
 compose_report       composer.py  代码组装报告
-build_confirmed_facts metrics/facts.py:63  无模型：把结果行渲染成事实（前 5 行）
+build_confirmed_facts metrics/facts.py:63  无模型：把结果行渲染成事实（最多 20 行，正文用同一批行）；差额、最高最低、占比由 metrics/derived.py 计算
 证据语义复核          semantic_review_service.py:349  模型判断 supported/partial/unsupported
 限定条件              reviewer_agent.py:191  只保留文档中逐字存在的句子
 最终校验              reviewer_agent.py:74
@@ -21,6 +21,10 @@ smart_router          router.py:54  引用失败停止；数字或结构失败�
 发布决定              lifecycle/publication.py:35 decide_completion
 人工审核              reviews/service.py:24 有因果假设就要审核
 ```
+
+**推断和待验证方向（W2-3）：** 推断（`Hypothesis`）必须引用至少一条事实，文档引用可有可无。复核没做或失败时，诊断题的推断保留并标“未核验”（`unverified`），前提是逐句核验完成过（`attempts.support_checked`）；报告为部分完成。待验证方向是 `kind="direction"` 的 `Recommendation`，要有依据和验证方法，不能带数字，并且只和推断一起出现。删除推断一律用 `composer.with_hypotheses`，它会连带删掉依赖该推断的内容。
+
+**模型写推断（W2-3，`INFERENCE_WRITER_ENABLED`，默认关）：** 只用于有事实、开了证据复核的诊断题，且预算要够复核用。模型在复核前提出最多 3 条推断、3 条方向（`reporting/inference.py`）；代码逐条检查事实编号、引用编号和数字，数字（含“三成”这类中文写法）只认它所引的事实和片段，不合格的单条丢弃。证据复核逐条给结论，支持度只能往下调：仅依据数据或 `weak` 最高为“中”；被反驳或无关的只删这一条，不改报告状态；没判断到的推断标“未核验”，没判断到的方向删除。推断会挤占证据的位置时，不交给复核，按没判断到处理。这些内容最后才加进报告，写失败、复核失败都不影响原来的回答。报告若不再引用写推断时给模型看过的资料，推断全部不发布，因为没有引用的报告会对看不到该资料的同事开放。打开开关前要先做付费评测；开过之后不能只回退到不认“无文档引用推断”的旧代码。
 
 **要保留的好设计：**
 - 确认事实由代码生成，模型不能编造（`facts.py:64`）。

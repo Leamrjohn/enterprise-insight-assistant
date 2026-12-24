@@ -1,5 +1,6 @@
 """Data Agent —— 生成候选 SQL，并通过受控 SQL Tool 查询经营数据。"""
 
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -14,7 +15,10 @@ from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
-from app.modules.analysis.data.query_validation import assess_query_result
+from app.modules.analysis.data.query_validation import (
+    assess_query_result,
+    missing_columns,
+)
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import SQLGenerationService
 from app.modules.analysis.data.template_matching import (
@@ -27,7 +31,22 @@ from app.modules.analysis.tool_protocol import Tool, Toolset
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
+    retry_round_fits,
+)
 from pydantic import ValidationError
+
+
+@dataclass(frozen=True)
+class _ColumnRepair:
+    """W2-6: one more try after a result lacked agreed columns."""
+
+    contract: QueryContract
+    previous_sql: str
+    reason: str
+    attempts: dict[str, Any]
+    first_attempt: int
 
 
 def _max_data_attempts() -> int:
@@ -120,6 +139,42 @@ class DataAgent(Agent):
         return self._tools.tools()
 
     def run(self, input: AgentInput) -> AgentOutput:
+        return self._run(input)
+
+    def _repair_columns(
+        self, input: AgentInput, first: AgentOutput, repair: _ColumnRepair
+    ) -> AgentOutput:
+        """Rewrite once; anything but a supported result keeps the first outcome.
+
+        So a rewrite that finds no rows never turns "unproven" into "no records".
+        """
+        # shortcut: p90 tokens per call of 2039 recorded tasks (2026-12) plus one output
+        # reservation, for one rewrite (data_max_attempts = 2); recount if either grows.
+        needed, tokens = {"data": 2, "reviewer": 1}, 8_000
+        if (input.context.get("plan") or {}).get("route") != "data_only":
+            needed, tokens = {**needed, "knowledge": 2}, 12_600
+        if not retry_round_fits(needed, tokens):
+            return first
+        recorded = len(repair.attempts["rejections"])
+        try:
+            repaired = self._run(input, repair)
+        except ModelBudgetExceeded:
+            return first
+        if repaired.success:
+            return repaired
+        sql = (repaired.evidence or [{}])[0].get("sql")
+        if sql and len(repair.attempts["rejections"]) == recorded:
+            _record_rejection(
+                repair.attempts,
+                SQLCandidate(sql=sql, purpose="重写", query_contract=repair.contract),
+                repaired.error_code or "",
+                repaired.error or "",
+            )
+        return first
+
+    def _run(
+        self, input: AgentInput, repair: _ColumnRepair | None = None
+    ) -> AgentOutput:
         feedback = input.context.get("feedback") or {}
         all_time = bool(input.context.get("all_time"))
         if (
@@ -146,6 +201,7 @@ class DataAgent(Agent):
         if (
             matched is not None
             and not feedback
+            and repair is None
             and "template_query" in self._tools.names()
         ):
             templated = execute_template_route(
@@ -174,8 +230,15 @@ class DataAgent(Agent):
             "model_attempts": 0,
             "sql_attempts": 0,
         }
+        first_attempt = 0
+        if repair is not None:
+            repair_reason = "result_columns_missing"
+            repair_detail = repair.reason
+            previous_sql = repair.previous_sql
+            attempts = repair.attempts
+            first_attempt = repair.first_attempt
 
-        for attempt_index in range(_max_data_attempts()):
+        for attempt_index in range(first_attempt, _max_data_attempts()):
             # Taken once, so a later retry for another reason never repeats it.
             detail, repair_detail = repair_detail, None
             # Only what applies, so other calls stay as before (T14 for the labels).
@@ -230,6 +293,12 @@ class DataAgent(Agent):
                 repair_reason = "sql_generation_invalid_output"
                 previous_sql = None
                 continue
+
+            if repair is not None:
+                # The agreement stands: a rewrite cannot pass by promising less.
+                candidate = candidate.model_copy(
+                    update={"query_contract": repair.contract}
+                )
 
             if input.context.get("semantic_review_enabled"):
                 if candidate.query_contract is None:
@@ -423,13 +492,35 @@ class DataAgent(Agent):
                     metric_assessment=metric_assessment,
                 )
                 if assessment.status != "supported":
-                    return AgentOutput(
+                    failed = AgentOutput(
                         success=False,
                         attempts=attempts,
                         error=assessment.reason,
                         error_code=assessment.status,
                         evidence=[evidence],
                     )
+                    if (
+                        repair is None
+                        and assessment.status == "invalid_result_shape"
+                        and candidate.query_contract is not None
+                        and missing_columns(candidate.query_contract, columns)
+                        and attempt_index < _max_data_attempts() - 1
+                    ):
+                        _record_rejection(
+                            attempts, candidate, assessment.status, assessment.reason
+                        )
+                        return self._repair_columns(
+                            input,
+                            failed,
+                            _ColumnRepair(
+                                contract=candidate.query_contract,
+                                previous_sql=candidate.sql,
+                                reason=assessment.reason,
+                                attempts=attempts,
+                                first_attempt=attempt_index + 1,
+                            ),
+                        )
+                    return failed
                 return AgentOutput(
                     success=True,
                     answer=None,

@@ -145,7 +145,7 @@ record_model_call    用实际用量结算，比较估算偏差
 
 ```text
 compose_report        代码组装报告草稿
-证据复核               引擎组装（策略 evidence_review/2）→ 模型
+证据复核               引擎组装（策略 evidence_review/2.1）→ 模型
                       记忆在不可信区段，只用来发现矛盾
                       _credible_memory_flags 由代码判断是否可信
 _validate_final_answer 校验 schema、数字、引用

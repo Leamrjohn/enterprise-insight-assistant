@@ -566,7 +566,11 @@ def observation_from_persisted_task(
         if report
         else [],
         actual_supported_claims=(
-            [hypothesis.statement for hypothesis in report.hypotheses]
+            [
+                hypothesis.statement
+                for hypothesis in report.hypotheses
+                if not hypothesis.unverified  # nothing supported it yet
+            ]
             + [finding.statement for finding in report.document_findings]
             if report
             else []
@@ -581,7 +585,9 @@ def observation_from_persisted_task(
             else []
         ),
         actual_recommendation_actions=[
-            recommendation.action for recommendation in report.recommendations
+            recommendation.action
+            for recommendation in report.recommendations
+            if recommendation.kind == "action"
         ]
         if report
         else [],

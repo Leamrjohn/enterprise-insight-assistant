@@ -36,6 +36,7 @@ from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
 from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
+from app.modules.runtime.context_budget import first_facts
 from app.modules.workflow.models import AnalysisTask
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import event as sa_event
@@ -909,7 +910,9 @@ def persist_report_memory(
     if existing is not None:
         return existing
     content = {
-        "confirmed_facts": [fact.model_dump() for fact in report.confirmed_facts],
+        "confirmed_facts": first_facts(
+            [fact.model_dump() for fact in report.confirmed_facts]
+        ),
         "limitations": [limitation.model_dump() for limitation in report.limitations],
     }
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
@@ -1002,7 +1005,7 @@ def persist_report_memory(
         # The filter values join the words, so the code (EAST) is findable (M13).
         search_vector=memory_search_vector(
             *search_words(
-                " ".join(fact.statement for fact in report.confirmed_facts)
+                " ".join(fact["statement"] for fact in content["confirmed_facts"])
                 + " "
                 + " ".join(
                     e.split("=", 1)[1] for e in (subject.entities if subject else ())

@@ -44,7 +44,7 @@ def test_manifest_says_what_happened_to_each_section():
     manifest = decision.manifest
     entries = _by_name(manifest)
 
-    assert manifest.policy == "evidence_review/1"
+    assert manifest.policy == "evidence_review/1.1"
     assert manifest.estimated_tokens == decision.tokens == count_tokens(payload)
     assert [entry.name for entry in manifest.sections] == list(sections)
     assert entries["question"].action == "kept"
@@ -134,7 +134,7 @@ def test_every_call_in_the_scope_records_the_manifest(db_session, test_user):
         .all()
     )
     for record in (first, repair):
-        assert record.context_policy == "evidence_review/1"
+        assert record.context_policy == "evidence_review/1.1"
         assert record.context_manifest == decision.manifest.to_record()
     assert plain.context_policy is None and plain.context_manifest is None
     assert "context_tokens" in plain.resource_usage  # C2 counts stay
@@ -175,5 +175,5 @@ def test_evidence_review_and_its_repair_carry_the_manifest(monkeypatch):
     assert len(gateway.manifests) == 2  # first answer was repaired
     assert all(m is not None for m in gateway.manifests)
     # Shadow: /1 is sent, /2 recorded (C5d).
-    assert {m.policy for m in gateway.manifests} == {"evidence_review/2:shadow"}
+    assert {m.policy for m in gateway.manifests} == {"evidence_review/2.1:shadow"}
     assert model_governance._context_manifest.get() is None  # reset afterwards

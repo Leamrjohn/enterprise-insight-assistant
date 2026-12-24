@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import replace
 from time import sleep
@@ -25,28 +26,38 @@ from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import metric_contract_lines
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.knowledge.rag.support import split_sentences
+from app.modules.reporting.inference import InferenceDraft
 from app.modules.reporting.qualification import with_numbered_sentences
+from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.semantic_review import (
     EvidenceSemanticReview,
     SQLSemanticReview,
 )
 from app.modules.runtime.context.engine import (
+    ContextBudgetExceeded,
     ContextPolicy,
     build_context,
     require_fit,
 )
 from app.modules.runtime.context.manifest import ContextManifest
-from app.modules.runtime.context.policies.review import REVIEW_PLAN, REVIEW_SQL
+from app.modules.runtime.context.policies.review import (
+    REVIEW_PLAN,
+    REVIEW_SQL,
+    WRITE_INFERENCES,
+)
 from app.modules.runtime.context_budget import (
     EVIDENCE_REVIEW,
     EVIDENCE_REVIEW_V2,
     assemble,
+    first_facts,
 )
 from app.modules.runtime.model_governance import model_context_scope
 from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import ValidationError
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+
+logger = logging.getLogger(__name__)
 
 # Not the 0280 in CUST-0280: that names something, it is not a value to compare.
 _NUMBER = re.compile(r"(?<![A-Za-z0-9-])\d+(?:\.\d+)?")
@@ -263,8 +274,8 @@ def _evidence_context(
 ) -> tuple[dict[str, Any], ContextManifest | None]:
     """The evidence review's payload and the manifest recorded with it (C5d).
 
-    off: evidence_review/1 as before.  shadow: /1 is still sent; the manifest
-    is /2, which also counts the system prompt, marked ":shadow".  enforce: /2
+    off: evidence_review/1.1 as before.  shadow: /1.1 is still sent; the manifest
+    is /2.1, which also counts the system prompt, marked ":shadow".  enforce: /2.1
     is sent, or ContextBudgetExceeded.
     """
     mode = runtime_settings().context_review_mode
@@ -474,6 +485,37 @@ class SemanticReviewService:
                 payload,
             )
 
+    def write_inferences(
+        self, *, question: str, report: FinalAnalysisReport, document_answer: str
+    ) -> InferenceDraft:
+        """Propose causes and open questions; nothing here is trusted yet.
+
+        One try: the report stands without them, and the review needs the calls.
+        """
+        system_prompt = get_prompt_registry().text("review.inference_system")
+        payload, manifest = _review_context(
+            WRITE_INFERENCES,
+            system_prompt,
+            {
+                "question": question,
+                "facts": [
+                    {"id": fact.fact_id, "statement": fact.statement}
+                    for fact in report.confirmed_facts
+                ],
+                "passages": [
+                    {"chunk_id": citation.chunk_id, "text": citation.excerpt}
+                    for citation in report.document_citations
+                ],
+                "document_answer": document_answer,
+            },
+        )
+        with model_context_scope(manifest):
+            raw_output = self._chat(system_prompt=system_prompt, payload=payload)
+        try:
+            return InferenceDraft.model_validate_json(raw_output)
+        except ValidationError as error:
+            raise StructuredOutputError("推断不符合 JSON 契约") from error
+
     def review_evidence(
         self,
         *,
@@ -483,6 +525,7 @@ class SemanticReviewService:
         knowledge_result: dict[str, Any],
         report: dict[str, Any],
         memories_used: list[dict[str, Any]] | None = None,
+        inferences: list[dict[str, Any]] | None = None,
     ) -> EvidenceSemanticReview:
         if knowledge_result.get("evidences"):
             # Provenance is for readers and code checks; the model's input and its
@@ -504,6 +547,12 @@ class SemanticReviewService:
                     if key != "searched"
                 },
             }
+        # W2-3: the rows are in data_result; repeating all the stated ones here would
+        # get the document text shortened first.
+        report = {
+            **report,
+            "confirmed_facts": first_facts(report.get("confirmed_facts") or []),
+        }
         sentence_refs = runtime_settings().review_qualification_mode == "sentence_ref"
         qualification_rule = (
             "document_qualification_refs 只可填写已列引用 chunk 中方括号内的完整句子编号"
@@ -542,17 +591,30 @@ class SemanticReviewService:
         )
         if memories_used:
             system_prompt += get_prompt_registry().text("review.evidence_memory_rule")
-        payload, manifest = _evidence_context(
-            system_prompt,
-            {
-                "question": question,
-                "plan": plan,
-                "data_result": data_result,
-                "knowledge_result": knowledge_result,
-                "deterministic_report": report,
-                **({"memories_used": memories_used} if memories_used else {}),
-            },
-        )
+        sections = {
+            "question": question,
+            "plan": plan,
+            "data_result": data_result,
+            "knowledge_result": knowledge_result,
+            "deterministic_report": report,
+            **({"memories_used": memories_used} if memories_used else {}),
+        }
+        payload, manifest = _evidence_context(system_prompt, sections)
+        if inferences:
+            rule = get_prompt_registry().text("review.evidence_inference_rule")
+            try:
+                extended, extended_manifest = _evidence_context(
+                    system_prompt + rule, {**sections, "inferences": inferences}
+                )
+            except ContextBudgetExceeded:
+                extended, extended_manifest = {}, None
+            # Judged only when they take no room from the evidence: a review that
+            # sees less of it, or none, would cost the answer itself.
+            if {**extended, "inferences": None} == {**payload, "inferences": None}:
+                system_prompt += rule
+                payload, manifest = extended, extended_manifest
+            else:
+                logger.info("Inferences left out of the evidence review")
         # C3: the first call and any repair record what the policy did.
         with model_context_scope(manifest):
             raw_output = self._chat(system_prompt=system_prompt, payload=payload)

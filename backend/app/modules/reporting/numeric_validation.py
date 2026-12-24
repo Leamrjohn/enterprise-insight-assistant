@@ -46,7 +46,10 @@ _UNIT_SCALE = {
 # this much, so 5000万 is not "1亿" and 0.5 is not "1次"; 1.23亿 is "1.2亿".
 _MAX_ROUNDING_ERROR = Decimal("0.05")
 _PERCENT_COLUMN = re.compile(r"%|百分")
-_RATE_COLUMN = re.compile(r"率|占比|比例")
+# W2-6: the same rule for machine names, by their last word: growth_rate, not rate_count.
+_RATE_COLUMN = re.compile(
+    r"率|占比|比例|(?:^|[\s_])(?:rate|ratio|share|pct|percent)$", re.IGNORECASE
+)
 
 
 class _Number(NamedTuple):

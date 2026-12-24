@@ -334,7 +334,11 @@ export function ApprovalsCenterPage({
                           {req.report_draft.hypotheses?.length ? (
                             <ul>
                               {req.report_draft.hypotheses.map((h, i) => (
-                                <li key={i}>{h.statement}</li>
+                                <li key={i}>
+                                  {h.statement}
+                                  {h.unverified && !h.statement?.includes("未核验") && "（未核验）"}
+                                  {h.reasoning && `（依据：${h.reasoning}）`}
+                                </li>
                               ))}
                             </ul>
                           ) : (
@@ -371,9 +375,20 @@ export function ApprovalsCenterPage({
                         ))}
                       </DraftSection>
                       <DraftSection title="建议">
-                        {req.report_draft.recommendations?.map((r, i) => (
-                          <li key={i}>{r.action ?? r.statement}</li>
-                        ))}
+                        {req.report_draft.recommendations
+                          ?.filter((r) => r.kind !== "direction")
+                          .map((r, i) => (
+                            <li key={i}>{r.action ?? r.statement}</li>
+                          ))}
+                      </DraftSection>
+                      <DraftSection title="待验证方向">
+                        {req.report_draft.recommendations
+                          ?.filter((r) => r.kind === "direction")
+                          .map((r, i) => (
+                            <li key={i}>
+                              {r.action}（{r.rationale}；验证方法：{r.verification_metric}）
+                            </li>
+                          ))}
                       </DraftSection>
                       <DraftSection title="限制">
                         {req.report_draft.limitations?.map((l, i) => (

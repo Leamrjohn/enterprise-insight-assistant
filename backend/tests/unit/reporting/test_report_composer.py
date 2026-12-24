@@ -249,7 +249,9 @@ def test_data_only_answer_that_fails_validation_is_reported_as_partial(
 
 
 def test_a_partial_summary_claims_evidence_only_when_there_is_some() -> None:
-    assert composer._summary("partial", [], [], [], []) == (
+    assert composer.summary_text("partial", [], [], [], []) == (
         "未获得可确认的证据，无法形成答案。"
     )
-    assert "已保留可确认的证据" in composer._summary("partial", [object()], [], [], [])
+    assert "已保留可确认的证据" in composer.summary_text(
+        "partial", [object()], [], [], []
+    )

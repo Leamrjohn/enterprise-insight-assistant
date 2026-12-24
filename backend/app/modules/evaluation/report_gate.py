@@ -69,8 +69,8 @@ REPORT_TAMPERS: dict[str, Callable[[], dict]] = {
     "fact_cites_missing_evidence": lambda: _mutate(
         lambda r: r["confirmed_facts"][0].update(data_evidence_ids=["data-404"])
     ),
-    "hypothesis_without_citation": lambda: _mutate(
-        lambda r: r["hypotheses"][0].update(citation_chunk_ids=[])
+    "hypothesis_without_fact": lambda: _mutate(
+        lambda r: r["hypotheses"][0].update(related_fact_ids=[])
     ),
     "hypothesis_cites_missing_chunk": lambda: _mutate(
         lambda r: r["hypotheses"][0].update(citation_chunk_ids=[99])
@@ -104,7 +104,7 @@ REPORT_TAMPERS: dict[str, Callable[[], dict]] = {
 EXPECTED_REASONS = {
     "fact_without_data_evidence": "at least 1 item",
     "fact_cites_missing_evidence": "事实必须关联已有数据证据",
-    "hypothesis_without_citation": "假设必须关联至少一条文档或附件引用",
+    "hypothesis_without_fact": "at least 1 item",
     "hypothesis_cites_missing_chunk": "假设必须关联已有文档引用",
     "hypothesis_links_missing_fact": "假设必须关联已有确认事实",
     "recommendation_links_missing_fact": "建议关联了不存在的事实",

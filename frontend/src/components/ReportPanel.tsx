@@ -236,14 +236,18 @@ export function ReportView({
         statement?: string;
         action?: string;
         rationale?: string;
+        reasoning?: string | null;
         support_level?: string;
+        unverified?: boolean;
         priority?: string;
+        verification_metric?: string;
       }> | undefined,
     ]
   > = [
     ["已确认事实", "facts", report.confirmed_facts],
     ["可能原因", "hypotheses", report.hypotheses],
-    ["建议行动", "recommendations", report.recommendations],
+    ["建议行动", "recommendations", report.recommendations?.filter((r) => r.kind !== "direction")],
+    ["待验证方向", "directions", report.recommendations?.filter((r) => r.kind === "direction")],
   ];
 
   // The report is kept only for its limitations: it holds no answer.
@@ -315,10 +319,17 @@ export function ReportView({
               {items.map((item, idx) => (
                 <li key={`${key}-${idx}`}>
                   <strong>{item.statement || item.action}</strong>
-                  {item.rationale && <span className="v3-report-rationale">{item.rationale}</span>}
-                  {(item.support_level || item.priority) && (
+                  {(item.rationale || item.reasoning) && (
+                    <span className="v3-report-rationale">{item.rationale || item.reasoning}</span>
+                  )}
+                  {key === "directions" && (
+                    <span className="v3-report-rationale">验证方法：{item.verification_metric}</span>
+                  )}
+                  {key !== "directions" && (item.support_level || item.priority) && (
                     <em className="v3-report-meta-tag">
-                      {item.support_level
+                      {item.unverified
+                        ? "未核验"
+                        : item.support_level
                         ? `支持度：${item.support_level}`
                         : `优先级：${item.priority}`}
                     </em>

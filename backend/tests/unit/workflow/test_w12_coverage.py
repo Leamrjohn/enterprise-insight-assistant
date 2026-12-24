@@ -114,3 +114,25 @@ def test_a_reply_that_analysed_nothing_has_no_points() -> None:
 def test_the_action_loop_writes_no_rows_that_would_hide_its_gaps() -> None:
     loop = {**READY, "attempts": {"action_loop": {}}}
     assert _points(route="data_only", data=loop, report=REPORT) == []
+
+
+def test_documents_behind_a_cause_count_as_reported() -> None:
+    # W2-3: an unverified cause replaces the document finding, not its evidence.
+    cause = {
+        "hypothesis_id": "h1",
+        "statement": "可能原因（未核验）：客户减少采购。",
+        "related_fact_ids": ["f1"],
+        "citation_chunk_ids": [1],
+        "support_level": "low",
+        "unverified": True,
+    }
+    for citations, expected in ([1], "evidence"), ([], "insufficient"):
+        report = FinalAnalysisReport.model_validate(
+            {
+                **REPORT.model_dump(mode="json"),
+                "document_findings": [],
+                "hypotheses": [{**cause, "citation_chunk_ids": citations}],
+            }
+        )
+        (point,) = _points(route="knowledge_only", knowledge=READY, report=report)
+        assert point["status"] == expected

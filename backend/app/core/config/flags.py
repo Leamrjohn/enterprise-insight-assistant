@@ -19,3 +19,7 @@ class FeatureFlags(ConfigDomain):
     sql_multi_metric_enabled: bool = False
     # Whether SQL prompts state up front the join rules the metric check enforces.
     sql_join_rules_enabled: bool = False
+    # Whether SQL prompts ask for machine column names (revenue), shown in Chinese by code.
+    sql_machine_column_names_enabled: bool = False
+    # Whether a model proposes causes and open questions for diagnostic questions.
+    inference_writer_enabled: bool = False

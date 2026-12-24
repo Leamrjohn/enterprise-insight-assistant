@@ -30,7 +30,7 @@ SQL 语义复核     data_agent.py:221  模型判断
 | 概念比较靠字符串 | `data_agent.py:28` 只去掉几个后缀 | “销售额”和“营收”可能判为不一致，任务失败 |
 | 过度拦截 | 19 题 4 题正确 SQL 被拦【记录】 | 答不出本该能答的问题 |
 | `template_query` 用默认业务库凭据 | `sql_executor.py:54-69`；还在默认白名单（`workflow/models.py:137`） | 潜在跨公司风险；主链没用到 |
-| 只取前 5 行做事实 | `facts.py` 的 `rows[:5]` | 多行结果的事实不完整 |
+| 事实最多列 20 行（W2-3 起正文与事实同一行集） | `facts.py` 的 `FACT_ROWS`、`FACT_CHARS` | 更长的结果只在数据证据里完整，报告会写明没列全 |
 | 没有查询成本控制 | 只有超时和行数上限 | 大查询占满经营库连接，直到超时 |
 | 表结构变化没有联动 | 只有快照指纹 | 字段改名后指标定义悄悄失效 |
 
@@ -109,7 +109,7 @@ ALTER TABLE analysis_tasks ADD COLUMN semantic_model_id integer;  -- 随任务�
 | `BUSINESS_TABLES`（`semantic_catalog.py:18`） | `tables` |
 | `TABLE_TERMS`（`schema_selection.py:18`） | `tables.*.terms` |
 | `FILTER_VALUE_DEFINITIONS` | `columns.*.values` |
-| `_COLUMN_DISPLAY_NAMES`（`facts.py:5`） | `columns.*.display_name` |
+| `GENERAL_COLUMN_NAMES`、`_METRIC_SYNONYMS`（`metrics/facts.py`） | `columns.*.display_name` |
 
 **现有演示定义转成种子数据，** 内容不变，保证回放和评测的基线可比。
 
