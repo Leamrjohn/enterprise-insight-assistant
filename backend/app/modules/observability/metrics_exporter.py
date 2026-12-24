@@ -18,10 +18,11 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from app.core.settings import get_settings
+from app.db.engine import create_value_free_engine
 from prometheus_client import start_http_server
 from prometheus_client.core import REGISTRY, GaugeMetricFamily
 from prometheus_client.registry import Collector
-from sqlalchemy import URL, Engine, create_engine, text
+from sqlalchemy import URL, Engine, text
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def read_only_engine() -> Engine:
         database=settings.database_name,
     )
     # Every transaction on these connections is read-only, whatever runs on them.
-    return create_engine(
+    return create_value_free_engine(
         url,
         pool_pre_ping=True,
         pool_size=1,

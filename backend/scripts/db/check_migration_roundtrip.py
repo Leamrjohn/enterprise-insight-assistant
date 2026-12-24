@@ -16,7 +16,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 from sqlalchemy.engine import Engine
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -96,6 +96,7 @@ def main() -> None:
 
     sys.path.insert(0, str(BACKEND_ROOT))
     from app.core.settings import get_settings
+    from app.db.engine import create_value_free_engine
     from app.db.session import database_url
 
     refuse_live_database(get_settings().database_name)
@@ -104,7 +105,9 @@ def main() -> None:
         cfg.set_main_option("script_location", args.script_location)
     # The same role the migrations run as (migrations/env.py).
     user = os.getenv("MIGRATION_DATABASE_USER")
-    engine = create_engine(database_url.set(username=user) if user else database_url)
+    engine = create_value_free_engine(
+        database_url.set(username=user) if user else database_url
+    )
     problems = check_roundtrip(cfg, engine)
     for problem in problems:
         print(problem, file=sys.stderr)

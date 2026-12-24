@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import LiteralString, TypedDict, cast
 
 import psycopg
+from app.db.engine import drop_values
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_validator import validate_sql, with_row_limit
 from app.modules.organizations.connections import (
@@ -101,7 +102,8 @@ def execute_registered_readonly_query(
             extra={"row_count": len(rows), "timeout_ms": timeout_ms},
         )
         return columns, _mask_sensitive_rows(rows, columns)
-    except Exception:
+    except Exception as e:
+        drop_values(e)
         logger.exception("Registered business query execution failed")
         raise
     finally:
@@ -152,6 +154,7 @@ def execute_readonly_sql(
 
         return columns, _mask_sensitive_rows(rows, columns)
     except Exception as e:
+        drop_values(e)
         logger.error(
             "SQL execution failed",
             extra={

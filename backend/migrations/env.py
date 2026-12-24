@@ -2,8 +2,8 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import create_engine
 from app.db.base import Base
+from app.db.engine import create_value_free_engine
 from app.db.session import database_url
 from app.modules.identity.models import User  # noqa: F401
 from app.modules.documents.models import Documents  # noqa: F401
@@ -83,7 +83,7 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
-    with create_engine(migration_database_url).connect() as connection:
+    with create_value_free_engine(migration_database_url).connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
