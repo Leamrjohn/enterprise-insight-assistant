@@ -35,7 +35,7 @@ from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
 from app.modules.runtime.context_budget import first_facts
 from app.modules.workflow.models import AnalysisTask
 from celery.exceptions import SoftTimeLimitExceeded
@@ -75,12 +75,25 @@ class MemoryTransitionError(ValueError):
     """The requested change is not allowed from the memory's current status."""
 
 
+def without_review_text(content: dict) -> dict:
+    """What a memory may show: not the review model's words, which can repeat a
+    document the report no longer cites (source_document_ids lists citations)."""
+    return {
+        **content,
+        "limitations": [
+            item
+            for item in content.get("limitations") or []
+            if not is_review_text(item.get("code"))
+        ],
+    }
+
+
 def _planner_memory_payload(row: AnalysisMemory) -> dict:
     return {
         "memory_id": row.id,
         "source_task_id": row.source_task_id,
         "memory_type": row.memory_type,
-        "content": row.content,
+        "content": without_review_text(row.content or {}),
     }
 
 
