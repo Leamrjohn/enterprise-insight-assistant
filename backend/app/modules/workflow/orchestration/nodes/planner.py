@@ -8,7 +8,7 @@ from app.core.exceptions import (
     RetryableModelError,
     StructuredOutputError,
 )
-from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.planner.assumptions import (
     may_assume_time,
@@ -16,7 +16,13 @@ from app.modules.analysis.planner.assumptions import (
     time_assumption,
     time_blocker,
 )
-from app.modules.analysis.planner.capability import capability_cards
+from app.modules.analysis.planner.capability import capability_cards, what_i_can_do
+from app.modules.analysis.planner.direct_reply import (
+    FIGURE_FEEDBACK,
+    NOT_LOOKED_UP,
+    PLAIN_REPLIES,
+    states_a_figure,
+)
 from app.modules.analysis.planner.facts import CAUSAL_WORDS
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
@@ -27,7 +33,11 @@ from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
-from app.modules.runtime.model_governance import model_node_scope
+from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
+    model_node_scope,
+    retry_round_fits,
+)
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import (
@@ -117,17 +127,56 @@ def _snapshot_catalog(state: WorkflowState) -> SnapshotCatalog | None:
     )
 
 
+def _data_catalog(state: WorkflowState) -> SnapshotCatalog | None:
+    return _snapshot_catalog(state) if state.get("business_data_source") else None
+
+
 def _capabilities(state: WorkflowState) -> list[dict]:
     """W3-1: cards of the sources this task froze; [] with the switch off."""
     if not runtime_settings().planner_points_enabled:
         return []
     return capability_cards(
         state["question"],
-        catalog=(
-            _snapshot_catalog(state) if state.get("business_data_source") else None
-        ),
+        catalog=_data_catalog(state),
         document_ids=state.get("document_ids"),
     )
+
+
+def _replan_figure_reply(
+    state: WorkflowState, agent: Agent, context: dict, first: AgentOutput
+) -> AgentOutput:
+    """W3-4: plan once more when a direct reply states a figure nobody looked up.
+
+    Keeps ``first`` when there is no budget or the second pass fails;
+    planner_terminal_node still replaces its reply then.
+    """
+    plan = (first.plan if first.success else None) or {}
+    if (
+        plan.get("action") != "direct_response"
+        or "feedback" in context
+        or not runtime_settings().direct_reply_check_enabled
+        or not states_a_figure(plan.get("response_message"))
+        # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
+        or not retry_round_fits({"planner": 2}, 5_600)
+    ):
+        return first
+    try:
+        second = agent.run(
+            AgentInput(
+                question=state["question"],
+                user_id=state["user_id"],
+                context={**context, "feedback": FIGURE_FEEDBACK},
+            )
+        )
+    except ModelBudgetExceeded:
+        return first
+    if not second.success:
+        return first
+    second.attempts = {
+        **(second.attempts or {}),
+        "before_figure_check": first.attempts,
+    }
+    return second
 
 
 def _planner_node(state: WorkflowState) -> NodeStep:
@@ -200,6 +249,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
                 result = retried
             else:
                 assumption = None
+        result = _replan_figure_reply(state, agent, context, result)
     if result.success and result.plan:
         if not state.get("semantic_review_enabled"):
             result.plan = _with_depth(state["question"], result.plan)
@@ -357,6 +407,44 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
 def _planner_terminal_node(state: WorkflowState) -> dict:
     """Return a deterministic terminal response for non-analysis Planner actions."""
     plan = state.get("plan") or {}
+    if runtime_settings().direct_reply_check_enabled:
+        return _checked_terminal(state, plan)
+    return _terminal(plan)
+
+
+def _checked_terminal(state: WorkflowState, plan: dict) -> dict:
+    """W3-4: every route ends here, so no figure without evidence gets past it."""
+    action = plan.get("action")
+    if action not in ("direct_response", "scope_exit", "refuse"):
+        return _terminal(plan)
+    figure = states_a_figure(plan.get("response_message"))
+    if action == "direct_response" and not figure:
+        return _terminal(plan)
+    help_text = what_i_can_do(
+        state["question"],
+        catalog=_data_catalog(state),
+        document_ids=state.get("document_ids"),
+    )
+    if action == "direct_response":
+        plan = {
+            **plan,
+            "action": "needs_clarification",
+            "response_message": None,
+            "clarification_question": NOT_LOOKED_UP + help_text,
+        }
+        update = _terminal(plan)
+        # Tells this apart from a question the model chose to ask.
+        update["terminal_result"]["direct_reply_replaced"] = True
+        return {**update, "plan": plan}
+    if figure:
+        plan = {**plan, "response_message": PLAIN_REPLIES[action]}
+    update = _terminal(plan)
+    if help_text:
+        update["final_answer"] += f"\n\n{help_text}"
+    return {**update, "plan": plan} if figure else update
+
+
+def _terminal(plan: dict) -> dict:
     action = plan.get("action")
     terminal_result = {
         "outcome": action,

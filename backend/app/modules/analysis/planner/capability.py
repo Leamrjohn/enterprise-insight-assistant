@@ -7,6 +7,17 @@ names a table, a column or a document.
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_generation import available_metrics
 
+# As many metric names as one sentence reads well with.
+_SHOWN_METRICS = 4
+
+
+def _has_data(catalog: SnapshotCatalog | None) -> bool:
+    return catalog is not None and bool(catalog.tables)
+
+
+def _has_documents(document_ids: list[int] | None) -> bool:
+    return document_ids is None or bool(document_ids)
+
 
 def capability_cards(
     question: str,
@@ -16,7 +27,7 @@ def capability_cards(
 ) -> list[dict]:
     """One card per source this task can reach; document_ids None means no limit."""
     cards = []
-    if catalog is not None and catalog.tables:
+    if _has_data(catalog):
         metrics = "、".join(
             m.display_name for m in available_metrics(catalog, question)
         )
@@ -30,7 +41,7 @@ def capability_cards(
                 "cost": "较高",
             }
         )
-    if document_ids is None or document_ids:
+    if _has_documents(document_ids):
         cards.append(
             {
                 "source": "knowledge",
@@ -41,3 +52,22 @@ def capability_cards(
             }
         )
     return cards
+
+
+def what_i_can_do(
+    question: str,
+    *,
+    catalog: SnapshotCatalog | None,
+    document_ids: list[int] | None,
+) -> str:
+    """W3-4: the same sources in words for the user; "" when there is none."""
+    can, example = [], ""
+    if _has_data(catalog):
+        names = [m.display_name for m in available_metrics(catalog, question)]
+        shown = "、".join(names[:_SHOWN_METRICS])
+        can.append("查询经营数字" + (f"（如{shown}）" if shown else ""))
+        if names:
+            example = f"可以这样问：“2025年8月的{names[0]}是多少”。"
+    if _has_documents(document_ids):
+        can.append("查找公司资料里写明的制度、口径和说明")
+    return f"我能帮你：{'；'.join(can)}。{example}" if can else ""

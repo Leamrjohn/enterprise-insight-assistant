@@ -29,5 +29,8 @@ class FeatureFlags(ConfigDomain):
     report_coverage_opening_enabled: bool = False
     # Whether the Planner sees what each source can answer and splits the question.
     planner_points_enabled: bool = False
+    # Whether a direct reply that states a figure is planned again or replaced, and
+    # a declined question is told what can be asked (W3-4).
+    direct_reply_check_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False
