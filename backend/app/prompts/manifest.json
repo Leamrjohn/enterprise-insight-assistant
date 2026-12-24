@@ -35,7 +35,7 @@
     "version": "1.0.0",
     "file": "knowledge/number_rule.md",
     "variables": [],
-    "sha256": "87f69b0a3faf3de07a40adb6221f887ccf1c52a28b5c473155570ff1af860588"
+    "sha256": "703a0924646270b012b6da917c1380cf944465a7c6b7b01a508489a099978f7b"
   },
   "knowledge.number_repair": {
     "version": "1.0.0",
@@ -92,7 +92,7 @@
     "version": "1.0.0",
     "file": "review/inference_number_rule.md",
     "variables": [],
-    "sha256": "2b52f4735ec8bb5a15be3fb9ff4bd37f4b2013550c669f5a8ce4bb0c85a48efe"
+    "sha256": "4997081b80f0e5da4961e62c2554bb2bf80f099eae2821809bc18326dfab7b31"
   },
   "conversation.state_extract": {
     "version": "1.0.0",

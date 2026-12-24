@@ -97,8 +97,6 @@ _READER = re.compile(
 _PERCENT_WORDS = re.compile(
     rf"([百千])分之({_CN}|零点[零〇一二三四五六七八九]+|[\d.]+)"
 )
-# 同一天; not 每一年 or 提前一个月, which say how long.
-_SAME = re.compile(r"[同某任]\s?一[天日周月年]$")
 _ANY = re.compile(r"几[个种项类]")
 # What may not stand before a figure code fills in.
 _ALTERS = tuple("负−－–-第零〇一二两三四五六七八九十百千万亿几数半点") + (
@@ -218,9 +216,8 @@ def read_quantities(text: str) -> tuple[Quantity, ...]:
             # 第三条, 统一, 唯一: names an order, not an amount (left to the reader).
             if before in tuple("第统唯"):
                 continue
-            if match["cn"] == "一" and (
-                unit in _COUNTS or _SAME.search(text[max(start - 2, 0) : end])
-            ):
+            # 一个, 一家 read like an article; 一周 and 一年 say how long.
+            if match["cn"] == "一" and unit in _COUNTS:
                 continue
             value = (
                 None
