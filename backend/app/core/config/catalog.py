@@ -111,6 +111,15 @@ COMMENTS = {
         "只改指标口径检查：可查的表、列和只读限制不变；打开后 SQL 相关提示词会变，录好的回放要重录",
         "打开前先付费评测，核对放行的错误数字；打开过之后回退只关开关，不要回退代码，已存的报告带新状态",
     ],
+    "PLAN_PERIOD_ENABLED": [
+        "文档有效期是否改用计划里的期间（和数据查询同一个来源），规划时是否告诉模型今天的日期，重新规划后是否保留假设的时间；默认关",
+        "打开前：付费对比期间是否填对、文档是否取对版本、该追问时间的题是否还追问",
+    ],
+    "RETRY_ESTIMATE_FROM_USAGE_ENABLED": [
+        "判断剩余额度够不够重试一轮时，是否按本任务已发生的调用实际用了多少 token 来估，且不再重复计算复核；默认关",
+        "打开后小任务能多重试一轮（多花模型调用），大任务会更早停下，保留已复核通过的结果；打开前先付费对比通过率、花费和重试中途耗尽的比例",
+        "先不要和 MODEL_TOOL_MODE 一起打开：规划走工具循环时一轮有多次调用，这里只按一次估",
+    ],
     "DIAGNOSTIC_DEPTH_ENABLED": [
         "问原因的题是否由代码记为诊断题（Planner 提示词没提这个字段）；默认关",
         "打开后诊断题自动出报告，严格审核的公司会因此转人工审批，用户说“不要报告”也还识别不到",
@@ -125,6 +134,15 @@ COMMENTS = {
     "MINIMAX_API_KEY": [
         "Set your MiniMax API key to automatically enable DeepSeek -> MiniMax fallback",
         "(or set LLM_PROVIDER=minimax to use MiniMax directly).",
+    ],
+    "LLM_SMALL_MODEL": [
+        "会话摘要和会话状态提议用的小模型，写成 供应商:模型名（deepseek、minimax、litellm）；默认空，用主模型",
+        "打开后会话消息、已有条件和旧摘要每次都会发给这家供应商；小模型失败时由主模型重做",
+        "只对打开后新建的任务生效；清空并重启服务后停用，已建的任务也不再使用；模型要先登记在 MODEL_PRICE_TABLE",
+    ],
+    "LLM_CHECK_MODEL": [
+        "核对文档回答每句话有没有依据用的模型，不能和主模型同一家（litellm 除外），写法同上；默认空，用主模型",
+        "打开后每次文档回答的正文、片段、问题和已确认的经营事实都会发给这家供应商；打开前先付费对比误删比例",
     ],
     "MODEL_PRICE_TABLE_VERSION": [
         "Conservative cache-miss USD rates for DeepSeek and MiniMax fallback models.",

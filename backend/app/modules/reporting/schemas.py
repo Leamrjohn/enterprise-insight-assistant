@@ -92,6 +92,9 @@ class DataEvidence(BaseModel):
     claim_assessment: "ClaimAssessment | None" = None
 
 
+# W3-8: how far the business data reached, and whether it changed since.
+WATERMARK_CODES = frozenset({"data_as_of", "data_changed", "data_not_rechecked"})
+
 # Limitations that state a premise or a note, not a gap in the evidence.
 # N-3: "facts_first_rows" only says the facts list the first rows.
 NOTE_CODES = frozenset(
@@ -102,6 +105,7 @@ NOTE_CODES = frozenset(
         "facts_first_rows",
         "documents_not_reranked",
         "metric_unregistered",
+        *WATERMARK_CODES,
     }
 )
 

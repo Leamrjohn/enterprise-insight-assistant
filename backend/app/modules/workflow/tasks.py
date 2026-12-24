@@ -123,6 +123,12 @@ from app.modules.workflow.models import (
 from app.modules.workflow.orchestration.graph import run_analysis
 from app.modules.workflow.orchestration.nodes.reviewer import reviewer_node
 from app.modules.workflow.orchestration.state import WorkflowState
+from app.modules.workflow.orchestration.toolsets import build_toolset
+from app.modules.workflow.orchestration.watermark import (
+    dated_tables,
+    measure,
+    watermark_limitations,
+)
 from app.tool_service.writes import register_platform_writes
 from celery.exceptions import SoftTimeLimitExceeded
 from fastapi.encoders import jsonable_encoder
@@ -808,6 +814,50 @@ def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
     )
 
 
+def _watermark_notes(
+    db,
+    record: AnalysisTask,
+    execution: ClaimedExecution,
+    workflow_result: dict[str, Any],
+) -> list[dict[str, str]]:
+    """W3-8: how far the business data reached; when an earlier attempt read it,
+    also whether it changed since.  Notes only: failing here never costs the report."""
+    watermark = workflow_result.get("data_watermark")
+    used = dated_tables(workflow_result.get("data_result"))
+    if not watermark or not used:
+        return []
+    now: dict[str, dict] | None = None
+    if watermark["attempt_id"] != execution.attempt.id:
+        now = {}
+        terminal = workflow_result.get("terminal_result") or {}
+        if terminal.get("reason") != "task_deadline_exceeded":  # no time to look
+            try:
+                now = _measure_again(db, record, execution)
+            except Exception as exc:
+                if _is_interruption(exc):
+                    raise
+                logger.exception("Task %s could not date its data again", record.id)
+                db.rollback()
+    return watermark_limitations(used, watermark["tables"], now)
+
+
+def _measure_again(
+    db, record: AnalysisTask, execution: ClaimedExecution
+) -> dict[str, dict]:
+    runtime = ToolRuntime(
+        db=db,
+        attempt=execution.attempt,
+        context=ToolRuntimeContext(
+            task_id=record.id,
+            company_id=record.company_id,
+            allowed_document_ids=frozenset(),
+        ),
+        breaker_store=redis_breaker_store(),
+    )
+    state = cast(WorkflowState, {"tool_runtime": runtime})
+    return measure(build_toolset("data", state))
+
+
 def _save_workflow_result(
     db,
     record: AnalysisTask,
@@ -830,6 +880,7 @@ def _save_workflow_result(
             # T9c: code states every assumption it made instead of asking back.
             *assumption_limitations(workflow_result.get("assumptions")),
             *all_time_limitations(workflow_result.get("data_result")),
+            *_watermark_notes(db, record, execution, workflow_result),
             *(raw_report.get("limitations") or []),
             *suspected_limitations(
                 workflow_result.get("suspected_data") or [],

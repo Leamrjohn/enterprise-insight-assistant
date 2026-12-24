@@ -155,6 +155,7 @@ def test_every_read_tool_is_known_to_carry_documents_or_not():
         "metric_lookup",
         "dimension_list",
         "data_freshness",
+        "data_watermark",
         "memory_rerank",
     }
     names = {d.name for d in catalog.TOOLS if d.side_effect == "read"}

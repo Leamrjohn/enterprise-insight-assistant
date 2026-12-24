@@ -35,7 +35,11 @@ from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
-from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
+from app.modules.reporting.schemas import (
+    WATERMARK_CODES,
+    FinalAnalysisReport,
+    is_review_text,
+)
 from app.modules.runtime.context_budget import first_facts
 from app.modules.workflow.models import AnalysisTask
 from celery.exceptions import SoftTimeLimitExceeded
@@ -916,7 +920,12 @@ def persist_report_memory(
         "confirmed_facts": first_facts(
             [fact.model_dump() for fact in report.confirmed_facts]
         ),
-        "limitations": [limitation.model_dump() for limitation in report.limitations],
+        # W3-8: the data's date belongs to this report, not to a later question.
+        "limitations": [
+            limitation.model_dump()
+            for limitation in report.limitations
+            if limitation.code not in WATERMARK_CODES
+        ],
     }
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
     facts = result_data.get("evaluation_facts")

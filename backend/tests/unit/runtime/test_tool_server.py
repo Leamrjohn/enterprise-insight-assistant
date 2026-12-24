@@ -571,13 +571,17 @@ def lookup_server(db_session, data_context):
             for name, build in (
                 ("dimension_list", lookups.dimension_list),
                 ("data_freshness", lookups.data_freshness),
+                ("data_watermark", lookups.data_watermark),
             )
         },
     )
 
 
 def test_every_lookup_is_served_from_the_tasks_data():
-    for name in ("metric_lookup", "dimension_list", "data_freshness"):
+    for name in (
+        *("metric_lookup", "dimension_list", "data_freshness"),
+        "data_watermark",
+    ):
         tool = DEFAULT_TOOLS[name]
         assert isinstance(tool, ServiceTool) and tool.prepare is not None
 
@@ -601,6 +605,28 @@ def test_a_lookup_queries_only_the_tasks_own_data_source(
     assert runs == [data_context["own"][0].id]
     # Dates cross the service boundary as dates, not as text.
     assert result.data["metrics"][0]["latest"] == date(2025, 9, 30)
+
+
+def test_the_watermark_reads_only_the_tasks_own_data_source(
+    monkeypatch, lookup_server, seeded, data_context
+):
+    runs = []
+
+    def execute(sql, allowed_tables, **kwargs):
+        runs.append(kwargs["data_source"].id)
+        return ["latest", "row_count"], [(date(2025, 9, 30), 12)]
+
+    monkeypatch.setattr(
+        "app.modules.analysis.data.sql_tool.execute_readonly_sql", execute
+    )
+
+    result = _query(lookup_server, seeded, {}, name="data_watermark")
+
+    assert result.success, result.error_code
+    assert runs == [data_context["own"][0].id]
+    assert result.data == {
+        "tables": {"sales_orders": {"latest": "2025-09-30", "rows": 12}}
+    }
 
 
 def test_a_task_without_a_data_source_never_runs_a_lookup(

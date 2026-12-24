@@ -1,7 +1,15 @@
 """智能路由节点。"""
 
+from app.core.config.snapshot import runtime_settings
+from app.core.settings import get_settings
+from app.modules.analysis.planner.assumptions import planner_feedback
 from app.modules.reporting.schemas import has_gaps
-from app.modules.runtime.model_governance import retry_round_fits
+from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
+from app.modules.runtime.model_governance import (
+    frozen_max_output_tokens,
+    retry_round_fits,
+    task_call_sizes,
+)
 from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.router import (
@@ -64,6 +72,36 @@ def _round_tokens(calls: dict[str, int]) -> int:
     )
 
 
+def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
+    """W3-2: the round sized by this task's own calls, the table where there are none.
+
+    The SQL and evidence reviews are already among the data and reviewer calls;
+    only the plan review comes on top.
+    """
+    sizes = task_call_sizes()
+
+    def per_call(node: str) -> int:
+        table, seen = _TOKENS_PER_CALL[node], sizes.get(node)
+        if seen is None:
+            return table
+        # Below the table only on a whole round.  Never for the Reviewer, whom a
+        # retry shows evidence it has not read yet, nor for the plan review, whose
+        # node the action loop's SQL reviews share.
+        if (
+            node in ("reviewer", SEMANTIC_REVIEW_NODE)
+            or seen.calls < _ROUND_CALLS[node]
+        ):
+            return max(table, seen.most_tokens)
+        return seen.most_tokens
+
+    tokens = sum(per_call(node) * n for node, n in calls.items())
+    if "planner" in calls and state.get("semantic_review_enabled"):
+        tokens += per_call(SEMANTIC_REVIEW_NODE)
+    # The last call must fit as reserved, not as used, or the round is lost.
+    output = frozen_max_output_tokens(get_settings().llm_max_output_tokens)
+    return tokens + max([output, *(seen.most_returned for seen in sizes.values())])
+
+
 def _keeps_other_side(state: WorkflowState, reason: str) -> bool:
     """提前-1: a mixed question whose one side failed still answers from the
     other side's reviewed evidence (findings for data, facts for documents)."""
@@ -89,7 +127,12 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
     # this round's result, so stop now instead.
     if action != "stop":
         calls = _round_calls(action, state)
-        if not retry_round_fits(calls, _round_tokens(calls)):
+        tokens = (
+            _measured_round_tokens(calls, state)
+            if runtime_settings().retry_estimate_from_usage_enabled
+            else _round_tokens(calls)
+        )
+        if not retry_round_fits(calls, tokens):
             action, reason = "stop", RETRY_BUDGET_INSUFFICIENT
 
     history = [
@@ -147,6 +190,10 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
         )
 
     feedback = build_feedback(state, action, reason)
+    assumptions = state.get("assumptions")
+    if action == "replan" and assumptions and runtime_settings().plan_period_enabled:
+        # Kept in the feedback: a new plan clears "assumptions", also on a resume.
+        feedback = {**(feedback or {}), **planner_feedback(assumptions[0])}
     failed_node = {
         "retry_data": "data_node",
         "retry_knowledge": "knowledge_node",

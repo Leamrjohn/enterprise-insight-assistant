@@ -65,7 +65,7 @@ def outage(monkeypatch):
     """Start the task as if the data node had just finished; the provider then
     answers with the given script, its last entry repeated."""
 
-    def start(*script, route="hybrid", data=READY, before=()):
+    def start(*script, route="hybrid", data=READY, before=(), watermark=None):
         calls = []
 
         def create(**_kwargs):
@@ -111,6 +111,7 @@ def outage(monkeypatch):
         after_data = {
             "plan": {"action": "analyze", "route": route},
             "data_result": data,
+            **({"data_watermark": watermark} if watermark else {}),
         }
 
         def run(*args, resume_next_node=None, resume_state=None, **kwargs):
@@ -194,6 +195,34 @@ def test_an_outage_is_retried_first_then_publishes_the_ready_data(
     # The second attempt saved no state of its own: the data is what it resumed with.
     _assert_data_published(worker.run(), "model_service_unavailable")
     assert len(calls) == 4
+
+
+def test_a_continued_task_says_that_its_data_changed_since(outage, worker, monkeypatch):
+    """W3-8: the figures come from the first attempt; the second reads the watermark
+    again, and what it finds must reach the published report."""
+    then = {"sales_orders": {"latest": "2025-12-26", "rows": 10}}
+    sold = {**READY["evidence"][0], "sql": "SELECT SUM(total_amount) FROM sales_orders"}
+    outage(
+        DOWN,
+        data={**READY, "evidence": [sold]},
+        watermark={"attempt_id": 0, "tables": then},  # no real attempt has id 0
+    )
+    monkeypatch.setattr(
+        analysis_tasks,
+        "measure",
+        lambda _tools: {"sales_orders": {"latest": "2025-12-27", "rows": 11}},
+    )
+    with pytest.raises(analysis_tasks.RetryableAnalysisTaskError):
+        worker.run()
+    _retries_spent(monkeypatch)
+    task = worker.run()
+    _assert_data_published(task, "model_service_unavailable")
+    notes = {
+        item["code"]: item["message"]
+        for item in task.result_data["report"]["limitations"]
+    }
+    assert "销售订单 2025-12-26" in notes["data_as_of"]
+    assert "销售订单" in notes["data_changed"]
 
 
 def test_an_outage_that_eats_the_budget_publishes_the_ready_data(outage, worker):

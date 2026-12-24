@@ -8,6 +8,7 @@ from app.modules.conversations.state_extractor import extract_state_update
 from app.modules.conversations.state_update import apply_update
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.model_governance import model_node_scope
+from app.modules.runtime.model_tiers import gateway_for
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import (
     _route_after_state_extract,
@@ -45,7 +46,10 @@ def _state_extract_node(state: WorkflowState) -> NodeStep:
     current = _Message(id=frozen["message_id"], role="user", content=state["question"])
     with model_node_scope(STATE_EXTRACT.node):
         extraction = extract_state_update(
-            get_model_gateway(), state=frozen["state"], history=history, current=current
+            gateway_for(STATE_EXTRACT, get_model_gateway()),
+            state=frozen["state"],
+            history=history,
+            current=current,
         )
     new_state, rejected = apply_update(
         frozen["state"], extraction.updates, [*history, current]
