@@ -38,7 +38,7 @@ def task_watermark(state: WorkflowState, tools: Toolset) -> dict | None:
     # Kept when empty too: a later attempt must know these figures are not its own.
     return {
         "attempt_id": runtime.attempt_id,
-        "tables": measure(tools) if runtime.calls_left() >= _CALLS_KEPT else {},
+        "tables": measure(tools) if runtime.calls_left() > _CALLS_KEPT else {},
     }
 
 

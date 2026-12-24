@@ -297,7 +297,7 @@ def _data_node(state: WorkflowState) -> NodeStep:
     watermark = task_watermark(state, tools)  # W3-8: before the data is read
     step = _query_step(state, tools)
     if watermark is not None:
-        update = step.update
+        update = step.update  # the name test_w13c_state_registry looks for
         update["data_watermark"] = watermark
     return step
 

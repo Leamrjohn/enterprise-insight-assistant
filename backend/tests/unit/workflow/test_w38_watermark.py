@@ -24,6 +24,7 @@ from app.modules.workflow.orchestration.watermark import (
 )
 from app.tool_service import lookups
 from celery.exceptions import SoftTimeLimitExceeded
+from sqlalchemy.exc import OperationalError
 
 ORDERS = {"latest": "2025-12-26", "rows": 10}
 SOLD = {"evidence": [{"sql": "SELECT SUM(o.total_amount) FROM sales_orders AS o"}]}
@@ -186,9 +187,12 @@ def test_a_failed_or_skipped_read_still_says_which_attempt_it_was():
     refused = _Watermark(ToolOutput(success=False, error_code="tool_not_allowlisted"))
     assert task_watermark(_state(), Toolset.of(refused)) == empty
 
-    unused = _Watermark()
-    assert task_watermark(_state(calls_left=5), Toolset.of(unused)) == empty
-    assert unused.log == []
+
+@pytest.mark.parametrize(("calls_left", "read"), [(6, 0), (7, 1)])
+def test_it_leaves_two_whole_rounds_of_calls(calls_left, read):
+    tool = _Watermark()
+    kept = task_watermark(_state(calls_left=calls_left), Toolset.of(tool))
+    assert (kept["attempt_id"], len(tool.log)) == (2, read)
 
 
 def test_without_a_source_or_the_service_there_is_no_watermark():
@@ -312,13 +316,14 @@ def test_the_notes_are_no_gap_in_the_answer():
 # --- the one place that saves a result -------------------------------------------------
 
 
-def _notes(monkeypatch, *, attempt_id=1, measured=None, **result):
+def _notes(monkeypatch, *, attempt_id=1, measured=None, rollbacks=None, **result):
     measured = measured or (lambda _tools: {"sales_orders": {**ORDERS, "rows": 11}})
     monkeypatch.setattr(analysis_tasks, "measure", measured)
     monkeypatch.setattr(analysis_tasks, "redis_breaker_store", lambda: None)
     record = SimpleNamespace(id=7, company_id=1)
     execution = SimpleNamespace(attempt=SimpleNamespace(id=2, task_id=7))
-    db = SimpleNamespace(rollback=lambda: None)
+    rollbacks = [] if rollbacks is None else rollbacks
+    db = SimpleNamespace(rollback=lambda: rollbacks.append(1))
     watermark = {"attempt_id": attempt_id, "tables": {"sales_orders": ORDERS}}
     return _codes(
         analysis_tasks._watermark_notes(
@@ -356,6 +361,21 @@ def test_data_of_this_attempt_is_not(monkeypatch):
 
 def test_a_failed_check_never_costs_the_report(monkeypatch):
     broken = _raises(RuntimeError("audit row"))
-    assert _notes(monkeypatch, measured=broken) == ["data_as_of", "data_not_rechecked"]
-    with pytest.raises(SoftTimeLimitExceeded):
-        _notes(monkeypatch, measured=_raises(SoftTimeLimitExceeded()))
+    rollbacks = []
+    notes = _notes(monkeypatch, measured=broken, rollbacks=rollbacks)
+    assert notes == ["data_as_of", "data_not_rechecked"]
+    assert len(rollbacks) == 1  # the session must be usable for the publication
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        SoftTimeLimitExceeded(),
+        OperationalError("", {}, Exception(), connection_invalidated=True),
+    ],
+)
+def test_a_stop_during_the_check_reaches_the_worker(monkeypatch, stop):
+    rollbacks = []
+    with pytest.raises(type(stop)):
+        _notes(monkeypatch, measured=_raises(stop), rollbacks=rollbacks)
+    assert rollbacks == []
