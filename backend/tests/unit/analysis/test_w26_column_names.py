@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from app.core.config.flags import FeatureFlags
+from app.core.gateway.base import ToolChatResponse
 from app.core.settings import get_settings
 from app.modules.analysis.action_loop import _build_system_prompt
 from app.modules.analysis.agent_protocol import AgentInput
@@ -17,6 +18,7 @@ from app.modules.analysis.data.sql_generation import (
     SQLGenerationService,
 )
 from app.modules.analysis.data.tool_agent import (
+    ToolCallingDataAgent,
     build_data_tool_prompt,
     data_tool_specs,
 )
@@ -26,7 +28,7 @@ from app.modules.analysis.metrics.facts import (
     column_labels,
 )
 from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
-from app.modules.analysis.tool_protocol import ToolOutput
+from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.numeric_validation import validate_numbers
 from app.modules.runtime import model_governance
@@ -214,6 +216,73 @@ def test_a_repair_that_does_not_prove_the_answer_keeps_the_first_outcome(
     assert len(calls) == 2
     assert (output.success, output.error_code) == (False, "invalid_result_shape")
     assert output.evidence[0]["sql"] == FIRST.sql
+    # Every SQL that ran is kept, to see whether the rewrite helps.
+    kept = [rejection["sql"] for rejection in output.attempts["rejections"]]
+    ran = [FIRST.sql] + ([second.sql] if result else [])
+    assert kept == ran
+
+
+def test_every_gate_reads_the_first_agreement(monkeypatch) -> None:
+    """The main route: a rewrite may not swap the metric or drop the assertion."""
+    metric = {
+        "metric_definition_ref": "revenue/v1",
+        "time_scope_column": "sales_orders.order_date",
+        "numeric_assertion": {"column": "revenue", "operator": "equals", "value": 9},
+    }
+    where = "WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01' "
+    where += "AND o.order_date < DATE '2025-02-01'"
+    sql = "SELECT SUM(o.total_amount) AS {} FROM sales_orders o " + where
+    first = _candidate(sql.format("total"), **metric)
+    looser = _candidate(
+        sql.format("revenue"), metric_definition_ref="delivered_order_count/v1"
+    )
+    reviewed: list = []
+
+    def review_sql(*, candidate, **kwargs):
+        reviewed.append(candidate.query_contract)
+        return SimpleNamespace(decision="execute")
+
+    candidates = iter([first, looser])
+    results = iter([MISSING, _result(["revenue"], [(1,)])])
+    agent = DataAgent(
+        sql_generator=SimpleNamespace(generate=lambda *a, **k: next(candidates)),
+        sql_tool=SimpleNamespace(execute=lambda input: next(results)),
+        semantic_reviewer=SimpleNamespace(review_sql=review_sql),
+    )
+    plan = {"route": "data_only", "intent": {"required_capabilities": ["销售额"]}}
+    output = agent.run(
+        AgentInput(
+            question="q",
+            user_id=1,
+            context={"plan": plan, "semantic_review_enabled": True},
+        )
+    )
+
+    assert output.success
+    assert reviewed == [first.query_contract] * 2
+    evidence = output.evidence[0]
+    assert evidence["query_contract"] == first.query_contract.model_dump()
+    assert evidence["metric_assessment"]["metric_definition_ref"] == "revenue/v1"
+    assert evidence["claim_assessment"]["status"] == "refuted"
+
+
+def test_the_tool_route_that_falls_back_also_repairs() -> None:
+    candidates = iter([FIRST, SECOND])
+    results = iter([MISSING, _result(["revenue"], [(1,)])])
+    agent = ToolCallingDataAgent(
+        sql_generator=SimpleNamespace(generate=lambda *a, **k: next(candidates)),
+        tools=Toolset({"sql_query": SimpleNamespace(execute=lambda i: next(results))}),
+        gateway=SimpleNamespace(
+            count_tokens=len,
+            chat_with_tools=lambda *a, **k: ToolChatResponse("不会"),
+        ),
+        data_source=SimpleNamespace(),
+        snapshot_catalog=CATALOG,
+    )
+    output = agent.run(AgentInput(question="q", user_id=1, context={}))
+
+    assert output.attempts["switched_to_fixed"] == "answered_in_text"
+    assert output.success and output.evidence[0]["columns"] == ["revenue"]
 
 
 @pytest.mark.parametrize(

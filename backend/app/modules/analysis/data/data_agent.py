@@ -149,17 +149,28 @@ class DataAgent(Agent):
         So a rewrite that finds no rows never turns "unproven" into "no records".
         """
         # shortcut: p90 tokens per call of 2039 recorded tasks (2026-12) plus one output
-        # reservation; recount if a node's prompts grow.
+        # reservation, for one rewrite (data_max_attempts = 2); recount if either grows.
         needed, tokens = {"data": 2, "reviewer": 1}, 8_000
         if (input.context.get("plan") or {}).get("route") != "data_only":
             needed, tokens = {**needed, "knowledge": 2}, 12_600
         if not retry_round_fits(needed, tokens):
             return first
+        recorded = len(repair.attempts["rejections"])
         try:
             repaired = self._run(input, repair)
         except ModelBudgetExceeded:
             return first
-        return repaired if repaired.success else first
+        if repaired.success:
+            return repaired
+        sql = (repaired.evidence or [{}])[0].get("sql")
+        if sql and len(repair.attempts["rejections"]) == recorded:
+            _record_rejection(
+                repair.attempts,
+                SQLCandidate(sql=sql, purpose="重写", query_contract=repair.contract),
+                repaired.error_code or "",
+                repaired.error or "",
+            )
+        return first
 
     def _run(
         self, input: AgentInput, repair: _ColumnRepair | None = None
