@@ -1,5 +1,6 @@
 """智能路由节点。"""
 
+from app.modules.reporting.schemas import has_gaps
 from app.modules.runtime.model_governance import retry_round_fits
 from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
@@ -71,7 +72,7 @@ def _keeps_other_side(state: WorkflowState, reason: str) -> bool:
     return (
         reason in kept
         and (state.get("plan") or {}).get("route") == "hybrid"
-        and report.get("status") == "partial"
+        and has_gaps(report.get("limitations") or [])
         and bool(report.get(kept[reason]))
     )
 

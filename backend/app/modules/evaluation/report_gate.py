@@ -19,7 +19,6 @@ ALLOWED_CHUNK_IDS = frozenset({8})
 
 def base_report() -> dict:
     return {
-        "status": "partial",
         "executive_summary": "发现销售下降。",
         "confirmed_facts": [
             {
@@ -86,11 +85,22 @@ REPORT_TAMPERS: dict[str, Callable[[], dict]] = {
             basis_fact_ids=[], basis_hypothesis_ids=[]
         )
     ),
-    "completed_with_limitations": lambda: _mutate(
-        lambda r: r.update(status="completed")
+    "no_conclusion_without_limitations": lambda: _mutate(
+        lambda r: r.update(
+            confirmed_facts=[], hypotheses=[], recommendations=[], limitations=[]
+        )
     ),
-    "partial_without_limitations": lambda: _mutate(lambda r: r.update(limitations=[])),
-    "failed_with_conclusions": lambda: _mutate(lambda r: r.update(status="failed")),
+    "states_its_own_status": lambda: _mutate(lambda r: r.update(status="completed")),
+    # Reports from before 1.3 still open, by the rules of their own version.
+    "completed_with_limitations": lambda: _mutate(
+        lambda r: r.update(schema_version="1.2", status="completed")
+    ),
+    "partial_without_limitations": lambda: _mutate(
+        lambda r: r.update(schema_version="1.2", status="partial", limitations=[])
+    ),
+    "failed_with_conclusions": lambda: _mutate(
+        lambda r: r.update(schema_version="1.2", status="failed")
+    ),
     "citation_outside_frozen_scope": lambda: _mutate(
         lambda r: (
             r["document_citations"][0].update(chunk_id=9),
@@ -109,6 +119,8 @@ EXPECTED_REASONS = {
     "hypothesis_links_missing_fact": "假设必须关联已有确认事实",
     "recommendation_links_missing_fact": "建议关联了不存在的事实",
     "recommendation_without_basis": "建议必须关联至少一条事实或假设",
+    "no_conclusion_without_limitations": "没有结论的报告必须说明原因",
+    "states_its_own_status": "Extra inputs are not permitted",
     "completed_with_limitations": "completed 状态不能包含限制",
     "partial_without_limitations": "partial 状态必须说明资料或执行限制",
     "failed_with_conclusions": "failed 状态不能包含分析结论",

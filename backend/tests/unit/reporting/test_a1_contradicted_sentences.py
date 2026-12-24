@@ -11,7 +11,6 @@ ANSWER = "华东工厂已停产。合同约定续约一年。"
 def _report():
     return FinalAnalysisReport.model_validate(
         {
-            "status": "completed",
             "executive_summary": "x",
             "confirmed_facts": [
                 {
@@ -56,7 +55,7 @@ def _apply(refs):
 
 def test_only_the_marked_sentence_is_dropped():
     report = _apply(["A1"])
-    assert report.status == "partial"
+    assert not report.complete
     assert [f.statement for f in report.document_findings] == ["合同约定续约一年。"]
     assert report.document_citations
     assert "causal_hypothesis_contradicted" in {

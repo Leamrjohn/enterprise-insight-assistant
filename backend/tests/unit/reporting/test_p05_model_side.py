@@ -262,7 +262,7 @@ def test_reviewer_attaches_supported_hypothesis_with_code_bound_ids_and_label() 
     )
 
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
-    assert report.status == "completed"
+    assert report.complete
     assert report.recommendations == []
     assert len(report.hypotheses) == 1
     hypothesis = report.hypotheses[0]
@@ -340,7 +340,7 @@ def test_reviewer_drops_contradicted_hypothesis_and_preserves_data_facts(
     metadata = result.evidence[0]
     report = FinalAnalysisReport.model_validate(metadata["report"])
     assert metadata["review_status"] == "partial"
-    assert report.status == "partial"
+    assert not report.complete
     assert report.confirmed_facts
     assert report.hypotheses == []
     assert report.document_findings == []
@@ -370,7 +370,7 @@ def test_reviewer_produces_no_hypothesis_when_semantic_review_disabled() -> None
     )
 
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
-    assert report.status == "completed"
+    assert report.complete
     assert report.hypotheses == []
     assert report.recommendations == []
     assert "可能原因（待核验" not in (result.answer or "")
@@ -427,7 +427,7 @@ def test_pure_data_only_with_hypothesis_verdict_none_stays_completed() -> None:
     )
 
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
-    assert report.status == "completed"
+    assert report.complete
     assert report.hypotheses == []
     assert report.recommendations == []
 

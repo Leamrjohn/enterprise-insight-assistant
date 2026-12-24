@@ -174,7 +174,6 @@ def test_use_is_recorded_only_when_asked_and_only_for_selected(world):
 def _report(statement: str) -> FinalAnalysisReport:
     return FinalAnalysisReport.model_validate(
         {
-            "status": "completed",
             "executive_summary": "s",
             "confirmed_facts": [
                 {"fact_id": "f1", "statement": statement, "data_evidence_ids": ["e1"]}

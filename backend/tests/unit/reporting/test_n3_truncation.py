@@ -34,7 +34,7 @@ def test_a_cut_result_is_partial_and_says_so():
     report = _report(
         {"purpose": "排名", "columns": ["n"], "rows": [[1]], "truncated": True}
     )
-    assert report.status == "partial"
+    assert not report.complete
     assert "data_rows_truncated" in {item.code for item in report.limitations}
 
 
@@ -43,5 +43,5 @@ def test_a_whole_result_is_completed_and_notes_unlisted_rows(count, noted):
     report = _report(
         {"purpose": "排名", "columns": ["n"], "rows": [[i] for i in range(count)]}
     )
-    assert report.status == "completed"
+    assert report.complete
     assert ("facts_first_rows" in {i.code for i in report.limitations}) is noted

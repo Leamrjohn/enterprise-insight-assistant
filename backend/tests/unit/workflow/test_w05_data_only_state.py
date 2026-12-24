@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
+from app.modules.reporting.schemas import has_gaps
 
 READY = {
     "status": "ready",
@@ -31,7 +32,7 @@ def _kept(monkeypatch, saved):
 def test_ready_data_is_reported_with_the_document_side_failed(monkeypatch):
     state = _kept(monkeypatch, STATE)
     report = state["review_result"]["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert report["confirmed_facts"]
     assert report["document_findings"] == []
     assert [item["code"] for item in report["limitations"]] == ["knowledge_unavailable"]

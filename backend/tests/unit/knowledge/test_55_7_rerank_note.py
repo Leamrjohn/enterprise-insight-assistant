@@ -6,7 +6,7 @@ from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.reporting.reviewer_agent import ReviewerAgent
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 from app.tool_service import server
 from tests.unit.knowledge.test_support_check import ANSWER, _Gateway, _ReadyTool
 
@@ -69,5 +69,6 @@ def test_the_report_notes_the_missing_rerank_without_turning_partial() -> None:
     codes = [item["code"] for item in degraded["limitations"]]
     assert "documents_not_reranked" in codes
     assert "documents_not_reranked" not in [i["code"] for i in plain["limitations"]]
-    assert degraded["status"] == plain["status"]  # a note, not a gap
+    note = [i for i in degraded["limitations"] if i not in plain["limitations"]]
+    assert len(note) == 1 and not has_gaps(note)  # a note, not a gap
     assert degraded["document_findings"] == plain["document_findings"]

@@ -85,7 +85,6 @@ def test_a_completed_report_may_state_its_assumptions():
     assumption = time_assumption({"metrics": [{"latest": "2025-12-31"}]})
     limitations = assumption_limitations([assumption])
     report = {
-        "status": "completed",
         "executive_summary": "华南区利润最低。",
         "confirmed_facts": [
             {

@@ -10,7 +10,6 @@ from app.modules.workflow.tasks import process_analysis_task
 from tests.integration.workflow.test_w01_w06_worker_stops import task_row  # noqa: F401
 
 REPORT = {
-    "status": "completed",
     "executive_summary": "销售额为 100。",
     "confirmed_facts": [
         {

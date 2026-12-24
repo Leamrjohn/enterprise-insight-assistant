@@ -479,10 +479,15 @@ class ReviewerAgent(Agent):
             if isinstance(raw_incomplete, str) and raw_incomplete.strip()
             else None
         )
-        if incomplete_reason is not None and report.status != "failed":
+        # Neither source gave anything: there is nothing further to qualify.
+        nothing_found = data_result.get("status") == "failed" and not (
+            report.confirmed_facts
+            or report.document_findings
+            or report.document_citations
+        )
+        if incomplete_reason is not None and not nothing_found:
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "limitations": [
                         *report.limitations,
                         Limitation(
@@ -509,7 +514,15 @@ class ReviewerAgent(Agent):
                     plan=plan,
                     data_result=data_result,
                     knowledge_result=knowledge_result,
-                    report=report.model_dump(mode="json"),
+                    # The review model still reads the word it was evaluated with.
+                    report={
+                        "status": "failed"
+                        if nothing_found
+                        else "completed"
+                        if report.complete
+                        else "partial",
+                        **report.model_dump(mode="json"),
+                    },
                     memories_used=input.context.get("planner_memory"),
                     **(
                         {"inferences": inferences_for_review(proposed)}
@@ -545,10 +558,9 @@ class ReviewerAgent(Agent):
                 semantic_review_error = f"证据语义复核未完成: {error}"
             else:
                 semantic_review_error = None
-                if semantic_review.verdict != "supported" and report.status != "failed":
+                if semantic_review.verdict != "supported" and not nothing_found:
                     report = report.model_copy(
                         update={
-                            "status": "partial",
                             "limitations": [
                                 *report.limitations,
                                 *_semantic_limitations(semantic_review),
@@ -664,7 +676,6 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         "limitations": [
                             *report.limitations,
                             Limitation(
@@ -714,7 +725,6 @@ class ReviewerAgent(Agent):
             # its documents were only checked for real citations.
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "limitations": [
                         *report.limitations,
                         Limitation(
@@ -785,7 +795,6 @@ class ReviewerAgent(Agent):
         ):
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     **with_hypotheses(report, []),
                     "document_findings": [],
                     "document_citations": [],
@@ -849,7 +858,6 @@ class ReviewerAgent(Agent):
             # not still list facts or conclusions.
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "confirmed_facts": [],
                     "hypotheses": [],
                     "recommendations": [],
@@ -903,7 +911,6 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
@@ -952,7 +959,6 @@ class ReviewerAgent(Agent):
                 # A failed deterministic check must never publish as completed.
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         "limitations": [
                             *report.limitations,
                             Limitation(
@@ -1036,7 +1042,7 @@ class ReviewerAgent(Agent):
             ]
             document_prefix = (
                 "文档说明："
-                if _is_document_question(plan) and report.status == "completed"
+                if _is_document_question(plan) and report.complete
                 else "文档线索（尚未由当前经营数据验证）："
             )
             answer = f"{document_prefix}{knowledge_answer}\n文档引用：{citations_text}"
@@ -1053,7 +1059,6 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
@@ -1074,7 +1079,7 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status=report.status,
+                        review_status="completed" if report.complete else "partial",
                         data_available=False,
                         knowledge_available=True,
                         citation_chunk_ids=citation_chunk_ids,

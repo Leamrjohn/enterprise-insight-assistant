@@ -79,7 +79,7 @@ def test_a_cause_nobody_reviewed_stays_and_says_so(enabled):
     assert hypothesis.unverified
     assert (hypothesis.verdict, hypothesis.support_level) == (None, "low")
     assert hypothesis.basis == "data_document"
-    assert report.status == metadata["review_status"] == "partial"
+    assert not report.complete and metadata["review_status"] == "partial"
     assert "hypothesis_unverified" in {item.code for item in report.limitations}
     # The same words are not also listed as a confirmed document finding.
     assert report.document_findings == []
@@ -114,7 +114,6 @@ def test_otherwise_an_unreviewed_cause_is_dropped_and_the_data_stays(change):
 
 def _report(hypotheses, recommendations):
     return {
-        "status": "partial",
         "executive_summary": "销售下降。",
         "confirmed_facts": [
             {

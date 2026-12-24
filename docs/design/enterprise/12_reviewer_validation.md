@@ -208,9 +208,15 @@ class FactValue(BaseModel):
 
 ## 6. 报告结构
 
+**1.3（W2-5，决策 43）：** 去掉 `status`，报告只写内容。
+
+- 是不是完整回答由内容推出：`FinalAnalysisReport.complete` = 有确认事实或文档事实，且 `limitations` 里只有说明（`NOTE_CODES`），没有缺口。没有结论的报告必须写明缺口。
+- 1.0～1.2 的旧报告、待审草稿和检查点仍可读：读入时核对旧 `status` 与内容一致，然后按 1.3 写出；自相矛盾的照旧拒绝。
+- `REPORT_COVERAGE_OPENING_ENABLED`（默认关）打开后，报告摘要开头写明本次回答了多少、每个来源有没有依据，内容来自覆盖表；某来源不足或不可用而报告没说明时，补一条 `coverage_gap` 限制，报告因此不再算完整。没有覆盖行时不写开头。
+
+以后的版本再加：
+
 ```text
-schema_version: "1.3"
-新增：
   confirmed_facts[].values          结构化数字
   provenance:
     prompt_set, profile_set, retrieval_policy, semantic_model_version,
@@ -218,7 +224,6 @@ schema_version: "1.3"
   limitations[].code                固定枚举
 ```
 
-- 旧版本继续可读，`Literal["1.0","1.1","1.2"]`（`schemas.py:147`）加新值。
 - 前端按字段渲染，未知字段忽略。
 - 报告里不暴露 `chunk_id` 给用户（【记录】回答正文偶尔出现，要由代码过滤并加校验）。
 

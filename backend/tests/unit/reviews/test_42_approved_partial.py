@@ -67,6 +67,8 @@ def test_an_approved_partial_draft_is_a_partial_answer(
     draft = {
         **_completed_draft(chunk_id=chunk.id),
         **content,
+        # Held before 1.3: it still carries its status.
+        "schema_version": "1.2",
         "status": "partial",
         "limitations": [
             {

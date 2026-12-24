@@ -11,7 +11,6 @@ pytestmark = pytest.mark.usefixtures("platform_admin")
 
 def _reviewable_report() -> dict:
     return {
-        "status": "completed",
         "executive_summary": "华东销售下降，需要核验客户流失假设。",
         "confirmed_facts": [
             {

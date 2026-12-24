@@ -28,7 +28,6 @@ from app.modules.workflow.models import AnalysisTask
 def _partial_report() -> FinalAnalysisReport:
     return FinalAnalysisReport.model_validate(
         {
-            "status": "partial",
             "executive_summary": "只确认了销售下降事实。",
             "confirmed_facts": [
                 {

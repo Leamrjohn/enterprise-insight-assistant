@@ -4,7 +4,7 @@ marked unverified, and the report says so (user #2121/#2126)."""
 import pytest
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting.reviewer_agent import ReviewerAgent
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 
 
 @pytest.mark.parametrize("error_code", ["knowledge_support_unverified", None])
@@ -38,7 +38,7 @@ def test_unverified_answer_is_published_partial_with_its_limitation(error_code) 
     codes = [item["code"] for item in report["limitations"]]
     assert report["document_findings"]  # the answer is kept either way
     if error_code:
-        assert report["status"] == "partial"
+        assert has_gaps(report["limitations"])
         assert "knowledge_support_unverified" in codes
     else:
         assert "knowledge_support_unverified" not in codes

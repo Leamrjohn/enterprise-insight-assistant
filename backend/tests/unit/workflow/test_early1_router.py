@@ -12,9 +12,9 @@ def _outcome(status, code=None, hint="stop"):
 
 def _report(**fields):
     return {
-        "status": "partial",
         "confirmed_facts": [],
         "document_findings": [],
+        "limitations": [{"code": "knowledge_unavailable"}],
         **fields,
     }
 

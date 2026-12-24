@@ -7,7 +7,6 @@ from app.modules.workflow.lifecycle.coverage import coverage_points
 READY = {"status": "ready"}
 REPORT = FinalAnalysisReport.model_validate(
     {
-        "status": "completed",
         "executive_summary": "结论。",
         "confirmed_facts": [
             {

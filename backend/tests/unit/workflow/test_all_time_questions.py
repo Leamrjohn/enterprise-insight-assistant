@@ -173,7 +173,6 @@ def test_a_replayed_all_time_query_passes_again_and_the_report_says_so(all_time)
 def test_the_all_time_note_is_not_a_gap_in_the_report():
     metric = {"status": "supported", "time_column": "sales_orders.order_date"}
     report = {
-        "status": "completed",
         "executive_summary": "历史累计销售额 100 元",
         "confirmed_facts": [
             {

@@ -21,6 +21,7 @@ from app.modules.memory.service import (
 from app.modules.organizations.models import CompanyMember
 from app.modules.reviews.service import may_read_sources
 from app.modules.runtime.tools.context import RuntimeContext
+from app.modules.workflow.lifecycle.coverage import without_coverage_opening
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskInputArtifactVersion,
@@ -130,8 +131,8 @@ def report_search(
     )
     found = []
     for task in candidates:
-        summary = ((task.result_data or {}).get("report") or {}).get(
-            "executive_summary", ""
+        summary = without_coverage_opening(
+            ((task.result_data or {}).get("report") or {}).get("executive_summary", "")
         )
         relevance = memory_relevance(arguments["query"], f"{task.question} {summary}")
         # Cheap words first; the permission check runs only on a match.

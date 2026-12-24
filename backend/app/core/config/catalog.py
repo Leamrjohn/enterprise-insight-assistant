@@ -94,6 +94,10 @@ COMMENTS = {
         "文档回答和推断里的经营数字是否只写占位符、由代码填值，其余数字连同单位照抄所引原文；默认关",
         "打开后数字对不上的句子会重写一次（多一次模型调用），仍不对就删掉；打开前先付费对比误删比例",
     ],
+    "REPORT_COVERAGE_OPENING_ENABLED": [
+        "报告开头是否写明本次回答了多少、每个来源有没有依据（按覆盖表生成）；默认关",
+        "打开后有来源不足却没说明的报告会补一条限制，并从完整回答变成部分回答；打开前先付费对比",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

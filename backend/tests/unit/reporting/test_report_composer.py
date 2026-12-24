@@ -4,6 +4,7 @@ from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting import composer, reviewer_agent
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import Limitation, has_gaps
 
 
 def test_composes_completed_report_without_unreviewed_hypothesis_or_boilerplate() -> (
@@ -36,7 +37,7 @@ def test_composes_completed_report_without_unreviewed_hypothesis_or_boilerplate(
         },
     )
 
-    assert report.status == "completed"
+    assert report.complete
     assert report.confirmed_facts[0].data_evidence_ids == ["data-1"]
     assert report.document_citations[0].chunk_id == 42
     assert report.hypotheses == []
@@ -59,7 +60,7 @@ def test_composes_partial_report_when_documents_are_insufficient() -> None:
         knowledge_result={"status": "insufficient_evidence", "evidences": []},
     )
 
-    assert report.status == "partial"
+    assert not report.complete
     assert report.confirmed_facts
     assert report.hypotheses == []
     assert report.limitations[0].code == "insufficient_documents"
@@ -83,7 +84,7 @@ def test_document_only_composer_prepares_a_finding_for_reviewer_validation() -> 
         },
     )
 
-    assert report.status == "completed"
+    assert report.complete
     assert report.limitations == []
     assert report.document_findings[0].citation_chunk_ids == [42]
 
@@ -168,7 +169,9 @@ def test_composes_failed_report_without_data_or_document_evidence() -> None:
         knowledge_result={"status": "failed"},
     )
 
-    assert report.status == "failed"
+    assert report.executive_summary == (
+        "本次未能取得可确认的经营数据，无法形成经营结论。"
+    )
     assert report.confirmed_facts == []
     assert report.recommendations == []
     assert report.limitations
@@ -205,7 +208,7 @@ def test_reviewer_returns_explicit_partial_result_for_refuted_claim() -> None:
 
     assert result.success is True
     assert "不支持该数值断言" in (result.answer or "")
-    assert result.evidence[0]["report"]["status"] == "partial"
+    assert has_gaps(result.evidence[0]["report"]["limitations"])
     assert result.evidence[0]["report"]["confirmed_facts"] == []
 
 
@@ -245,13 +248,12 @@ def test_data_only_answer_that_fails_validation_is_reported_as_partial(
     )
 
     assert result.evidence[0]["answer_validation"]["numbers_valid"] is False
-    assert result.evidence[0]["report"]["status"] == "partial"
+    assert has_gaps(result.evidence[0]["report"]["limitations"])
 
 
 def test_a_partial_summary_claims_evidence_only_when_there_is_some() -> None:
-    assert composer.summary_text("partial", [], [], [], []) == (
+    assert composer.summary_text([], [], [], []) == (
         "未获得可确认的证据，无法形成答案。"
     )
-    assert "已保留可确认的证据" in composer.summary_text(
-        "partial", [object()], [], [], []
-    )
+    gap = Limitation(code="data_empty", message="无数据。", next_step="重试。")
+    assert "已保留可确认的证据" in composer.summary_text([object()], [], [], [gap])
