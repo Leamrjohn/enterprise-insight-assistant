@@ -5,7 +5,7 @@ import math
 import re
 from collections import Counter
 from decimal import Decimal
-from itertools import zip_longest
+from itertools import pairwise, zip_longest
 from typing import LiteralString, TypedDict, cast
 
 import psycopg
@@ -18,7 +18,7 @@ from app.modules.organizations.connections import (
 )
 from app.modules.organizations.models import BusinessDataSource
 from psycopg import sql as psycopg_sql
-from sqlglot import TokenType, exp
+from sqlglot import Token, TokenType, exp
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +34,16 @@ def _apply_row_limit(sql: str, max_rows: int) -> str:
     for frame in statement.find_all(exp.WindowSpec):
         if not frame.args.get("end"):  # "ROWS 6 PRECEDING" is written back in full
             frame.set("end", "CURRENT ROW")
+    for trim in statement.find_all(exp.Trim):
+        if trim.args.get("position") == "BOTH" and not trim.expression:
+            trim.set("position", None)  # the default side, not written back
     # Compared before the cap is added: sqlglot cannot read "ROLLUP (a) LIMIT 5".
     written = statement.sql(dialect="postgres", comments=False)
     if not _reads_the_same(sql, written, statement):
         raise ValueError(
             "SQL 里有无法可靠执行的写法，请改用常见写法："
-            "不用 $$ 或 E'' 字符串、数字下划线、ISO 时间间隔和 date_trunc 的时区参数，"
+            "不用 $$ 或 E'' 字符串、数字下划线、INTERVAL 'P1M' 或 'ago'，"
+            "date_trunc 的时区改写成 列 AT TIME ZONE '时区'，"
             "日期格式用大写（如 'IYYY-IW'），取余写成带括号的 (a % b)，"
             "加减日期用 + INTERVAL '1 day'"
         )
@@ -71,28 +75,23 @@ def _reads_the_same(sql: str, written: str, statement: exp.Select) -> bool:
 
 
 def _anything_dropped(sql: str, written: str) -> bool:
-    """What the parser itself drops never reaches the tree: a third argument of
-    date_trunc, the unit of INTERVAL 'P1M', the rest of 1_000."""
+    """What the parser itself drops never reaches the tree.  The known cases have
+    a rule each; counting what comes back is the net for the others."""
     tokens = sqlglot.tokenize(sql, read="postgres")
+    if _known_loss(tokens):
+        return True
     strings: Counter[str] = Counter()
     words: Counter[str] = Counter()
     for token, following in zip_longest(tokens, tokens[1:]):
         next_type = following.token_type if following else None
         if token.token_type is TokenType.STRING:
             strings[token.text.replace("'", "''")] += 1
-        elif token.token_type is TokenType.NUMBER:
-            if (
-                following
-                and next_type is TokenType.VAR
-                and following.start == token.end + 1
-            ):
-                return True
         elif token.token_type is TokenType.IDENTIFIER or (
             # A function may be written back under another name: now() and so on.
             token.token_type in (TokenType.VAR, TokenType.NAME)
             and next_type is not TokenType.L_PAREN
         ):
-            words.update(_WORD.findall(token.text.lower()))
+            words.update(set(_WORD.findall(token.text.lower())) - _TYPE_WORDS)
     kept = Counter(_WORD.findall(written.lower()))
     return any(kept[word] < count for word, count in words.items()) or any(
         len(re.findall(_same_text(text), written)) < count
@@ -100,6 +99,48 @@ def _anything_dropped(sql: str, written: str) -> bool:
     )
 
 
+def _known_loss(tokens: list[Token]) -> bool:
+    for index, (token, following) in enumerate(pairwise(tokens)):
+        if (
+            # 1_000 is read as 1 AS _000.
+            token.token_type is TokenType.NUMBER
+            and following.token_type is TokenType.VAR
+            and following.start == token.end + 1
+        ) or (
+            # INTERVAL 'P1M' becomes one minute, '1 week ago' one week ahead.
+            token.token_type is TokenType.INTERVAL
+            and following.token_type is TokenType.STRING
+            and _LOSSY_INTERVAL.search(following.text)
+        ):
+            return True
+        # The time zone of date_trunc('day', at, zone) is dropped.
+        if (
+            token.text.lower() == "date_trunc"
+            and following.token_type is TokenType.L_PAREN
+            and _argument_count(tokens[index + 2 :]) > 2
+        ):
+            return True
+    return False
+
+
+def _argument_count(tokens: list[Token]) -> int:
+    """Arguments up to the bracket that closes a call opened just before."""
+    depth = commas = 0
+    for token in tokens:
+        if token.token_type in (TokenType.L_PAREN, TokenType.L_BRACKET):
+            depth += 1
+        elif token.token_type in (TokenType.R_PAREN, TokenType.R_BRACKET):
+            if depth == 0:
+                break
+            depth -= 1
+        elif token.token_type is TokenType.COMMA and depth == 0:
+            commas += 1
+    return commas + 1
+
+
+_LOSSY_INTERVAL = re.compile(r"^\s*[p@]|\bago\s*$", re.IGNORECASE)
+# "timestamp without time zone" comes back as TIMESTAMP, "trim(both from x)" as TRIM(x).
+_TYPE_WORDS = {"without", "zone", "both"}
 _WORD = re.compile(r"\w+")
 
 

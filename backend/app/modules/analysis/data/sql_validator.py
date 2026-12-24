@@ -153,7 +153,7 @@ _DENIED_FUNCTIONS = frozenset(
 )
 
 
-# sqlglot 认识、但会泄露信息（version()、current_user 等）或凭空造出大量行的函数节点
+# sqlglot 认识、但会泄露信息（version()、current_user 等）、凭空造出大量行或被改写的函数节点
 _DENIED_FUNCTION_NODES = tuple(
     getattr(exp, name)
     for name in (
@@ -167,6 +167,7 @@ _DENIED_FUNCTION_NODES = tuple(
         "GenerateDateArray",
         "GenerateSeries",
         "GenerateTimestampArray",
+        "Uuid",  # uuid(x) is written back as a random value
     )
     if hasattr(exp, name)
 )
