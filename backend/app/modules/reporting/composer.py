@@ -6,9 +6,8 @@ from app.modules.analysis.metrics.facts import (
     FACT_ROWS,
     build_confirmed_facts,
     build_data_evidence,
-)
-from app.modules.analysis.metrics.facts import (
-    render_data_fields as _render_data_fields,
+    label_evidence_columns,
+    stated_rows,
 )
 from app.modules.analysis.metrics.facts import (
     render_evidence_purpose as _render_evidence_purpose,
@@ -25,15 +24,15 @@ from app.modules.reporting.schemas import (
 )
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
 
+# Issue #276: what a report says when the documents were searched and are silent.
+# Never a document's name: a report that cites nothing is readable by colleagues
+# who may not read that document.  The names are only in the asker's answer.
+NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
+
 
 def render_evidence_purpose(purpose: object) -> str:
     """Compatibility export for existing Reviewer rendering."""
     return _render_evidence_purpose(purpose)
-
-
-def render_data_fields(columns: list[str], row: list[object]) -> str:
-    """Compatibility export for existing Reviewer rendering."""
-    return _render_data_fields(columns, row)
 
 
 def compose_report(
@@ -54,6 +53,7 @@ def compose_report(
     data_failed = data_result.get("status") == "failed"
     knowledge_failed = knowledge_result.get("status") == "failed"
     unverified = knowledge_result.get("error_code") == "knowledge_support_unverified"
+    confirmed_none = knowledge_result.get("error_code") == "knowledge_confirmed_none"
 
     # P0.5: base composition never auto-wraps knowledge text into unverified
     # causal hypotheses or boilerplate recommendations. Hypotheses are attached
@@ -65,14 +65,17 @@ def compose_report(
         route=route,
         data_failed=data_failed,
         knowledge_failed=knowledge_failed,
+        documents_confirmed_none=confirmed_none,
+        # From the raw results: one cut down to nothing is no evidence, yet was cut.
         truncated=any(
             isinstance(item, dict) and item.get("truncated")
             for item in data_result.get("evidence") or []
         ),
-        rows_listed=FACT_ROWS
-        if any(len(item.rows) > FACT_ROWS for item in data_evidence) and facts
-        else 0,
+        rows_cut=any(item.cut for item in stated_rows(data_evidence)),
         unindexed=len(_unindexed(data_result, knowledge_result)),
+        sentences_removed=(knowledge_result.get("attempts") or {}).get(
+            "sentences_removed", 0
+        ),
         not_reranked="rerank"
         in ((knowledge_result.get("attempts") or {}).get("degraded") or []),
     )
@@ -85,26 +88,76 @@ def compose_report(
                 next_step="请对照所列原文确认后再使用该结论。",
             )
         )
-    status = (
-        "completed"
-        if (facts or document_findings)
-        and not [item for item in limitations if item.code not in NOTE_CODES]
-        else "partial"
-    )
-    if not facts and not document_findings and data_failed and not citations:
-        status = "failed"
-
-    summary = _summary(status, facts, document_findings, hypotheses, limitations)
+    summary = summary_text(facts, document_findings, hypotheses, limitations)
+    if data_failed and not (facts or document_findings or citations):
+        summary = "本次未能取得可确认的经营数据，无法形成经营结论。"
+    if confirmed_none and route == "knowledge_only":
+        summary = f"{NOT_IN_DOCUMENTS}。"
     return FinalAnalysisReport(
-        status=status,
         executive_summary=summary,
         confirmed_facts=facts,
         hypotheses=hypotheses,
         recommendations=[],
-        data_evidence=data_evidence,
+        data_evidence=label_evidence_columns(data_evidence),
         document_citations=citations,
         document_findings=document_findings,
         limitations=limitations,
+    )
+
+
+CAUSE_PREFIX = "可能原因（待核验）："
+UNVERIFIED_PREFIX = "可能原因（未核验）："
+UNVERIFIED_LIMITATION = Limitation(
+    code="hypothesis_unverified",
+    message="标为“未核验”的可能原因没有经过证据复核，只核对了它所列的事实和引用确实存在。",
+    next_step="稍后重新提问，或对照所列原文和数据自行确认。",
+)
+
+
+def with_hypotheses(
+    report: FinalAnalysisReport, hypotheses: list[Hypothesis]
+) -> dict[str, list]:
+    """The update that leaves only these hypotheses, and what still rests on them."""
+    kept = {hypothesis.hypothesis_id for hypothesis in hypotheses}
+    return {
+        "hypotheses": hypotheses,
+        "recommendations": [
+            item
+            for item in report.recommendations
+            if set(item.basis_hypothesis_ids) <= kept
+            and (kept or item.kind != "direction")
+        ],
+    }
+
+
+def keep_unverified_hypothesis(
+    report: FinalAnalysisReport, knowledge_answer: str
+) -> FinalAnalysisReport:
+    """Decision 41: no evidence review took place, so the cause stays, marked so.
+
+    The same words must not also stand as a document finding, which reads as
+    confirmed.
+    """
+    hypothesis = Hypothesis(
+        hypothesis_id="hypothesis-1",
+        statement=f"{UNVERIFIED_PREFIX}{knowledge_answer.strip()}",
+        related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
+        citation_chunk_ids=[
+            citation.chunk_id for citation in report.document_citations
+        ],
+        support_level="low",
+        unverified=True,
+    )
+    limitations = [*report.limitations, UNVERIFIED_LIMITATION]
+    return report.model_copy(
+        update={
+            "executive_summary": summary_text(
+                report.confirmed_facts, [], [hypothesis], limitations
+            ),
+            "document_findings": [],
+            "limitations": limitations,
+            **with_hypotheses(report, [hypothesis]),
+        }
     )
 
 
@@ -116,7 +169,8 @@ def apply_reviewed_hypothesis(
 ) -> FinalAnalysisReport:
     """Attach or drop a causal hypothesis deterministically from semantic review.
 
-    When semantic review is absent (disabled or failed), no hypothesis is added.
+    When semantic review is absent (disabled or failed), no hypothesis is added
+    here; keep_unverified_hypothesis covers the questions that ask for a cause.
     Fact and citation IDs always come from the verified report, never model text.
     """
     if semantic_review is None:
@@ -131,10 +185,8 @@ def apply_reviewed_hypothesis(
                 next_step="核验指标口径与文档时间/对象范围后重新分析。",
             ),
         ]
-        status = "failed" if report.status == "failed" else "partial"
         findings = _uncontradicted_findings(report, semantic_review, knowledge_answer)
-        summary = _summary(
-            status,
+        summary = summary_text(
             report.confirmed_facts,
             findings,
             [],
@@ -142,9 +194,8 @@ def apply_reviewed_hypothesis(
         )
         return report.model_copy(
             update={
-                "status": status,
                 "executive_summary": summary,
-                "hypotheses": [],
+                **with_hypotheses(report, []),
                 "document_findings": findings,
                 "document_citations": report.document_citations if findings else [],
                 "limitations": limitations,
@@ -152,7 +203,6 @@ def apply_reviewed_hypothesis(
         )
     if (
         (verdict != "supported" and verdict != "weak")
-        or report.status == "failed"
         or not report.confirmed_facts
         or not report.document_citations
         or not isinstance(knowledge_answer, str)
@@ -161,7 +211,7 @@ def apply_reviewed_hypothesis(
         return report
     hypothesis = Hypothesis(
         hypothesis_id="hypothesis-1",
-        statement=f"可能原因（待核验）：{knowledge_answer.strip()}",
+        statement=f"{CAUSE_PREFIX}{knowledge_answer.strip()}",
         related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
         citation_chunk_ids=[
             citation.chunk_id for citation in report.document_citations
@@ -170,8 +220,7 @@ def apply_reviewed_hypothesis(
         verdict=verdict,
     )
     hypotheses = [hypothesis]
-    summary = _summary(
-        report.status,
+    summary = summary_text(
         report.confirmed_facts,
         report.document_findings,
         hypotheses,
@@ -282,12 +331,23 @@ def _limitations(
     route: str | None,
     data_failed: bool,
     knowledge_failed: bool,
+    documents_confirmed_none: bool = False,
     truncated: bool = False,
-    rows_listed: int = 0,
+    rows_cut: bool = False,
     unindexed: int = 0,
+    sentences_removed: int = 0,
     not_reranked: bool = False,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if sentences_removed and citations:
+        # W2-4: a gap, so the report is partial.
+        limitations.append(
+            Limitation(
+                code="document_sentences_removed",
+                message=f"文档回答中有 {sentences_removed} 句话的数字与所引原文对不上，已删去。",
+                next_step="请对照所列原文，或换一种问法重新提问。",
+            )
+        )
     if not_reranked and citations:
         # Decision 55 item 7: a note, not a gap; the excerpts are still sound.
         limitations.append(
@@ -306,12 +366,15 @@ def _limitations(
                 next_step="等资料处理完成后重新提问。",
             )
         )
-    if rows_listed:
+    if rows_cut:
         # N-3: a note, not a gap: the facts list only the first rows.
         limitations.append(
             Limitation(
                 code="facts_first_rows",
-                message=f"确认事实只列出了查询结果的前 {rows_listed} 行，完整结果见数据证据。",
+                message=(
+                    "确认事实和回答只列出了查询结果的前面一部分"
+                    f"（每项查询最多 {FACT_ROWS} 行），其余见数据证据。"
+                ),
                 next_step="需要逐行结论时请缩小范围。",
             )
         )
@@ -340,6 +403,8 @@ def _limitations(
                 else "insufficient_documents",
                 message="文档侧分析未能完成，因此未确认原因。"
                 if knowledge_failed
+                else f"{NOT_IN_DOCUMENTS}，没有可引用的文档证据。"
+                if documents_confirmed_none
                 else "未检索到可引用的文档证据，因此未确认原因。",
                 next_step="请稍后重试。"
                 if knowledge_failed
@@ -349,19 +414,18 @@ def _limitations(
     return limitations
 
 
-def _summary(
-    status: str,
+def summary_text(
     facts: list[ConfirmedFact],
     document_findings: list[DocumentFinding],
     hypotheses: list[Hypothesis],
     limitations: list[Limitation],
 ) -> str:
-    if status == "failed":
-        return "本次未能取得可确认的经营数据，无法形成经营结论。"
-    if status == "partial" and not (facts or document_findings or hypotheses):
+    if not (facts or document_findings or hypotheses):
         return "未获得可确认的证据，无法形成答案。"
-    if status == "partial":
+    if any(item.code not in NOTE_CODES for item in limitations):
         return "已保留可确认的证据，但资料不足或执行受限，未作确定性归因。"
+    if hypotheses and all(hypothesis.basis == "data" for hypothesis in hypotheses):
+        return "已确认经营数据事实；可能原因仅依据数据推断，待进一步核验。"
     if hypotheses:
         return "已确认经营数据事实；文档提供了待进一步核验的可能原因。"
     if document_findings:

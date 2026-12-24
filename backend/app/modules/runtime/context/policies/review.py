@@ -32,6 +32,23 @@ REVIEW_PLAN = ContextPolicy(
     on_over_budget="reject",
 )
 
+# W2-3: the call that proposes causes.  Refused rather than shortened: a cause
+# must not rest on facts the model saw only half of.
+WRITE_INFERENCES = ContextPolicy(
+    node="write_inferences",
+    version="write_inferences/1",
+    budget_tokens=4000,
+    output_reserve_tokens=1024,
+    sections={
+        "facts": SectionRule(required=True),
+        "passages": SectionRule(),
+        "document_answer": SectionRule(),
+        "system": SectionRule(required=True),
+        "question": SectionRule(required=True),
+    },
+    on_over_budget="reject",
+)
+
 REVIEW_SQL = ContextPolicy(
     node="review_sql",
     version="review_sql/2",

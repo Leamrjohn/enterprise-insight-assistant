@@ -62,20 +62,40 @@ class CompletionDecision:
 EMPTY_REPORT_REASON = "insufficient_evidence_empty_report"
 
 
-def _confirmed_none(report: FinalAnalysisReport, data_result: dict | None) -> bool:
-    return (
-        (data_result or {}).get("error_code") == "no_matching_records"
-        and not report.confirmed_facts
-        and not report.document_findings
-    )
+def _confirmed_none(
+    report: FinalAnalysisReport,
+    data_result: dict | None,
+    knowledge_result: dict | None,
+) -> str | None:
+    """Why the answer is a confirmed "none", or None when it is not one."""
+    data = data_result or {}
+    if report.confirmed_facts or report.document_findings:
+        return None
+    if data.get("error_code") == "no_matching_records":
+        return "no_matching_records"
+    # Silent documents answer only a question for documents alone: data that
+    # failed or fell short may still hold the answer.
+    if (
+        data.get("status") in (None, "not_run")
+        and (knowledge_result or {}).get("error_code") == "knowledge_confirmed_none"
+    ):
+        return "knowledge_confirmed_none"
+    return None
 
 
-def report_has_answer(report: FinalAnalysisReport, data_result: dict | None) -> bool:
+def report_has_answer(
+    report: FinalAnalysisReport,
+    data_result: dict | None,
+    knowledge_result: dict | None = None,
+) -> bool:
     """False for a report that only lists limitations (codex #2241).  Confirming
-    that no record matches is an answer."""
+    that nothing matches is an answer."""
     return bool(
-        report.confirmed_facts or report.document_findings or report.hypotheses
-    ) or _confirmed_none(report, data_result)
+        report.confirmed_facts
+        or report.document_findings
+        or report.hypotheses
+        or _confirmed_none(report, data_result, knowledge_result)
+    )
 
 
 def decide_completion(
@@ -91,6 +111,7 @@ def decide_completion(
     suspected_data_present: bool = False,
     terminal_reason: object = None,
     data_result: dict | None = None,
+    knowledge_result: dict | None = None,
 ) -> CompletionDecision:
     """Keep worker completion separate from publication of a validated report."""
     outcome = _registered(terminal_outcome)
@@ -138,7 +159,13 @@ def decide_completion(
             render_mode=render_mode,
             suspected_data_present=suspected_data_present,
         )
-        if report is not None and company_id is not None
+        if report is not None
+        and company_id is not None
+        # Neither source gave anything: there is nothing to approve.
+        and not (
+            review_status == "failed"
+            and not report_has_answer(report, data_result, knowledge_result)
+        )
         else None
     )
     if review_reason is not None:
@@ -154,7 +181,9 @@ def decide_completion(
     # ran out of model budget or time with a reviewed result (W0-4).  Never a
     # full answer; checked after the deterministic gate and the review hold so a
     # stop never publishes what they would not (W0-4).
-    empty_report = report is not None and not report_has_answer(report, data_result)
+    empty_report = report is not None and not report_has_answer(
+        report, data_result, knowledge_result
+    )
     if terminal_reason in STOPPED_EARLY_REASONS:
         # Decision 42 step 2a: incomplete without an answer; with one the task is
         # completed and answer_result says the answer is partial.  The stop reason
@@ -178,9 +207,7 @@ def decide_completion(
             "report",
             EMPTY_REPORT_REASON,
         )
-    if review_status == "partial" or (
-        report is not None and report.status == "partial"
-    ):
+    if review_status == "partial" or (report is not None and not report.complete):
         # Codex #2202: a reviewed partial reply delivered an answer even without
         # a report.  Decision 42 step 2a-2: completed, with a partial answer.
         return CompletionDecision(
@@ -211,6 +238,31 @@ def decide_completion(
     assert_never(outcome)  # failed, cancelled, needs_clarification returned above
 
 
+def approved_decision(
+    report: FinalAnalysisReport,
+    data_result: dict | None,
+    knowledge_result: dict | None,
+) -> CompletionDecision:
+    """What approving a held draft publishes (codex #2181): the report's own result,
+    not a rerun of decide_completion, which would hold the draft for review again.
+
+    Step 2a-2: completed even if partial (answer_result says so), but approving a
+    report without an answer does not make it one.
+    """
+    ended = (
+        "completed"
+        if report_has_answer(report, data_result, knowledge_result)
+        else "incomplete"
+    )
+    return CompletionDecision(
+        ended,
+        ended,
+        "published" if report.complete else "published_partial",
+        "report",
+        "report_validated" if report.complete else "report_partial",
+    )
+
+
 def _registered(
     terminal_outcome: object,
 ) -> TerminalOutcome | Literal["unregistered"] | None:
@@ -239,6 +291,7 @@ def answer_result(
     outcome: object,
     report: FinalAnalysisReport | None,
     data_result: dict | None,
+    knowledge_result: dict | None = None,
 ) -> dict | None:
     """The answer the user received, or None while nothing final reached them.
 
@@ -271,9 +324,10 @@ def answer_result(
     elif decision.report_location == "none":
         kind, reason = "cannot_answer", decision.reason_code
     elif report is not None and decision.report_location == "report":
-        if _confirmed_none(report, data_result):
-            kind, reason = "confirmed_none", "no_matching_records"
-        elif not report_has_answer(report, data_result):
+        none_reason = _confirmed_none(report, data_result, knowledge_result)
+        if none_reason is not None:
+            kind, reason = "confirmed_none", none_reason
+        elif not report_has_answer(report, data_result, knowledge_result):
             kind, reason = "cannot_answer", EMPTY_REPORT_REASON
         elif decision.publication == "published_partial":
             kind, reason = "partial_answer", decision.reason_code

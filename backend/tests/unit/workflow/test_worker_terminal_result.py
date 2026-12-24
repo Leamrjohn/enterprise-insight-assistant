@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 from app.modules.workflow.schemas import TaskOut
 
 
@@ -439,7 +439,6 @@ def _save_company_report(
         lambda _db, *, task, reason_code: created.append((task.id, reason_code)),
     )
     report = {
-        "status": "completed",
         "executive_summary": "经营数据确认下降，原因仍需人工复核。",
         "confirmed_facts": [
             {
@@ -522,7 +521,7 @@ def test_worker_holds_a_formal_report_built_on_suspected_data_for_review(
     assert record.report is None
     assert record.result_data["render_mode"] == "report"
     assert record.result_data["render_reason"] == "auto_anomaly"
-    assert record.result_data["report_draft"]["status"] == "completed"
+    assert not has_gaps(record.result_data["report_draft"]["limitations"])
     assert record.result_data["review"] == {
         "status": "pending",
         "reason_code": "suspected_data_formal_report",

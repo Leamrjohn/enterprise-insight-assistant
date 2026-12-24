@@ -36,22 +36,22 @@ from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.query_validation import assess_query_result
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
-    SQL_ALIAS_RULE,
     SQL_DATE_RULE,
     SQL_NO_WRITE_RULE,
     SQL_NUMERIC_ASSERTION_RULE,
     SQL_PURPOSE_RULE,
+    column_name_rule,
     metric_contract_lines,
     metric_ref_rule,
     suspected_data_instruction,
 )
 from app.modules.analysis.data.tool_agent import (
-    DATA_TOOLS,
     DescribeTableArgs,
     ReportInsufficientArgs,
     RunSqlArgs,
     _table_detail,
     _table_details_block,
+    data_tool_specs,
     summarize_rows,
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
@@ -161,7 +161,6 @@ ACTION_LOOP_TOOLS: tuple[ToolDefinition, ...] = (
     ),
 )
 
-_DATA_BY_NAME = {d.name: ToolSpec.from_definition(d) for d in DATA_TOOLS}
 _KNOWLEDGE_BY_NAME = {d.name: ToolSpec.from_definition(d) for d in KNOWLEDGE_TOOLS}
 _ACTION_CONTROL_SPECS = tuple(ToolSpec.from_definition(d) for d in ACTION_LOOP_TOOLS)
 
@@ -209,7 +208,7 @@ def _build_system_prompt(
         lines.extend(
             [
                 "",
-                SQL_ALIAS_RULE,
+                column_name_rule(),
                 SQL_PURPOSE_RULE,
                 SQL_NO_WRITE_RULE,
                 "",
@@ -671,10 +670,11 @@ class ActionLoopAgent:
             data_helper=data_helper,
         )
 
+        data_specs = {spec.name: spec for spec in data_tool_specs()}
         specs: list[ToolSpec] = []
         handlers: dict[str, Callable[[BaseModel], ToolReply]] = {}
         if self._catalog is not None:
-            specs.extend([_DATA_BY_NAME["describe_table"], _DATA_BY_NAME["run_sql"]])
+            specs.extend([data_specs["describe_table"], data_specs["run_sql"]])
             handlers["describe_table"] = cast(
                 Callable[[BaseModel], ToolReply], session.describe_table
             )
@@ -694,7 +694,7 @@ class ActionLoopAgent:
             specs.append(spec)
             handlers[spec.name] = direct_handlers[spec.name]
 
-        specs.extend([*_ACTION_CONTROL_SPECS, _DATA_BY_NAME["report_insufficient"]])
+        specs.extend([*_ACTION_CONTROL_SPECS, data_specs["report_insufficient"]])
         handlers["finish_analysis"] = cast(
             Callable[[BaseModel], ToolReply], session.finish_analysis
         )

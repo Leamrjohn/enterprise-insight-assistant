@@ -19,7 +19,9 @@ from app.modules.memory.service import (
     select_planner_memories,
 )
 from app.modules.organizations.models import CompanyMember
+from app.modules.reviews.service import may_read_sources
 from app.modules.runtime.tools.context import RuntimeContext
+from app.modules.workflow.lifecycle.coverage import without_coverage_opening
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskInputArtifactVersion,
@@ -50,7 +52,7 @@ def memory_search(
 def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) -> bool:
     """True only if the caller may read this task's report now.
 
-    All four must hold (the user's rule, T11b):
+    All five must hold (the user's rule, T11b, and 5):
     1. task.company_id is context.company_id;
     2. task.status is in FINISHED and task.result_data holds a "report";
     3. every document the report cites (report["document_citations"], each
@@ -58,7 +60,9 @@ def report_readable(db: Session, context: RuntimeContext, task: AnalysisTask) ->
        current role (CompanyMember, as in documents.readable_document_ids);
        a citation without a document_id cannot be checked, so it denies;
     4. if the task used any attachment (AnalysisTaskInputArtifactVersion rows
-       of task.id), the caller is the task's own user (task.user_id).
+       of task.id), the caller is the task's own user (task.user_id);
+    5. the caller may read the documents behind it that it no longer cites
+       (reviews.service.may_read_sources).
     """
     return report_readable_by(
         db, company_id=context.company_id, actor_id=context.actor_id, task=task
@@ -94,6 +98,10 @@ def report_readable_by(
     )
     if document_ids - visible:  # some cited document is not readable now
         return False
+    if not may_read_sources(
+        db, task=task, report=result_data["report"], user_id=actor_id
+    ):
+        return False
     used_attachment = (
         db.query(AnalysisTaskInputArtifactVersion.task_id)
         .filter(AnalysisTaskInputArtifactVersion.task_id == task.id)
@@ -123,8 +131,8 @@ def report_search(
     )
     found = []
     for task in candidates:
-        summary = ((task.result_data or {}).get("report") or {}).get(
-            "executive_summary", ""
+        summary = without_coverage_opening(
+            ((task.result_data or {}).get("report") or {}).get("executive_summary", "")
         )
         relevance = memory_relevance(arguments["query"], f"{task.question} {summary}")
         # Cheap words first; the permission check runs only on a match.
@@ -145,14 +153,33 @@ def report_search(
 
 
 def _render(report: dict[str, Any]) -> str:
+    advice, directions = [], []
+    for item in report.get("recommendations") or []:
+        (directions if item.get("kind") == "direction" else advice).append(item)
     sections = [f"摘要：{report.get('executive_summary', '')}"]
     for title, items, field in (
+        # First, so that cutting a long export never hides what the report lacks.
+        ("限制", report.get("limitations"), "message"),
         ("已确认事实", report.get("confirmed_facts"), "statement"),
         ("假设", report.get("hypotheses"), "statement"),
-        ("建议", report.get("recommendations"), "action"),
-        ("限制", report.get("limitations"), "message"),
+        ("建议", advice, "action"),
+        ("待验证方向", directions, "action"),
     ):
-        lines = [f"- {item[field]}" for item in items or [] if item.get(field)]
+        lines = [
+            f"- {item[field]}"
+            + (
+                "（未核验）"
+                if item.get("unverified") and "未核验" not in item[field]
+                else ""
+            )
+            + (
+                f"（验证方法：{item['verification_metric']}）"
+                if items is directions
+                else ""
+            )
+            for item in items or []
+            if item.get(field)
+        ]
         if lines:
             sections.append(f"{title}：\n" + "\n".join(lines))
     return "\n\n".join(sections)

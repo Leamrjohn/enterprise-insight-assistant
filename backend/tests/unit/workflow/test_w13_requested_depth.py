@@ -20,7 +20,6 @@ WORKFLOW_RESULT = {
     "review_result": {
         "review_status": "completed",
         "report": {
-            "status": "completed",
             "executive_summary": "已完成。",
             "confirmed_facts": [
                 {

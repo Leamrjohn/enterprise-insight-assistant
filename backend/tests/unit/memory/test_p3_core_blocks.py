@@ -354,7 +354,6 @@ def test_memory_forget_scrubs_write_operation_plaintext_while_keeping_undo(
         result_data={
             "report": FinalAnalysisReport.model_validate(
                 {
-                    "status": "completed",
                     "executive_summary": sensitive,
                     "confirmed_facts": [
                         {

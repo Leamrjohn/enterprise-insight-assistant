@@ -35,7 +35,8 @@ from app.modules.memory.models import AnalysisMemory, MemoryAuditEvent
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
-from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.reporting.schemas import FinalAnalysisReport, is_review_text
+from app.modules.runtime.context_budget import first_facts
 from app.modules.workflow.models import AnalysisTask
 from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import event as sa_event
@@ -74,12 +75,25 @@ class MemoryTransitionError(ValueError):
     """The requested change is not allowed from the memory's current status."""
 
 
+def without_review_text(content: dict) -> dict:
+    """What a memory may show: not the review model's words, which can repeat a
+    document the report no longer cites (source_document_ids lists citations)."""
+    return {
+        **content,
+        "limitations": [
+            item
+            for item in content.get("limitations") or []
+            if not is_review_text(item.get("code"))
+        ],
+    }
+
+
 def _planner_memory_payload(row: AnalysisMemory) -> dict:
     return {
         "memory_id": row.id,
         "source_task_id": row.source_task_id,
         "memory_type": row.memory_type,
-        "content": row.content,
+        "content": without_review_text(row.content or {}),
     }
 
 
@@ -823,14 +837,11 @@ def structured_subject_key(company_id: int, subject: MemorySubject) -> str:
 def memory_importance(report: FinalAnalysisReport) -> float:
     """How much a memory should weigh in ranking, 0..1, decided by code (R4 M3).
 
-    From 0.5: completed +0.2, partial -0.2; both data and document evidence
+    From 0.5: complete +0.2, otherwise -0.2; both data and document evidence
     +0.1; any document finding with qualifications +0.1.
     """
     importance = 0.5
-    if report.status == "completed":
-        importance += 0.2
-    elif report.status == "partial":
-        importance -= 0.2
+    importance += 0.2 if report.complete else -0.2
     if report.data_evidence and report.document_citations:
         importance += 0.1
     if any(finding.qualifications for finding in report.document_findings):
@@ -876,7 +887,7 @@ def persist_report_memory(
         company_id is None
         or task.status not in PERSISTABLE_MEMORY_STATUSES
         or task.stage != "completed"
-        or report.status != answered
+        or ("completed" if report.complete else "partial") != answered
         or not report.confirmed_facts
     ):
         return None
@@ -896,7 +907,9 @@ def persist_report_memory(
     if existing is not None:
         return existing
     content = {
-        "confirmed_facts": [fact.model_dump() for fact in report.confirmed_facts],
+        "confirmed_facts": first_facts(
+            [fact.model_dump() for fact in report.confirmed_facts]
+        ),
         "limitations": [limitation.model_dump() for limitation in report.limitations],
     }
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
@@ -989,7 +1002,7 @@ def persist_report_memory(
         # The filter values join the words, so the code (EAST) is findable (M13).
         search_vector=memory_search_vector(
             *search_words(
-                " ".join(fact.statement for fact in report.confirmed_facts)
+                " ".join(fact["statement"] for fact in content["confirmed_facts"])
                 + " "
                 + " ".join(
                     e.split("=", 1)[1] for e in (subject.entities if subject else ())
@@ -997,7 +1010,7 @@ def persist_report_memory(
             )
         ),
         source_document_ids=_source_document_ids(db, report),
-        confidence=0.9 if report.status == "completed" else 0.6,
+        confidence=0.9 if report.complete else 0.6,
         importance=memory_importance(report),
         business_valid_until=valid_until,
         expires_at=expires_at,

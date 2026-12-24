@@ -64,6 +64,20 @@ def has_loose_citation(text: str) -> bool:
     return _LOOSE_CITATION.search(_without_titles(text)) is not None
 
 
+def document_title(name: str | None) -> str | None:
+    """《name》 when an uploader's file name is safe to print in an answer, else None."""
+    title = f"《{name}》"
+    if (
+        not name
+        or not name.isprintable()
+        or not _BOOK_TITLE.fullmatch(title)
+        or citation_ids(title)
+        or has_unparsed_citation(title)
+    ):
+        return None
+    return title
+
+
 # What is left after parsed citations are removed but still looks like one
 # (第100段, 100-102, a typo'd bracket, {来源：100}, [来源](100)): refused rather than
 # silently ignored. Brackets are wide, words stay narrow so 资料来源 prose passes.
@@ -80,4 +94,11 @@ def has_unparsed_citation(text: str) -> bool:
     # The loose net too: words between marker and number ({来源：文档100}, [doc100]).
     return bool(
         _UNPARSED_CITATION.search(remainder) or _LOOSE_CITATION.search(remainder)
+    )
+
+
+def has_citation(text: str) -> bool:
+    """Any reference written into prose, whether or not a parser can read it."""
+    return bool(
+        citation_ids(text) or has_loose_citation(text) or has_unparsed_citation(text)
     )

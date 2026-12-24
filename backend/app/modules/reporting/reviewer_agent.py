@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 
 from app.core.exceptions import (
     PermanentModelError,
@@ -9,6 +10,7 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
+from app.modules.analysis.metrics.facts import build_data_evidence, stated_rows
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.reporting.citation_patterns import (
     citation_ids,
@@ -16,23 +18,38 @@ from app.modules.reporting.citation_patterns import (
     has_unparsed_citation,
 )
 from app.modules.reporting.composer import (
+    CAUSE_PREFIX,
+    UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
-    render_data_fields,
+    keep_unverified_hypothesis,
     render_evidence_purpose,
+    with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
+from app.modules.reporting.inference import (
+    add_inferences,
+    attach_inferences,
+    inferences_for_review,
+)
 from app.modules.reporting.numeric_validation import validate_numbers
+from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.qualification import resolve_references
 from app.modules.reporting.schema_validation import validate_schema
 from app.modules.reporting.schemas import (
     DocumentQualification,
     FinalAnalysisReport,
+    Hypothesis,
     Limitation,
 )
-from app.modules.reporting.semantic_review import EvidenceSemanticReview
+from app.modules.reporting.semantic_review import (
+    EvidenceSemanticReview,
+    InferenceReview,
+)
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.runtime.model_governance import ModelBudgetExceeded, retry_round_fits
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -44,37 +61,39 @@ _SUPPORT_LEVEL_LABELS = {
 
 
 def _format_data_result(data_result: dict) -> str | None:
-    evidences = data_result.get("evidence") or []
-    if not evidences:
-        return None
+    """The answer's data text: the same rows as the report's confirmed facts.
 
+    The notes carry no digits: the number check only knows the query's values.
+    """
     rendered_evidences = []
-    for evidence in evidences:
-        assessment = evidence.get("result_assessment")
-        if isinstance(assessment, dict) and assessment.get("status") != "supported":
-            continue
-        metric_assessment = evidence.get("metric_assessment")
-        if (
-            isinstance(metric_assessment, dict)
-            and metric_assessment.get("status") != "supported"
-        ):
-            continue
-        claim_assessment = evidence.get("claim_assessment")
-        if isinstance(claim_assessment, dict) and claim_assessment.get("status") in {
-            "refuted",
-            "irrelevant",
-        }:
-            continue
-        columns = evidence.get("columns") or []
-        rows = evidence.get("rows") or []
-        purpose = render_evidence_purpose(evidence.get("purpose"))
-        if not columns or not rows:
+    for evidence, rows, cut, derived in stated_rows(build_data_evidence(data_result)):
+        purpose = render_evidence_purpose(evidence.purpose)
+        if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue
-        rendered_rows = [render_data_fields(columns, row) for row in rows]
-        rendered_evidences.append(f"数据查询（{purpose}）：{'；'.join(rendered_rows)}")
+        text = f"数据查询（{purpose}）：{'；'.join(rows)}"
+        if cut:
+            text += "\n以上只列出了查询结果的前面一部分，其余见数据证据。"
+        if evidence.truncated:
+            text += "\n查询结果超过系统上限，只保留了前面一部分，结论只基于这些行。"
+        if derived:
+            text += f"\n计算得出：{''.join(derived)}"
+        rendered_evidences.append(text)
 
     return "\n".join(rendered_evidences) or None
+
+
+def _hypothesis_lines(hypotheses: list[Hypothesis]) -> str:
+    lines = []
+    for hypothesis in hypotheses:
+        label = "未核验"
+        if not hypothesis.unverified:
+            label = f"待核验，支持度：{_SUPPORT_LEVEL_LABELS[hypothesis.support_level]}"
+        if hypothesis.basis == "data":
+            label += "，仅依据数据"
+        text = hypothesis.statement.removeprefix(CAUSE_PREFIX)
+        lines.append(f"可能原因（{label}）：{text.removeprefix(UNVERIFIED_PREFIX)}")
+    return "\n".join(lines)
 
 
 def _review_metadata(
@@ -93,16 +112,27 @@ def _validate_final_answer(
     data_result: dict,
     knowledge_evidences: list[dict],
     citation_validator: Callable[..., tuple[bool, list[int]]] | None,
+    searched: str = "",
 ) -> tuple[bool, dict]:
-    """Run deterministic guards after composition, before exposing model-derived text."""
+    """Run deterministic guards after composition, before exposing model-derived text.
+
+    ``searched`` is the sentence code wrote about the searched documents: a year in
+    a document's name is no business figure, so only the number check skips it.
+    """
     citation_required = bool(knowledge_evidences)
     schema_valid, schema_errors = validate_schema(
         answer,
         len(knowledge_evidences),
         citation_required=citation_required,
     )
+    # W2-3: sentences code computed are taken out whole.  Their numbers never join
+    # the values an answer may use, or a share of 5.8% would vouch for a made-up 6%.
+    checked = answer.replace(searched, "") if searched else answer
+    for item in stated_rows(build_data_evidence(data_result)):
+        for sentence in item.derived:
+            checked = checked.replace(sentence, " ")
     numbers_valid, number_errors = validate_numbers(
-        answer,
+        checked,
         data_result,
         knowledge_evidences=knowledge_evidences,
     )
@@ -287,6 +317,50 @@ def _verbatim_document_qualifications(
     return qualifications
 
 
+def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> AgentOutput:
+    """W2-3: the reviewed output plus the proposals that survive, or it unchanged.
+
+    Added last, so that nothing a model proposed can change what the review and the
+    checks above decided about the facts and the documents.
+    """
+    metadata = output.evidence[0] if output.evidence else {}
+    checks = metadata.get("answer_validation") or {}
+    try:
+        report = FinalAnalysisReport.model_validate(metadata.get("report"))
+    except ValidationError:
+        return output  # the gate before publication refuses it as it always did
+    if (
+        not report.confirmed_facts
+        or not all(
+            checks.get(key)
+            for key in ("schema_valid", "numbers_valid", "citations_valid")
+        )
+        # The writer read these passages.  A report that no longer cites them opens
+        # to colleagues who may not read them, so nothing written from them stays.
+        or not {item.chunk_id for item in proposed.document_citations}
+        <= {item.chunk_id for item in report.document_citations}
+    ):
+        return output
+    review = metadata.get("semantic_review") or {}
+    added = add_inferences(
+        report,
+        proposed,
+        [
+            InferenceReview.model_validate(item)
+            for item in review.get("inference_reviews") or []
+        ],
+        documents_contradicted=review.get("hypothesis_verdict") == "contradicted",
+    )
+    # Their references and numbers were checked one by one against what each cites
+    # (attach_inferences); the text before them passed the checks above.
+    lines = _hypothesis_lines(added.hypotheses[len(report.hypotheses) :])
+    return replace(
+        output,
+        answer=f"{output.answer}\n{lines}" if lines else output.answer,
+        evidence=[{**metadata, "report": added.model_dump(mode="json")}],
+    )
+
+
 class ReviewerAgent(Agent):
     """检查多个 Agent 的结果是否存在冲突，不直接生成新结论"""
 
@@ -334,16 +408,86 @@ class ReviewerAgent(Agent):
             knowledge_result=knowledge_result,
             route=plan.get("route"),
         )
+        proposed = self._propose_inferences(input, report)
+        output = self._review(input, report, proposed)
+        if proposed is None or not output.success:
+            return output
+        return _with_inferences(output, proposed)
+
+    def _propose_inferences(
+        self, input: AgentInput, report: FinalAnalysisReport
+    ) -> FinalAnalysisReport | None:
+        """The report with what a model proposes, checked by code; None: nothing."""
+        plan = input.context.get("plan") or {}
+        if (
+            not input.context.get("inference_writer_enabled")
+            or not input.context.get("semantic_review_enabled")
+            or plan.get("analysis_depth") != "diagnostic"
+            or _is_document_question(plan)
+            or not report.confirmed_facts
+            or _unsupported_claim_reason(input.context.get("data_result") or {})
+            # This call, the review and its one repair; tokens at the p90 per call
+            # (_TOKENS_PER_CALL in smart_router).  The review matters more.
+            or not retry_round_fits({"reviewer": 3}, 9_600)
+        ):
+            return None
+        if self._semantic_reviewer is None:
+            self._semantic_reviewer = SemanticReviewService()
+        knowledge_result = input.context.get("knowledge_result") or {}
+        figures = (
+            fact_figures(input.context.get("data_result") or {})
+            if input.context.get("number_placeholders_enabled")
+            else None
+        )
+        try:
+            draft = self._semantic_reviewer.write_inferences(
+                question=input.question,
+                report=report,
+                document_answer=(
+                    knowledge_result.get("answer") or ""
+                    if report.document_citations
+                    else ""
+                ),
+                figures=figures,
+            )
+        except (
+            PermanentModelError,
+            RetryableModelError,
+            StructuredOutputError,
+            ContextBudgetExceeded,
+            ModelBudgetExceeded,
+        ) as error:
+            logger.warning(
+                "Inferences not written", extra={"error_type": type(error).__name__}
+            )
+            return None
+        proposed = attach_inferences(report, draft, figures)
+        return proposed if proposed.hypotheses else None
+
+    def _review(
+        self,
+        input: AgentInput,
+        report: FinalAnalysisReport,
+        proposed: FinalAnalysisReport | None,
+    ) -> AgentOutput:
+        data_result = input.context.get("data_result") or {}
+        knowledge_result = input.context.get("knowledge_result") or {}
+        plan = input.context.get("plan") or {}
         raw_incomplete = plan.get("action_loop_incomplete_reason")
         incomplete_reason = (
             raw_incomplete
             if isinstance(raw_incomplete, str) and raw_incomplete.strip()
             else None
         )
-        if incomplete_reason is not None and report.status != "failed":
+        # Neither source gave anything: there is nothing further to qualify.
+        nothing_found = data_result.get("status") == "failed" and not (
+            report.confirmed_facts
+            or report.document_findings
+            or report.document_citations
+        )
+        if incomplete_reason is not None and not nothing_found:
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "limitations": [
                         *report.limitations,
                         Limitation(
@@ -370,8 +514,21 @@ class ReviewerAgent(Agent):
                     plan=plan,
                     data_result=data_result,
                     knowledge_result=knowledge_result,
-                    report=report.model_dump(mode="json"),
+                    # The review model still reads the word it was evaluated with.
+                    report={
+                        "status": "failed"
+                        if nothing_found
+                        else "completed"
+                        if report.complete
+                        else "partial",
+                        **report.model_dump(mode="json"),
+                    },
                     memories_used=input.context.get("planner_memory"),
+                    **(
+                        {"inferences": inferences_for_review(proposed)}
+                        if proposed
+                        else {}
+                    ),
                 )
             except (
                 PermanentModelError,
@@ -393,12 +550,17 @@ class ReviewerAgent(Agent):
                     raise
                 semantic_review = None
                 semantic_review_error = f"证据语义复核未完成: {error}"
+            except ModelBudgetExceeded as error:
+                # W2-3: writing causes may have spent what the review needed; an
+                # extra must not cost the task its answer.
+                if not input.context.get("inference_writer_enabled"):
+                    raise
+                semantic_review_error = f"证据语义复核未完成: {error}"
             else:
                 semantic_review_error = None
-                if semantic_review.verdict != "supported" and report.status != "failed":
+                if semantic_review.verdict != "supported" and not nothing_found:
                     report = report.model_copy(
                         update={
-                            "status": "partial",
                             "limitations": [
                                 *report.limitations,
                                 *_semantic_limitations(semantic_review),
@@ -413,6 +575,11 @@ class ReviewerAgent(Agent):
         knowledge_failed = knowledge_result.get("status") == "failed"
         knowledge_evidences = knowledge_result.get("evidences") or []
         knowledge_answer = knowledge_result.get("answer")
+        searched = (
+            knowledge_result["attempts"]["searched"]["statement"]
+            if knowledge_result.get("error_code") == "knowledge_confirmed_none"
+            else ""
+        )
         citation_chunk_ids = [
             evidence["chunk_id"]
             for evidence in knowledge_evidences
@@ -509,7 +676,6 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         "limitations": [
                             *report.limitations,
                             Limitation(
@@ -559,7 +725,6 @@ class ReviewerAgent(Agent):
             # its documents were only checked for real citations.
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "limitations": [
                         *report.limitations,
                         Limitation(
@@ -570,6 +735,53 @@ class ReviewerAgent(Agent):
                     ],
                 }
             )
+        if (
+            semantic_review is None
+            and data_summary
+            and report.confirmed_facts
+            and plan.get("analysis_depth") == "diagnostic"
+            and not _is_document_question(plan)
+            and isinstance(knowledge_answer, str)
+            and knowledge_answer.strip()
+            and report.document_citations
+            # Each sentence was checked against its chunks; without that nothing
+            # at all has judged this text.
+            and (knowledge_result.get("attempts") or {}).get("support_checked")
+        ):
+            kept = keep_unverified_hypothesis(report, knowledge_answer)
+            citations_text = " ".join(
+                f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
+            )
+            answer = (
+                f"{data_summary}\n{_hypothesis_lines(kept.hypotheses)}\n"
+                f"文档引用：{citations_text}"
+            )
+            valid, validation = _validate_final_answer(
+                answer=answer,
+                question=input.question,
+                user_id=input.user_id,
+                data_result=data_result,
+                knowledge_evidences=knowledge_evidences,
+                citation_validator=self._citation_validator,
+            )
+            # Not valid: go on as before this rule, which drops the document half.
+            if valid:
+                return AgentOutput(
+                    success=True,
+                    answer=answer,
+                    evidence=[
+                        _review_metadata(
+                            kept,
+                            review_status="partial",
+                            data_available=True,
+                            knowledge_available=True,
+                            citation_chunk_ids=citation_chunk_ids,
+                            limitations=[item.message for item in kept.limitations],
+                            answer_validation=validation,
+                            **semantic_metadata,
+                        )
+                    ],
+                )
         if (
             review_enabled
             and (
@@ -583,8 +795,7 @@ class ReviewerAgent(Agent):
         ):
             report = report.model_copy(
                 update={
-                    "status": "partial",
-                    "hypotheses": [],
+                    **with_hypotheses(report, []),
                     "document_findings": [],
                     "document_citations": [],
                     "limitations": [
@@ -647,7 +858,6 @@ class ReviewerAgent(Agent):
             # not still list facts or conclusions.
             report = report.model_copy(
                 update={
-                    "status": "partial",
                     "confirmed_facts": [],
                     "hypotheses": [],
                     "recommendations": [],
@@ -680,12 +890,8 @@ class ReviewerAgent(Agent):
                 f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
             )
             if report.hypotheses:
-                support_label = _SUPPORT_LEVEL_LABELS[
-                    report.hypotheses[0].support_level
-                ]
                 answer = (
-                    f"{data_summary}\n"
-                    f"可能原因（待核验，支持度：{support_label}）：{knowledge_answer}\n"
+                    f"{data_summary}\n{_hypothesis_lines(report.hypotheses)}\n"
                     f"文档引用：{citations_text}"
                 )
             else:
@@ -705,8 +911,7 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
-                        "hypotheses": [],
+                        **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
                         "limitations": [
@@ -754,7 +959,6 @@ class ReviewerAgent(Agent):
                 # A failed deterministic check must never publish as completed.
                 report = report.model_copy(
                     update={
-                        "status": "partial",
                         "limitations": [
                             *report.limitations,
                             Limitation(
@@ -796,7 +1000,7 @@ class ReviewerAgent(Agent):
                 else "未检索到足够的文档证据，未对原因作出结论。"
             )
             # 提前-1: the question may not be about a decline.
-            answer = f"{data_summary}\n无法根据现有文档说明原因。"
+            answer = f"{data_summary}\n{searched or '无法根据现有文档说明原因。'}"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
@@ -804,6 +1008,7 @@ class ReviewerAgent(Agent):
                 data_result=data_result,
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
+                searched=searched,
             )
             return AgentOutput(
                 success=True,
@@ -837,7 +1042,7 @@ class ReviewerAgent(Agent):
             ]
             document_prefix = (
                 "文档说明："
-                if _is_document_question(plan) and report.status == "completed"
+                if _is_document_question(plan) and report.complete
                 else "文档线索（尚未由当前经营数据验证）："
             )
             answer = f"{document_prefix}{knowledge_answer}\n文档引用：{citations_text}"
@@ -854,8 +1059,7 @@ class ReviewerAgent(Agent):
             if not valid:
                 report = report.model_copy(
                     update={
-                        "status": "partial",
-                        "hypotheses": [],
+                        **with_hypotheses(report, []),
                         "document_findings": [],
                         "document_citations": [],
                         "limitations": [
@@ -875,7 +1079,7 @@ class ReviewerAgent(Agent):
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status=report.status,
+                        review_status="completed" if report.complete else "partial",
                         data_available=False,
                         knowledge_available=True,
                         citation_chunk_ids=citation_chunk_ids,
@@ -953,7 +1157,7 @@ class ReviewerAgent(Agent):
             )
 
         if knowledge_answer and not knowledge_failed:
-            answer = "未检索到可验证引用，无法根据现有文档形成原因判断。"
+            answer = searched or "未检索到可验证引用，无法根据现有文档形成原因判断。"
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
@@ -961,6 +1165,7 @@ class ReviewerAgent(Agent):
                 data_result=data_result,
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
+                searched=searched,
             )
             return AgentOutput(
                 success=True,

@@ -85,7 +85,6 @@ def test_a_completed_report_may_state_its_assumptions():
     assumption = time_assumption({"metrics": [{"latest": "2025-12-31"}]})
     limitations = assumption_limitations([assumption])
     report = {
-        "status": "completed",
         "executive_summary": "华南区利润最低。",
         "confirmed_facts": [
             {
@@ -101,5 +100,8 @@ def test_a_completed_report_may_state_its_assumptions():
         "assumption"
     )
     # An assumption is not a gap: it cannot make a report partial on its own.
-    with pytest.raises(ValueError, match="partial"):
-        FinalAnalysisReport.model_validate({**report, "status": "partial"})
+    assert FinalAnalysisReport.model_validate(report).complete
+    with pytest.raises(ValueError, match="partial 状态必须说明"):
+        FinalAnalysisReport.model_validate(
+            {**report, "schema_version": "1.2", "status": "partial"}
+        )

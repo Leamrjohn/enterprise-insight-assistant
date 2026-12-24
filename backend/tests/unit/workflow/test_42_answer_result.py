@@ -88,7 +88,6 @@ def test_a_validated_report_is_a_full_answer() -> None:
 
 def test_a_partial_report_is_a_partial_answer() -> None:
     report = _report(
-        status="partial",
         limitations=[
             {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}
         ],
@@ -109,7 +108,6 @@ EMPTY = {"error_code": "no_matching_records", "status": "insufficient_evidence"}
 
 def _empty_report(**fields):
     return _report(
-        status="partial",
         confirmed_facts=[],
         data_evidence=[],
         limitations=[

@@ -31,6 +31,18 @@
     "variables": [],
     "sha256": "cc28c937b11f876f6df897caa1d7f02e042d606a8481c42601ce5b3bf4adada1"
   },
+  "knowledge.number_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/number_rule.md",
+    "variables": [],
+    "sha256": "703a0924646270b012b6da917c1380cf944465a7c6b7b01a508489a099978f7b"
+  },
+  "knowledge.number_repair": {
+    "version": "1.0.0",
+    "file": "knowledge/number_repair.md",
+    "variables": [],
+    "sha256": "5824055c8b814672a93df3f82f56c12015ff8c0d9585071971f6a6cf37440ccb"
+  },
   "review.plan_system": {
     "version": "1.1.0",
     "file": "review/plan_system.md",
@@ -63,6 +75,24 @@
     "file": "review/evidence_memory_rule.md",
     "variables": [],
     "sha256": "ad0bc076affdcee5bbf7f0e9ab3d3ce38ce893796725974d010fd9cbaca21107"
+  },
+  "review.evidence_inference_rule": {
+    "version": "1.0.0",
+    "file": "review/evidence_inference_rule.md",
+    "variables": [],
+    "sha256": "4c04148b51401c241cff21200d98a1253ecd300723a885ee77ed45238d4419b8"
+  },
+  "review.inference_system": {
+    "version": "1.0.0",
+    "file": "review/inference_system.md",
+    "variables": [],
+    "sha256": "154b000bc79ea65f2dd0e8a5843afbc6524baeb91e25272548b716d7cb9ae307"
+  },
+  "review.inference_number_rule": {
+    "version": "1.0.0",
+    "file": "review/inference_number_rule.md",
+    "variables": [],
+    "sha256": "4997081b80f0e5da4961e62c2554bb2bf80f099eae2821809bc18326dfab7b31"
   },
   "conversation.state_extract": {
     "version": "1.0.0",

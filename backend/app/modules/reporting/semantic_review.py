@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 HypothesisVerdict = Literal["supported", "weak", "contradicted", "none"]
 HypothesisSupportLevel = Literal["low", "medium", "high"]
@@ -26,6 +26,14 @@ class ContradictedMemory(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class InferenceReview(BaseModel):
+    """One verdict on an inference or a direction (W2-3), by its id."""
+
+    id: str
+    verdict: Literal["supported", "weak", "contradicted", "irrelevant"]
+    support_level: HypothesisSupportLevel = "low"
+
+
 class EvidenceSemanticReview(BaseModel):
     verdict: Literal["supported", "partial", "unsupported"]
     reason: str = Field(min_length=1, max_length=500)
@@ -39,10 +47,23 @@ class EvidenceSemanticReview(BaseModel):
     contradicted_memories: list[ContradictedMemory] = Field(
         default_factory=list, max_length=8
     )
-    # shortcut: 候选假设扩展为多条时改为按 hypothesis_id 的列表。
+    # On the document answer read as a cause; inference_reviews judges the others.
     hypothesis_verdict: HypothesisVerdict = "none"
     # A1 (#1987): with a contradicted hypothesis, which sentences of the
     # document answer ("A" plus their number) conflict with the data; the others
     # stay as document findings.
     contradicted_answer_refs: list[str] = Field(default_factory=list, max_length=16)
     hypothesis_support_level: HypothesisSupportLevel = "low"
+    inference_reviews: list[InferenceReview] = Field(default_factory=list)
+
+    @field_validator("inference_reviews", mode="before")
+    @classmethod
+    def drop_malformed_inference_reviews(cls, value: object) -> list[object]:
+        """A bad item costs its inference the review, not the report the whole one."""
+        kept = []
+        for item in value if isinstance(value, list) else []:
+            try:
+                kept.append(InferenceReview.model_validate(item))
+            except ValidationError:
+                continue
+        return kept

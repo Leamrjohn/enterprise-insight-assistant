@@ -22,6 +22,7 @@ from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import has_gaps
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ACTION_LOOP_NODE_NAME,
@@ -439,7 +440,7 @@ def test_early_stop_with_partial_evidence_forces_partial_report_with_limitation(
     meta = reviewed.evidence[0]
     assert meta["review_status"] == "partial"
     report = meta["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert any(lim["code"] == "action_loop_incomplete" for lim in report["limitations"])
 
 

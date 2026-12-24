@@ -538,7 +538,6 @@ def test_a_budget_stopped_round_never_publishes_a_full_answer(
     terminal = _stopped_for_budget(monkeypatch, rejected_by)["terminal_result"]
     report = FinalAnalysisReport.model_validate(
         {
-            "status": "completed",
             "executive_summary": "已完成。",
             "confirmed_facts": [
                 {
@@ -686,7 +685,10 @@ def test_failed_data_is_partial_only_when_reviewed_documents_remain() -> None:
             "data_result": {"status": "failed"},
             "knowledge_result": {"status": "ready"},
             "review_result": {
-                "report": {"status": "partial", "document_findings": findings}
+                "report": {
+                    "document_findings": findings,
+                    "limitations": [{"code": "data_unavailable"}],
+                }
             },
         }
         return smart_router_node(state)["terminal_result"]["outcome"]

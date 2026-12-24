@@ -13,7 +13,7 @@ from typing import Any, cast
 
 from app.core import tracing
 from app.core.celery_app import celery_app
-from app.core.config.snapshot import task_config_scope
+from app.core.config.snapshot import runtime_settings, task_config_scope
 from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.logging import (
     execution_attempt_id_context,
@@ -87,6 +87,8 @@ from app.modules.workflow.delivery.outbox import create_conversation_summary_eve
 from app.modules.workflow.lifecycle.coverage import (
     TaskCoveragePoint,
     coverage_points,
+    with_coverage_limitations,
+    with_coverage_opening,
 )
 from app.modules.workflow.lifecycle.execution import (
     ClaimedExecution,
@@ -105,10 +107,11 @@ from app.modules.workflow.lifecycle.execution import (
     transition_execution,
 )
 from app.modules.workflow.lifecycle.publication import (
+    STOPPED_EARLY_REASONS,
     CompletionDecision,
     answer_result,
+    approved_decision,
     decide_completion,
-    report_has_answer,
 )
 from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
@@ -740,6 +743,53 @@ def _save_coverage(
         logger.exception("Task %s published without its coverage", record.id)
 
 
+def _report_coverage(
+    record: AnalysisTask,
+    workflow_result: dict[str, Any],
+    report: FinalAnalysisReport | None,
+) -> list[dict[str, Any]]:
+    """What the report opens with; empty when that is off.  Optional like the rows."""
+    if report is None or not runtime_settings().report_coverage_opening_enabled:
+        return []
+    try:
+        return coverage_points(
+            question=record.question, workflow_result=workflow_result, report=report
+        )
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        logger.exception("Task %s published without its coverage opening", record.id)
+        return []
+
+
+def _opening_kind(
+    result_data: dict[str, Any],
+    report: FinalAnalysisReport,
+    decision: CompletionDecision,
+    review_result: dict[str, Any],
+) -> str | None:
+    """The answer kind the report opens with; a draft's is what approval publishes."""
+    data_result = result_data.get("data_result")
+    knowledge_result = result_data.get("knowledge_result")
+    terminal = result_data.get("terminal_result") or {}
+    answer = result_data["answer_result"]
+    if decision.report_location == "report_draft":
+        answer = answer_result(
+            decision=approved_decision(report, data_result, knowledge_result),
+            outcome=terminal.get("outcome"),
+            report=report,
+            data_result=data_result,
+            knowledge_result=knowledge_result,
+        )
+    kind = (answer or {}).get("kind")
+    if kind == "full_answer" and (
+        review_result.get("review_status") == "partial"
+        or terminal.get("reason") in STOPPED_EARLY_REASONS
+    ):
+        return "partial_answer"  # approval forgets why the draft was cut short
+    return kind
+
+
 def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
     """P0.5: the user's display preference and the company's review policy.
 
@@ -847,6 +897,10 @@ def _save_workflow_result(
     if workflow_result.get("state_extraction") is not None:
         result_data["state_extraction"] = workflow_result["state_extraction"]
 
+    points = _report_coverage(record, workflow_result, report)
+    if report is not None and points:
+        report = with_coverage_limitations(report, points)
+
     # P0.5: render mode first, because the review policy reads it.
     suspected_data_present = report is not None and any(
         limitation.code == "suspected_data" for limitation in report.limitations
@@ -880,6 +934,7 @@ def _save_workflow_result(
         render_mode=render_mode,
         suspected_data_present=suspected_data_present,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
     task_status = decision.task_status
     attempt_status = decision.attempt_status
@@ -890,7 +945,13 @@ def _save_workflow_result(
         outcome=(terminal_result or {}).get("outcome"),
         report=report,
         data_result=workflow_result.get("data_result"),
+        knowledge_result=workflow_result.get("knowledge_result"),
     )
+    if report is not None and points:
+        report = with_coverage_opening(
+            report, points, _opening_kind(result_data, report, decision, review_result)
+        )
+        result_data["report"] = report.model_dump(mode="json")
     error_message = (
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
     )
@@ -978,41 +1039,25 @@ def _publish_approved_draft(
         db, task_id=record.id, company_id=record.company_id, report=draft
     )
     report = validate_report(draft, allowed_chunk_ids=allowed_chunk_ids)
-    if report.status not in ("completed", "partial"):
-        raise ValueError("approved review draft is not a publishable report")
     result_data.pop("review_publish_only", None)
     held_state = result_data.pop(HELD_STATE_KEY, None)
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
     result_data["publication"] = {
-        "decision": "published"
-        if report.status == "completed"
-        else "published_partial",
+        "decision": "published" if report.complete else "published_partial",
         "report_location": "report",
         "reason_code": "human_review_approved",
     }
-    # Decision 42 step 1 (codex #2181): the approved report's own result, not a
-    # rerun of decide_completion, which would hold the draft for review again.
-    # Step 2a-2: completed even if partial (answer_result says so), but approving a
-    # report without an answer does not make it one.
-    ended = (
-        "completed"
-        if report_has_answer(report, result_data.get("data_result"))
-        else "incomplete"
-    )
-    approved = CompletionDecision(
-        ended,
-        ended,
-        "published" if report.status == "completed" else "published_partial",
-        "report",
-        "report_validated" if report.status == "completed" else "report_partial",
+    approved = approved_decision(
+        report, result_data.get("data_result"), result_data.get("knowledge_result")
     )
     result_data["answer_result"] = answer_result(
         decision=approved,
         outcome=(result_data.get("terminal_result") or {}).get("outcome"),
         report=report,
         data_result=result_data.get("data_result"),
+        knowledge_result=result_data.get("knowledge_result"),
     )
     summary = result_data.get("answer") or report.executive_summary
     if not finish_execution(

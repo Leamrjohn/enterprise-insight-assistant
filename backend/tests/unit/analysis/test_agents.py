@@ -21,6 +21,7 @@ from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import has_gaps
 from app.modules.reporting.semantic_review import (
     EvidenceSemanticReview,
     SQLSemanticReview,
@@ -1492,7 +1493,7 @@ def test_reviewer_model_hides_data_that_does_not_support_the_question():
     assert result.success is True
     assert "客户编号为1" not in (result.answer or "")
     assert result.evidence[0]["review_status"] == "partial"
-    assert result.evidence[0]["report"]["status"] == "partial"
+    assert has_gaps(result.evidence[0]["report"]["limitations"])
 
 
 def test_reviewer_returns_partial_when_document_retrieval_failed():
@@ -1676,7 +1677,9 @@ def test_reviewer_returns_structured_failed_report_when_sources_both_failed():
 
     assert result.success is True
     assert result.evidence[0]["review_status"] == "failed"
-    assert result.evidence[0]["report"]["status"] == "failed"
+    assert result.evidence[0]["report"]["executive_summary"] == (
+        "本次未能取得可确认的经营数据，无法形成经营结论。"
+    )
 
 
 def test_reviewer_returns_failed_report_when_data_failed_and_document_evidence_is_insufficient():
@@ -1701,7 +1704,9 @@ def test_reviewer_returns_failed_report_when_data_failed_and_document_evidence_i
     )
 
     assert result.success is True
-    assert result.evidence[0]["report"]["status"] == "failed"
+    assert result.evidence[0]["report"]["executive_summary"] == (
+        "本次未能取得可确认的经营数据，无法形成经营结论。"
+    )
 
 
 def test_reviewer_combines_data_and_document_evidence():
@@ -1737,7 +1742,7 @@ def test_reviewer_combines_data_and_document_evidence():
     assert result.evidence[0]["review_status"] == "complete"
     assert result.evidence[0]["citation_chunk_ids"] == [42]
     report = result.evidence[0]["report"]
-    assert report["status"] == "completed"
+    assert not has_gaps(report["limitations"])
     assert report["confirmed_facts"][0]["data_evidence_ids"] == ["data-1"]
     assert report["document_citations"][0]["chunk_id"] == 42
     assert report["hypotheses"] == []

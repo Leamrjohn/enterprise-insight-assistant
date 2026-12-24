@@ -5,6 +5,7 @@ import pytest
 from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import has_gaps
 
 READY = {
     "status": "ready",
@@ -61,7 +62,7 @@ def test_nothing_else_to_publish_goes_to_the_worker_retry():
 )
 def test_other_failures_still_withhold_the_unreviewed_answer(error, code):
     report = _review("knowledge_only", NOT_RUN, error, code).evidence[0]["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert report["document_findings"] == []
 
 

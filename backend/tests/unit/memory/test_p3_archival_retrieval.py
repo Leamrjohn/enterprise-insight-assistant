@@ -128,7 +128,6 @@ def _add_memory(
 def _sample_report(statement: str) -> FinalAnalysisReport:
     return FinalAnalysisReport.model_validate(
         {
-            "status": "completed",
             "executive_summary": statement,
             "confirmed_facts": [
                 {

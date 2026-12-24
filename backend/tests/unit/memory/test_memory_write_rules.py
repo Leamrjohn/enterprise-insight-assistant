@@ -18,6 +18,7 @@ from app.modules.reporting.schemas import (
     DocumentFinding,
     DocumentQualification,
     FinalAnalysisReport,
+    Limitation,
     MetricAssessment,
 )
 
@@ -29,7 +30,9 @@ def _report(status, *, data=False, documents=False, qualified=False):
         qualifications=[DocumentQualification.model_construct()] if qualified else []
     )
     return FinalAnalysisReport.model_construct(
-        status=status,
+        limitations=[]
+        if status == "completed"
+        else [Limitation.model_construct(code="data_empty")],
         data_evidence=[DataEvidence.model_construct()] if data else [],
         document_citations=[DocumentCitation.model_construct()] if documents else [],
         document_findings=[finding],
@@ -92,7 +95,6 @@ EAST = ("customers.region_code=EAST", "sales_orders.status=delivered")
 def _metric_report(*refs, sqls=None):
     sqls = sqls or [EAST_SQL] * len(refs)
     return FinalAnalysisReport.model_construct(
-        status="completed",
         data_evidence=[
             DataEvidence.model_construct(
                 sql=sql,

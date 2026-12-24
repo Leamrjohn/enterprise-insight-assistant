@@ -8,9 +8,11 @@ sees why a statement was refused; it never sees or sets the company scope.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import cast
 
+from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -34,7 +36,6 @@ from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.data.query_validation import assess_query_result
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
-    SQL_ALIAS_RULE,
     SQL_DATE_RULE,
     SQL_NO_WRITE_RULE,
     SQL_NUMERIC_ASSERTION_RULE,
@@ -42,6 +43,7 @@ from app.modules.analysis.data.sql_generation import (
     _catalog_contains_column,
     _evaluation_scope_instruction,
     _required_concepts_instruction,
+    column_name_rule,
     metric_contract_lines,
     metric_ref_rule,
     suspected_data_instruction,
@@ -167,6 +169,31 @@ DATA_TOOLS: tuple[ToolDefinition, ...] = (
 DATA_TOOL_SPECS = [ToolSpec.from_definition(definition) for definition in DATA_TOOLS]
 
 
+def _with_machine_names(spec: ToolSpec) -> ToolSpec:
+    """W2-6: run_sql's example and errors must not ask for Chinese aliases."""
+    if spec.name != "run_sql":
+        return spec
+    return replace(
+        spec,
+        example={
+            **spec.example,
+            "sql": "SELECT SUM(o.total_amount) AS revenue FROM sales_orders o",
+            "query_contract": {**_CONTRACT_EXAMPLE, "expected_columns": ["revenue"]},
+        },
+        common_errors=tuple(
+            "结果列没有用英文机器名" if error == "结果列没有用中文别名" else error
+            for error in spec.common_errors
+        ),
+    )
+
+
+def data_tool_specs() -> list[ToolSpec]:
+    """What the running task's model reads; the flag is frozen with the task."""
+    if runtime_settings().sql_machine_column_names_enabled:
+        return [_with_machine_names(spec) for spec in DATA_TOOL_SPECS]
+    return DATA_TOOL_SPECS
+
+
 def summarize_rows(
     columns: list[str], rows: list, *, max_rows: int = MAX_ROWS_SHOWN
 ) -> dict:
@@ -212,7 +239,7 @@ def build_data_tool_prompt(
             "公司范围、权限和 SQL 校验都由系统负责，你不需要也不能指定。",
             "run_sql 失败时会告诉你原因，请据此修改；同样的错误不要重复提交。",
             "不要猜测字段含义或枚举值；可用表无法回答时调用 report_insufficient。",
-            SQL_ALIAS_RULE,
+            column_name_rule(),
             SQL_PURPOSE_RULE,
             SQL_NO_WRITE_RULE,
             "",
@@ -569,7 +596,7 @@ class ToolCallingDataAgent(DataAgent):
             ),
             user_prompt=self._user_prompt(input, session),
             policy=LoopPolicy(
-                specs=(*DATA_TOOL_SPECS, *direct_specs), limits=self._limits
+                specs=(*data_tool_specs(), *direct_specs), limits=self._limits
             ),
             handlers={**session.handlers, **direct_handlers},
         )

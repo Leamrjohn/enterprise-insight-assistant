@@ -34,13 +34,14 @@ def test_a_cut_result_is_partial_and_says_so():
     report = _report(
         {"purpose": "排名", "columns": ["n"], "rows": [[1]], "truncated": True}
     )
-    assert report.status == "partial"
+    assert not report.complete
     assert "data_rows_truncated" in {item.code for item in report.limitations}
 
 
-def test_a_whole_top_ten_is_completed_with_a_first_rows_note():
+@pytest.mark.parametrize(("count", "noted"), [(10, False), (25, True)])
+def test_a_whole_result_is_completed_and_notes_unlisted_rows(count, noted):
     report = _report(
-        {"purpose": "前十名", "columns": ["n"], "rows": [[i] for i in range(10)]}
+        {"purpose": "排名", "columns": ["n"], "rows": [[i] for i in range(count)]}
     )
-    assert report.status == "completed"
-    assert "facts_first_rows" in {item.code for item in report.limitations}
+    assert report.complete
+    assert ("facts_first_rows" in {i.code for i in report.limitations}) is noted

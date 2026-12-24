@@ -3,6 +3,7 @@
 import logging
 from functools import partial
 
+from app.core.config.snapshot import runtime_settings
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting.citation_validation import validate_citations
@@ -70,6 +71,13 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
         reviewer_context["retry_context"] = state["retry_context"]
     if state.get("semantic_review_enabled"):
         reviewer_context["semantic_review_enabled"] = True
+        # Without a review nothing could tell a good cause from a bad one.
+        reviewer_context["inference_writer_enabled"] = (
+            runtime_settings().inference_writer_enabled
+        )
+        reviewer_context["number_placeholders_enabled"] = (
+            runtime_settings().number_placeholders_enabled
+        )
     if state.get("planner_memory"):
         reviewer_context["planner_memory"] = state["planner_memory"]
     with model_node_scope("reviewer"):
@@ -92,7 +100,9 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
             if key.endswith("_valid")
         ):
             review_outcome = "validation_failed"
-        elif isinstance(report, dict) and report.get("status") == "failed":
+        elif (
+            isinstance(report, dict) and review_result.get("review_status") == "failed"
+        ):
             review_outcome = "exhausted"
         elif review_result.get("review_status") in {"complete", "completed"}:
             review_outcome = "passed"

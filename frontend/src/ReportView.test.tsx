@@ -8,7 +8,6 @@ import { ReportView } from "./App";
 import type { Report, Task } from "./types";
 
 const report = {
-  status: "completed",
   executive_summary: "华东区销售额为 100 万元。",
   confirmed_facts: [{ fact_id: "fact-1", statement: "华东区销售额为 100 万元。", data_evidence_ids: ["data-1"] }],
   hypotheses: [],
@@ -49,6 +48,26 @@ describe("ReportView render mode (P0.5)", () => {
     expect(screen.getByRole("heading", { name: "经营分析结果" })).toBeTruthy();
     expect(screen.getByText(/这是诊断类问题/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "展开完整报告" })).toBeNull();
+  });
+
+  it("marks an unreviewed cause and lists directions apart from advice (W2-3)", () => {
+    const withCauses = {
+      ...report,
+      hypotheses: [{ statement: "可能原因（未核验）：大客户未续约。", support_level: "low", unverified: true, reasoning: "续约日期已过" }],
+      recommendations: [
+        { action: "跟进续约", rationale: "续约停滞", priority: "high", kind: "action" },
+        { action: "核对续约进度", rationale: "可能影响销售额", priority: "medium", kind: "direction", verification_metric: "比较续约前后的销售额" },
+      ],
+    } as unknown as Report;
+    render(<ReportView report={withCauses} task={task({})} />);
+
+    const group = (title: string) => screen.getByRole("heading", { name: title }).parentElement!.textContent;
+    expect(group("可能原因")).toContain("未核验");
+    expect(group("可能原因")).not.toContain("支持度");
+    expect(group("可能原因")).toContain("续约日期已过");
+    expect(group("建议行动")).not.toContain("核对续约进度");
+    expect(group("待验证方向")).toContain("核对续约进度");
+    expect(group("待验证方向")).toContain("验证方法：比较续约前后的销售额");
   });
 
   it("keeps the old full-report view for tasks finished before P0.5", () => {

@@ -9,6 +9,7 @@ from app.modules.reporting.reviewer_agent import (
     _format_data_result,
     _verbatim_document_qualifications,
 )
+from app.modules.reporting.schemas import has_gaps
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
 
 
@@ -224,7 +225,7 @@ def test_reviewer_skips_model_semantic_review_when_all_evidence_is_insufficient(
 
     assert result.success is True
     assert result.evidence[0]["review_status"] == "partial"
-    assert result.evidence[0]["report"]["status"] == "partial"
+    assert has_gaps(result.evidence[0]["report"]["limitations"])
     validation = result.evidence[0]["answer_validation"]
     assert validation["schema_valid"] is True
     assert validation["numbers_valid"] is True
@@ -338,7 +339,7 @@ def test_reviewer_publishes_a_supported_document_finding_with_a_verbatim_qualifi
     )
 
     report = result.evidence[0]["report"]
-    assert report["status"] == "completed"
+    assert not has_gaps(report["limitations"])
     assert report["limitations"] == []
     assert report["document_findings"][0]["qualifications"] == [
         {
@@ -377,7 +378,7 @@ def test_document_question_without_semantic_review_is_partial_and_says_so() -> N
 
     report = result.evidence[0]["report"]
     assert "合同到期且客户暂停常规采购" in (result.answer or "")
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert "semantic_review_disabled" in [
         item["code"] for item in report["limitations"]
     ]
@@ -426,7 +427,7 @@ def test_reviewer_discards_a_nonverbatim_document_qualification() -> None:
         )
     )
 
-    assert result.evidence[0]["report"]["status"] == "completed"
+    assert not has_gaps(result.evidence[0]["report"]["limitations"])
     assert result.evidence[0]["report"]["document_findings"][0]["qualifications"] == []
     assert "该客户已正式拒绝续约。" not in (result.answer or "")
 
@@ -538,7 +539,7 @@ def test_knowledge_only_failed_validation_publishes_a_valid_partial() -> None:
     )
 
     report = result.evidence[0]["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert "final_answer_validation_failed" in [
         item["code"] for item in report["limitations"]
     ]
@@ -587,7 +588,7 @@ def test_mixed_question_keeps_confirmed_documents_when_data_is_missing() -> None
     result = _mixed_question_without_data()
     assert "续约一年" in (result.answer or "")
     report = result.evidence[0]["report"]
-    assert report["status"] == "partial"
+    assert has_gaps(report["limitations"])
     assert report["document_findings"]
     assert "data_unavailable" in [item["code"] for item in report["limitations"]]
 

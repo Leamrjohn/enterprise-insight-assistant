@@ -70,7 +70,7 @@ def test_report_accepts_a_task_scoped_attachment_reference_without_persisting_te
     )
 
     serialized = report.model_dump_json()
-    assert report.schema_version == "1.1"
+    assert report.schema_version == "1.3"  # rewritten without its status
     assert "customer cancelled" not in serialized
     assert report.attachment_citations[0].artifact_version_id == 7
 

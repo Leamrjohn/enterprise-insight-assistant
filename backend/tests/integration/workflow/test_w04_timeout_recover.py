@@ -108,7 +108,6 @@ def _kept(chunk_id: int) -> dict:
         "review_result": {
             "review_status": "completed",
             "report": {
-                "status": "completed",
                 "executive_summary": "销售额为 100。",
                 "confirmed_facts": [
                     {
