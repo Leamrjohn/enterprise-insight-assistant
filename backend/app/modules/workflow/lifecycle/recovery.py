@@ -45,6 +45,7 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     # survive a resume; before, they were lost and the report dropped them.
     "assumptions",
     "suspected_data",
+    "points",
 )
 
 _DOWNSTREAM_OF_PLANNING = [
@@ -64,6 +65,7 @@ _DOWNSTREAM_OF_PLANNING = [
     # W1-3a: a new plan starts without the last round's assumption and scope.
     "assumptions",
     "scope_fingerprint",
+    "points",
     # Not suspected_data: the worker loads it from the database for the task
     # (antigravity #2013); clearing it would skip the suspected-data review hold.
 ]

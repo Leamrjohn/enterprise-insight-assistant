@@ -23,6 +23,8 @@ class AgentOutput:
     success: bool
     answer: str | None = None
     plan: dict[str, Any] | None = None
+    # W3-1: the Planner's points, apart from the plan, which goes into later prompts.
+    points: list[dict[str, Any]] = field(default_factory=list)
     evidence: list[dict[str, Any]] = field(default_factory=list)
     # Counts, plus labels such as the reason a tool loop switched routes.
     attempts: dict[str, Any] = field(default_factory=dict)

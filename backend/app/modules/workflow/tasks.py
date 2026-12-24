@@ -86,6 +86,7 @@ from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.delivery.outbox import create_conversation_summary_event
 from app.modules.workflow.lifecycle.coverage import (
     TaskCoveragePoint,
+    coverage_by_point,
     coverage_points,
     with_coverage_limitations,
     with_coverage_opening,
@@ -729,7 +730,7 @@ def _save_coverage(
         with db.begin_nested():
             db.add_all(
                 TaskCoveragePoint(task_id=record.id, company_id=company_id, **point)
-                for point in coverage_points(
+                for point in coverage_by_point(
                     question=record.question,
                     workflow_result=workflow_result,
                     report=report,

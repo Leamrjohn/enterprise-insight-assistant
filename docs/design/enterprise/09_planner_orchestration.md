@@ -40,6 +40,13 @@ Reviewer 之后  router.py:70 choose_next_action：stop / retry / replan
 | 文件过大 | `nodes.py` 982 行 | 难改、难审 |
 | 状态是大字典 | `state.py` 约 39 个键 | 范围字段和中间产物混在一起 |
 
+**拆点和能力卡片（W3-1，`PLANNER_POINTS_ENABLED`，默认关）：**
+- 开关打开时，Planner 会看到每个来源的能力卡片（`analysis/planner/capability.py`，只用任务冻结的授权结果，不写表名和文档名），并把问题拆成最多 5 个点，每个点写需要的来源。
+- 路线只加不减：某个点需要的来源不在 `route` 里就改成 `hybrid`；问文档内容的题除外。规划复核给出的 `route` 说了算。
+- 点放在单独的状态字段 `points`，不写进 `plan`，因为 `plan` 会进后面几次复核的提示词。复核改了 `resolved_question` 就清空。
+- 覆盖表按点写，`position` 从 1 起；没拆点时是 0（整个问题）。每个来源仍只按整个问题查一次，所以一个来源服务几个点时，有依据的行写 `point_not_checked`，查询为空的行写“不足”，不写“确认没有”。
+- 放不下时先去掉卡片，不截短历史。工具路线和动作循环不拆点。
+
 ---
 
 ## 2. 目标规划流水线
