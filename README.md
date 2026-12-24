@@ -14,7 +14,7 @@
 
 - 公司级身份与权限：JWT 登录、成员角色、资源隔离和管理审批。
 - 文档知识库：TXT、Markdown、PDF 上传，异步解析、分块、向量化和 pgvector 检索。
-- 受控经营查询：Schema 快照、查询契约、`sqlglot` AST 校验、只读事务和结果约束。
+- 受控经营查询：Schema 快照、查询契约、`pglast`（PostgreSQL 官方语法）AST 校验、只读事务和结果约束。
 - Agent 工作流：Planner → Data / Knowledge → Reviewer，支持条件路由、澄清和证据不足分支。
 - 可信报告：事实、假设、建议、数据证据、文档引用和限制分别建模并交叉校验。
 - 异步可靠性：Celery、Redis、Outbox、执行租约、Checkpoint、分类重试、取消和幂等发布。
@@ -60,7 +60,7 @@ Redis ── Celery Worker ── LangGraph
 | 异步执行 | Celery、Redis、Outbox |
 | Agent 编排 | LangGraph、结构化模型输出 |
 | 检索 | sentence-transformers、向量检索、Reranker |
-| 经营查询 | `sqlglot`、Schema Snapshot、只读 PostgreSQL |
+| 经营查询 | `pglast`、`sqlglot`、Schema Snapshot、只读 PostgreSQL |
 | 认证 | JWT、Argon2、角色权限 |
 | 前端 | React、TypeScript、Vite |
 | 本地部署 | Docker Compose、PowerShell 运维脚本 |
@@ -217,3 +217,5 @@ docker-compose.yml      本地服务编排
 ## 许可证
 
 当前仓库尚未声明开源许可证。除非仓库所有者补充 LICENSE，否则默认不授予复制、修改或分发许可。
+
+SQL 校验使用的 `pglast` 采用 GPL-3.0-or-later。对外分发本项目的镜像或打包程序之前，需要先确认并满足它的许可要求。

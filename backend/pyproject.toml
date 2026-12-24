@@ -22,6 +22,7 @@ dependencies = [
     "langgraph>=0.2,<2.0",
     "mcp==2.3.0",
     "sqlglot>=25.0,<30.0",
+    "pglast==6.17",
     "jieba==0.42.1",
     "prometheus-client==0.22.1",
     "opentelemetry-sdk==1.45.2",

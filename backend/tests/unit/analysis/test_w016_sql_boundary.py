@@ -17,7 +17,7 @@ CATALOG = SnapshotCatalog.from_snapshot(
                 {"name": "access_token"},
                 {"name": "token_count"},
             ],
-            "orders": [{"name": "id"}, {"name": "user_id"}],
+            "orders": [{"name": "id"}, {"name": "user_id"}, {"name": "user"}],
         },
         "joins": [],
     }
@@ -174,3 +174,158 @@ def test_case_and_whole_row_references_cannot_carry_secrets(sql):
 
 def test_a_column_named_like_an_alias_is_still_a_column():
     _validate("SELECT name FROM users name")
+
+
+REG_TYPES = [
+    "regclass",
+    "regrole",
+    "regproc",
+    "regprocedure",
+    "regtype",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regconfig",
+    "regdictionary",
+    "regcollation",
+]
+
+
+@pytest.mark.parametrize("name", REG_TYPES)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "id::{}",
+        "id::{}::text",
+        "CAST(id AS {})",
+        "CAST(id AS pg_catalog.{})",
+        'id::"{}"',
+        "{} '1'",
+        "{}(id)",
+        "id::{}[]",
+    ],
+)
+def test_object_identifier_types_are_refused(name, form):
+    with pytest.raises(ValueError):
+        _validate(f"SELECT {form.format(name)} FROM orders")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id FROM orders WHERE 'users'::regclass IS NOT NULL",
+        "SELECT o.id FROM orders o JOIN users u ON u.id = o.id::regclass",
+        "WITH a AS (SELECT id::regrole AS x FROM orders) SELECT x FROM a",
+        "SELECT id FROM orders ORDER BY id::regclass",
+        "SELECT id::oid FROM orders",
+        "SELECT id::aclitem FROM orders",
+        "SELECT id::orders FROM orders",
+        "SELECT id::bit(80000000) FROM orders",
+    ],
+)
+def test_only_ordinary_cast_types_pass(sql):
+    with pytest.raises(ValueError, match="类型"):
+        _validate(sql)
+
+
+@pytest.mark.parametrize(
+    "cast",
+    [
+        "text",
+        "varchar(4000)",
+        "char(7)",
+        "int8",
+        "numeric(18, 2)",
+        "double precision",
+        "boolean",
+        "date",
+        "timestamp(0) without time zone",
+        "timestamptz",
+        "interval day to second",
+        "jsonb",
+        "text[]",
+    ],
+)
+def test_ordinary_casts_still_pass(cast):
+    _validate(f"SELECT id::{cast} FROM orders")
+
+
+@pytest.mark.parametrize(
+    "length", ["1001", "10_000_000", "'10000000'", "0x989680", "id"]
+)
+@pytest.mark.parametrize("name", ["char", "character", "bpchar", "nchar"])
+def test_a_padded_type_cannot_be_long(name, length):
+    with pytest.raises(ValueError):
+        _validate(f"SELECT id::{name}({length}) FROM orders")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "format('%s', id)",
+        "format('%200000000s', id)",
+        "space(200000000)",
+        "generate_series(1, 1000000000)",
+        "pg_catalog.generate_series(1, 1000000000)",
+        "date_bin(interval '100000 days', now()::timestamp, id)",
+        "uuid(id)",
+        "unnest(generate_date_array('2020-01-01', '9020-01-01', interval '1 day'))",
+        "unnest(generate_timestamp_array('2020-01-01', '9020-01-01', interval '1 day'))",
+        "json_object('a': 1 RETURNING char(10000000))",
+        "json_objectagg(id: 1 RETURNING char(10000000))",
+        "current_schemas(true)",
+    ],
+)
+def test_amplifying_and_schema_functions_are_refused(call):
+    with pytest.raises(ValueError):
+        _validate(f"SELECT {call} FROM orders")
+    with pytest.raises(ValueError):
+        _validate(f"SELECT o.id FROM orders o JOIN LATERAL {call} AS r(x) ON true")
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "user",
+        "USER",
+        "current_user",
+        "session_user",
+        "system_user",
+        "current_role",
+        "current_catalog",
+        "current_schema",
+    ],
+)
+@pytest.mark.parametrize(
+    "form",
+    [
+        "SELECT {} FROM orders",
+        "SELECT id FROM orders WHERE {} = 'x'",
+        "SELECT 'a' ^@ {} FROM orders",
+        "SELECT date_trunc({}, id) FROM orders",
+        "SELECT r.x FROM orders o JOIN LATERAL {} AS r(x) ON true",
+        "SELECT ({})::text FROM orders",
+    ],
+)
+def test_account_and_database_keywords_are_refused(word, form):
+    with pytest.raises(ValueError):
+        _validate(form.format(word))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT "user" FROM orders',
+        "SELECT o.user FROM orders o",
+        "SELECT id AS user FROM orders",
+        "SELECT id FROM orders WHERE id::text = 'user' -- user",
+    ],
+)
+def test_the_same_words_as_names_or_text_pass(sql):
+    _validate(sql)
+
+
+@pytest.mark.parametrize("value", ["@id", "$1", ":id", "%(id)s"])
+def test_parameters_and_the_abs_operator_are_refused(value):
+    with pytest.raises(ValueError):
+        _validate(f"SELECT {value} FROM orders")
