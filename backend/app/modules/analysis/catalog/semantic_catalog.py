@@ -217,6 +217,22 @@ FILTER_VALUE_DEFINITIONS = {
 }
 
 
+# W3-8 (decision 61): the column that dates a table's rows, and the table's name for
+# users.  Tables without such a column (order lines, dimensions) are left out.
+TIME_COLUMNS: dict[str, tuple[str, str]] = {
+    "sales_orders": ("order_date", "销售订单"),
+    "invoices": ("invoice_date", "发票"),
+    "payments": ("payment_date", "回款"),
+    "shipments": ("shipped_date", "发运单"),
+    "returns": ("return_date", "退货"),
+    "service_tickets": ("opened_date", "售后工单"),
+    "purchase_orders": ("order_date", "采购订单"),
+    "inventory_movements": ("movement_date", "库存变动"),
+    "expense_entries": ("expense_date", "费用"),
+    "monthly_budgets": ("month", "月度预算"),
+    "crm_notes": ("note_date", "客户跟进"),
+}
+
 # Columns whose stored values name a business entity.  Schema discovery reads
 # their distinct values so a question's "华东医疗器械客户009" reaches the SQL
 # prompt as the literal the database holds.  Never people, notes or free text.

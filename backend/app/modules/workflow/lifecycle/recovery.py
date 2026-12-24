@@ -46,6 +46,8 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "assumptions",
     "suspected_data",
     "points",
+    # W3-8: never invalidated: its attempt_id says whether it is this attempt's own.
+    "data_watermark",
 )
 
 _DOWNSTREAM_OF_PLANNING = [

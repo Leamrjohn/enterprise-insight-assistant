@@ -15,6 +15,7 @@ from app.modules.analysis.metrics.facts import (
     build_confirmed_facts,
     build_data_evidence,
 )
+from app.modules.analysis.tool_protocol import Toolset
 from app.modules.documents.models import Documents
 from app.modules.runtime.model_governance import (
     ACTION_LOOP_NODE_NAME,
@@ -28,6 +29,7 @@ from app.modules.workflow.orchestration.nodes.planning_context import (
 from app.modules.workflow.orchestration.router import build_scope_fingerprint
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
+from app.modules.workflow.orchestration.watermark import task_watermark
 from celery.exceptions import SoftTimeLimitExceeded
 
 logger = logging.getLogger(__name__)
@@ -78,7 +80,7 @@ def _frozen_document_titles(state: WorkflowState) -> list[dict[str, Any]]:
         db.close()
 
 
-def _action_loop_node(state: WorkflowState) -> NodeStep:
+def _loop_step(state: WorkflowState, tools: Toolset) -> NodeStep:
     """Run the cross-source action-observation loop when enabled for this company."""
     if state.get("tool_runtime") is None:
         return NodeStep(
@@ -98,7 +100,6 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
         if data_source is not None and isinstance(snapshot_data, dict)
         else None
     )
-    tools = build_toolset("action_loop", state)
     agent = ActionLoopAgent(tools=tools, snapshot_catalog=catalog)
     memory = planning_context(state)
     with model_node_scope(ACTION_LOOP_NODE_NAME):
@@ -215,6 +216,16 @@ def _action_loop_node(state: WorkflowState) -> NodeStep:
             or "本次分析未能获取足够证据，请稍后重试。",
         },
     )
+
+
+def _action_loop_node(state: WorkflowState) -> NodeStep:
+    tools = build_toolset("action_loop", state)
+    watermark = task_watermark(state, tools)  # W3-8: before the data is read
+    step = _loop_step(state, tools)
+    if watermark is not None:
+        update = step.update
+        update["data_watermark"] = watermark
+    return step
 
 
 action_loop_node = run_node("action_loop_node", "planning", _action_loop_node)

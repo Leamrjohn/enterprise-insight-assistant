@@ -577,7 +577,10 @@ def lookup_server(db_session, data_context):
 
 
 def test_every_lookup_is_served_from_the_tasks_data():
-    for name in ("metric_lookup", "dimension_list", "data_freshness"):
+    for name in (
+        *("metric_lookup", "dimension_list", "data_freshness"),
+        "data_watermark",
+    ):
         tool = DEFAULT_TOOLS[name]
         assert isinstance(tool, ServiceTool) and tool.prepare is not None
 

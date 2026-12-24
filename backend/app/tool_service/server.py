@@ -207,6 +207,7 @@ DEFAULT_TOOLS: Mapping[str, ToolHandler | ServiceTool] = {
     "metric_lookup": ServiceTool(prepare=on_task_data(lookups.metric_lookup)),
     "dimension_list": ServiceTool(prepare=on_task_data(lookups.dimension_list)),
     "data_freshness": ServiceTool(prepare=on_task_data(lookups.data_freshness)),
+    "data_watermark": ServiceTool(prepare=on_task_data(lookups.data_watermark)),
     "doc_list": ServiceTool(read=documents.doc_list),
     "doc_read": ServiceTool(read=documents.doc_read),
     "doc_version_diff": ServiceTool(read=documents.doc_version_diff),

@@ -66,6 +66,15 @@ class DataFreshnessOutput(_Output):
     metrics: list[_Coverage]
 
 
+class _Watermark(_Output):
+    latest: str | None
+    rows: int
+
+
+class DataWatermarkOutput(_Output):
+    tables: dict[str, _Watermark]
+
+
 class _DocumentInfo(_Output):
     document_id: int
     name: str

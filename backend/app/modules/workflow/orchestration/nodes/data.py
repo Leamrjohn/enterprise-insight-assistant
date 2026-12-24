@@ -33,6 +33,7 @@ from app.modules.workflow.orchestration.nodes.planning_context import (
 from app.modules.workflow.orchestration.router import RETRYABLE_DATA_CODES
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
+from app.modules.workflow.orchestration.watermark import task_watermark
 
 
 def _run_layer(
@@ -81,7 +82,7 @@ def _asks_all_time(state: WorkflowState) -> bool:
     )
 
 
-def _data_node(state: WorkflowState) -> NodeStep:
+def _query_step(state: WorkflowState, tools: Toolset) -> NodeStep:
     """
     Data 节点：执行 SQL 查询。
 
@@ -92,7 +93,6 @@ def _data_node(state: WorkflowState) -> NodeStep:
 
     data_source = state.get("business_data_source")
     snapshot_data = state.get("schema_catalog")
-    tools = build_toolset("data", state)
     catalog = (
         SnapshotCatalog.from_snapshot(snapshot_data)
         if data_source is not None and snapshot_data is not None
@@ -290,6 +290,16 @@ def _data_node(state: WorkflowState) -> NodeStep:
         ),
         update=update,
     )
+
+
+def _data_node(state: WorkflowState) -> NodeStep:
+    tools = build_toolset("data", state)
+    watermark = task_watermark(state, tools)  # W3-8: before the data is read
+    step = _query_step(state, tools)
+    if watermark is not None:
+        update = step.update
+        update["data_watermark"] = watermark
+    return step
 
 
 data_node = run_node("data_node", "querying_data", _data_node)

@@ -212,7 +212,11 @@ def test_the_data_model_is_offered_the_lookups_when_the_service_runs(monkeypatch
     specs, _handlers = direct_tools(tools)
 
     # T10 + T14: template_query runs on the service; data writes only need the runtime.
-    assert tools.names() == ("sql_query", "template_query", *LOOKUPS, *DATA_WRITES)
+    # W3-8: data_watermark is the worker's own, never offered to the model.
+    assert tools.names() == (
+        *("sql_query", "template_query", *LOOKUPS, "data_watermark"),
+        *DATA_WRITES,
+    )
     assert [spec.name for spec in specs] == [*LOOKUPS, *DATA_WRITES]
 
 
