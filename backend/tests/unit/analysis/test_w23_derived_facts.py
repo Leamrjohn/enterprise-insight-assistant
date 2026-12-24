@@ -99,6 +99,7 @@ def test_a_query_that_may_show_part_of_the_groups_derives_nothing(sql):
         ("DATE '2025-10-01'", "'2025/09/15'"),
         ("DATE '2025-10-01'", "o.due_date"),
         ("o.status = 'delivered'", "o.order_date = '2025-08-03'"),
+        ("o.status = 'delivered'", "o.order_date IN ('3 Aug 2025', '2 Sep 2025')"),
         # Filtered by one date, shown by another: the last month is only a tail.
         ("to_char(o.order_date", "to_char(o.delivered_date"),
         # ISO weeks look like months.

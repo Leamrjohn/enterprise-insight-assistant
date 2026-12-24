@@ -175,6 +175,10 @@ def _whole_months(
                 if not _bounds_whole_months(node, column):
                     return False
                 starts = starts or isinstance(node, (exp.GTE, exp.Between))
+            elif isinstance(node, (exp.EQ, exp.In)):
+                # Single days picked out, however they are written.
+                if column in node.find_all(exp.Column):
+                    return False
             elif (
                 isinstance(node, exp.Literal)
                 and _LIKE_A_DATE.match(node.name)
