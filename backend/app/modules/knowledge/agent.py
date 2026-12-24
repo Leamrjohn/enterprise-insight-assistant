@@ -360,6 +360,7 @@ class KnowledgeAgent(Agent):
                 )
             answer = outcome.answer
             cited_chunk_ids = outcome.cited_chunk_ids
+            attempts["support_checked"] = True
 
         cited_evidences = []
         for chunk_id in cited_chunk_ids:

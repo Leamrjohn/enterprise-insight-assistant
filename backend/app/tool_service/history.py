@@ -145,15 +145,28 @@ def report_search(
 
 
 def _render(report: dict[str, Any]) -> str:
+    advice, directions = [], []
+    for item in report.get("recommendations") or []:
+        (directions if item.get("kind") == "direction" else advice).append(item)
     sections = [f"摘要：{report.get('executive_summary', '')}"]
     for title, items, field in (
         # First, so that cutting a long export never hides what the report lacks.
         ("限制", report.get("limitations"), "message"),
         ("已确认事实", report.get("confirmed_facts"), "statement"),
         ("假设", report.get("hypotheses"), "statement"),
-        ("建议", report.get("recommendations"), "action"),
+        ("建议", advice, "action"),
+        ("待验证方向", directions, "action"),
     ):
-        lines = [f"- {item[field]}" for item in items or [] if item.get(field)]
+        lines = [
+            f"- {item[field]}"
+            + (
+                f"（验证方法：{item['verification_metric']}）"
+                if items is directions
+                else ""
+            )
+            for item in items or []
+            if item.get(field)
+        ]
         if lines:
             sections.append(f"{title}：\n" + "\n".join(lines))
     return "\n\n".join(sections)

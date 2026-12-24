@@ -110,6 +110,64 @@ def compose_report(
     )
 
 
+CAUSE_PREFIX = "可能原因（待核验）："
+
+
+def with_hypotheses(
+    report: FinalAnalysisReport, hypotheses: list[Hypothesis]
+) -> dict[str, list]:
+    """The update that leaves only these hypotheses, and what still rests on them."""
+    kept = {hypothesis.hypothesis_id for hypothesis in hypotheses}
+    return {
+        "hypotheses": hypotheses,
+        "recommendations": [
+            item
+            for item in report.recommendations
+            if set(item.basis_hypothesis_ids) <= kept
+            and (kept or item.kind != "direction")
+        ],
+    }
+
+
+def keep_unverified_hypothesis(
+    report: FinalAnalysisReport, knowledge_answer: str
+) -> FinalAnalysisReport:
+    """Decision 41: no evidence review took place, so the cause stays, marked so.
+
+    The same words must not also stand as a document finding, which reads as
+    confirmed.
+    """
+    hypothesis = Hypothesis(
+        hypothesis_id="hypothesis-1",
+        statement=f"可能原因（未核验）：{knowledge_answer.strip()}",
+        related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
+        citation_chunk_ids=[
+            citation.chunk_id for citation in report.document_citations
+        ],
+        support_level="low",
+        unverified=True,
+    )
+    limitations = [
+        *report.limitations,
+        Limitation(
+            code="hypothesis_unverified",
+            message="可能原因未经证据复核，只核对了引用确实存在于资料中。",
+            next_step="稍后重新提问，或对照所列原文和数据自行确认。",
+        ),
+    ]
+    return report.model_copy(
+        update={
+            "status": "partial",
+            "executive_summary": _summary(
+                "partial", report.confirmed_facts, [], [hypothesis], limitations
+            ),
+            "document_findings": [],
+            "limitations": limitations,
+            **with_hypotheses(report, [hypothesis]),
+        }
+    )
+
+
 def apply_reviewed_hypothesis(
     report: FinalAnalysisReport,
     *,
@@ -118,7 +176,8 @@ def apply_reviewed_hypothesis(
 ) -> FinalAnalysisReport:
     """Attach or drop a causal hypothesis deterministically from semantic review.
 
-    When semantic review is absent (disabled or failed), no hypothesis is added.
+    When semantic review is absent (disabled or failed), no hypothesis is added
+    here; keep_unverified_hypothesis covers the questions that ask for a cause.
     Fact and citation IDs always come from the verified report, never model text.
     """
     if semantic_review is None:
@@ -146,7 +205,7 @@ def apply_reviewed_hypothesis(
             update={
                 "status": status,
                 "executive_summary": summary,
-                "hypotheses": [],
+                **with_hypotheses(report, []),
                 "document_findings": findings,
                 "document_citations": report.document_citations if findings else [],
                 "limitations": limitations,
@@ -163,7 +222,7 @@ def apply_reviewed_hypothesis(
         return report
     hypothesis = Hypothesis(
         hypothesis_id="hypothesis-1",
-        statement=f"可能原因（待核验）：{knowledge_answer.strip()}",
+        statement=f"{CAUSE_PREFIX}{knowledge_answer.strip()}",
         related_fact_ids=[fact.fact_id for fact in report.confirmed_facts],
         citation_chunk_ids=[
             citation.chunk_id for citation in report.document_citations

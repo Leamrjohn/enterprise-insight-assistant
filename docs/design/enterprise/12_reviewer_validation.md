@@ -22,6 +22,8 @@ smart_router          router.py:54  引用失败停止；数字或结构失败�
 人工审核              reviews/service.py:24 有因果假设就要审核
 ```
 
+**推断和待验证方向（W2-3）：** 推断（`Hypothesis`）必须引用至少一条事实，文档引用可有可无。复核没做或失败时，诊断题的推断保留并标“未核验”（`unverified`），前提是逐句核验完成过（`attempts.support_checked`）；报告为部分完成。待验证方向是 `kind="direction"` 的 `Recommendation`，要有依据和验证方法，不能带数字，并且只和推断一起出现。删除推断一律用 `composer.with_hypotheses`，它会连带删掉依赖该推断的内容。
+
 **要保留的好设计：**
 - 确认事实由代码生成，模型不能编造（`facts.py:64`）。
 - 引用校验检查归属和本次范围。
