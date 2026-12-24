@@ -118,10 +118,14 @@ def all_time_limitations(data_result: dict | None) -> list[dict]:
     """
     for evidence in (data_result or {}).get("evidence") or []:
         metric = evidence.get("metric_assessment") or {}
+        unlimited = metric.get("time_column") not in (
+            metric.get("lineage_columns") or []
+        )
         if (
             metric.get("status") in USABLE_METRIC_STATUSES
-            and metric.get("time_column")
-            and metric["time_column"] not in (metric.get("lineage_columns") or [])
+            # An unregistered query has no time column when nothing limits it.
+            and (metric.get("time_column") or metric["status"] == "unregistered")
+            and unlimited
         ):
             return [
                 {

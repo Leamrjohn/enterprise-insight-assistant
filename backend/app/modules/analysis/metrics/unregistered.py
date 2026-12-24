@@ -20,17 +20,21 @@ from app.modules.analysis.metrics.metric_validation import (
     INTEGER_DIVISION_REASON,
     MetricQueryAssessment,
     _comparison_scope_reason,
+    _expr_references_time_column,
     _fan_out_tables,
     _has_required_equality,
     _is_bounded_time_predicate,
     _is_count_distinct,
     _scope_time_conditions,
+    decimals_of,
     is_denominator,
     is_number,
     is_plain_window,
+    is_share_total,
     loses_decimals,
     misnamed_unit_reason,
     scales_a_ratio,
+    to_decimal,
 )
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
@@ -47,6 +51,9 @@ _TIME_COLUMNS = {
     metric.aggregate_source_column.split(".", 1)[0]: metric.time_column
     for metric in METRIC_DEFINITIONS.values()
 }
+_QUALIFIERS = re.compile(
+    r"[（(][^）)]*[）)]|总|合计|累计|汇总|\s|^(?:total|sum)_|_(?:total|sum)$"
+)
 # to_char formats that only show a date.
 _DATE_FORMAT = re.compile(r'[%YmdQVG"年月日第季度周/. -]+')
 
@@ -124,6 +131,7 @@ class _Query:
         self.statement = statement
         self.scopes = {id(scope.expression): scope for scope in root.traverse()}
         self._terms: dict[int, set[str]] = {}
+        self._once: dict[int, bool] = {}
         self.selects = list(statement.find_all(exp.Select))
         # A subquery in a condition picks rows; what it selects is never shown.
         self.reported = [
@@ -134,11 +142,17 @@ class _Query:
 
     # Where values come from.
 
+    def sources(self, select: exp.Select) -> dict[str, exp.Table | Scope]:
+        scope = self.scopes.get(id(select))
+        if scope is None:  # e.g. a kind of subquery sqlglot gives no scope
+            raise _Refused(f"无法追溯这一层查询的来源：{_shown(select)}")
+        return {name: source for name, (_, source) in scope.selected_sources.items()}
+
     def tables(self, select: exp.Select) -> dict[str, str]:
         """alias -> table, for the physical tables this SELECT reads itself."""
         return {
             alias: source.name
-            for alias, (_, source) in self.scopes[id(select)].selected_sources.items()
+            for alias, source in self.sources(select).items()
             if isinstance(source, exp.Table)
         }
 
@@ -212,15 +226,17 @@ class _Query:
             raise _Refused(reason)
         for projection in self.statement.selects:
             name = projection.alias_or_name.strip()
+            # 总销售额 and 销售额（元） read as 销售额 too.
+            plain = _QUALIFIERS.sub("", name.lower())
             value = projection.unalias()
             if isinstance(value, exp.Column) and self.origin(value) in {
                 f"{table}.{name}" for table in self.catalog.tables
             }:
                 continue  # the raw column under its own name, one row's value
-            if name.lower() in REGISTERED_COLUMN_NAMES:
+            if {name.lower(), plain} & REGISTERED_COLUMN_NAMES:
                 raise _Refused(
                     f"列名 {name} 是登记指标的名字：请在 metric_definition_ref 声明该指标，"
-                    "或换一个能区分的列名。"
+                    "算的是别的数时，列名要写明区别（例如含全部状态）。"
                 )
 
     def check_outputs(self) -> None:
@@ -232,9 +248,10 @@ class _Query:
         """Refuse an output that is not a column, an aggregate, or a plain figure of
         them: a constant, or a value scaled by one, is nothing the data says."""
         if isinstance(node, exp.Column):
-            self._source(node)
+            self._beside_one_row(node, self._source(node))
         elif (
-            isinstance(node, (exp.Paren, exp.Cast))
+            isinstance(node, exp.Paren)
+            or (isinstance(node, exp.Cast) and _keeps_value(node))
             or (isinstance(node, exp.Round) and _keeps_whole_digits(node))
             or isinstance(node, exp.Nullif)
             and _is_zero(node.expression)
@@ -249,7 +266,7 @@ class _Query:
             self._date(node.expression)
         elif isinstance(node, exp.Mul):
             self._product(node)
-        elif isinstance(node, (exp.Add, exp.Sub)):
+        elif isinstance(node, (exp.Add, exp.Sub)) and node.this != node.expression:
             self._figure(node.this)
             self._figure(node.expression)
         elif isinstance(node, exp.Div) and node.expression.find(exp.Div) is None:
@@ -260,20 +277,54 @@ class _Query:
         elif (
             isinstance(node, exp.Filter)
             or isinstance(node, exp.Window)
-            and (is_plain_window(node) and is_denominator(node))
+            and is_share_total(node)
         ):
             self._figure(node.this)
         elif isinstance(node, exp.Case):
             for value in _branches(node):
                 self._figure(value)
         elif isinstance(node, exp.Subquery) and isinstance(node.this, exp.Select):
-            pass  # its own outputs are among the reported ones
+            # Its own outputs are among the reported ones.
+            self._subquery(node, node.this)
         elif isinstance(node, (exp.Sum, exp.Avg, exp.Min, exp.Max, exp.Count)):
             self._aggregated(node)
         else:
             raise _Refused(
                 f"输出列 {_shown(node)} 不是业务列、聚合或它们的差额和比率；"
                 "不要写常数、乘系数、补 0 或用其他函数改写数值。"
+            )
+
+    def _beside_one_row(self, column: exp.Column, source: exp.Table | Scope) -> None:
+        """A grand total joined to regions would show as each region's figure."""
+        select = column.find_ancestor(exp.Select)
+        if (
+            select is not None
+            and isinstance(source, Scope)
+            and _is_one_row(source.expression)
+            and not is_denominator(column)
+            and not all(
+                isinstance(other, Scope) and _is_one_row(other.expression)
+                for other in self.sources(select).values()
+            )
+        ):
+            raise _Refused(
+                f"{_shown(column)} 是整体合计，不能和明细或分组列在一起；"
+                "请分开查，或只用作占比的分母。"
+            )
+
+    def _subquery(self, node: exp.Subquery, inner: exp.Select) -> None:
+        outer = node.find_ancestor(exp.Select)
+        if outer is None or not outer.args.get("from_") or is_denominator(node):
+            return
+        own = {
+            alias
+            for select in inner.find_all(exp.Select)
+            for alias in self.sources(select)
+        }
+        if all(column.table in own for column in inner.find_all(exp.Column)):
+            raise _Refused(
+                f"子查询 {_shown(node)} 和外层没有关联，会把同一个数写到每一行；"
+                "请分开查，或只用作占比的分母。"
             )
 
     def _date(self, node: exp.Expression) -> None:
@@ -306,7 +357,11 @@ class _Query:
                     self._figure(value)
                 return
         if isinstance(argument, exp.AggFunc):
-            if not is_plain_window(node.parent) or not isinstance(node, exp.Sum):
+            if (
+                not is_plain_window(node.parent)
+                or not isinstance(node, exp.Sum)
+                or _is_count_distinct(argument)
+            ):
                 raise _Refused(f"不支持嵌套聚合 {_shown(node)}。")
             self._figure(argument)
             return
@@ -387,51 +442,77 @@ class _Query:
     def check_repeated_rows(self) -> None:
         """A join may repeat rows; SUM, AVG and COUNT must prove that it does not."""
         for select in self.reported:
-            tables = self.tables(select)
             joined = bool(select.args.get("joins"))
             for node in select.find_all(exp.Sum, exp.Avg, exp.Count):
                 if node.find_ancestor(exp.Select) is not select or _is_count_distinct(
                     node
                 ):
                     continue
-                if not joined:
-                    if not self._rows_once(select):
-                        raise _Refused(
-                            f"{_shown(node)} 汇总的子查询里有关联，行可能重复；"
-                            "请先按最终粒度汇总再关联。"
-                        )
-                    continue
-                read = {
-                    tables.get(column.table) for column in node.find_all(exp.Column)
-                }
-                if (
-                    not read
-                    or None in read
-                    or len(tables) != len(self.scopes[id(select)].selected_sources)
-                    or len(set(tables.values())) != len(tables)
+                if joined:
+                    self._refuse_repeated(select, node)
+                elif not (
+                    self._rows_once(select, isinstance(node.this, exp.Star))
+                    if isinstance(node, exp.Count)
+                    else all(map(self._adds_once, _addends(node)))
                 ):
                     raise _Refused(
-                        f"{_shown(node)} 和关联写在同一层，无法确认行不重复；计数请写 "
-                        "COUNT(DISTINCT 表.主键)，求和请先在单独的子查询里汇总。"
-                    )
-                repeated = [
-                    _fan_out_tables(node, str(table), self.catalog) for table in read
-                ]
-                if all(repeated):
-                    raise _Refused(
-                        f"{_shown(node)} 因关联 {'、'.join(repeated[0])} 而重复计算；"
-                        "请先汇总再关联。"
+                        f"{_shown(node)} 汇总的子查询里有关联或去重计数，会重复计算；"
+                        "请在关联之前先按最终粒度求和或计数。"
                     )
 
-    def _rows_once(self, select: exp.Select) -> bool:
-        """The one source of a SELECT without joins gives each of its rows once."""
-        for _, source in self.scopes[id(select)].selected_sources.values():
+    def _refuse_repeated(self, select: exp.Select, node: exp.Expression) -> None:
+        tables = self.tables(select)
+        proven = len(tables) == len(self.sources(select)) and len(
+            set(tables.values())
+        ) == len(tables)
+        # Each part added up must follow the finest table: in subtotal - cost, the
+        # subtotal repeats with every item although the cost does not.
+        for part in _addends(node):
+            read = {tables.get(column.table) for column in part.find_all(exp.Column)}
+            if not proven or not read or None in read:
+                raise _Refused(
+                    f"{_shown(node)} 和关联写在同一层，无法确认行不重复；计数请写 "
+                    "COUNT(DISTINCT 表.主键)，求和请先在单独的子查询里汇总。"
+                )
+            repeated = [
+                _fan_out_tables(node, str(table), self.catalog) for table in read
+            ]
+            if all(repeated):
+                raise _Refused(
+                    f"{_shown(node)} 因关联 {'、'.join(repeated[0])} 而重复计算；"
+                    "请先汇总再关联。"
+                )
+
+    def _adds_once(self, node: exp.Expression) -> bool:
+        """The value comes from a table row, or a total, that is read once."""
+        if not isinstance(node, exp.Column):
+            return all(map(self._adds_once, node.find_all(exp.Column)))
+        source = self._source(node)
+        if isinstance(source, exp.Table):
+            return True
+        value = self.origin(node)
+        assert isinstance(value, exp.Expression)
+        while isinstance(value, (exp.Paren, exp.Cast, exp.Round)):
+            value = value.this
+        if isinstance(value, (exp.Sum, exp.Count)):
+            return not _is_count_distinct(value)
+        if source.expression.args.get("joins") or isinstance(value, exp.Avg):
+            return False
+        if id(value) not in self._once:
+            self._once[id(value)] = all(map(self._adds_once, _addends(value)))
+        return self._once[id(value)]
+
+    def _rows_once(self, select: exp.Select, whole_rows: bool) -> bool:
+        """COUNT over a subquery: its groups are distinct rows, but one column of
+        them may repeat once tables were joined."""
+        for source in self.sources(select).values():
             if isinstance(source, exp.Table):
                 continue
             inner = source.expression
-            if inner.args.get("group") or inner.args.get("distinct"):
-                continue
-            if inner.args.get("joins") or not self._rows_once(inner):
+            if inner.args.get("joins"):
+                if not whole_rows or not inner.args.get("group"):
+                    return False
+            elif not self._rows_once(inner, whole_rows):
                 return False
         return True
 
@@ -472,19 +553,12 @@ class _Query:
             for select, tables in read.items()
             if time_column and time_column.split(".", 1)[0] in tables
         ]
+        bounded = bool(timed) and all(
+            self._is_bounded(select, str(time_column)) for select in timed
+        )
         if required:
-            assert time_column is not None
-            for select in timed:
-                aliases = self.tables(select)
-                if not any(
-                    _is_bounded_time_predicate(condition, aliases, time_column)
-                    for condition in _scope_time_conditions(
-                        select, aliases, time_column
-                    )
-                ):
-                    raise _Refused(
-                        f"请用 {time_column} 写明开始和结束日期。", "incomplete"
-                    )
+            if not bounded:
+                raise _Refused(f"请用 {time_column} 写明开始和结束日期。", "incomplete")
             limited = {id(select) for select in timed}
             for select, tables in read.items():
                 if tables & _TIME_COLUMNS.keys() and not any(
@@ -503,7 +577,45 @@ class _Query:
         )
         if reason is not None:
             raise _Refused(reason, "incomplete")
-        return time_column if required or timed else None
+        # None makes the report say that no time limit was used.
+        return time_column if bounded else None
+
+    def _is_bounded(self, select: exp.Select, time_column: str) -> bool:
+        aliases = self.tables(select)
+        shown = {
+            aliases.get(column.table)
+            for projection in select.selects
+            for column in projection.find_all(exp.Column)
+        }
+        for join in select.args.get("joins") or []:
+            on = join.args.get("on")
+            if (
+                join.side
+                and on is not None
+                and _expr_references_time_column(on, aliases, time_column)
+                # customers LEFT JOIN orders ON ... AND <August> limits the orders;
+                # items LEFT JOIN orders keeps the items of every month.
+                and not (
+                    join.side.upper() == "LEFT"
+                    and join.this.name == time_column.split(".", 1)[0]
+                    and shown & _TIME_COLUMNS.keys() <= {join.this.name}
+                )
+            ):
+                raise _Refused(
+                    "外连接的 ON 不会去掉期间外的数据，时间条件请写在 WHERE 里。",
+                    "incomplete",
+                )
+        table = time_column.split(".", 1)[0]
+        # Joined to itself, a table needs the limit under each of its names.
+        return all(
+            any(
+                _is_bounded_time_predicate(condition, own, time_column)
+                for condition in _scope_time_conditions(select, own, time_column)
+            )
+            for alias, name in aliases.items()
+            if name == table
+            for own in [{a: t for a, t in aliases.items() if t != table or a == alias}]
+        )
 
     def _shown_times(self) -> tuple[set[str], set[str]]:
         """Time columns of the tables shown aggregates read, and of all shown ones."""
@@ -536,6 +648,51 @@ def _branches(case: exp.Case) -> list[exp.Expression]:
     ]
 
 
+_WHOLE_TYPES = {
+    exp.DataType.Type.INT,
+    exp.DataType.Type.BIGINT,
+    exp.DataType.Type.SMALLINT,
+}
+_PLAIN_TYPES = {
+    exp.DataType.Type.DATE,
+    exp.DataType.Type.TIMESTAMP,
+    exp.DataType.Type.TIMESTAMPTZ,
+    exp.DataType.Type.TEXT,
+    exp.DataType.Type.VARCHAR,
+}
+
+
+def _keeps_value(cast: exp.Cast) -> bool:
+    """x::varchar(2) shows 128000 as 12, and a share cast to an integer is 0."""
+    if cast.to.this in _PLAIN_TYPES:
+        return not cast.to.expressions
+    if cast.to.this in _WHOLE_TYPES:
+        return isinstance(cast.this, (exp.Count, exp.Extract))
+    return to_decimal(cast)
+
+
+def _is_one_row(select: exp.Expression) -> bool:
+    return (
+        isinstance(select, exp.Select)
+        and not select.args.get("group")
+        and any(
+            node.find_ancestor(exp.Window) is None
+            for output in select.selects
+            for node in output.find_all(exp.AggFunc)
+        )
+    )
+
+
+def _addends(node: exp.Expression) -> list[exp.Expression]:
+    if isinstance(node, (exp.Add, exp.Sub)):
+        return _addends(node.this) + _addends(node.expression)
+    if isinstance(node, exp.Case):
+        return [part for value in _branches(node) for part in _addends(value)]
+    if isinstance(node, (exp.Paren, exp.Cast, exp.Round, exp.Nullif, exp.AggFunc)):
+        return _addends(node.this)
+    return [node]
+
+
 def _is_one(node: exp.Expression) -> bool:
     return isinstance(node, exp.Literal) and not node.is_string and node.name == "1"
 
@@ -545,8 +702,10 @@ def _is_zero(node: exp.Expression) -> bool:
 
 
 def _keeps_whole_digits(node: exp.Round) -> bool:
-    """ROUND(x, -6) would show 128 million as 100 million."""
-    decimals = node.args.get("decimals")
-    return decimals is None or (
-        isinstance(decimals, exp.Literal) and decimals.name.isdigit()
+    """ROUND(x, -6) shows 128 million as 100 million, ROUND(3 / 10.0) shows 0."""
+    decimals = decimals_of(node)
+    return decimals is not None and (
+        decimals >= 2
+        or node.this.find(exp.Div) is None
+        or node.this.find(exp.Mul) is not None  # a percentage, checked by itself
     )

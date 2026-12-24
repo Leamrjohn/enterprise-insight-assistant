@@ -125,6 +125,8 @@ class MetricAssessment(BaseModel):
     reason: str = Field(min_length=1)
     # W2-0: beside the declared metric, the result shows a figure nobody registered.
     has_undeclared_figures: bool = False
+    # W2-0: a column holds the metric in the unit its name states (万元).
+    converted: bool = False
     metric_definition_ref: str | None = None
     unit: MetricUnit | None = None
     time_column: str | None = None

@@ -266,14 +266,23 @@ def test_sentences_code_computes_are_marked_too():
 
 
 def test_a_converted_figure_keeps_its_unit_in_placeholders():
-    result = _result("supported", rows=((128,),))
+    result = _result("supported", rows=((128,),), converted=True)
     result["evidence"][0]["columns"] = ["销售额（万元）"]
     assert fact_figures(result).values["fact-1.1"] == "128万元"
+    # Evidence without the mark, e.g. from before the switch, is shown as it was.
+    del result["evidence"][0]["metric_assessment"]["converted"]
+    assert fact_figures(result).values["fact-1.1"] == "128"
 
 
 def test_the_report_says_when_no_time_limit_was_used():
     result = _result(time_column="sales_orders.order_date", lineage_columns=[])
     assert [item["code"] for item in all_time_limitations(result)] == ["all_time"]
+    # Movements have no registered time column, so nothing limited them.
+    result = _result(time_column=None, lineage_columns=["inventory_movements.id"])
+    assert [item["code"] for item in all_time_limitations(result)] == ["all_time"]
+    # A registered metric read without a time column stays as before.
+    result = _result("supported", time_column=None, lineage_columns=["customers.id"])
+    assert all_time_limitations(result) == []
 
 
 def test_memory_does_not_file_it_under_a_registered_metric():

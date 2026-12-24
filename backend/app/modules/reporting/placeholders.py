@@ -304,6 +304,7 @@ def fact_figures(data_result: dict) -> Figures:
     number = derived_number = 0
     for evidence, rows, _cut, derived in stated_rows(build_data_evidence(data_result)):
         labels = column_labels(evidence.columns, _metric_ref(evidence))
+        assessment = evidence.metric_assessment
         whole = [row for row in evidence.rows if len(row) == len(evidence.columns)]
         for row in whole[: len(rows)]:
             number += 1
@@ -320,7 +321,8 @@ def fact_figures(data_result: dict) -> Figures:
                     if _PERCENT_NAME.search(evidence.columns[index]):
                         shown += "%"
                     # W2-0: 128 in "销售额（万元）" must not be written as 128元.
-                    shown += named_unit(evidence.columns[index]) or ""
+                    if assessment is not None and assessment.converted:
+                        shown += named_unit(evidence.columns[index]) or ""
                     key = f"{fact_id}.{index + 1}"
                     figures.values[key] = shown
                     shown += f"{{{{{key}}}}}"

@@ -621,6 +621,7 @@ class DataAgent(Agent):
                     and runtime_settings().metric_gate_relaxed_enabled
                     else {}
                 ),
+                **({"converted": True} if metric_assessment.converted else {}),
             },
         }
 

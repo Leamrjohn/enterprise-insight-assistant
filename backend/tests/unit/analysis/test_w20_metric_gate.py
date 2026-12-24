@@ -21,6 +21,7 @@ CATALOG = SnapshotCatalog(
             {"id", "customer_id", "severity", "opened_date", "resolution_days"}
         ),
         "invoices": frozenset({"id", "order_id", "invoice_amount", "invoice_date"}),
+        "inventory_movements": frozenset({"id", "product_id", "quantity", "moved_at"}),
     },
     joins=frozenset(
         {
@@ -366,9 +367,35 @@ def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
         ),
         (
             (
-                "SELECT MAX(i.quantity) AS q, (SELECT MAX(t.id) FROM service_tickets t "
-                f"WHERE {TICKETS}) AS n FROM sales_order_items i "
+                "SELECT MAX(i.quantity)::numeric / (SELECT MAX(t.id) FROM "
+                f"service_tickets t WHERE {TICKETS}) AS n FROM sales_order_items i "
                 f"JOIN sales_orders o ON o.id = i.order_id WHERE {AUG}"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+        # A LEFT JOIN keeps the items and tickets of every month.
+        (
+            (
+                "SELECT MAX(i.quantity) AS q FROM sales_order_items i "
+                f"LEFT JOIN sales_orders o ON o.id = i.order_id AND {AUG}"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+        (
+            (
+                "SELECT o.id, c.name FROM sales_orders o "
+                f"LEFT JOIN customers c ON c.id = o.customer_id AND {AUG}"
+            ),
+            ORDER_TIME,
+            None,
+        ),
+        # The table joined to itself is limited under one name only.
+        (
+            (
+                "SELECT MAX(p.subtotal) AS x FROM sales_orders o JOIN sales_orders p "
+                f"ON p.customer_id = o.customer_id WHERE {AUG}"
             ),
             ORDER_TIME,
             None,
@@ -395,10 +422,161 @@ def test_an_unknown_reference_is_unregistered_only_on_its_own(relaxed):
 
 
 def test_a_long_chain_of_ctes_is_traced_in_steps_not_in_doublings(relaxed):
-    chain = [f"c0 AS (SELECT o.total_amount AS x FROM sales_orders o WHERE {AUG})"]
-    chain += [f"c{n} AS (SELECT a.x + a.x AS x FROM c{n - 1} a)" for n in range(1, 40)]
-    sql = f"WITH {', '.join(chain)} SELECT SUM(z.x) AS s FROM c39 z"
-    assert "revenue/v1" in _assess(sql, scope=AUGUST).reason
+    def assess(column):
+        chain = [
+            f"c0 AS (SELECT o.{column} AS x, o.id AS y FROM sales_orders o WHERE {AUG})"
+        ]
+        chain += [
+            f"c{n} AS (SELECT a.x + a.y AS x, a.x - a.y AS y FROM c{n - 1} a)"
+            for n in range(1, 40)
+        ]
+        sql = f"WITH {', '.join(chain)} SELECT SUM(z.x) AS s FROM c39 z"
+        return _assess(sql, scope=AUGUST)
+
+    assert "revenue/v1" in assess("total_amount").reason
+    assert assess("subtotal").usable
+
+
+ITEMS = "JOIN sales_order_items i ON i.order_id = o.id"
+BY_REGION = "FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The subtotal repeats with every item, the cost does not.
+        f"SELECT SUM(o.subtotal - i.unit_cost) AS x FROM sales_orders o {ITEMS} WHERE {AUG}",
+        (
+            "SELECT SUM(CASE WHEN i.quantity > 1 THEN o.subtotal END) AS x "
+            f"FROM sales_orders o {ITEMS} WHERE {AUG}"
+        ),
+        # One customer in two months is counted twice.
+        (
+            "SELECT SUM(t.n) AS 客户数 FROM (SELECT o.status, COUNT(DISTINCT "
+            f"o.customer_id) AS n FROM sales_orders o WHERE {AUG} GROUP BY 1) t"
+        ),
+        (
+            "SELECT o.status, COUNT(DISTINCT o.customer_id) * 100.0 / "
+            "SUM(COUNT(DISTINCT o.customer_id)) OVER () AS 占比 "
+            f"FROM sales_orders o WHERE {AUG} GROUP BY 1"
+        ),
+        # MAX around a repeated value, then added up.
+        (
+            "SELECT SUM(t.m) AS x FROM (SELECT i.product_id, MAX(o.subtotal) AS m "
+            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1) t"
+        ),
+        (
+            "SELECT COUNT(t.id) AS 订单数 FROM (SELECT o.id, i.product_id "
+            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1, 2) t"
+        ),
+        # Text and numbers cut short.
+        _orders("MAX(o.subtotal)::varchar(2) AS x"),
+        _orders("MAX(o.subtotal)::numeric(10, 0) AS x"),
+        _orders("(COUNT(*) * 1.0 / COUNT(o.customer_id))::int AS x"),
+        _orders("ROUND(COUNT(o.customer_id)::numeric / COUNT(*)) AS x"),
+        _orders("ROUND(COUNT(o.customer_id)::numeric / COUNT(*), 1) AS x"),
+        _orders("COUNT(o.customer_id::numeric) / COUNT(*) AS x"),
+        _orders("ROUND(MAX(o.subtotal), 2.0) * 100 AS x"),
+        # HAVING drops groups before the window adds them up.
+        (
+            "SELECT o.status, COUNT(*) * 100.0 / SUM(COUNT(*)) OVER () AS 占比 "
+            f"FROM sales_orders o WHERE {AUG} GROUP BY 1 HAVING COUNT(*) > 5"
+        ),
+        # The company's figure beside every region.
+        (
+            f"SELECT c.region_code, (SELECT COUNT(*) FROM sales_orders o WHERE {AUG}) "
+            "AS 订单数 FROM customers c"
+        ),
+        (
+            "SELECT c.region_code, t.n AS 订单数 FROM customers c CROSS JOIN "
+            f"(SELECT COUNT(*) AS n FROM sales_orders o WHERE {AUG}) t"
+        ),
+        # A registered name with something around it.
+        _orders("MAX(o.subtotal) AS 总销售额"),
+        _orders('MAX(o.subtotal) AS "销售额（元）"'),
+        _orders("MAX(o.subtotal) AS 销售额合计"),
+        # The same amount twice.
+        _orders("SUM(o.subtotal + o.subtotal) AS x"),
+        _orders("MAX(o.subtotal) + MAX(o.subtotal) AS x"),
+    ],
+)
+def test_wrong_figures_found_in_review_stay_refused(relaxed, sql):
+    assert not _assess(sql, scope=AUGUST).usable
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            "SELECT c.region_code, COUNT(o.id) AS 订单数 FROM customers c LEFT JOIN "
+            f"sales_orders o ON o.customer_id = c.id AND {AUG} GROUP BY 1"
+        ),
+        (
+            "SELECT c.name, (SELECT COUNT(*) FROM sales_orders o "
+            f"WHERE o.customer_id = c.id AND {AUG}) AS 订单数 FROM customers c"
+        ),
+        (
+            "SELECT a.n, b.m FROM (SELECT COUNT(*) AS n FROM sales_orders o "
+            f"WHERE {AUG}) a CROSS JOIN (SELECT MAX(o.subtotal) AS m "
+            f"FROM sales_orders o WHERE {AUG}) b"
+        ),
+        (
+            "SELECT o.status, COUNT(*) * 100.0 / (SELECT COUNT(*) FROM sales_orders o "
+            f"WHERE {AUG}) AS 占比 FROM sales_orders o WHERE {AUG} GROUP BY 1"
+        ),
+        (
+            "SELECT COUNT(*) AS 组合数 FROM (SELECT o.id, i.product_id "
+            f"FROM sales_orders o {ITEMS} WHERE {AUG} GROUP BY 1, 2) t"
+        ),
+        f"SELECT c.region_code, SUM(o.subtotal) AS 小计 {BY_REGION} {AUG} GROUP BY 1",
+        _orders("ROUND(MAX(o.subtotal)) AS x"),
+        _orders("ROUND(COUNT(o.customer_id) * 100.0 / COUNT(*), 1) AS 占比"),
+    ],
+)
+def test_right_figures_near_them_still_pass(relaxed, sql):
+    assessment = _assess(sql, scope=AUGUST)
+    assert assessment.usable, assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            "SELECT c.name, t.n FROM customers c CROSS JOIN LATERAL (SELECT COUNT(*) AS n "
+            f"FROM sales_orders o WHERE o.customer_id = c.id AND {AUG}) t"
+        ),
+        f"SELECT c.name, ARRAY(SELECT o.id FROM sales_orders o WHERE {AUG}) FROM customers c",
+        (
+            "SELECT c.name FROM customers c ORDER BY (SELECT COUNT(*) FROM sales_orders o "
+            f"WHERE o.customer_id = c.id AND {AUG})"
+        ),
+        f"SELECT c.name FROM customers c WHERE c.id = ANY(SELECT o.id FROM sales_orders o WHERE {AUG})",
+        f"SELECT c.name FROM customers c, (SELECT o.id FROM sales_orders o WHERE {AUG}) t (k)",
+    ],
+)
+def test_unusual_subqueries_get_an_answer_not_an_exception(relaxed, sql):
+    assert _assess(sql, scope=AUGUST).status in ("unregistered", "insufficient")
+
+
+def test_movements_without_a_registered_time_column_report_no_limit(relaxed):
+    sql = "SELECT MAX(m.quantity) AS x FROM inventory_movements m"
+    assessment = _assess(sql, time_column=None)
+    assert assessment.usable, assessment.reason
+    assert assessment.time_column is None
+
+
+def test_the_switch_also_guards_the_window_total_of_registered_metrics(monkeypatch):
+    sql = (
+        "SELECT o.status, COUNT(DISTINCT t.id) * 100.0 / "
+        "SUM(COUNT(DISTINCT t.id)) OVER () AS share FROM service_tickets t "
+        "JOIN customers c ON c.id = t.customer_id JOIN sales_orders o "
+        f"ON o.customer_id = c.id WHERE {TICKETS} GROUP BY o.status"
+    )
+    for on in (False, True):
+        monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", on)
+        assert not _assess(
+            sql, ref="ticket_count/v1", time_column="service_tickets.opened_date"
+        ).usable
 
 
 def test_without_a_snapshot_nothing_is_unregistered(relaxed):

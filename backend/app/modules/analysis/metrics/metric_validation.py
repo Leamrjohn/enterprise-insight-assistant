@@ -505,7 +505,13 @@ def _undeclared_aggregate_reason(
             or not _is_reported(node)
             or node.find_ancestor(exp.Where, exp.Having) is not None
             # SUM(SUM(x)) OVER (): the inner aggregate is judged by itself.
-            or (is_plain_window(node.parent) and isinstance(node.this, exp.AggFunc))
+            or (
+                runtime_settings().metric_gate_relaxed_enabled
+                and is_plain_window(node.parent)
+                and isinstance(node.this, exp.AggFunc)
+                # One customer in three groups would be three customers.
+                and not _is_count_distinct(node.this)
+            )
         ):
             continue
         scope = node.find_ancestor(exp.Select) or statement
@@ -629,12 +635,23 @@ def _is_hundred(node: exp.Expression) -> bool:
     return is_number(node) and node.is_number and Decimal(node.name) == 100
 
 
-def _to_decimal(node: exp.Expression) -> bool:
-    return isinstance(node, exp.Cast) and node.to.this in (
-        exp.DataType.Type.DECIMAL,
-        exp.DataType.Type.DOUBLE,
-        exp.DataType.Type.FLOAT,
-    )
+def to_decimal(node: exp.Expression) -> bool:
+    """A cast to a number that keeps at least two decimals."""
+    if not isinstance(node, exp.Cast):
+        return False
+    if node.to.this == exp.DataType.Type.DECIMAL:
+        sizes = [size.name for size in node.to.expressions]
+        return not sizes or (len(sizes) == 2 and sizes[1].isdigit() and sizes[1] >= "2")
+    return node.to.this in (exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT)
+
+
+def decimals_of(node: exp.Round) -> int | None:
+    """How many decimals ROUND keeps; None when that is not a plain number."""
+    decimals = node.args.get("decimals")
+    if decimals is None:
+        return 0
+    name = decimals.name if isinstance(decimals, exp.Literal) else ""
+    return int(name) if name.isdigit() else None
 
 
 def scales_a_ratio(product: exp.Mul) -> bool:
@@ -650,20 +667,16 @@ def scales_a_ratio(product: exp.Mul) -> bool:
     inner = figure
     while (
         isinstance(inner, exp.Paren)
-        or _to_decimal(inner)
+        or to_decimal(inner)
         # Rounded to a whole number first, a share would be 0 or 100.
-        or (
-            isinstance(inner, exp.Round)
-            and isinstance(inner.args.get("decimals"), exp.Literal)
-            and int(inner.args["decimals"].name) >= 2
-        )
+        or (isinstance(inner, exp.Round) and (decimals_of(inner) or 0) >= 2)
     ):
         inner = inner.this
     if isinstance(inner, exp.Div):
         return True
     top: exp.Expression = product
     while isinstance(top.parent, exp.Paren) or (
-        top.parent is not None and _to_decimal(top.parent)
+        top.parent is not None and to_decimal(top.parent)
     ):
         top = top.parent
     return isinstance(top.parent, exp.Div) and top.arg_key == "this"
@@ -682,6 +695,18 @@ def is_denominator(node: exp.Expression) -> bool:
             return False
         node = node.parent
     return isinstance(node.parent, exp.Div) and node.arg_key == "expression"
+
+
+def is_share_total(node: exp.Expression) -> bool:
+    """The whole a share is taken of.  A window runs after HAVING, so beside one it
+    would add up only the groups that are left."""
+    select = node.find_ancestor(exp.Select)
+    return (
+        is_plain_window(node)
+        and is_denominator(node)
+        and select is not None
+        and not select.args.get("having")
+    )
 
 
 def is_declared_conversion(
@@ -748,16 +773,18 @@ def loses_decimals(
     unknown = False
     for side in (division.this, division.expression):
         for node in side.walk(prune=lambda n: isinstance(n, (exp.Where, exp.Select))):
-            if _picks_rows(node, side):
+            # COUNT(x::numeric) is an integer all the same.
+            if _picks_rows(node, side) or (
+                not isinstance(node, exp.Count)
+                and isinstance(node.find_ancestor(exp.AggFunc), exp.Count)
+            ):
                 continue
-            if _to_decimal(node) or isinstance(node, exp.Avg):
+            if to_decimal(node) or isinstance(node, exp.Avg):
                 return False
             if isinstance(node, exp.Literal) and "." in node.name:
                 if node.is_number and node.find_ancestor(exp.AggFunc) is None:
                     return False
-            elif isinstance(node, exp.Column) and not isinstance(
-                node.find_ancestor(exp.AggFunc), exp.Count
-            ):
+            elif isinstance(node, exp.Column):
                 name = _canonical_column(node, aliases)
                 if name in _MONEY_COLUMNS:
                     return False
@@ -850,7 +877,7 @@ def _reported_as_is(
             if (
                 (isinstance(node, exp.Mul) and scales_a_ratio(node))
                 or (isinstance(node, exp.Sum) and is_plain_window(node.parent))
-                or (is_plain_window(node) and is_denominator(node))
+                or is_share_total(node)
                 or (
                     isinstance(node, exp.Div)
                     and child is node.this
