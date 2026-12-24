@@ -6,7 +6,7 @@ from app.modules.conversations.models import (
     ConversationMessage,
 )
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 
 def create_conversation(
@@ -135,6 +135,21 @@ def get_older_user_messages(
     return list(reversed(messages))
 
 
+def history_messages(
+    db: Session, *, conversation_id: int
+) -> Query[ConversationMessage]:
+    """The messages that count as history, for the Planner and the summary alike.
+
+    Failure, cancellation and review notices say nothing about the business.
+    """
+    return db.query(ConversationMessage).filter(
+        ConversationMessage.conversation_id == conversation_id,
+        ConversationMessage.content.is_not(None),
+        # N-15: the system's own question is history the user is answering.
+        ConversationMessage.status.in_(("completed", "partial", *WAITING_FOR_USER)),
+    )
+
+
 def get_recent_context_messages(
     db: Session,
     *,
@@ -143,14 +158,8 @@ def get_recent_context_messages(
     limit: int,
 ) -> list[ConversationMessage]:
     messages = (
-        db.query(ConversationMessage)
-        .filter(
-            ConversationMessage.conversation_id == conversation_id,
-            ConversationMessage.id < before_message_id,
-            ConversationMessage.content.is_not(None),
-            # N-15: the system's own question is history the user is answering.
-            ConversationMessage.status.in_(("completed", "partial", *WAITING_FOR_USER)),
-        )
+        history_messages(db, conversation_id=conversation_id)
+        .filter(ConversationMessage.id < before_message_id)
         .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
         .limit(limit)
         .all()

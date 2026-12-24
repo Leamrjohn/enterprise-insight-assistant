@@ -120,7 +120,7 @@ CREATE TABLE idempotency_keys (
 
 - 列表统一游标分页：`?limit=20&cursor=…`，上限 100。
 - OpenAPI 生成的契约文件进版本库，CI 比较破坏性变更；前端类型从中生成，替代手写 `types.ts`。
-- 请求体大小上限；消息长度上限（`ConversationMessageCreate.content` 现在只有最小值，`schemas.py:30`，**要加上限**）。
+- 请求体大小上限；消息长度上限已加：`ConversationMessageCreate.content` 最多 1000 字（W3-3，`MAX_QUESTION_CHARS`），超出返回 422，页面在发送前提示。
 - 响应不返回 `credential_env_var` 和连接配置（安全设计 A11 处理）。`organizations/api.py:57-58` 现在会返回给调用方，开工时确认该接口的可见范围。
 
 ---
