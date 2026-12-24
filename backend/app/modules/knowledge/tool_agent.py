@@ -21,6 +21,7 @@ from app.modules.knowledge.agent import (
     CONFIRMED_FACTS_DATA_NOTE,
     CONFIRMED_FACTS_RULES,
     KnowledgeAgent,
+    _shown_facts,
 )
 from app.modules.knowledge.analysis_result import AnalysisCitation, QuotedCitation
 from app.modules.knowledge.number_check import NumberCheck
@@ -299,16 +300,7 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
                 "<confirmed_data_facts>\n- "
                 + inside_tag(
                     "confirmed_data_facts",
-                    "\n- ".join(
-                        [
-                            *session.brief.confirmed_fact_statements,
-                            *(
-                                session.numbers.figures.lines()
-                                if session.numbers
-                                else []
-                            ),
-                        ]
-                    ),
+                    "\n- ".join(_shown_facts(session.brief, session.numbers)),
                 )
                 + f"\n</confirmed_data_facts>\n{CONFIRMED_FACTS_DATA_NOTE}"
             )

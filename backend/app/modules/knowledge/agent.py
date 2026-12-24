@@ -55,6 +55,17 @@ CONFIRMED_FACTS_DATA_NOTE = (
 )
 
 
+def _shown_facts(brief: RetrievalBrief, numbers: NumberCheck | None) -> list[str]:
+    """The confirmed facts as a prompt states them, with any placeholders."""
+    shown = numbers.figures.shown if numbers is not None else {}
+    return [
+        shown.get(fact_id, statement)
+        for fact_id, statement in zip(
+            brief.confirmed_fact_ids, brief.confirmed_fact_statements, strict=True
+        )
+    ]
+
+
 def _is_whole(evidence: dict) -> bool:
     """Whether the check read the whole passage, not an excerpt (C7)."""
     content_sha256 = (evidence.get("source") or {}).get("content_sha256")
@@ -237,7 +248,6 @@ class KnowledgeAgent(Agent):
         gateway = self._gateway or get_model_gateway()
         system_prompt = data["system_prompt"]
         user_prompt = data["user_prompt"]
-        shown_facts = list(brief.confirmed_fact_statements)
         numbers = self._number_check(
             input,
             brief,
@@ -249,20 +259,11 @@ class KnowledgeAgent(Agent):
         )
         if numbers is not None:
             system_prompt += get_prompt_registry().text("knowledge.number_rule")
-            shown_facts += numbers.figures.lines()
         if facts:
             system_prompt += CONFIRMED_FACTS_RULES
-            user_prompt += (
-                "\n<confirmed_data_facts>\n- "
-                + inside_tag(
-                    "confirmed_data_facts",
-                    "\n- ".join(shown_facts),
-                )
-                + "\n</confirmed_data_facts>\n"
-                + CONFIRMED_FACTS_DATA_NOTE
-            )
-        try:
-            manifest = answer_context_manifest(
+
+        def manifest_of(shown_facts: list[str]) -> ContextManifest | None:
+            return answer_context_manifest(
                 question=parameters["question"],
                 system_prompt=system_prompt,
                 evidences=[
@@ -272,6 +273,18 @@ class KnowledgeAgent(Agent):
                 ],
                 confirmed_facts=shown_facts if facts else [],
             )
+
+        shown_facts = _shown_facts(brief, numbers)
+        try:
+            try:
+                manifest = manifest_of(shown_facts)
+            except ContextBudgetExceeded:
+                if numbers is None:
+                    raise
+                # Better an answer that states no figure than none at all.
+                numbers.figures = numbers.figures._replace(values={}, shown={})
+                shown_facts = _shown_facts(brief, numbers)
+                manifest = manifest_of(shown_facts)
         except ContextBudgetExceeded:
             # Refused before any model call: there is no answer to cite.
             return AgentOutput(
@@ -280,6 +293,13 @@ class KnowledgeAgent(Agent):
                 evidence=[],
                 error_code="knowledge_answer_context_budget_exceeded",
                 attempts=attempts,
+            )
+        if facts:
+            user_prompt += (
+                "\n<confirmed_data_facts>\n- "
+                + inside_tag("confirmed_data_facts", "\n- ".join(shown_facts))
+                + "\n</confirmed_data_facts>\n"
+                + CONFIRMED_FACTS_DATA_NOTE
             )
         with model_context_scope(manifest):
             raw_output = gateway.chat(

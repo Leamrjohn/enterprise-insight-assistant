@@ -6,13 +6,16 @@ extra check: whatever passes here still has to pass ``numeric_validation``.
 """
 
 import re
+from collections.abc import Sequence
 from decimal import Decimal
+from functools import lru_cache
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.facts import (
     _metric_ref,
     build_data_evidence,
     column_labels,
+    render_evidence_purpose,
     stated_rows,
 )
 from app.modules.reporting.citation_patterns import has_citation
@@ -27,6 +30,8 @@ _PLAIN_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
 LIST_MARK = re.compile(
     r"^\s*(?:[（(]?\d{1,2}[）)]|\d{1,2}[.．](?!\d)"
     r"|\d{1,2}、(?!\s*[\d一二两三四五六七八九十几半]))\s*"
+    # "流程包括：1. 提交" : only the first item stands inside a sentence
+    r"|(?<=[：:])\s*(?:[（(]1[）)]|1[.．、])\s*(?=[^\s\d一二两三四五六七八九十几半])"
 )
 # "百分点" is no percentage: 3 of them are not 3%.
 _PERCENT_NAME = re.compile(r"^(?!.*百分点).*(?:%|百分比|百分率|百分数)", re.DOTALL)
@@ -56,7 +61,7 @@ _UNIT = (
     r"|个工作日|工作日|个月|月份|个?季度|个?小时|个?星期|分钟|周|天|秒"
     r"|年(?!级|轻)|月|日(?!常|益)|号"
     r"|元(?!素|旦)|块钱|人民币|美元|欧元|港元|日元"
-    r"|平方米|立方米|公里|千米|千克|公斤|吨|米|克|升"
+    r"|平方米|立方米|公里|千米|千克|公斤|斤|吨|米|克|升"
     r"|人次|单(?!位|价|元|独)|个(?!性|别|体)|次(?!要)|位(?!置|于)|条(?!件)"
     r"|人(?!员|民)|家(?!庭|具|电)|名(?!称|义)|[户件台套笔项款种份批张辆箱只间所场轮]"
 )
@@ -67,32 +72,39 @@ _NO_UNIT = (
     "的了和与及或至到且并但而则是为占在于较比由从对将已每高低增减上下左右内外以起不等"
 )
 _CN = (
-    r"[一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]*"
-    r"(?:点[零〇一二三四五六七八九]+)?"
+    r"[一二两三四五六七八九十][零〇一二两三四五六七八九十百千万亿]{0,14}"
+    r"(?:点[零〇一二三四五六七八九]{1,8}[万亿]?)?"
 )
 _READER = re.compile(
     # CUST-0280, Q3, v2.0, 3.2.1: a name, which must be copied as it is
-    r"(?P<name>(?<![A-Za-z0-9])(?=[A-Za-z_.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)*"
+    r"(?P<name>(?<![A-Za-z0-9])(?=[A-Za-z][A-Za-z_.-]*\d)[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)*"
     r"|(?<![\d.,])\d+(?:\.\d+){2,}(?![\d.]))"
     r"|(?<!\d)(?P<date>\d{4}([-/])(?:1[0-2]|0?[1-9])"
     r"(?:\3(?:3[01]|[12]\d|0?[1-9]))?)(?![\d/-])"
     # amounts that have no exact value
     rf"|(?P<words>一半|翻番|翻倍|(?:{_CN}|\d+|[百千万])分之(?:{_CN}|零点{_CN}|[\d.]+)?"
-    rf"|(?:[几数上][十百千万亿]+|{_CN}[几多余]|[十百千万]*[几半]|{_CN}半)"
+    rf"|(?:[几数上][十百千万亿]{{1,6}}|[百千](?![克米])[十百千万亿]{{0,6}}|{_CN}[几多余]|[十百千万]{{0,6}}[几半]|{_CN}半)"
     rf"[多余]?(?:{_UNIT}))"
-    r"|(?:(?<![A-Za-z0-9_])(?P<minus>-)|(?P<fu>负))?(?:"
+    r"|(?:(?<![A-Za-z0-9_])(?P<minus>[-−－])|(?P<fu>负\s?))?(?:"
     r"(?<![\d.,])(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?P<fraction>\.\d+)?"
     r"(?:(?P<letter>[KkMmBb])(?![A-Za-z0-9类级])"
-    r"|\s?(?P<chain>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])))?"
+    r"|\s?(?:个(?=[万亿]))?(?P<chain>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])))?"
     rf"(?P<more>\s?[多余])?(?:\s?(?P<unit>{_DIGIT_UNIT})|(?=(?P<other>[A-Za-z]+|[\u4e00-\u9fff])))?"
     rf"|(?P<cn>{_CN})(?P<cnmore>[多余])?(?P<cnunit>{_UNIT})"
-    # 两年半, 3个多月
-    r")(?P<tail>半|多(?![个种项家])|余(?![额下款]))?"
+    # 两年半, 3个多月, 三成五
+    r")(?P<tail>(?<=[成折])[一二三四五六七八九\d]|半|多(?![个种项家])|余(?![额下款]))?"
 )
 _PERCENT_WORDS = re.compile(
     rf"([百千])分之({_CN}|零点[零〇一二三四五六七八九]+|[\d.]+)"
 )
-_ARTICLE = re.compile(r"[同每某任逐前后上下]$")
+# 同一天; not 每一年 or 提前一个月, which say how long.
+_SAME = re.compile(r"[同某任]\s?一[天日周月年]$")
+_ANY = re.compile(r"几[个种项类]")
+# What may not stand before a figure code fills in.
+_ALTERS = tuple("负−－–-第零〇一二两三四五六七八九十百千万亿几数半点") + (
+    "分之",
+    "零下",
+)
 _CN_DIGITS = {c: i for i, c in enumerate("零一二三四五六七八九")} | {"〇": 0, "两": 2}
 _CN_UNITS = {"十": 10, "百": 100, "千": 1000}
 
@@ -110,29 +122,26 @@ class Figures(NamedTuple):
     """What a model may point at, and the texts that stand beside it."""
 
     values: dict[str, str]  # "fact-1.2" -> "1280000" or "35%"
-    labels: dict[str, str]
+    # fact id -> its sentence with each placeholder behind the figure
+    shown: dict[str, str]
     # fact id -> its cells that are no numbers, or the sentence code computed
     texts: dict[str, list[str]]
-
-    def lines(self) -> list[str]:
-        """How a prompt lists what may be pointed at."""
-        return [
-            f"可用占位符 {{{{{key}}}}}：{self.labels[key]}，值为 {value}"
-            for key, value in self.values.items()
-        ]
 
     def of(self, fact_ids: list[str]) -> "Figures":
         """Only what belongs to these facts."""
         cells = {key for key in self.values if key.rpartition(".")[0] in fact_ids}
         return Figures(
             {key: value for key, value in self.values.items() if key in cells},
-            {key: label for key, label in self.labels.items() if key in cells},
+            {key: text for key, text in self.shown.items() if key in fact_ids},
             {key: texts for key, texts in self.texts.items() if key in fact_ids},
         )
 
 
 def _chinese_value(text: str) -> Decimal:
     whole, _, fraction = text.partition("点")
+    if fraction[-1:] in ("万", "亿"):
+        scale = 10**4 if fraction[-1] == "万" else 10**8
+        return _chinese_value(text[:-1]) * scale
     if not any(char in "十百千万亿" for char in whole):
         value = int("".join(str(_CN_DIGITS[char]) for char in whole))
     else:
@@ -156,7 +165,8 @@ def _chinese_value(text: str) -> Decimal:
     return Decimal(f"{value}.{digits or 0}")
 
 
-def read_quantities(text: str) -> list[Quantity]:
+@lru_cache(maxsize=512)
+def read_quantities(text: str) -> tuple[Quantity, ...]:
     """Every number in the text with its unit; Chinese numerals only with a unit."""
     found: list[Quantity] = []
 
@@ -181,7 +191,7 @@ def read_quantities(text: str) -> list[Quantity]:
 
     for match in _READER.finditer(text):
         start, end = match.span()
-        before = text[max(start - 1, 0) : start]
+        before = text[:start].rstrip()[-1:]
         if match["name"]:
             add(None, "", start, end, end)
         elif match["date"]:
@@ -191,7 +201,8 @@ def read_quantities(text: str) -> list[Quantity]:
         elif match["words"]:
             percent = _PERCENT_WORDS.fullmatch(match["words"])
             if percent is None:
-                add(None, "", start, end, end)
+                if not _ANY.fullmatch(match["words"]):  # 几种情况 says no amount
+                    add(None, "", start, end, end)
                 continue
             number = percent[2]
             value = (
@@ -208,7 +219,7 @@ def read_quantities(text: str) -> list[Quantity]:
             if before in tuple("第统唯"):
                 continue
             if match["cn"] == "一" and (
-                unit in _COUNTS or _ARTICLE.search(text[:start])
+                unit in _COUNTS or _SAME.search(text[max(start - 2, 0) : end])
             ):
                 continue
             value = (
@@ -241,7 +252,7 @@ def read_quantities(text: str) -> list[Quantity]:
                 end = match.end("other")
             unit = _SAME_UNIT.get(unit, unit)
             add(value, f"第{unit}" if before == "第" else unit, start, number_end, end)
-    return found
+    return tuple(found)
 
 
 def _vouches(source: Quantity, stated: Quantity) -> bool:
@@ -300,18 +311,24 @@ def fact_figures(data_result: dict) -> Figures:
             number += 1
             fact_id = f"fact-{number}"
             figures.texts[fact_id] = []
-            for index, cell in enumerate(row, start=1):
+            fields = []
+            for index, cell in enumerate(row):
                 shown = str(cell)
-                if cell is None or isinstance(cell, bool):
+                if cell is None:
+                    fields.append(f"{labels[index]}未返回")
                     continue
-                if not _PLAIN_NUMBER.fullmatch(shown):
+                if _PLAIN_NUMBER.fullmatch(shown):
+                    # Never converted: x / y and x * 100 / y both make a "rate".
+                    if _PERCENT_NAME.search(evidence.columns[index]):
+                        shown += "%"
+                    key = f"{fact_id}.{index + 1}"
+                    figures.values[key] = shown
+                    shown += f"{{{{{key}}}}}"
+                else:
                     figures.texts[fact_id].append(shown)
-                    continue
-                key = f"{fact_id}.{index}"
-                # Never converted: x / y and x * 100 / y both make a "rate" column.
-                percent = _PERCENT_NAME.search(evidence.columns[index - 1])
-                figures.values[key] = f"{shown}%" if percent else shown
-                figures.labels[key] = labels[index - 1]
+                fields.append(f"{labels[index]}为{shown}")
+            purpose = render_evidence_purpose(evidence.purpose)
+            figures.shown[fact_id] = f"{purpose}：{'，'.join(fields)}。"
         for sentence in derived:
             derived_number += 1
             for label in sorted(labels, key=len, reverse=True):
@@ -321,7 +338,7 @@ def fact_figures(data_result: dict) -> Figures:
 
 
 def check_text(
-    template: str, values: dict[str, str], sources: list[Quantity]
+    template: str, values: dict[str, str], sources: Sequence[Quantity]
 ) -> tuple[str, list[str]]:
     """The text with its figures filled in, and what is wrong with it."""
     problems: list[str] = []
@@ -357,7 +374,7 @@ def check_text(
                     if own.unit
                     else item.unit not in _RATIOS | _CALENDAR
                 )
-                and not text[:start].endswith(("负", "分之", "第"))
+                and not text[:start].rstrip().endswith(_ALTERS)
             ):
                 ours.add(item)
                 break
@@ -369,7 +386,7 @@ def check_text(
         if item not in ours and not any(_vouches(source, item) for source in sources)
     )
     if any(
-        char.isdigit() and not any(item.start <= index < item.end for item in read)
+        char.isdecimal() and not any(item.start <= index < item.end for item in read)
         for index, char in enumerate(text)
     ):
         problems.append("有的数字写法读不懂")

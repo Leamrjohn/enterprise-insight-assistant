@@ -61,7 +61,11 @@ class NumberCheck:
 
     def render(self, answer: str, gateway: ModelGateway) -> tuple[str, list[int]]:
         """The answer with its figures filled in, and the chunks really quoted."""
-        drafts = [LIST_MARK.sub("", text) for text in split_sentences(answer)]
+        drafts = [
+            text
+            for sentence in split_sentences(answer)
+            if (text := LIST_MARK.sub("", sentence)).strip()
+        ]
         checked = [self._first_check(text) for text in drafts]
         failed = [index for index, (_, problems) in enumerate(checked) if problems]
         # The rewrite, the support check, then the evidence review; tokens at the
@@ -72,7 +76,7 @@ class NumberCheck:
             ).items():
                 if index in failed:
                     checked[index] = self._first_check(text)
-        kept = [text for text, problems in checked if not problems and text.strip()]
+        kept = [text for text, problems in checked if not problems]
         self.removed = len(checked) - len(kept)
         logger.info(
             "Answer numbers checked",
@@ -100,7 +104,9 @@ class NumberCheck:
             or (not sentence.chunk_ids and self._stands(sentence.text, chunk_ids))
         ]
         self.removed += len(kept) - len(standing)
-        return "".join(sentence.text for sentence in standing).strip(), chunk_ids
+        answer = "".join(sentence.text for sentence in standing).strip()
+        # As one text too: "5" and "万元" may stand on two lines.
+        return (answer, chunk_ids) if self._stands(answer, chunk_ids) else ("", [])
 
     def _quoted_chunks(self) -> list[int]:
         return list(
@@ -149,7 +155,7 @@ class NumberCheck:
         named = {chunk_id for chunk_id, _ in self.quotes} & self.contents.keys()
         payload: dict[str, Any] = {
             "question": self.question,
-            "facts": self.figures.lines(),
+            "facts": list(self.figures.shown.values()),
             "passages": [
                 {"chunk_id": chunk_id, "text": content}
                 for chunk_id, content in self.contents.items()

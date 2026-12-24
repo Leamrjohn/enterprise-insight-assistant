@@ -499,6 +499,7 @@ class SemanticReviewService:
         One try: the report stands without them, and the review needs the calls.
         """
         system_prompt = get_prompt_registry().text("review.inference_system")
+        shown = figures.shown if figures is not None else {}
         if figures is not None:
             system_prompt += get_prompt_registry().text("review.inference_number_rule")
         payload, manifest = _review_context(
@@ -509,12 +510,7 @@ class SemanticReviewService:
                 "facts": [
                     {
                         "id": fact.fact_id,
-                        "statement": fact.statement,
-                        **(
-                            {"figures": own.lines()}
-                            if figures and (own := figures.of([fact.fact_id])).values
-                            else {}
-                        ),
+                        "statement": shown.get(fact.fact_id, fact.statement),
                     }
                     for fact in report.confirmed_facts
                 ],

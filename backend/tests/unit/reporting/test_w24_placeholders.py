@@ -8,6 +8,7 @@ from app.modules.reporting.inference import InferenceDraft, attach_inferences
 from app.modules.reporting.numeric_validation import numbers_backed_by
 from app.modules.reporting.placeholders import (
     LIST_MARK,
+    PLACEHOLDER,
     check_text,
     fact_figures,
     quoted,
@@ -55,7 +56,18 @@ def _backed(answer, content, quote=None):
         ("提高5个百分点", "提高5%", None),
         ("送5束花", "送5枝花", None),
         ("满5三个月内退", "满5三天内退", None),
+        ("须提前一个月通知", "须提前三个月通知", None),
+        ("收货后一周内", "收货后两周内", None),
+        ("签收后一年内", "签收后三年内", None),
+        ("降价后一折", "降价后五折", None),
+        ("每一年审一次", "每三年审一次", None),
+        ("共3条", "见第 3 条", None),
+        ("亏损5个亿元", "亏损5亿人", None),
+        ("下降−5%", "变动5%", None),
         # amounts without an exact value
+        ("损失千万元", "损失百万元", None),
+        ("近百万元", "近十万元", None),
+        ("占比三成五", "占比三成", None),
         ("几十家客户", "很多客户", None),
         ("100多家", "100家", None),
         ("两年半", "2年", None),
@@ -77,6 +89,11 @@ def test_a_number_the_quote_does_not_state_is_refused(answer, content, quote):
     "answer, content",
     [
         ("约三成客户", "占30%"),
+        ("第3条", "见第 3 条"),
+        ("亏损5个亿", "亏损5亿"),
+        ("损失千万元", "损失千万元"),
+        ("一点五亿元", "1.5亿元"),
+        ("①提交申请；②主管审批，占地100m²", "①提交申请；②主管审批，占地100m²"),
         ("五千元", "上限5000元"),
         ("一亿二千万元", "1.2亿元"),
         ("二〇二五年", "2025年"),
@@ -102,12 +119,13 @@ def test_a_copied_number_stands(answer, content):
         "十分重要，千万不要，万一延期",
         "一次性付款，三方协议，一线城市，一个客户，一种办法",
         "统一成标准，一成不变，两成本口径",
+        "分为以下几种情况，同一天办理，百货和千克数",
         # The recorded gap: an order without a unit is left to the reader.
         "第三条和第十五条",
     ],
 )
 def test_words_that_are_no_amounts_are_left_alone(text):
-    assert read_quantities(text) == []
+    assert read_quantities(text) == ()
 
 
 @pytest.mark.parametrize(
@@ -116,6 +134,10 @@ def test_words_that_are_no_amounts_are_left_alone(text):
         ("1. 30天内退货", "30天内退货"),
         ("（2）审批", "审批"),
         ("3、供应商", "供应商"),
+        ("流程包括：1. 提交申请", "流程包括：提交申请"),
+        ("流程包括：（1）提交申请", "流程包括：提交申请"),
+        ("（上限：30）", "（上限：30）"),
+        ("比例：1.5", "比例：1.5"),
         ("30、60、90天三档", "30、60、90天三档"),
         ("30、六十天两档", "30、六十天两档"),
         ("1.5万元", "1.5万元"),
@@ -130,6 +152,11 @@ def test_a_list_number_is_no_figure(text, left):
     [
         "-{{fact-1.1}}",
         "负{{fact-1.1}}",
+        "负 {{fact-1.1}}",
+        "−{{fact-1.1}}",
+        "–{{fact-1.1}}",
+        "三{{fact-1.1}}",
+        "{{fact-1.1}}个亿",
         "0.{{fact-1.1}}",
         "1{{fact-1.1}}",
         "{{fact-1.1}}{{fact-1.1}}",
@@ -175,6 +202,11 @@ def test_figures_are_cells_under_the_ids_of_the_facts():
         "fact-2.2": "0.8",
     }
     assert figures.texts["fact-1"] == ["2025-03", "CUST-0280"]
+    # Without the placeholders, word for word what the confirmed fact says.
+    for fact in report.confirmed_facts:
+        if fact.fact_id in figures.shown:
+            plain = PLACEHOLDER.sub("", figures.shown[fact.fact_id])
+            assert plain.replace("35%", "35") == fact.statement
     ids = {fact.fact_id for fact in report.confirmed_facts}
     assert set(figures.texts) == ids
     # The model named the column, so "2024" backs nothing, in rows or in sums.

@@ -1,12 +1,16 @@
 """W2-4 in the Knowledge agents: rewrite once, then drop the sentence, not the answer."""
 
+import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
+from app.core.config.settings import get_settings
 from app.core.exceptions import PermanentModelError
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
-from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.tool_protocol import Tool, ToolOutput
+from app.modules.knowledge import agent as agent_module
 from app.modules.knowledge import number_check
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.tool_agent import (
@@ -16,9 +20,11 @@ from app.modules.knowledge.tool_agent import (
 )
 from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import ModelCallCancelled
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.runtime.tool_loop import LoopLimits
+from app.modules.workflow.orchestration import nodes
 
 DATA = {
     "status": "ready",
@@ -124,7 +130,7 @@ def test_a_good_answer_costs_no_extra_call_and_shows_the_figure():
     assert output.answer == "销售额为1280000元。退货须在30天内提出。"
     assert len(calls) == 2
     assert "sentences_removed" not in output.attempts
-    assert "可用占位符 {{fact-1.1}}：销售额，值为 1280000" in calls[0][1]
+    assert "销售额为1280000{{fact-1.1}}。" in calls[0][1]
     assert get_prompt_registry().text("knowledge.number_rule") in calls[0][0]
 
 
@@ -186,12 +192,17 @@ def test_a_sentence_that_stays_wrong_goes_and_the_report_says_so(rewrite):
 
 
 def test_without_budget_nothing_is_rewritten(monkeypatch):
-    monkeypatch.setattr(number_check, "retry_round_fits", lambda *_: False)
+    asked = []
+    monkeypatch.setattr(
+        number_check, "retry_round_fits", lambda *needed: asked.append(needed)
+    )
     output, calls = _run(
         _answer("退货须在30天内提出。超过五成须审批。"),
         _support(("supported", [7])),
     )
     assert output.answer == "退货须在30天内提出。" and len(calls) == 2
+    # The rewrite must leave room for the support check and the evidence review.
+    assert asked == [({"knowledge": 2, "reviewer": 1}, 9_600)]
 
 
 def test_a_cancelled_task_is_not_swallowed():
@@ -240,18 +251,29 @@ def test_the_check_may_choose_another_passage_that_says_the_same():
 
 def test_a_year_from_the_question_backs_silence_but_no_claim():
     question = "2024年退货怎么规定？"
-    evidence = {
+    whole = {
         **_evidence(),
-        "source": {"content_sha256": "x", "document_name": "制度"},
+        "source": {
+            "content_sha256": hashlib.sha256(PASSAGE.encode()).hexdigest(),
+            "document_name": "制度",
+        },
     }
     silent, _ = _run(
         _answer("资料未说明2024年的规定。"),
         _support(("boundary", [])),
         question=question,
-        evidences=[evidence],
+        evidences=[whole],
     )
-    # Not refused before the support check; "confirmed none" needs whole passages.
-    assert silent.answer == "资料未说明2024年的规定。"
+    assert silent.error_code == "knowledge_confirmed_none"
+    # With a sentence removed, the rest does not show that nothing was found.
+    less, _ = _run(
+        _answer("资料未说明2024年的规定。超过五成须审批。"),
+        {"sentences": []},
+        _support(("boundary", [])),
+        question=question,
+        evidences=[whole],
+    )
+    assert less.error_code == "knowledge_no_supported_claim"
     claimed, _ = _run(
         _answer("2024年起退货须在30天内提出。"),
         _support(("supported", [7])),
@@ -281,6 +303,79 @@ def test_switched_off_the_prompts_and_the_answer_are_the_old_ones():
     assert output.answer == "超过五成须审批。"
     assert "占位符" not in "".join(calls[0])
     assert calls[0][0].startswith("s已确认经营事实")
+
+
+def test_a_number_split_over_two_lines_is_not_published():
+    output, _ = _run(
+        _answer("费用上限5\n万元封顶。", {"chunk_id": 7, "quote": "上限5"}),
+        _support(("supported", [7]), ("supported", [7])),
+        evidences=[_evidence(content="费用上限5，")],
+    )
+    assert output.error_code == "knowledge_no_supported_claim"
+
+
+def test_a_line_with_only_a_list_number_is_no_removed_sentence():
+    output, calls = _run(
+        _answer("1.\n退货须在30天内提出。"), _support(("supported", [7]))
+    )
+    assert output.answer == "退货须在30天内提出。"
+    assert "sentences_removed" not in output.attempts and len(calls) == 2
+
+
+def test_too_long_with_placeholders_the_answer_goes_without_figures(monkeypatch):
+    build = SimpleNamespace(
+        manifest=SimpleNamespace(policy="p", budget_tokens=1),
+        tokens=2,
+        verdict="reject",
+    )
+
+    def manifest(*, confirmed_facts, **_):
+        if any("{{" in fact for fact in confirmed_facts):
+            raise ContextBudgetExceeded(build)
+
+    monkeypatch.setattr(agent_module, "answer_context_manifest", manifest)
+    output, calls = _run(
+        _answer("退货须在30天内提出。{{fact-1.1}}元。"),
+        {"sentences": []},
+        _support(("supported", [7])),
+    )
+    assert "{{fact-1.1}}" not in calls[0][1] and "1280000" in calls[0][1]
+    assert output.answer == "退货须在30天内提出。"
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("node", ["knowledge", "reviewer"])
+def test_the_switch_reaches_the_agents(monkeypatch, node, on):
+    module = getattr(nodes, node)
+    agent = {"knowledge": "KnowledgeAgent", "reviewer": "ReviewerAgent"}[node]
+    seen = {}
+
+    class _Agent:
+        def __init__(self, **_kwargs):
+            pass
+
+        def run(self, input):
+            seen.update(input.context)
+            return AgentOutput(success=False, error="stop", error_code="stop")
+
+    settings = get_settings().model_copy(update={"number_placeholders_enabled": on})
+    monkeypatch.setattr(module, "runtime_settings", lambda: settings)
+    monkeypatch.setattr(module, agent, _Agent)
+    state = {
+        "question": "退货怎么规定？",
+        "user_id": 7,
+        "company_id": 1,
+        "data_result": DATA,
+        "semantic_review_enabled": True,
+        "routing_feedback": {},
+    }
+    if node == "knowledge":
+        monkeypatch.setattr(module, "build_toolset", lambda *_: None)
+        module._knowledge_node(state)
+        assert (seen["figures"] == fact_figures(DATA)) is on
+    else:
+        module._reviewer_node(state)
+        assert seen["number_placeholders_enabled"] is on
 
 
 def _tool_run(answer, on):
