@@ -120,6 +120,10 @@ COMMENTS = {
         "打开后诊断题自动出报告，严格审核的公司会因此转人工审批，用户说“不要报告”也还识别不到",
         "打开前：先让系统识别“不要报告”，重录 SQL 和证据复核的回放，再和 INFERENCE_WRITER_ENABLED 一起付费评测",
     ],
+    "UNFINISHED_EXPLANATION_ENABLED": [
+        "任务未完成、失败或取消时，页面是否显示“想做什么、做了什么、遇到什么、为什么停、建议”五部分说明；默认关",
+        "说明由代码按固定句子写，不调模型、不进对话历史；打开或关闭对已结束的任务也立即生效",
+    ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (
             "Server-owned limits, frozen into each task at admission. "

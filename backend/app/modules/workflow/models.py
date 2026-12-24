@@ -240,6 +240,13 @@ class AnalysisTask(Base):
         return result if isinstance(result, dict) else None
 
     @property
+    def unfinished_explanation(self) -> dict[str, Any] | None:
+        """W4-4: the five-part note for a task that ended without finishing."""
+        from app.modules.workflow.lifecycle.explanation import explain_task
+
+        return explain_task(self)
+
+    @property
     def answered_partially(self) -> bool:
         """A finished task with a partial answer: completed since decision 42 step
         2a-2, status partial before it."""

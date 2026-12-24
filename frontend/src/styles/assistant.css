@@ -306,6 +306,22 @@
   padding-left: 18px;
 }
 
+.v3-unfinished-note {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.v3-unfinished-note dt {
+  font-weight: 600;
+}
+
+.v3-unfinished-note dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
 .v3-report-rejected,
 .v3-report-error {
   border-color: #f4c2c2;
