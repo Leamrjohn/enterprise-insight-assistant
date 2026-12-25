@@ -121,6 +121,7 @@ def create_task(
             # Only a conversation's task leaves messages to summarize.
             summary=settings.conversation_summary_mode != "off"
             and context_snapshot is not None,
+            unfinished_explanation=settings.unfinished_explanation_enabled,
         ),
     )
     db.add(record)

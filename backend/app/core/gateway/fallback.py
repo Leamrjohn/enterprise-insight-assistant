@@ -14,13 +14,38 @@ from app.core.exceptions import RetryableModelError
 from app.core.gateway.base import ModelGateway, ToolChatResponse
 
 
-def _supports_timeout_override(method: object) -> bool:
+def _supports_kwarg(method: object, name: str) -> bool:
     if not callable(method):
         return False
     try:
-        return "timeout_override" in inspect.signature(method).parameters
+        return name in inspect.signature(method).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _supports_timeout_override(method: object) -> bool:
+    return _supports_kwarg(method, "timeout_override")
+
+
+def _call_chat(
+    method: object,
+    prompt: str,
+    system_prompt: str | None,
+    *,
+    json_mode: bool,
+    timeout_override: int | None = None,
+    max_retries: int | None = None,
+) -> str:
+    assert callable(method)
+    kwargs: dict[str, object] = {
+        "system_prompt": system_prompt,
+        "json_mode": json_mode,
+    }
+    if timeout_override is not None and _supports_timeout_override(method):
+        kwargs["timeout_override"] = timeout_override
+    if max_retries is not None and _supports_kwarg(method, "max_retries"):
+        kwargs["max_retries"] = max_retries
+    return method(prompt, **kwargs)  # type: ignore[return-value]
 
 
 def _is_timeout_failure(exc: BaseException) -> bool:
@@ -48,8 +73,15 @@ class FallbackModelGateway(ModelGateway):
         self.max_total_timeout_seconds = max(1, int(max_total_timeout_seconds))
         self.logger = getLogger(__name__)
 
-    def _remaining_timeout_seconds(self, started_at: float) -> int | None:
-        remaining = self.max_total_timeout_seconds - (time.monotonic() - started_at)
+    def _remaining_timeout_seconds(
+        self, started_at: float, total_timeout_seconds: int | None = None
+    ) -> int | None:
+        budget = (
+            self.max_total_timeout_seconds
+            if total_timeout_seconds is None
+            else min(self.max_total_timeout_seconds, max(1, int(total_timeout_seconds)))
+        )
+        remaining = budget - (time.monotonic() - started_at)
         if remaining < 1.0:
             return None
         return int(remaining)
@@ -60,14 +92,30 @@ class FallbackModelGateway(ModelGateway):
         system_prompt: str | None = None,
         *,
         json_mode: bool = False,
+        timeout_override: int | None = None,
+        fallback_on_timeout: bool = False,
+        max_retries: int | None = None,
     ) -> str:
         started_at = time.monotonic()
+        total_budget = (
+            self.max_total_timeout_seconds
+            if timeout_override is None
+            else min(self.max_total_timeout_seconds, max(1, int(timeout_override)))
+        )
+        primary_timeout = (
+            max(1, total_budget // 2) if fallback_on_timeout else timeout_override
+        )
         try:
-            return self.primary.chat(
-                prompt, system_prompt=system_prompt, json_mode=json_mode
+            return _call_chat(
+                self.primary.chat,
+                prompt,
+                system_prompt,
+                json_mode=json_mode,
+                timeout_override=primary_timeout,
+                max_retries=max_retries,
             )
         except RetryableModelError as exc:
-            if _is_timeout_failure(exc):
+            if _is_timeout_failure(exc) and not fallback_on_timeout:
                 self.logger.warning(
                     "Primary gateway timed out; skipping fallback to preserve "
                     "execution-lease margin",
@@ -78,7 +126,7 @@ class FallbackModelGateway(ModelGateway):
                     },
                 )
                 raise
-            remaining = self._remaining_timeout_seconds(started_at)
+            remaining = self._remaining_timeout_seconds(started_at, total_budget)
             if remaining is None:
                 self.logger.warning(
                     "Primary gateway failed transiently and no timeout budget remains "
@@ -98,15 +146,13 @@ class FallbackModelGateway(ModelGateway):
                     "error_type": type(exc).__name__,
                 },
             )
-            if _supports_timeout_override(self.fallback.chat):
-                return self.fallback.chat(
-                    prompt,
-                    system_prompt=system_prompt,
-                    json_mode=json_mode,
-                    timeout_override=remaining,  # type: ignore[call-arg]
-                )
-            return self.fallback.chat(
-                prompt, system_prompt=system_prompt, json_mode=json_mode
+            return _call_chat(
+                self.fallback.chat,
+                prompt,
+                system_prompt,
+                json_mode=json_mode,
+                timeout_override=remaining,
+                max_retries=max_retries,
             )
 
     def chat_with_tools(

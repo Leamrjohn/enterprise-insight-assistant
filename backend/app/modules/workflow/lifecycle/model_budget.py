@@ -9,13 +9,21 @@ from app.modules.runtime.context.policies.state_extract import (
     STATE_EXTRACT_MAX_CALLS,
 )
 from app.modules.runtime.context.policies.summary import SUMMARY, SUMMARY_MAX_CALLS
+from app.modules.runtime.context.policies.unfinished_explanation import (
+    UNFINISHED_EXPLANATION,
+    UNFINISHED_EXPLANATION_MAX_CALLS,
+)
 
 if TYPE_CHECKING:
     from app.core.settings import Settings
 
 
 def configured_model_budget(
-    settings: "Settings", *, state_extract: bool = False, summary: bool = False
+    settings: "Settings",
+    *,
+    state_extract: bool = False,
+    summary: bool = False,
+    unfinished_explanation: bool = False,
 ) -> dict[str, int | str]:
     """Build the JSON-safe budget copied into every newly created task.
 
@@ -49,5 +57,14 @@ def configured_model_budget(
             int(budget["max_total_tokens"])
             + SUMMARY.budget_tokens
             + settings.llm_max_output_tokens
+        )
+    if unfinished_explanation:
+        # W4-4 (#325): kept in its own call and token keys so work nodes cannot
+        # spend it (nor count it in retry_round_fits / remaining_model_budget),
+        # and a task stopped by max_total_tokens can still explain itself.
+        budget["unfinished_explanation_max_calls"] = UNFINISHED_EXPLANATION_MAX_CALLS
+        budget["unfinished_explanation_max_tokens"] = (
+            UNFINISHED_EXPLANATION_MAX_CALLS
+            * (UNFINISHED_EXPLANATION.budget_tokens + settings.llm_max_output_tokens)
         )
     return budget

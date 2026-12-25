@@ -3,17 +3,26 @@ from decimal import Decimal
 
 import pytest
 from app.core.gateway.local import LocalModelGateway
+from app.core.settings import get_settings
 from app.modules.runtime import model_governance
+from app.modules.runtime.context.policies.unfinished_explanation import (
+    UNFINISHED_EXPLANATION,
+    UNFINISHED_EXPLANATION_MAX_CALLS,
+)
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     estimate_chat_prompt_tokens,
     model_call_scope,
     model_node_scope,
+    own_allowance_nodes,
     record_model_call,
+    remaining_model_budget,
     reserve_local_resource_call,
     reserve_model_call,
+    retry_round_fits,
 )
 from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.lifecycle.model_budget import configured_model_budget
 
 
 class FakeDb:
@@ -405,3 +414,142 @@ def test_an_own_allowance_call_keeps_its_request_fingerprint(monkeypatch) -> Non
         with pytest.raises(ModelBudgetExceeded, match="semantic review budget"):
             reserve_model_call(provider="local", model_name="m")
     assert [record.idempotency_key for record in db.records] == ["fingerprint"]
+
+
+def test_unfinished_explanation_allowance_is_isolated_from_shared_work_tokens() -> None:
+    """Issue #325: explanation reserves its own call + token pool without inflating
+    work max_total_tokens, remaining_model_budget or retry_round_fits."""
+    settings = get_settings()
+    off_budget = configured_model_budget(settings, unfinished_explanation=False)
+    on_budget = configured_model_budget(settings, unfinished_explanation=True)
+
+    assert "unfinished_explanation_max_calls" not in off_budget
+    assert "unfinished_explanation_max_tokens" not in off_budget
+    assert on_budget["max_calls"] == off_budget["max_calls"]
+    assert on_budget["max_total_tokens"] == off_budget["max_total_tokens"]
+    assert (
+        on_budget["unfinished_explanation_max_calls"]
+        == UNFINISHED_EXPLANATION_MAX_CALLS
+    )
+    assert on_budget["unfinished_explanation_max_tokens"] == (
+        UNFINISHED_EXPLANATION_MAX_CALLS
+        * (UNFINISHED_EXPLANATION.budget_tokens + settings.llm_max_output_tokens)
+    )
+    assert UNFINISHED_EXPLANATION.node in own_allowance_nodes(on_budget)
+
+    task = Task()
+    task.active_execution_id = 9  # type: ignore[attr-defined]
+    attempt = Attempt()
+    attempt.execution_id = 9  # type: ignore[attr-defined]
+    task.model_policy_snapshot = {
+        "model_pricing": {
+            "version": "prices-test",
+            "entries": [
+                {
+                    "price_id": "deepseek-m",
+                    "provider": "deepseek",
+                    "model_name": "m",
+                    "parameters": {},
+                    "prompt_per_1k": "0.01",
+                    "completion_per_1k": "0.02",
+                },
+                {
+                    "price_id": "minimax-m2",
+                    "provider": "minimax",
+                    "model_name": "m2",
+                    "parameters": {},
+                    "prompt_per_1k": "0.01",
+                    "completion_per_1k": "0.02",
+                },
+            ],
+        }
+    }
+    task.model_budget_snapshot = {
+        "max_calls": 2,
+        "max_calls_per_node": 2,
+        "max_total_tokens": 100,
+        "max_cost": "1.00",
+        "max_repairs": 0,
+        "unfinished_explanation_max_calls": 2,
+        "unfinished_explanation_max_tokens": 400,
+    }
+    db = FakeDb(task)
+    db.add = lambda record: (  # type: ignore[method-assign]
+        setattr(record, "id", len(db.records) + 1),
+        db.records.append(record),
+    )
+    db.get = lambda model, identity, **kw: (  # type: ignore[method-assign]
+        db.records[-1] if model is ModelCallRecord else task
+    )
+
+    with model_call_scope(db, task=task, attempt=attempt, node_name="planner"):
+        # Work path sees only max_total_tokens=100, never explanation's 400.
+        assert remaining_model_budget() == (2, 100)
+        assert not retry_round_fits({"planner": 1}, 101)
+        scope = reserve_model_call(
+            provider="deepseek",
+            model_name="m",
+            estimated_prompt_tokens=60,
+            reserved_completion_tokens=40,
+        )
+        record_model_call(
+            scope,
+            provider="deepseek",
+            model_name="m",
+            prompt_tokens=70,
+            completion_tokens=30,
+            result_category="success",
+        )
+        assert remaining_model_budget() == (1, 0)
+        assert not retry_round_fits({"planner": 1}, 1)
+        with pytest.raises(ModelBudgetExceeded, match="model token budget exhausted"):
+            reserve_model_call(
+                provider="deepseek",
+                model_name="m",
+                estimated_prompt_tokens=1,
+            )
+
+        # Even with 0 work tokens left, unfinished_explanation uses its own pool
+        # across a timed-out primary call + a settled fallback call.
+        with model_node_scope(UNFINISHED_EXPLANATION.node):
+            primary_scope = reserve_model_call(
+                provider="deepseek",
+                model_name="m",
+                estimated_prompt_tokens=100,
+                reserved_completion_tokens=80,
+            )
+            record_model_call(
+                primary_scope,
+                provider="deepseek",
+                model_name="m",
+                result_category="retryable_error",
+                error_code="provider_timeout",
+            )
+            fallback_scope = reserve_model_call(
+                provider="minimax",
+                model_name="m2",
+                estimated_prompt_tokens=100,
+                reserved_completion_tokens=80,
+            )
+            record_model_call(
+                fallback_scope,
+                provider="minimax",
+                model_name="m2",
+                prompt_tokens=90,
+                completion_tokens=30,
+                result_category="success",
+            )
+            with pytest.raises(
+                ModelBudgetExceeded, match="unfinished explanation budget exhausted"
+            ):
+                reserve_model_call(
+                    provider="minimax", model_name="m2", estimated_prompt_tokens=1
+                )
+
+        # Shared work tokens are still 100/100; total audit tokens reflect all 400.
+        assert remaining_model_budget() == (1, 0)
+        assert not retry_round_fits({"planner": 1}, 1)
+        assert task.model_budget_usage["tokens"] == 400
+        assert task.model_budget_usage["tokens_by_node"] == {
+            UNFINISHED_EXPLANATION.node: 300
+        }
