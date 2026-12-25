@@ -1,0 +1,16 @@
+{
+  "agents-md-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "..\\.venv\\Scripts\\python.exe ../.claude/hooks/guard.py --antigravity || python ../.claude/hooks/guard.py --antigravity || echo {\"decision\":\"deny\",\"reason\":\"guard.py did not run\"}",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

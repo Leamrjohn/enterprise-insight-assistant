@@ -132,6 +132,42 @@ describe("ReportView render mode (P0.5)", () => {
     expect(screen.queryByRole("heading", { name: "资料限制" })).toBeNull();
   });
 
+  const note = {
+    wanted: "回答你的问题：8月销售额为什么下降？",
+    done: ["尝试查询经营数据。"],
+    met: ["查询经营数据超时。"],
+    stopped: "本次分析超过了总时限，所以停止。",
+    advice: "把问题拆小后重新提问。",
+  };
+
+  it.each([
+    ["failed", { status: "failed", report: null }],
+    ["cancelled", { status: "cancelled", report: null }],
+    ["incomplete without a report", { status: "incomplete", report: null }],
+    ["incomplete with an empty report", { status: "incomplete", render_mode: "report" }],
+    ["incomplete shown as a short answer", { status: "incomplete", render_mode: "answer" }],
+    ["rejected", {
+      status: "incomplete", report: null,
+      review: { id: 1, status: "rejected", reason_code: "review_policy_strict", decision_note: "证据不足。", reviewed_at: null },
+    }],
+  ] as Array<[string, Partial<Task>]>)("explains an unfinished task in five parts: %s (W4-4)", (_name, overrides) => {
+    const unfinished = task({ ...overrides, unfinished_explanation: note });
+    render(<ReportView report={unfinished.report} task={unfinished} />);
+
+    expect(screen.getAllByRole("term").map((item) => item.textContent)).toEqual(
+      ["想做什么", "做了什么", "遇到什么", "为什么停", "建议"],
+    );
+    expect(screen.getByText(note.stopped)).toBeTruthy();
+    expect(screen.queryByText(/后端尚未返回|请检查数据源快照/)).toBeNull();
+  });
+
+  it("keeps the old hint when there is no explanation", () => {
+    render(<ReportView report={null} task={task({ status: "incomplete", report: null, unfinished_explanation: null })} />);
+
+    expect(screen.queryByRole("term")).toBeNull();
+    expect(screen.getByText(/后端尚未返回/)).toBeTruthy();
+  });
+
   it("shows why a report was rejected, not the draft", () => {
     render(<ReportView report={null} task={task({
       status: "partial", report: null,

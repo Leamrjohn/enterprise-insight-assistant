@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,7 +19,7 @@ from app.modules.conversations.state import (
     load_state,
     save_state,
 )
-from app.modules.workflow.audit.events import append_workflow_event
+from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
@@ -30,6 +31,8 @@ from app.modules.workflow.lifecycle.event_fold import (
     EVENT_TYPE_FOLD_MISMATCH,
     EVENT_TYPE_NODE_OBSERVATION,
     EVENT_TYPE_RECOVERY_INVALIDATION,
+    EVENT_TYPE_STAGE_STARTED,
+    EVENT_TYPE_STEP_INTERRUPTED,
     FOLDABLE_EVENT_TYPES,
     FoldResult,
     OrderedWorkflowEvent,
@@ -37,6 +40,7 @@ from app.modules.workflow.lifecycle.event_fold import (
     build_recovery_invalidation_details,
     canonical_state_patch_sha256,
     fold_workflow_events,
+    step_identity,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.lifecycle.recovery import (
@@ -57,6 +61,8 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 LEASE_SECONDS = EXECUTION_LEASE_SECONDS
+# Decision 24: an interrupted step runs once more; a second time it is the cause.
+MAX_STEP_INTERRUPTIONS = 2
 
 
 def execution_heartbeat_interval_seconds() -> int:
@@ -515,16 +521,71 @@ def execution_wall_seconds(
     return total
 
 
+def _current_step_id(db: Session, *, task_id: int, node: str) -> str:
+    finished_runs = (
+        db.query(func.count(WorkflowEvent.id))
+        .filter(
+            WorkflowEvent.task_id == task_id,
+            WorkflowEvent.event_type == EVENT_TYPE_NODE_OBSERVATION,
+            WorkflowEvent.node_name == node,
+        )
+        .scalar()
+    )
+    return step_identity(node, finished_runs=finished_runs)
+
+
+def _record_interrupted_step(
+    db: Session, *, task: AnalysisTask, attempt: TaskExecutionAttempt
+) -> None:
+    """W4-1: note the step an expired attempt started and never finished."""
+    step = open_step(db, attempt_id=attempt.id)
+    if step is None:
+        return
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id,
+        event_type=EVENT_TYPE_STEP_INTERRUPTED,
+        node_name=step.split("#")[0],
+        status="interrupted",
+        error_code="execution_lease_expired",
+        details={"step_id": step},
+    )
+
+
+def nodes_interrupted_twice(db: Session, *, task_id: int) -> set[str]:
+    """Nodes whose same step stopped its Worker too often to run again."""
+    steps = Counter(
+        details["step_id"]
+        for (details,) in db.query(WorkflowEvent.details).filter(
+            WorkflowEvent.task_id == task_id,
+            WorkflowEvent.event_type == EVENT_TYPE_STEP_INTERRUPTED,
+        )
+    )
+    return {
+        step.split("#")[0]
+        for step, count in steps.items()
+        if count >= MAX_STEP_INTERRUPTIONS
+    }
+
+
 def task_execution_exhaustion_reason(
     db: Session, *, task: AnalysisTask, now: datetime | None = None
 ) -> tuple[str, str] | None:
-    """Return (error_type, error_message) once attempts or wall budget are spent.
+    """Return (error_type, error_message) once attempts or wall budget are spent,
+    or one step was interrupted twice.
 
     Approved drafts (review_publish_only) publish already-validated work and are
     never blocked by earlier execution retries or human review wait time.
     """
     if bool((task.result_data or {}).get("review_publish_only")):
         return None
+    # Before the totals: a crash also spends them, and would hide this cause.
+    if nodes_interrupted_twice(db, task_id=task.id):
+        return (
+            "StepInterruptedTwice",
+            f"分析任务在同一步中断了 {MAX_STEP_INTERRUPTIONS} 次，已停止重试。",
+        )
     settings = get_settings()
     max_attempts = settings.analysis_task_max_attempts
     max_wall_seconds = settings.analysis_task_max_wall_seconds
@@ -1024,7 +1085,10 @@ def checkpoint_stage(
     stage: str,
     completed_node: str | None = None,
 ) -> bool:
-    """Persist progress only while this execution still owns the task."""
+    """Persist progress only while this execution still owns the task.
+
+    W4-1: for a graph node this is the write-ahead entry, committed before it runs.
+    """
     if not owns_execution(
         db, task_id=attempt.task_id, execution_id=attempt.execution_id
     ):
@@ -1045,6 +1109,21 @@ def checkpoint_stage(
         state_patch={"stage": stage},
         recovery_instruction="resume_from_next_node",
         timestamp=now,
+    )
+    details = {"stage": stage}
+    if completed_node is not None:  # saving the result is a stage, not a step
+        details["step_id"] = _current_step_id(
+            db, task_id=attempt.task_id, node=completed_node
+        )
+    task = db.get(AnalysisTask, attempt.task_id)
+    append_workflow_event(
+        db,
+        attempt=attempt,
+        company_id=task.company_id if task is not None else None,
+        event_type=EVENT_TYPE_STAGE_STARTED,
+        node_name=completed_node or stage,
+        status="running",
+        details=details,
     )
     db.query(AnalysisTask).filter(
         AnalysisTask.id == attempt.task_id,
@@ -1105,7 +1184,7 @@ def checkpoint_workflow_state(
         status="succeeded",
         details=build_node_observation_details(
             checkpoint_id=checkpoint.id,
-            sequence=checkpoint.sequence,
+            step_id=_current_step_id(db, task_id=attempt.task_id, node=completed_node),
             completed_node=completed_node,
             next_node=next_node,
             workflow_state=workflow_state,
@@ -1392,6 +1471,7 @@ def recover_expired_executions(
             attempt.status = "expired"
             attempt.finished_at = current
             db.flush()
+            _record_interrupted_step(db, task=task, attempt=attempt)
             exhaustion = task_execution_exhaustion_reason(db, task=task, now=current)
             if exhaustion is not None and not _may_publish_kept_result(db, task=task):
                 error_type, error_message = exhaustion

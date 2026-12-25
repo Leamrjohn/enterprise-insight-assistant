@@ -1,4 +1,4 @@
-"""Privacy-safe audit metadata for one governed model invocation."""
+"""Audit metadata for one governed model invocation, and its output for a rerun."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -60,6 +60,12 @@ class ModelCallRecord(Base):
     # policy built it.
     context_policy: Mapped[str | None] = mapped_column(String(64), index=True)
     context_manifest: Mapped[dict | None] = mapped_column(JSONB)
+    # W4-1: which request of which step this is, in any attempt, and its answer.
+    # The answer may hold business data: only a rerun of the step reads it.
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    recorded_output: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), deferred=True
+    )
     result_category: Mapped[str] = mapped_column(String(32), nullable=False)
     error_code: Mapped[str | None] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(

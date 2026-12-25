@@ -1,16 +1,20 @@
 """Task-scoped model budget enforcement and privacy-safe call auditing."""
 
+import json
+import logging
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
+from app.core.gateway.base import ToolCall, ToolChatResponse
 from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
+from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
@@ -20,14 +24,23 @@ from app.modules.runtime.context_measurement import (
     gateway_sections,
     take_declared_sections,
 )
+from app.modules.workflow.audit.events import (
+    EVENT_TYPE_OUTPUT_REUSED,
+    append_workflow_event,
+    open_step,
+    reused_outputs,
+)
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
-from sqlalchemy import case, func, text
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, select, text
+from sqlalchemy.orm import Session, aliased
+
+logger = logging.getLogger(__name__)
 
 # Namespace key for Postgres pg_advisory_xact_lock(ns, company_id) on monthly budget.
 _MONTHLY_BUDGET_LOCK_NAMESPACE = 0x4D42  # "MB"
+_PLATFORM_LOCK_KEY = 0  # no company has this id
 
 # Nodes with an allowance of their own, outside max_calls (M7c, C9): the budget
 # key holding it (0 on tasks without one) and the error once it is spent.
@@ -283,6 +296,8 @@ class ModelCallScope:
     # False only for work done after publication (the conversation summary),
     # when the task has no live execution any more.
     fenced: bool = True
+    # W4-1: the answer an interrupted run of this step already got; use it, no call.
+    reused_output: str | ToolChatResponse | None = None
 
 
 _scope: ContextVar[ModelCallScope | None] = ContextVar("model_call_scope", default=None)
@@ -558,20 +573,20 @@ def _conservative_group_price(
     return version, best[1], best[2], best[3]
 
 
-def _enforce_company_monthly_budget(
-    db: Session,
-    *,
-    company_id: int,
-    pending_reserved_cost: Decimal,
-) -> None:
-    """Serialize concurrent reservations per company and enforce monthly spend cap.
+def _effective_cost(calls: Any = ModelCallRecord) -> Any:
+    """What a call counts for: its cost, or its reservation until that is known."""
+    return case(
+        (calls.billing_status == "settled", func.coalesce(calls.cost, Decimal(0))),
+        (
+            calls.billing_status.in_(("reserved", "unknown")),
+            func.coalesce(calls.reserved_cost, Decimal(0)),
+        ),
+        else_=Decimal(0),
+    )
 
-    shortcut: 后续调用量增长后给 model_call_records 补 (task_id, created_at) 复合索引；
-    model_call_records.task_id 为非空外键，不含无 company_id 的历史遗留任务。
-    """
-    if not hasattr(db, "query"):
-        # Lightweight unit-test fake DBs without SQL query support skip monthly DB sum.
-        return
+
+def _lock_monthly_budget(db: Session, key: int) -> None:
+    """Serialize concurrent reservations under one cap until the next commit."""
     bind = getattr(db, "bind", None)
     if bind is None and hasattr(db, "get_bind"):
         try:
@@ -580,35 +595,152 @@ def _enforce_company_monthly_budget(
             bind = None
     if bind is not None and getattr(bind.dialect, "name", None) == "postgresql":
         db.execute(
-            text("SELECT pg_advisory_xact_lock(:ns, :company_id)"),
-            {"ns": _MONTHLY_BUDGET_LOCK_NAMESPACE, "company_id": company_id},
+            text("SELECT pg_advisory_xact_lock(:ns, :key)"),
+            {"ns": _MONTHLY_BUDGET_LOCK_NAMESPACE, "key": key},
         )
-    now = database_now(db)
-    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    effective_cost = case(
-        (
-            ModelCallRecord.billing_status == "settled",
-            func.coalesce(ModelCallRecord.cost, Decimal(0)),
-        ),
-        (
-            ModelCallRecord.billing_status.in_(("reserved", "unknown")),
-            func.coalesce(ModelCallRecord.reserved_cost, Decimal(0)),
-        ),
-        else_=Decimal(0),
+
+
+def _enforce_monthly_cap(
+    db: Session,
+    *,
+    layer: str,
+    limit: Decimal,
+    pending: Decimal,
+    company_id: int | None,
+    counted: tuple[Any, ...],
+) -> None:
+    """Refuse the call when this month's ``counted`` calls leave no room for it.
+
+    shortcut: 后续调用量增长后给 model_call_records 补 (task_id, created_at) 复合索引，
+    平台汇总另需 created_at 索引；model_call_records.task_id 为非空外键，
+    公司汇总不含无 company_id 的历史遗留任务。
+    """
+    # A cap of 0 also refuses a call without a price, which would add up to 0.
+    if limit > 0:
+        month_start = database_now(db).replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        )
+        spent = (
+            db.query(func.coalesce(func.sum(_effective_cost()), Decimal(0)))
+            .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
+            .filter(ModelCallRecord.created_at >= month_start, *counted)
+            .scalar()
+        )
+        if Decimal(str(spent or 0)) + pending <= limit:
+            return
+    logger.warning(
+        "model call refused by the %s monthly cost cap (company %s)", layer, company_id
     )
-    monthly_total = (
-        db.query(func.coalesce(func.sum(effective_cost), Decimal(0)))
-        .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
-        .filter(
+    raise ModelBudgetExceeded(f"{layer} monthly model cost budget exhausted")
+
+
+def _enforce_company_monthly_budget(
+    db: Session,
+    *,
+    company_id: int,
+    pending_reserved_cost: Decimal,
+    own_limit: Decimal | None = None,
+) -> None:
+    """The global company cap, or the company's own when that is tighter."""
+    if not hasattr(db, "query"):
+        # Lightweight unit-test fake DBs without SQL query support skip monthly DB sum.
+        return
+    _lock_monthly_budget(db, company_id)
+    limit = get_settings().company_monthly_model_max_cost
+    _enforce_monthly_cap(
+        db,
+        layer="company",
+        limit=limit if own_limit is None else min(limit, own_limit),
+        pending=pending_reserved_cost,
+        company_id=company_id,
+        counted=(AnalysisTask.company_id == company_id,),
+    )
+
+
+def _first_paid_attempt(task_id: Any) -> Any:
+    """W4-3: the execution of a task that its member pays for.
+
+    Any later one is the system's own rerun: not counted, not held back.
+    """
+    paid = aliased(ModelCallRecord)
+    return (
+        select(func.min(paid.execution_attempt_id))
+        .where(
+            paid.task_id == task_id,
+            paid.charge_kind == "provider_model",
+            _effective_cost(paid) > 0,
+        )
+        .scalar_subquery()
+    )
+
+
+def _enforce_company_layers(
+    scope: ModelCallScope, *, task: AnalysisTask, company_id: int, pending: Decimal
+) -> None:
+    """W4-3: the company's cap, then the member's inside it (same lock)."""
+    db = scope.db
+    own_limit, default_limit, member_limit = (
+        db.query(
+            Company.monthly_model_max_cost,
+            Company.member_monthly_model_max_cost,
+            CompanyMember.monthly_model_max_cost,
+        )
+        .outerjoin(
+            CompanyMember,
+            and_(
+                CompanyMember.company_id == Company.id,
+                CompanyMember.user_id == task.user_id,
+            ),
+        )
+        .filter(Company.id == company_id)
+        .one()
+    )
+    _enforce_company_monthly_budget(
+        db,
+        company_id=company_id,
+        pending_reserved_cost=pending,
+        own_limit=own_limit,
+    )
+    limit = default_limit if member_limit is None else member_limit
+    if limit is None:
+        return
+    paid_by = db.scalar(select(_first_paid_attempt(task.id)))
+    if limit > 0 and paid_by is not None and paid_by != scope.attempt.id:
+        return
+    _enforce_monthly_cap(
+        db,
+        layer="member",
+        limit=limit,
+        pending=pending,
+        company_id=company_id,
+        counted=(
             AnalysisTask.company_id == company_id,
-            ModelCallRecord.created_at >= month_start,
-        )
-        .scalar()
+            AnalysisTask.user_id == task.user_id,
+            ModelCallRecord.execution_attempt_id
+            == _first_paid_attempt(AnalysisTask.id),
+        ),
     )
-    monthly_spend = Decimal(str(monthly_total or 0))
-    monthly_limit = get_settings().company_monthly_model_max_cost
-    if monthly_spend + pending_reserved_cost > monthly_limit:
-        raise ModelBudgetExceeded("company monthly model cost budget exhausted")
+
+
+def _enforce_platform_monthly_budget(
+    db: Session, *, company_id: int | None, pending: Decimal
+) -> None:
+    """W4-3: all companies together.  Last, for its lock stops every company."""
+    _lock_monthly_budget(db, _PLATFORM_LOCK_KEY)
+    try:
+        _enforce_monthly_cap(
+            db,
+            layer="platform",
+            limit=get_settings().platform_monthly_model_max_cost,
+            pending=pending,
+            company_id=company_id,
+            counted=(),
+        )
+    except ModelBudgetExceeded:
+        # Some nodes carry on without this call: do not hold the lock meanwhile.
+        db.commit()
+        # A company may get to read this text; only the log names the platform.
+        raise ModelBudgetExceeded("monthly model cost budget exhausted") from None
 
 
 def _priced_cost(
@@ -626,6 +758,81 @@ def _priced_cost(
     )
 
 
+def _idempotency_key(
+    scope: ModelCallScope,
+    *,
+    provider: str,
+    model_name: str,
+    parameters: Mapping[str, Any],
+    request_identity: Any,
+) -> str | None:
+    """W4-1: this request of this step, named the same in every attempt."""
+    if request_identity is None or not hasattr(scope.db, "query"):
+        return None
+    step = open_step(scope.db, attempt_id=scope.attempt.id)
+    if step is None:
+        return None
+    # The time limit follows the time left, not what is asked.
+    asked = {k: v for k, v in parameters.items() if k != "timeout_seconds"}
+    parts = [scope.task.id, step, scope.node_name, provider, model_name]
+    material = json.dumps([*parts, asked, request_identity], sort_keys=True)
+    return sha256(material.encode("utf-8")).hexdigest()
+
+
+def _interrupted_run_answer(scope: ModelCallScope, key: str) -> ModelCallRecord | None:
+    """The answer the attempt just before this one got to the same request.
+
+    Only when that attempt crashed: one that failed may have failed because of
+    this very answer, so its rerun must ask again.
+    """
+    db, attempt = scope.db, scope.attempt
+    previous = (
+        db.query(TaskExecutionAttempt)
+        .filter(
+            TaskExecutionAttempt.task_id == attempt.task_id,
+            TaskExecutionAttempt.id < attempt.id,
+        )
+        .order_by(TaskExecutionAttempt.id.desc())
+        .first()
+    )
+    if previous is None or previous.status != "expired":
+        return None
+    # The same request may be made twice in a step: take its answers in order.
+    used = reused_outputs(db, attempt_id=attempt.id, idempotency_key=key)
+    return (
+        db.query(ModelCallRecord)
+        .filter(
+            ModelCallRecord.execution_attempt_id == previous.id,
+            ModelCallRecord.idempotency_key == key,
+            ModelCallRecord.result_category == "success",
+            ModelCallRecord.recorded_output.is_not(None),
+        )
+        .order_by(ModelCallRecord.id)
+        .offset(used)
+        .first()
+    )
+
+
+def _stored_output(output: str | ToolChatResponse) -> dict | None:
+    """None for text PostgreSQL refuses: keeping an answer must not cost the task."""
+    stored: dict = {"text": output if isinstance(output, str) else output.text}
+    if isinstance(output, ToolChatResponse):
+        stored["tool_calls"] = [asdict(call) for call in output.tool_calls]
+    written = json.dumps(stored, ensure_ascii=False)
+    if "\\u0000" in written or any("\ud800" <= char <= "\udfff" for char in written):
+        return None
+    return stored
+
+
+def _restored_output(stored: dict) -> str | ToolChatResponse:
+    if "tool_calls" not in stored:
+        return stored["text"]
+    return ToolChatResponse(
+        text=stored["text"],
+        tool_calls=tuple(ToolCall(**call) for call in stored["tool_calls"]),
+    )
+
+
 def reserve_model_call(
     *,
     provider: str,
@@ -635,6 +842,7 @@ def reserve_model_call(
     pricing_parameters: dict | None = None,
     charge_kind: str = "provider_model",
     request_parts: Mapping[str, Any] | None = None,
+    request_identity: Any = None,
 ) -> ModelCallScope | None:
     """Atomically consume a call slot before contacting an external provider.
 
@@ -642,12 +850,26 @@ def reserve_model_call(
     messages, tools).  When the call site declared nothing, C2 splits it with
     ``gateway_sections`` here, so gateways need not import the measurement
     module (core must not import business modules).
+
+    ``request_identity`` (JSON) is what else tells this request from another; a
+    gateway that passes it must return ``reused_output`` when it is set.
     """
     scope = _scope.get()
     if scope is None:
         return None
     if provider == "local" and charge_kind == "provider_model":
         charge_kind = "simulation"
+    layered = (
+        charge_kind == "provider_model"
+        and hasattr(scope.db, "query")
+        and get_settings().model_spend_layers_enabled
+    )
+    if layered:
+        # The lease heartbeat locks this row, then the task: lock in its order, or
+        # the two could wait for each other while this call holds the platform lock.
+        scope.db.query(TaskExecutionAttempt.id).filter(
+            TaskExecutionAttempt.id == scope.attempt.id
+        ).with_for_update(read=True, key_share=True).one_or_none()
     task = scope.db.get(
         AnalysisTask, scope.task.id, with_for_update=True, populate_existing=True
     )
@@ -658,6 +880,31 @@ def reserve_model_call(
     if scope.fenced:
         refuse_unless_current(task, scope.attempt, "model_call")
     parameters = pricing_parameters or {}
+    key = _idempotency_key(
+        scope,
+        provider=provider,
+        model_name=model_name,
+        parameters=parameters,
+        request_identity=request_identity,
+    )
+    answered = _interrupted_run_answer(scope, key) if key is not None else None
+    if answered is not None and answered.recorded_output is not None:
+        take_declared_sections()  # they describe a call that is not made
+        output = _restored_output(answered.recorded_output)
+        append_workflow_event(
+            scope.db,
+            attempt=scope.attempt,
+            company_id=task.company_id,
+            event_type=EVENT_TYPE_OUTPUT_REUSED,
+            node_name=scope.node_name,
+            status="succeeded",
+            details={
+                "idempotency_key": key,
+                "model_call_id": answered.model_call_id,
+            },
+        )
+        scope.db.commit()  # and release the task row
+        return replace(scope, reused_output=output)
     price_version, pricing_key, prompt_price, completion_price = _price_for_call(
         task.model_policy_snapshot or {},
         provider=provider,
@@ -685,8 +932,8 @@ def reserve_model_call(
     own_allowance = _own_allowance(budget, scope.node_name)
     answer_calls = _answer_calls(budget, usage)
     if own_allowance is not None:
-        key, name = own_allowance
-        allowed = int(budget.get(key, 0))
+        allowance_key, name = own_allowance
+        allowed = int(budget.get(allowance_key, 0))
         if node_calls >= allowed + (allowed > 0 and _replaces_failed_tier.get()):
             raise ModelBudgetExceeded(f"{name} exhausted")
     else:
@@ -714,7 +961,11 @@ def reserve_model_call(
     if scope.is_repair and repairs >= int(budget.get("max_repairs", 0)):
         raise ModelBudgetExceeded("model repair budget exhausted")
     company_id = getattr(task, "company_id", None)
-    if charge_kind == "provider_model" and isinstance(company_id, int):
+    if layered and isinstance(company_id, int):
+        _enforce_company_layers(
+            scope, task=task, company_id=company_id, pending=reserved_cost or Decimal(0)
+        )
+    elif charge_kind == "provider_model" and isinstance(company_id, int):
         _enforce_company_monthly_budget(
             scope.db,
             company_id=company_id,
@@ -760,8 +1011,14 @@ def reserve_model_call(
         # written stops the call before it is sent.
         context_policy=manifest.policy if manifest else None,
         context_manifest=manifest.to_record() if manifest else None,
+        idempotency_key=key,
         result_category="reserved",
     )
+    if layered:
+        # Before the usage below is set: a refusal commits.
+        _enforce_platform_monthly_budget(
+            scope.db, company_id=company_id, pending=reserved_cost or Decimal(0)
+        )
     task.model_budget_usage = usage
     scope.db.add(record)
     scope.db.commit()
@@ -866,6 +1123,7 @@ def record_model_call(
     prompt_hash: str | None = None,
     model_parameters: dict | None = None,
     resource_usage: dict | None = None,
+    output: str | ToolChatResponse | None = None,
 ) -> None:
     if scope is None or scope.record is None:
         return
@@ -992,6 +1250,9 @@ def record_model_call(
     if resource_usage is not None:
         # Merge: keep what was stored at reservation (C2 context_tokens).
         record.resource_usage = {**(record.resource_usage or {}), **resource_usage}
+    # Same commit as the settlement: an answer is paid for and kept, or neither.
+    if output is not None and record.idempotency_key is not None:
+        record.recorded_output = _stored_output(output)
     record.result_category = result_category
     record.error_code = error_code
     record.billing_status = billing_status

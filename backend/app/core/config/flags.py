@@ -42,3 +42,5 @@ class FeatureFlags(ConfigDomain):
     # Whether queries without a registered metric may run, marked "口径未登记", and the
     # metric check accepts percentages in any order, shares and declared units (W2-0).
     metric_gate_relaxed_enabled: bool = False
+    # Whether an unfinished task shows what was done, why it stopped and what to do (W4-4).
+    unfinished_explanation_enabled: bool = False

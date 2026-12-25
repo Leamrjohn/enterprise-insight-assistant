@@ -50,6 +50,13 @@ EXAMPLE_VALUES = {
 }
 
 COMMENTS = {
+    "MODEL_SPEND_LAYERS_ENABLED": [
+        "模型花费是否再按平台、公司自己和成员的月度额度拦截（W4-3）；默认关，只看单任务和全局公司上限",
+        "公司和成员的额度存在库里，只会比全局公司上限更紧；改后重启 API 和 Worker 生效",
+    ],
+    "PLATFORM_MONTHLY_MODEL_MAX_COST": [
+        "全部公司加起来的每月模型花费上限（美元）；上面的开关打开后才起作用",
+    ],
     "RAG_RETRIEVAL_POLICY": [
         (
             "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"
@@ -124,6 +131,10 @@ COMMENTS = {
         "问原因的题是否由代码记为诊断题（Planner 提示词没提这个字段）；默认关",
         "打开后诊断题自动出报告，严格审核的公司会因此转人工审批，用户说“不要报告”也还识别不到",
         "打开前：先让系统识别“不要报告”，重录 SQL 和证据复核的回放，再和 INFERENCE_WRITER_ENABLED 一起付费评测",
+    ],
+    "UNFINISHED_EXPLANATION_ENABLED": [
+        "任务未完成、失败或取消时，页面是否显示“想做什么、做了什么、遇到什么、为什么停、建议”五部分说明；默认关",
+        "说明由代码按固定句子写，不调模型、不进对话历史；打开或关闭对已结束的任务也立即生效",
     ],
     "ANALYSIS_TASK_MODEL_MAX_CALLS": [
         (

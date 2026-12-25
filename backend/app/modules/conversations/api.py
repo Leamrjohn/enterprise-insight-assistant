@@ -143,6 +143,7 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         else None,
         render_reason=result_data.get("render_reason"),
         answer_result=result_data.get("answer_result"),
+        unfinished_explanation=task.unfinished_explanation,
         review=review,
         observability=_task_observability(db, task),
         created_at=task.created_at,

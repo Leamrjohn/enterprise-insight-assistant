@@ -1,6 +1,7 @@
 import time
 from collections.abc import Callable
 from logging import getLogger
+from typing import cast
 
 from celery.exceptions import SoftTimeLimitExceeded
 from openai import (
@@ -124,7 +125,10 @@ class OpenAIGateway(ModelGateway):
             reserved_completion_tokens=max_output_tokens,
             pricing_parameters=provenance["model_parameters"],
             request_parts={"prompt": prompt, "system_prompt": system_prompt},
+            request_identity=[provenance["prompt_hash"]],
         )
+        if governance_scope is not None and governance_scope.reused_output is not None:
+            return cast(str, governance_scope.reused_output)
         try:
             messages = []
             if system_prompt is not None:
@@ -186,6 +190,7 @@ class OpenAIGateway(ModelGateway):
                 completion_tokens=completion_tokens,
                 duration_ms=duration_ms,
                 result_category="success",
+                output=result,
                 **provenance,
             )
             return result

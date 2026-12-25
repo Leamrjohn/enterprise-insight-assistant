@@ -11,7 +11,7 @@ from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 # Which sources the plan's route has to answer from.
-_ROUTE_SOURCES = {
+ROUTE_SOURCES = {
     "data_only": ("data",),
     "knowledge_only": ("knowledge",),
     "hybrid": ("data", "knowledge"),
@@ -103,7 +103,7 @@ def coverage_points(
         "knowledge": (knowledge, bool(documents)),
     }
     points = []
-    for source in _ROUTE_SOURCES.get(plan.get("route") or "", ()):
+    for source in ROUTE_SOURCES.get(plan.get("route") or "", ()):
         result, in_report = found[source]
         status, reason_code = _source_coverage(result, in_report=in_report)
         points.append(

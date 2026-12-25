@@ -3,12 +3,46 @@
 from typing import Any
 
 from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.lifecycle.event_fold import (
+    EVENT_TYPE_NODE_OBSERVATION,
+    EVENT_TYPE_STAGE_STARTED,
+    unfinished_step,
+)
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 _SEQUENCE_RETRIES = 5
+EVENT_TYPE_OUTPUT_REUSED = "model_output_reused"
+
+
+def open_step(db: Session, *, attempt_id: int) -> str | None:
+    """The step this attempt has started and not finished."""
+    return unfinished_step(
+        db.query(WorkflowEvent)
+        .filter(
+            WorkflowEvent.execution_attempt_id == attempt_id,
+            WorkflowEvent.event_type.in_(
+                (EVENT_TYPE_STAGE_STARTED, EVENT_TYPE_NODE_OBSERVATION)
+            ),
+        )
+        .order_by(WorkflowEvent.sequence)
+        .all()
+    )
+
+
+def reused_outputs(db: Session, *, attempt_id: int, idempotency_key: str) -> int:
+    """How many recorded answers to this request the attempt has reused so far."""
+    return (
+        db.query(func.count(WorkflowEvent.id))
+        .filter(
+            WorkflowEvent.execution_attempt_id == attempt_id,
+            WorkflowEvent.event_type == EVENT_TYPE_OUTPUT_REUSED,
+            WorkflowEvent.details["idempotency_key"].astext == idempotency_key,
+        )
+        .scalar()
+    )
 
 
 def append_workflow_event(
