@@ -33,9 +33,22 @@ x-default-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Keep statement text and values out of server logs.  ERROR messages can quote a
+# value, so only LOG, FATAL and PANIC are written (ordinary failures leave no
+# line here; PANIC and out-of-memory reports are not covered by these settings).
+x-postgres-command: &postgres-command
+  - postgres
+  - -c
+  - log_min_messages=log
+  - -c
+  - log_min_error_statement=panic
+  - -c
+  - log_error_verbosity=terse
+
 services:
   postgres:
     image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    command: *postgres-command
     container_name: agent-platform-postgres
     logging: *default-logging
     environment:
@@ -452,6 +465,7 @@ services:
 
   business_db:
     image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    command: *postgres-command
     container_name: agent-platform-business-db
     environment:
       POSTGRES_USER: business_app
@@ -469,6 +483,7 @@ services:
 
   demo_business_acme:
     image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    command: *postgres-command
     environment:
       POSTGRES_USER: business_owner
       POSTGRES_PASSWORD: acme_owner_password
@@ -485,6 +500,7 @@ services:
 
   demo_business_beta:
     image: pgvector/pgvector:0.8.0-pg16@sha256:a132765ec351c65111b5b675928a3a0515a466a40f97277329db8b8209ad8bc9
+    command: *postgres-command
     environment:
       POSTGRES_USER: business_owner
       POSTGRES_PASSWORD: beta_owner_password

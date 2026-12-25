@@ -154,3 +154,24 @@ def test_compose_lets_app_env_be_overridden() -> None:
     path = Path(__file__).parents[4] / "docker-compose.yml"
     compose = path.read_text(encoding="utf-8")
     assert "  APP_ENV: ${APP_ENV:-development}\n" in compose.replace("\r\n", "\n")
+
+
+def test_compose_keeps_statement_values_out_of_postgres_logs() -> None:
+    from pathlib import Path
+
+    import yaml
+
+    path = Path(__file__).parents[4] / "docker-compose.yml"
+    services = yaml.safe_load(path.read_text(encoding="utf-8"))["services"]
+    servers = [
+        s for s in services.values() if "POSTGRES_DB" in s.get("environment", {})
+    ]
+    assert len(servers) >= 4
+    expected = ["postgres"]
+    for setting in (
+        "log_min_messages=log",
+        "log_min_error_statement=panic",
+        "log_error_verbosity=terse",
+    ):
+        expected += ["-c", setting]
+    assert [server["command"] for server in servers] == [expected] * len(servers)
