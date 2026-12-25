@@ -700,4 +700,76 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
     expect(taskFn).toHaveBeenCalledTimes(2);
     expect(screen.getAllByText(label).length).toBeGreaterThan(0);
   });
+
+  it("hides the retry button when a failed task has can_retry=false (Issue #257)", async () => {
+    const t = makeTask({
+      status: "failed",
+      can_retry: false,
+      report: null,
+      assistant_content: "问题或对话太长，请缩小范围后再问。",
+      result_summary: "问题或对话太长，请缩小范围后再问。",
+      error_message: "分析工作流未能生成可返回的结果。",
+    });
+    const api = makeMockApi({
+      messages: vi
+        .fn()
+        .mockResolvedValue(
+          makeMessages(1, t.id, "failed", "问题或对话太长，请缩小范围后再问。"),
+        ),
+      task: vi.fn().mockResolvedValue(t),
+    });
+
+    render(
+      <AssistantWorkspacePage
+        api={api}
+        user={makeUser("analyst")}
+        sources={sampleSources}
+        documents={sampleDocs}
+        conversations={[sampleConversations[0]]}
+        refreshConversations={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/问题或对话太长，请缩小范围后再问/).length).toBeGreaterThan(0);
+    });
+    expect(screen.queryByRole("button", { name: "重新发起" })).toBeNull();
+  });
+
+  it("shows the retry button when backend sets can_retry=true on failed or stopped-early tasks", async () => {
+    for (const scenario of [
+      makeTask({
+        status: "failed",
+        can_retry: true,
+        report: null,
+        error_message: "模型服务暂时不可用",
+      }),
+      makeTask({
+        status: "partial",
+        can_retry: true,
+        report: { executive_summary: "部分结果" },
+      }),
+    ]) {
+      cleanup();
+      const api = makeMockApi({
+        messages: vi.fn().mockResolvedValue(makeMessages(1, scenario.id, scenario.status)),
+        task: vi.fn().mockResolvedValue(scenario),
+      });
+
+      render(
+        <AssistantWorkspacePage
+          api={api}
+          user={makeUser("analyst")}
+          sources={sampleSources}
+          documents={sampleDocs}
+          conversations={[sampleConversations[0]]}
+          refreshConversations={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "重新发起" })).toBeTruthy();
+      });
+    }
+  });
 });

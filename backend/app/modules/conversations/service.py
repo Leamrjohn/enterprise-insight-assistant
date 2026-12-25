@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.db.session import set_tenant_scope
+from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.conversations.models import (
     WAITING_FOR_USER,
     Conversation,
@@ -433,6 +434,33 @@ def _stopped_early(task: AnalysisTask) -> bool:
     }
 
 
+def _context_too_long_failure(task: AnalysisTask) -> bool:
+    """Issue #257: planning or plan review refused before calling the model
+    because the prompt did not fit; retrying reuses the same question and
+    frozen context, so it will fail again."""
+    if task.status != "failed":
+        return False
+    data = task.result_data or {}
+    terminal = data.get("terminal_result")
+    if isinstance(terminal, dict):
+        code = terminal.get("error_code")
+        if code == "planner_context_budget_exceeded":
+            return True
+        if code == "semantic_review_failed" and (
+            data.get("answer") == CONTEXT_TOO_LONG_TEXT
+            or task.result_summary == CONTEXT_TOO_LONG_TEXT
+        ):
+            return True
+    return False
+
+
+def task_can_retry(task: AnalysisTask) -> bool:
+    """Whether retrying this task is allowed and useful (Issues #252, #257)."""
+    if _context_too_long_failure(task):
+        return False
+    return task.status in {"failed", "cancelled"} or _stopped_early(task)
+
+
 def retry_conversation_task_service(
     db: Session,
     *,
@@ -458,6 +486,10 @@ def retry_conversation_task_service(
     if db.query(already.exists()).scalar():
         db.rollback()
         raise ValueError(f"task {task_id} has already been retried")
+    if _context_too_long_failure(original):
+        raise ValueError(
+            f"task {task_id} failed because context is too long and cannot be retried"
+        )
     if original.status not in {"failed", "cancelled"} and not _stopped_early(original):
         raise ValueError(
             f"task {task_id} cannot be retried from status {original.status}"

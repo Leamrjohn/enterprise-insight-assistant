@@ -10,7 +10,11 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
-from app.modules.analysis.metrics.facts import build_data_evidence, stated_rows
+from app.modules.analysis.metrics.facts import (
+    build_data_evidence,
+    evidence_title,
+    stated_rows,
+)
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.reporting.citation_patterns import (
     citation_ids,
@@ -23,7 +27,6 @@ from app.modules.reporting.composer import (
     apply_reviewed_hypothesis,
     compose_report,
     keep_unverified_hypothesis,
-    render_evidence_purpose,
     with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
@@ -67,7 +70,7 @@ def _format_data_result(data_result: dict) -> str | None:
     """
     rendered_evidences = []
     for evidence, rows, cut, derived in stated_rows(build_data_evidence(data_result)):
-        purpose = render_evidence_purpose(evidence.purpose)
+        purpose = evidence_title(evidence)
         if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue

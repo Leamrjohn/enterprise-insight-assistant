@@ -427,7 +427,7 @@ class DataAgent(Agent):
             )
             if (
                 input.context.get("semantic_review_enabled")
-                and metric_assessment.status != "supported"
+                and not metric_assessment.usable
             ):
                 _record_rejection(
                     attempts,
@@ -438,7 +438,11 @@ class DataAgent(Agent):
                 if attempt_index < _max_data_attempts() - 1:
                     repair_reason = "metric_contract_" + metric_assessment.status
                     # Off by default: it changes prompts, so recorded replays would miss.
-                    if runtime_settings().sql_repair_detail_enabled:
+                    if (
+                        runtime_settings().sql_repair_detail_enabled
+                        # W2-0: the general hint is about registered metrics only.
+                        or runtime_settings().metric_gate_relaxed_enabled
+                    ):
                         repair_detail = metric_assessment.reason
                     previous_sql = candidate.sql
                     continue
@@ -614,6 +618,14 @@ class DataAgent(Agent):
                 "time_column": metric_assessment.time_column,
                 "time_semantics": metric_assessment.time_semantics,
                 "lineage_columns": list(metric_assessment.lineage_columns),
+                # Only when set, so other evidence stays as before.
+                **(
+                    {"has_undeclared_figures": True}
+                    if metric_assessment.undeclared
+                    and runtime_settings().metric_gate_relaxed_enabled
+                    else {}
+                ),
+                **({"converted": True} if metric_assessment.converted else {}),
             },
         }
 
@@ -644,7 +656,7 @@ class DataAgent(Agent):
         if (
             contract is not None
             and contract.metric_definition_ref is not None
-            and metric_assessment.status != "supported"
+            and not metric_assessment.usable
         ):
             return AgentOutput(
                 success=False,

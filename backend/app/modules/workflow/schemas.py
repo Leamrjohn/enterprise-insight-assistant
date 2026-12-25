@@ -60,6 +60,16 @@ class TaskOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class UnfinishedExplanationOut(BaseModel):
+    """W4-4 (decision 38): why a task ended without finishing, in five parts."""
+
+    wanted: str
+    done: list[str]
+    met: list[str]
+    stopped: str
+    advice: str
+
+
 class ConversationTaskOut(BaseModel):
     """Stable task view used by the chat page while polling."""
 
@@ -81,6 +91,10 @@ class ConversationTaskOut(BaseModel):
     render_reason: str | None = None
     # Decision 42: what answer the user got; None for older or open tasks.
     answer_result: dict[str, Any] | None = None
+    # W4-4: None unless the switch is on and the task ended without finishing.
+    unfinished_explanation: UnfinishedExplanationOut | None = None
+    # Issues #252, #257: whether retrying this task is allowed and useful.
+    can_retry: bool = False
     review: ConversationTaskReviewOut | None = None
     observability: dict[str, Any] | None = None
     created_at: datetime | None
