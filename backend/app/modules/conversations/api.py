@@ -25,6 +25,7 @@ from app.modules.conversations.service import (
     get_conversation_task_service,
     get_conversations_service,
     retry_conversation_task_service,
+    task_can_retry,
 )
 from app.modules.organizations.access import (
     CurrentCompanyContext,
@@ -144,6 +145,7 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         render_reason=result_data.get("render_reason"),
         answer_result=result_data.get("answer_result"),
         unfinished_explanation=task.unfinished_explanation,
+        can_retry=task_can_retry(task),
         review=review,
         observability=_task_observability(db, task),
         created_at=task.created_at,
