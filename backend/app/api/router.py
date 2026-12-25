@@ -11,6 +11,7 @@ from app.modules.observability.platform_api import (
 )
 from app.modules.organizations.api import router as companies_router
 from app.modules.reviews.api import router as review_requests_router
+from app.modules.runtime.spend_api import router as model_spend_router
 from app.modules.runtime.writes.api import document_writes_router
 from app.modules.runtime.writes.api import router as write_operations_router
 
@@ -21,6 +22,7 @@ router.include_router(memory_router)
 router.include_router(auth_router)
 router.include_router(conversations_router)
 router.include_router(companies_router)
+router.include_router(model_spend_router)
 router.include_router(review_requests_router)
 router.include_router(write_operations_router)
 router.include_router(document_writes_router)

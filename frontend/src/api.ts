@@ -1,4 +1,4 @@
-import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, LangfuseStatus, LangfuseTraceDetail, LangfuseTraceList, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ObservabilityTaskList, PlatformCompanies, PlatformEvals, PlatformOverview, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus, TaskTrace, WriteOperation, WriteOperationStatus } from "./types";
+import type { AssistantDataSource, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, LangfuseStatus, LangfuseTraceDetail, LangfuseTraceList, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ModelSpend, ObservabilityTaskList, PlatformCompanies, PlatformEvals, PlatformOverview, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus, TaskTrace, WriteOperation, WriteOperationStatus } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -6,6 +6,8 @@ const messageMap: Record<string, string> = {
   "invalid or missing API key": "API Key 无效或未提供。",
   "account is inactive": "当前账户已被禁用。",
   "administrator permission required": "此操作需要管理员权限。",
+  "model cap exceeds the one above it": "额度不能超过上一层的上限。",
+  "model spend caps are switched off": "模型额度功能还没有启用。",
   "analysis permission required": "当前用户没有发起经营分析的权限。",
   "data source not found": "未找到数据源。",
   "schema snapshot not found": "未找到契约快照。",
@@ -62,6 +64,9 @@ export class ApiClient {
   me = () => this.request<CurrentUser>("/auth/me");
   updateMe = (name: string, default_output_mode?: OutputMode) => this.request<CurrentUser>("/auth/me", { method: "PATCH", body: JSON.stringify({ name, ...(default_output_mode ? { default_output_mode } : {}) }) });
   updateCompanySettings = (review_policy: ReviewPolicy) => this.request<{ review_policy: ReviewPolicy }>("/company/settings", { method: "PATCH", body: JSON.stringify({ review_policy }) });
+  modelSpend = () => this.request<ModelSpend>("/company/model-spend");
+  updateCompanyCaps = (caps: { company?: string | null; member?: string | null }) => this.request<ModelSpend>("/company/model-caps", { method: "PATCH", body: JSON.stringify(caps) });
+  updateMemberCap = (memberId: number, cap: string | null) => this.request<ModelSpend>(`/company/members/${memberId}/model-cap`, { method: "PUT", body: JSON.stringify({ cap }) });
   changePassword = (current_password: string, new_password: string) => this.request<void>("/auth/me/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
   logout = () => this.request<void>("/auth/logout", { method: "POST" });
   myCompany = () => this.request<CurrentCompany>("/me/company");

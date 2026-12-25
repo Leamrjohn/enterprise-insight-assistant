@@ -502,3 +502,20 @@ export interface WriteOperation {
   undone_at: string | null;
   created_at: string;
 }
+
+/** W4-3, USD this month; decimals arrive as strings. null cap: none of its own. */
+export type CompanySpend = {
+  spent: string;
+  cap: string;
+  highest_cap: string;
+  own_cap: string | null;
+  member_cap: string | null;
+  members: { member_id: number; user_name: string; spent: string; cap: string | null }[];
+};
+
+export type ModelSpend = {
+  enabled: boolean;
+  spent: string;
+  cap: string | null;
+  company: CompanySpend | null;
+};
