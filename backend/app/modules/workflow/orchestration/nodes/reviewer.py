@@ -66,6 +66,8 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
         "plan": state.get("plan") or {},
         "data_result": state.get("data_result", {}),
         "knowledge_result": state.get("knowledge_result", {}),
+        # What the user typed; the question below may be the Planner's wording.
+        "asked_question": state["question"],
     }
     if state.get("retry_context") is not None:
         reviewer_context["retry_context"] = state["retry_context"]
