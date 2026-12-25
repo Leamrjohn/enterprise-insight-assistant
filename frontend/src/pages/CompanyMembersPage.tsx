@@ -10,6 +10,7 @@ import {
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CompanySpendCard } from "../components/ModelSpendCards";
 import type {
   CompanyInvitation,
   CompanyMember,
@@ -882,6 +883,10 @@ export function CompanyMembersPage({
                 </div>
               </form>
             </section>
+
+            {user.role === "owner" && (
+              <CompanySpendCard api={api} onUnauthorized={handleAuth} />
+            )}
           </div>
         )}
       </main>

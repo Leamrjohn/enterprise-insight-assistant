@@ -25,8 +25,8 @@ class FeatureFlags(ConfigDomain):
     inference_writer_enabled: bool = False
     # Whether models write business figures as placeholders and quote what they cite.
     number_placeholders_enabled: bool = False
-    # Whether a report opens with how much of the question each source answered.
-    report_coverage_opening_enabled: bool = False
+    # Whether a report opens with which sources were used and names any missing source.
+    report_coverage_opening_enabled: bool = True
     # Whether the Planner sees what each source can answer and splits the question.
     planner_points_enabled: bool = False
     # Whether a direct reply that states a figure is planned again or replaced, and
@@ -39,5 +39,8 @@ class FeatureFlags(ConfigDomain):
     retry_estimate_from_usage_enabled: bool = False
     # Whether code marks a question that asks why as diagnostic (issue #290).
     diagnostic_depth_enabled: bool = False
+    # Whether queries without a registered metric may run, marked "口径未登记", and the
+    # metric check accepts percentages in any order, shares and declared units (W2-0).
+    metric_gate_relaxed_enabled: bool = False
     # Whether an unfinished task shows what was done, why it stopped and what to do (W4-4).
     unfinished_explanation_enabled: bool = False

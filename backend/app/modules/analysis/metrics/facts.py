@@ -4,7 +4,10 @@ import re
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.derived import derive_statements
-from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
+from app.modules.analysis.metrics.metric_catalog import (
+    METRIC_DEFINITIONS,
+    USABLE_METRIC_STATUSES,
+)
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.schemas import ConfirmedFact, DataEvidence
 from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX, MODEL_FACT_ROWS
@@ -40,6 +43,14 @@ _METRIC_SYNONYMS = {
 _METRIC_NAMES = {
     definition.column_name: definition for definition in METRIC_DEFINITIONS.values()
 }
+_DISPLAY_NAMES = {metric.display_name for metric in METRIC_DEFINITIONS.values()}
+# W2-0: names that read as a registered metric; a query that declares none may not
+# use them.
+REGISTERED_COLUMN_NAMES = {
+    *(name.lower() for name in _DISPLAY_NAMES),
+    *_METRIC_NAMES,
+    *(name for name, label in _METRIC_SYNONYMS.items() if label in _DISPLAY_NAMES),
+}
 _UNREGISTERED = "（列名未登记）"
 # No digits: the model chose the name, so a number in it is backed by nothing.
 _PLAIN_NAME = re.compile(r"[a-z][a-z_]{0,39}")
@@ -49,6 +60,18 @@ _CHINESE_DIGITS = str.maketrans("0123456789", "〇一二三四五六七八九")
 def render_evidence_purpose(purpose: object) -> str:
     """Never promote model-generated SQL purpose text into a business fact."""
     return "已授权经营数据"
+
+
+def evidence_title(evidence: DataEvidence) -> str:
+    """What a fact or an answer calls this result.  Read from the stored status, not
+    the switch, so reports written while it was on stay marked."""
+    title = render_evidence_purpose(evidence.purpose)
+    return title + "（口径未登记）" if is_unregistered(evidence) else title
+
+
+def is_unregistered(evidence: DataEvidence) -> bool:
+    assessment = evidence.metric_assessment
+    return assessment is not None and assessment.status == "unregistered"
 
 
 def column_labels(
@@ -156,7 +179,7 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
     for evidence in data_evidence:
         if (
             evidence.metric_assessment is not None
-            and evidence.metric_assessment.status != "supported"
+            and evidence.metric_assessment.status not in USABLE_METRIC_STATUSES
         ):
             continue
         if (
@@ -188,6 +211,8 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
                 whole,
                 today=business_today(),
             ):
+                if is_unregistered(evidence):
+                    text = f"口径未登记：{text}"
                 if used + len(text) <= FACT_CHARS:
                     used += len(text)
                     derived.append(text)
@@ -204,7 +229,7 @@ def build_confirmed_facts(data_evidence: list[DataEvidence]) -> list[ConfirmedFa
             facts.append(
                 ConfirmedFact(
                     fact_id=f"fact-{len(facts) + 1}",
-                    statement=f"{render_evidence_purpose(evidence.purpose)}：{text}。",
+                    statement=f"{evidence_title(evidence)}：{text}。",
                     data_evidence_ids=[evidence.evidence_id],
                 )
             )

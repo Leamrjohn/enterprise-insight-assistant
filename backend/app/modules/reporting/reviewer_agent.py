@@ -10,7 +10,11 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
-from app.modules.analysis.metrics.facts import build_data_evidence, stated_rows
+from app.modules.analysis.metrics.facts import (
+    build_data_evidence,
+    evidence_title,
+    stated_rows,
+)
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.reporting.citation_patterns import (
     citation_ids,
@@ -23,7 +27,6 @@ from app.modules.reporting.composer import (
     apply_reviewed_hypothesis,
     compose_report,
     keep_unverified_hypothesis,
-    render_evidence_purpose,
     with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
@@ -67,7 +70,7 @@ def _format_data_result(data_result: dict) -> str | None:
     """
     rendered_evidences = []
     for evidence, rows, cut, derived in stated_rows(build_data_evidence(data_result)):
-        purpose = render_evidence_purpose(evidence.purpose)
+        purpose = evidence_title(evidence)
         if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue
@@ -108,6 +111,7 @@ def _validate_final_answer(
     *,
     answer: str,
     question: str,
+    asked: str,
     user_id: int,
     data_result: dict,
     knowledge_evidences: list[dict],
@@ -118,6 +122,7 @@ def _validate_final_answer(
 
     ``searched`` is the sentence code wrote about the searched documents: a year in
     a document's name is no business figure, so only the number check skips it.
+    ``question`` may be the Planner's wording; ``asked`` is what the user typed.
     """
     citation_required = bool(knowledge_evidences)
     schema_valid, schema_errors = validate_schema(
@@ -135,6 +140,7 @@ def _validate_final_answer(
         checked,
         data_result,
         knowledge_evidences=knowledge_evidences,
+        asked=asked,
     )
     if citation_required:
         citations_valid, invalid_citation_ids = (
@@ -194,6 +200,7 @@ def _validated_failure_answer(
     valid, _ = _validate_final_answer(
         answer=data_summary,
         question=input.question,
+        asked=input.context.get("asked_question", ""),
         user_id=input.user_id,
         data_result=data_result,
         knowledge_evidences=[],
@@ -666,6 +673,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences
@@ -759,6 +767,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -820,6 +829,7 @@ class ReviewerAgent(Agent):
                 valid, validation = _validate_final_answer(
                     answer=answer,
                     question=input.question,
+                    asked=input.context.get("asked_question", ""),
                     user_id=input.user_id,
                     data_result=data_result,
                     knowledge_evidences=[],
@@ -903,6 +913,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -950,6 +961,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=data_summary,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1004,6 +1016,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1051,6 +1064,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=knowledge_evidences,
@@ -1132,6 +1146,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],
@@ -1161,6 +1176,7 @@ class ReviewerAgent(Agent):
             valid, validation = _validate_final_answer(
                 answer=answer,
                 question=input.question,
+                asked=input.context.get("asked_question", ""),
                 user_id=input.user_id,
                 data_result=data_result,
                 knowledge_evidences=[],

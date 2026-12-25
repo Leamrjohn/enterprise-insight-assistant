@@ -5,6 +5,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.facts import render_evidence_purpose
+from app.modules.reporting.asked_period import without_asked_periods
 from app.modules.reporting.citation_patterns import CITATION_PATTERN
 
 # One reader for answers, SQL cells and document text, so both sides agree:
@@ -193,13 +194,33 @@ def validate_numbers(
     data_result: dict | None,
     *,
     knowledge_evidences: list[dict] | None = None,
+    asked: str = "",
 ) -> tuple[bool, list[str]]:
-    """Validate values against controlled SQL rows or cited retrieved text."""
-    answer_without_citations = CITATION_PATTERN.sub(
+    """Validate values against controlled SQL rows or cited retrieved text.
+
+    ``asked`` is what the user typed, never the Planner's version of it.  An answer
+    that fails is checked once more without the periods it names (``asked_period``).
+    """
+    text = CITATION_PATTERN.sub(
         "",
         _without_trusted_evidence_labels(answer, data_result),
     )
-    answer_numbers = _read_numbers(answer_without_citations)
+    documents = [
+        str(evidence.get("content") or "")
+        for evidence in knowledge_evidences or []
+        if isinstance(evidence, dict)
+    ]
+    checked = _check_numbers(text, data_result, documents)
+    if checked[0] or not asked:
+        return checked
+    text, documents = without_asked_periods(text, asked, data_result, documents)
+    return _check_numbers(text, data_result, documents)
+
+
+def _check_numbers(
+    text: str, data_result: dict | None, documents: list[str]
+) -> tuple[bool, list[str]]:
+    answer_numbers = _read_numbers(text)
     if not answer_numbers:
         return True, []
 
@@ -210,10 +231,7 @@ def validate_numbers(
         for value in _row_values(evidence)
     ]
     document_values = [
-        value
-        for evidence in knowledge_evidences or []
-        if isinstance(evidence, dict)
-        for value in _source_values(evidence.get("content"))
+        value for document in documents for value in _source_values(document)
     ]
     source_values.extend(document_values)
     if not source_values:

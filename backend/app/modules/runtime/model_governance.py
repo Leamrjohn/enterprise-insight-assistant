@@ -635,6 +635,19 @@ def _lock_monthly_budget(db: Session, key: int) -> None:
         )
 
 
+def _month_spend(db: Session, *columns: Any) -> Any:
+    """This month's calls, summed after ``columns``; the caller filters by task."""
+    month_start = database_now(db).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    return (
+        db.query(*columns, func.coalesce(func.sum(_effective_cost()), Decimal(0)))
+        .select_from(ModelCallRecord)
+        .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
+        .filter(ModelCallRecord.created_at >= month_start)
+    )
+
+
 def _enforce_monthly_cap(
     db: Session,
     *,
@@ -652,15 +665,7 @@ def _enforce_monthly_cap(
     """
     # A cap of 0 also refuses a call without a price, which would add up to 0.
     if limit > 0:
-        month_start = database_now(db).replace(
-            day=1, hour=0, minute=0, second=0, microsecond=0
-        )
-        spent = (
-            db.query(func.coalesce(func.sum(_effective_cost()), Decimal(0)))
-            .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
-            .filter(ModelCallRecord.created_at >= month_start, *counted)
-            .scalar()
-        )
+        spent = _month_spend(db).filter(*counted).scalar()
         if Decimal(str(spent or 0)) + pending <= limit:
             return
     logger.warning(
@@ -709,6 +714,28 @@ def _first_paid_attempt(task_id: Any) -> Any:
     )
 
 
+def _member_calls(company_id: int) -> tuple[Any, ...]:
+    """The calls of a company that count for the member who asked."""
+    return (
+        AnalysisTask.company_id == company_id,
+        ModelCallRecord.execution_attempt_id == _first_paid_attempt(AnalysisTask.id),
+    )
+
+
+def company_month_spend(
+    db: Session, *, company_id: int
+) -> tuple[Decimal, dict[int, Decimal]]:
+    """This month's spend as the caps count it: the company's, and per user."""
+    total = _month_spend(db).filter(AnalysisTask.company_id == company_id).scalar()
+    members = (
+        _month_spend(db, AnalysisTask.user_id)
+        .filter(*_member_calls(company_id))
+        .group_by(AnalysisTask.user_id)
+        .all()
+    )
+    return Decimal(total), {user_id: Decimal(spent) for user_id, spent in members}
+
+
 def _enforce_company_layers(
     scope: ModelCallScope, *, task: AnalysisTask, company_id: int, pending: Decimal
 ) -> None:
@@ -748,12 +775,7 @@ def _enforce_company_layers(
         limit=limit,
         pending=pending,
         company_id=company_id,
-        counted=(
-            AnalysisTask.company_id == company_id,
-            AnalysisTask.user_id == task.user_id,
-            ModelCallRecord.execution_attempt_id
-            == _first_paid_attempt(AnalysisTask.id),
-        ),
+        counted=(*_member_calls(company_id), AnalysisTask.user_id == task.user_id),
     )
 
 
