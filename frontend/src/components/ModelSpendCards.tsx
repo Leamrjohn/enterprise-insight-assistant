@@ -6,6 +6,9 @@ import type { CompanySpend, ModelSpend } from "../types";
 
 const usd = (value: string) => `$${Number(value).toFixed(2)}`;
 
+/** What a cap's box holds; "20" and "20.000000" are the same cap. */
+const boxValue = (cap: string | null) => (cap === null ? "" : Number(cap));
+
 function used(spent: string, cap: string | null): string {
   if (cap === null) return `${usd(spent)}（没有单独限额）`;
   if (Number(cap) === 0) return `${usd(spent)}（不许用）`;
@@ -104,7 +107,7 @@ export function CompanySpendCard({
             <label className="v3-field">
               公司上限（最高 {usd(company.highest_cap)}）
               <input
-                key={company.own_cap} // a loaded cap replaces what the box showed
+                key={boxValue(company.own_cap)} // a loaded cap replaces what the box showed
                 className="v3-input"
                 name="company"
                 type="number"
@@ -112,20 +115,20 @@ export function CompanySpendCard({
                 max={company.highest_cap}
                 step="0.01"
                 disabled={busy}
-                defaultValue={company.own_cap === null ? "" : Number(company.own_cap)}
+                defaultValue={boxValue(company.own_cap)}
               />
             </label>
             <label className="v3-field">
               每个成员的默认上限
               <input
-                key={company.member_cap}
+                key={boxValue(company.member_cap)}
                 className="v3-input"
                 name="member"
                 type="number"
                 min="0"
                 step="0.01"
                 disabled={busy}
-                defaultValue={company.member_cap === null ? "" : Number(company.member_cap)}
+                defaultValue={boxValue(company.member_cap)}
               />
             </label>
             <div>
@@ -155,7 +158,7 @@ export function CompanySpendCard({
                         }
                       >
                         <input
-                          key={member.cap}
+                          key={boxValue(member.cap)}
                           className="v3-input"
                           name="cap"
                           type="number"
@@ -164,7 +167,7 @@ export function CompanySpendCard({
                           step="0.01"
                           disabled={busy}
                           aria-label={`${member.user_name} 的单独上限`}
-                          defaultValue={member.cap === null ? "" : Number(member.cap)}
+                          defaultValue={boxValue(member.cap)}
                         />
                         <button
                           type="submit"
