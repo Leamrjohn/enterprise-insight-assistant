@@ -82,9 +82,8 @@ def own_allowance_nodes(budget: Mapping[str, Any]) -> set[str]:
     return {node for node in OWN_ALLOWANCES if _own_allowance(budget, node)}
 
 
-def own_token_allowance_nodes(budget: Mapping[str, Any]) -> set[str]:
-    """Nodes whose tokens this task's frozen budget keeps out of max_total_tokens."""
-    del budget
+def own_token_allowance_nodes() -> set[str]:
+    """Nodes whose tokens are tracked outside max_total_tokens."""
     return set(OWN_TOKEN_ALLOWANCES)
 
 
@@ -95,15 +94,12 @@ def _answer_calls(budget: Mapping[str, Any], usage: Mapping[str, Any]) -> int:
     )
 
 
-def _shared_tokens(budget: Mapping[str, Any], usage: Mapping[str, Any]) -> int:
+def _shared_tokens(usage: Mapping[str, Any]) -> int:
     tokens_by_node = usage.get("tokens_by_node") or {}
     return max(
         0,
         int(usage.get("tokens", 0))
-        - sum(
-            int(tokens_by_node.get(node, 0))
-            for node in own_token_allowance_nodes(budget)
-        ),
+        - sum(int(tokens_by_node.get(node, 0)) for node in own_token_allowance_nodes()),
     )
 
 
@@ -163,7 +159,7 @@ def remaining_model_budget() -> tuple[int, int] | None:
     budget = task.model_budget_snapshot or {}
     usage = task.model_budget_usage or {}
     answer_calls = _answer_calls(budget, usage)
-    tokens = _shared_tokens(budget, usage)
+    tokens = _shared_tokens(usage)
     return (
         int(budget.get("max_calls", 0)) - answer_calls,
         int(budget.get("max_total_tokens", 0)) - tokens,
@@ -189,7 +185,7 @@ def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
         budget.get("max_calls", 0)
     ):
         return False
-    if _shared_tokens(budget, usage) + tokens > int(budget.get("max_total_tokens", 0)):
+    if _shared_tokens(usage) + tokens > int(budget.get("max_total_tokens", 0)):
         return False
     node_cap = int(budget.get("max_calls_per_node", 0))
     return all(
@@ -985,7 +981,7 @@ def reserve_model_call(
     node_calls = int(calls_by_node.get(scope.node_name, 0))
     tokens = int(usage.get("tokens", 0))
     node_tokens = int(tokens_by_node.get(scope.node_name, 0))
-    shared_tokens = _shared_tokens(budget, usage)
+    shared_tokens = _shared_tokens(usage)
     repairs = int(usage.get("repairs", 0))
     current_cost = Decimal(str(usage.get("cost", "0")))
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))

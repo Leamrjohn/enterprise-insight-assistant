@@ -14,7 +14,9 @@ learns that something exists which they may not see.
 
 import inspect
 import json
+import re
 from collections.abc import Mapping
+from contextlib import suppress
 from logging import getLogger
 from typing import TYPE_CHECKING, Any
 
@@ -58,7 +60,16 @@ EXPLANATION_MAX_TIMEOUT_SECONDS = 20
 MIN_EXPLANATION_TIMEOUT_SECONDS = 4
 EXPLANATION_WALL_MARGIN_SECONDS = 5
 _DEADLINE_REASONS = frozenset({"task_deadline_exceeded", "TaskDeadlineExceeded"})
+_SKIP_MODEL_REASONS = _DEADLINE_REASONS | {
+    "model_service_unavailable",
+    "RetryableAnalysisTaskError",
+    "RetryableModelError",
+    "PermanentModelError",
+    "DeliveryExhausted",
+}
 _EXPLANATION_KEYS = frozenset({"wanted", "done", "met", "stopped", "advice"})
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_NUMBER_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?")
 
 _SOURCES = {"data": ("经营数据", "查询"), "knowledge": ("公司资料", "检索")}
 
@@ -238,11 +249,26 @@ def render_explanation_prompt(payload: Mapping[str, Any]) -> str:
     )
 
 
+def _normalized_numbers(text: str) -> set[str]:
+    cleaned = _THOUSANDS_COMMA_RE.sub("", text)
+    tokens: set[str] = set()
+    for raw in _NUMBER_TOKEN_RE.findall(cleaned):
+        if "." in raw:
+            whole, frac = raw.split(".", 1)
+            frac = frac.rstrip("0")
+            norm_whole = whole.lstrip("0") or "0"
+            tokens.add(f"{norm_whole}.{frac}" if frac else norm_whole)
+        else:
+            tokens.add(raw.lstrip("0") or "0")
+    return tokens
+
+
 def parse_explanation_output(
     raw: str,
     *,
     base: Mapping[str, Any],
     candidates: Mapping[str, str],
+    question: str | None = None,
 ) -> dict[str, Any] | None:
     """Merge validated model ``wanted`` and candidate ``advice`` into ``base``."""
     try:
@@ -257,6 +283,10 @@ def parse_explanation_output(
         return None
     wanted = " ".join(raw_wanted.split())
     if not wanted or len(wanted) > MAX_WANTED_CHARS or advice_key not in candidates:
+        return None
+    if question is not None and not (
+        _normalized_numbers(wanted) <= _normalized_numbers(question)
+    ):
         return None
     return {
         "wanted": wanted,
@@ -405,37 +435,45 @@ def build_task_unfinished_explanation(
         or status == "cancelled"
     ):
         return None
+    reason = resolve_stop_reason(
+        status=status, error_type=error_type, result_data=result_data
+    )
     journal: dict[str, Any] = {}
     if hasattr(db, "query"):
         try:
             with db.begin_nested():
                 journal = _journal(db, task_id=task.id)
         except SoftTimeLimitExceeded:
-            raise
+            with suppress(Exception):
+                db.rollback()
+            return explain_unfinished(question=task.question, reason=reason, journal={})
         except Exception as exc:
             if is_transient_database_error(exc):
                 raise
             logger.exception("Task %s journal could not be read", task.id)
             return None
 
-    reason = resolve_stop_reason(
-        status=status, error_type=error_type, result_data=result_data
-    )
     base, effective_reason = _template_and_reason(
         question=task.question, reason=reason, journal=journal
     )
     budget = getattr(task, "model_budget_snapshot", None) or {}
-    if (
-        "unfinished_explanation_max_calls" not in budget
-        or effective_reason in _DEADLINE_REASONS
+    if "unfinished_explanation_max_calls" not in budget or bool(
+        {reason, effective_reason, error_type} & _SKIP_MODEL_REASONS
     ):
         return base
 
     settings = get_settings()
     if remaining_wall_seconds is None:
-        spent = (
-            execution_wall_seconds(db, task_id=task.id) if hasattr(db, "query") else 0.0
-        )
+        try:
+            spent = (
+                execution_wall_seconds(db, task_id=task.id)
+                if hasattr(db, "query")
+                else 0.0
+            )
+        except SoftTimeLimitExceeded:
+            with suppress(Exception):
+                db.rollback()
+            return base
         remaining_wall_seconds = settings.analysis_task_max_wall_seconds - spent
     timeout_seconds = min(
         EXPLANATION_MAX_TIMEOUT_SECONDS,
@@ -484,7 +522,13 @@ def build_task_unfinished_explanation(
                 timeout_seconds=timeout_seconds,
             )
     except SoftTimeLimitExceeded:
-        raise
+        with suppress(Exception):
+            db.rollback()
+        logger.info(
+            "Task %s unfinished explanation hit soft time limit; using template",
+            task.id,
+        )
+        return base
     except ExecutionLeaseLost:
         raise
     except (
@@ -509,7 +553,9 @@ def build_task_unfinished_explanation(
         )
         return base
 
-    refined = parse_explanation_output(raw, base=base, candidates=candidates)
+    refined = parse_explanation_output(
+        raw, base=base, candidates=candidates, question=task.question
+    )
     return refined if refined is not None else base
 
 

@@ -15,9 +15,11 @@ from app.core.exceptions import PermanentModelError, RetryableModelError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.fallback import FallbackModelGateway
 from app.core.gateway.local import LocalModelGateway
+from app.core.gateway.openai import OpenAIGateway
 from app.core.settings import get_settings
 from app.modules.runtime.model_governance import (
     ExecutionLeaseLost,
+    ModelBudgetExceeded,
     record_model_call,
     reserve_model_call,
 )
@@ -714,35 +716,51 @@ def test_deadline_stop_or_short_remaining_time_skips_model_gateway(
     assert note["wanted"].startswith("回答你的问题：")
 
 
-@pytest.mark.parametrize(
-    "signal",
-    [SoftTimeLimitExceeded(), ExecutionLeaseLost("model_call")],
-)
-def test_explanation_never_swallows_soft_time_limit_or_lease_loss(signal):
-    class SignalGateway(ModelGateway):
+def test_explanation_falls_back_on_soft_time_limit_and_reraises_lease_loss():
+    class DeadlineGateway(ModelGateway):
         def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
-            raise signal
+            raise SoftTimeLimitExceeded()
+
+        def count_tokens(self, text: str) -> int:
+            return len(text)
+
+    class LeaseLostGateway(ModelGateway):
+        def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
+            raise ExecutionLeaseLost("model_call")
 
         def count_tokens(self, text: str) -> int:
             return len(text)
 
     task = _governed_task()
     db = _LedgerDb(task)
-    with (
-        task_config_scope(
-            {"version": 1, "values": {"unfinished_explanation_enabled": True}}
-        ),
-        pytest.raises(type(signal)),
+    with task_config_scope(
+        {"version": 1, "values": {"unfinished_explanation_enabled": True}}
     ):
-        build_task_unfinished_explanation(
+        note = build_task_unfinished_explanation(
             db,  # type: ignore[arg-type]
             task=task,  # type: ignore[arg-type]
             attempt=_attempt(),  # type: ignore[arg-type]
             status="incomplete",
             error_type="model_budget_exhausted",
             remaining_wall_seconds=120.0,
-            gateway=SignalGateway(),
+            gateway=DeadlineGateway(),
         )
+        assert note == explain_unfinished(
+            question=task.question,
+            reason="model_budget_exhausted",
+            journal={},
+        )
+
+        with pytest.raises(ExecutionLeaseLost):
+            build_task_unfinished_explanation(
+                db,  # type: ignore[arg-type]
+                task=task,  # type: ignore[arg-type]
+                attempt=_attempt(),  # type: ignore[arg-type]
+                status="incomplete",
+                error_type="model_budget_exhausted",
+                remaining_wall_seconds=120.0,
+                gateway=LeaseLostGateway(),
+            )
 
 
 def test_explain_task_reads_saved_explanation_respects_switch_off_and_cancel(
@@ -853,3 +871,273 @@ def test_worker_wrap_up_persists_model_explanation_without_changing_status(monke
         == advice_candidates("insufficient_evidence_without_report")["data_only"]
     )
     assert saved["stopped"] == STOPS["insufficient_evidence_without_report"][0]
+
+
+def test_openai_gateway_respects_explanation_timeout_and_no_retries(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
+    get_settings.cache_clear()
+    try:
+        gateway = OpenAIGateway(sleeper=lambda _s: None)
+        timeouts: list[object] = []
+
+        def fake_create(_client, **kwargs):
+            timeouts.append(kwargs.get("timeout"))
+            raise APITimeoutError(
+                request=httpx.Request(
+                    "POST", "https://api.openai.com/v1/chat/completions"
+                )
+            )
+
+        monkeypatch.setattr("app.core.gateway.openai.create_completion", fake_create)
+        task = _governed_task()
+        db = _LedgerDb(task)
+
+        with task_config_scope(
+            {"version": 1, "values": {"unfinished_explanation_enabled": True}}
+        ):
+            note = build_task_unfinished_explanation(
+                db,  # type: ignore[arg-type]
+                task=task,  # type: ignore[arg-type]
+                attempt=_attempt(),  # type: ignore[arg-type]
+                status="incomplete",
+                result_data={
+                    "publication": {
+                        "reason_code": "insufficient_evidence_without_report"
+                    }
+                },
+                remaining_wall_seconds=9.0,
+                gateway=gateway,
+            )
+
+        assert timeouts == [4]
+        assert note == explain_unfinished(
+            question=task.question,
+            reason="insufficient_evidence_without_report",
+            journal={},
+        )
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("workflow_error", "expected_status", "reraises"),
+    [
+        (ModelBudgetExceeded("work budget spent"), "incomplete", False),
+        (analysis_tasks.RetryableAnalysisTaskError("upstream_down"), "failed", True),
+        (ValueError("unexpected bug"), "failed", True),
+    ],
+)
+@pytest.mark.parametrize("signal_kind", ["deadline", "lease_lost"])
+def test_process_analysis_task_wrap_up_handles_soft_time_limit_and_lease_loss(
+    monkeypatch, workflow_error, expected_status, reraises, signal_kind
+):
+    task = _governed_task(
+        request_id=None,
+        trace_context=None,
+        data_source_id=None,
+        schema_snapshot_id=None,
+        conversation_id=None,
+        started_at=None,
+        config_snapshot={
+            "version": 1,
+            "values": {"unfinished_explanation_enabled": True},
+        },
+    )
+    attempt = _attempt()
+    attempt.retry_number = 0  # type: ignore[attr-defined]
+
+    class _EmptyQuery:
+        def filter(self, *_a, **_k):
+            return self
+
+        def all(self):
+            return []
+
+        def first(self):
+            return None
+
+    class _TaskDb(_LedgerDb):
+        def expire_all(self) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+        def query(self, *_a, **_k):
+            return _EmptyQuery()
+
+    db = _TaskDb(task)
+    execution = SimpleNamespace(
+        task=task,
+        attempt=attempt,
+        exhausted=None,
+        resume_next_node=None,
+        resume_state=None,
+    )
+    lease_losses: list[str] = []
+    transitions: list[str] = []
+
+    monkeypatch.setattr(analysis_tasks, "SessionLocal", lambda: db)
+    monkeypatch.setattr(analysis_tasks, "_claim_task", lambda *_a, **_k: execution)
+    monkeypatch.setattr(
+        analysis_tasks,
+        "select_planning_memory",
+        lambda *_a, **_k: SimpleNamespace(
+            planner_memory=[], core_memory=[], manifests={}
+        ),
+    )
+    monkeypatch.setattr(
+        analysis_tasks,
+        "build_task_attachment_context",
+        lambda *_a, **_k: SimpleNamespace(selection_manifest={}, planner_payload=None),
+    )
+    monkeypatch.setattr(
+        analysis_tasks, "planner_memory_reranker", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(analysis_tasks, "append_workflow_event", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        analysis_tasks, "_record_question_facts", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        analysis_tasks, "finished_workflow_state", lambda *_a, **_k: None
+    )
+    monkeypatch.setattr(
+        analysis_tasks,
+        "_maintain_execution_lease",
+        lambda _e: nullcontext(),
+    )
+    monkeypatch.setattr(analysis_tasks, "_publish_kept_result", lambda *_a, **_k: False)
+    monkeypatch.setattr(analysis_tasks, "keep_extracted_state", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        analysis_tasks,
+        "_retry_exhausted",
+        lambda *_a, **_k: (
+            "TaskAttemptsExhausted",
+            "已达上限",
+            "task_budget_exhausted",
+        ),
+    )
+    monkeypatch.setattr(
+        analysis_tasks,
+        "_record_lease_lost",
+        lambda _db, _att, op: lease_losses.append(op),
+    )
+
+    def fake_transition(_db, *, task_status, error_type, error_message, **_kw):
+        transitions.append(task_status)
+        task.status = task_status
+        task.error_type = error_type
+        task.error_message = error_message
+        return task
+
+    monkeypatch.setattr(analysis_tasks, "transition_execution", fake_transition)
+    monkeypatch.setattr(explanation, "_journal", lambda _db, *, task_id: {})
+    monkeypatch.setattr(explanation, "execution_wall_seconds", lambda *_a, **_k: 10.0)
+
+    def raise_in_analysis(*_a, **_k):
+        raise workflow_error
+
+    monkeypatch.setattr(analysis_tasks, "run_analysis", raise_in_analysis)
+
+    class SignalGateway(ModelGateway):
+        def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
+            if signal_kind == "deadline":
+                raise SoftTimeLimitExceeded()
+            raise ExecutionLeaseLost("model_call")
+
+        def count_tokens(self, text: str) -> int:
+            return len(text)
+
+    monkeypatch.setattr(explanation, "get_model_gateway", lambda: SignalGateway())
+
+    if signal_kind == "lease_lost":
+        # Lease loss never escapes process_analysis_task, even in terminal except blocks.
+        analysis_tasks.process_analysis_task.run(task_id=task.id)
+        assert transitions == []
+        assert lease_losses == ["model_call"]
+    else:
+        if reraises:
+            with pytest.raises(type(workflow_error)):
+                analysis_tasks.process_analysis_task.run(task_id=task.id)
+        else:
+            analysis_tasks.process_analysis_task.run(task_id=task.id)
+        assert transitions == [expected_status]
+        assert task.status == expected_status
+        assert task.result_data["unfinished_explanation"]["wanted"].startswith(
+            "回答你的问题："
+        )
+        assert lease_losses == []
+
+
+@pytest.mark.parametrize(
+    ("question", "wanted", "accepted"),
+    [
+        ("2025-08华东区销售额为什么下降？", "分析2025年8月华东区销售额下降原因", True),
+        ("2025年销售额为什么下降？", "分析2月销售额下降的原因", False),
+        ("华东区销售额为什么下降？", "分析华东区销售额下降15%的原因", False),
+    ],
+)
+def test_model_wanted_rejects_unasked_numbers(question, wanted, accepted):
+    task = _governed_task(question=question)
+    db = _LedgerDb(task)
+    gateway = _GovernedStubGateway(
+        json.dumps({"wanted": wanted, "advice": "default"}, ensure_ascii=False)
+    )
+    with task_config_scope(
+        {"version": 1, "values": {"unfinished_explanation_enabled": True}}
+    ):
+        note = build_task_unfinished_explanation(
+            db,  # type: ignore[arg-type]
+            task=task,  # type: ignore[arg-type]
+            attempt=_attempt(),  # type: ignore[arg-type]
+            status="incomplete",
+            result_data={
+                "publication": {"reason_code": "insufficient_evidence_without_report"}
+            },
+            remaining_wall_seconds=120.0,
+            gateway=gateway,
+        )
+
+    assert note is not None
+    if accepted:
+        assert note["wanted"] == wanted
+    else:
+        assert note["wanted"] == f"回答你的问题：{question}"
+
+
+@pytest.mark.parametrize(
+    ("error_type", "result_data"),
+    [
+        ("RetryableModelError", None),
+        ("RetryableAnalysisTaskError", None),
+        ("PermanentModelError", None),
+        ("DeliveryExhausted", None),
+        (None, {"publication": {"reason_code": "model_service_unavailable"}}),
+    ],
+)
+def test_model_service_outage_wrap_up_skips_model_gateway(
+    monkeypatch, error_type, result_data
+):
+    monkeypatch.setattr(
+        explanation,
+        "get_model_gateway",
+        lambda: pytest.fail("must not call model gateway after model service outage"),
+    )
+    task = _governed_task()
+    db = _LedgerDb(task)
+    with task_config_scope(
+        {"version": 1, "values": {"unfinished_explanation_enabled": True}}
+    ):
+        note = build_task_unfinished_explanation(
+            db,  # type: ignore[arg-type]
+            task=task,  # type: ignore[arg-type]
+            attempt=_attempt(),  # type: ignore[arg-type]
+            status="failed",
+            error_type=error_type,
+            result_data=result_data,
+            remaining_wall_seconds=120.0,
+        )
+    assert note is not None
+    assert note["wanted"].startswith("回答你的问题：")

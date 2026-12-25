@@ -626,6 +626,38 @@ def _record_lease_lost(db, attempt, operation: str) -> None:
     db.commit()
 
 
+def _explain_for_wrap_up(
+    db: Session,
+    *,
+    task: AnalysisTask | None,
+    attempt,
+    status: str,
+    error_type: str | None = None,
+    result_data: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Return (explanation, lease_lost).  Records lease loss on ``db`` if fenced."""
+    if task is None or task.status != "running":
+        return None, False
+    try:
+        return (
+            build_task_unfinished_explanation(
+                db,
+                task=task,
+                attempt=attempt,
+                status=status,
+                error_type=error_type,
+                result_data=result_data,
+            ),
+            False,
+        )
+    except ExecutionLeaseLost as exc:
+        db.rollback()
+        if hasattr(db, "expire_all"):
+            db.expire_all()
+        _record_lease_lost(db, attempt, str(exc))
+        return None, True
+
+
 def _state_with_subject(workflow_result: dict) -> dict | None:
     """N-15 (user chose B, #2028): the scope this analysis covered becomes the
     subject a later "this region" or "same period" refers to."""
@@ -983,7 +1015,7 @@ def _save_workflow_result(
             if k != "report"
         }
     if task_status in UNFINISHED_STATUSES:
-        explanation = build_task_unfinished_explanation(
+        explanation, lease_lost = _explain_for_wrap_up(
             db,
             task=record,
             attempt=execution.attempt,
@@ -991,6 +1023,8 @@ def _save_workflow_result(
             error_type=getattr(record, "error_type", None),
             result_data=result_data,
         )
+        if lease_lost:
+            return
         if explanation is not None:
             result_data["unfinished_explanation"] = explanation
         if _stop_if_cancelled(db, record):
@@ -1083,7 +1117,7 @@ def _publish_approved_draft(
         knowledge_result=result_data.get("knowledge_result"),
     )
     if approved.task_status in UNFINISHED_STATUSES:
-        explanation = build_task_unfinished_explanation(
+        explanation, lease_lost = _explain_for_wrap_up(
             db,
             task=record,
             attempt=execution.attempt,
@@ -1091,6 +1125,8 @@ def _publish_approved_draft(
             error_type=getattr(record, "error_type", None),
             result_data=result_data,
         )
+        if lease_lost:
+            return
         if explanation is not None:
             result_data["unfinished_explanation"] = explanation
     summary = result_data.get("answer") or report.executive_summary
@@ -1154,18 +1190,16 @@ def _finish_exhausted(
     if _publish_kept_result(db, execution, kept_reason):
         return True
     current_task = db.get(AnalysisTask, execution.attempt.task_id)
-    explanation = (
-        build_task_unfinished_explanation(
-            db,
-            task=current_task,
-            attempt=execution.attempt,
-            status="failed",
-            error_type=error_type,
-            result_data=current_task.result_data,
-        )
-        if current_task is not None and current_task.status == "running"
-        else None
+    explanation, lease_lost = _explain_for_wrap_up(
+        db,
+        task=current_task,
+        attempt=execution.attempt,
+        status="failed",
+        error_type=error_type,
+        result_data=current_task.result_data if current_task is not None else None,
     )
+    if lease_lost:
+        return True
     record = transition_execution(
         db,
         attempt=execution.attempt,
@@ -1502,18 +1536,16 @@ def process_analysis_task(self, task_id: int):
             },
         }
         current_task = db.get(AnalysisTask, execution.attempt.task_id)
-        explanation = (
-            build_task_unfinished_explanation(
-                db,
-                task=current_task,
-                attempt=execution.attempt,
-                status="incomplete",
-                error_type=exc.code,
-                result_data=exhausted_result_data,
-            )
-            if current_task is not None and current_task.status == "running"
-            else None
+        explanation, lease_lost = _explain_for_wrap_up(
+            db,
+            task=current_task,
+            attempt=execution.attempt,
+            status="incomplete",
+            error_type=exc.code,
+            result_data=exhausted_result_data,
         )
+        if lease_lost:
+            return
         if explanation is not None:
             exhausted_result_data["unfinished_explanation"] = explanation
         record = transition_execution(
@@ -1626,18 +1658,16 @@ def process_analysis_task(self, task_id: int):
             return
         logger.exception("Task %s failed without retry", task_id)
         current_task = db.get(AnalysisTask, execution.attempt.task_id)
-        explanation = (
-            build_task_unfinished_explanation(
-                db,
-                task=current_task,
-                attempt=execution.attempt,
-                status="failed",
-                error_type=type(exc).__name__,
-                result_data=current_task.result_data,
-            )
-            if current_task is not None and current_task.status == "running"
-            else None
+        explanation, lease_lost = _explain_for_wrap_up(
+            db,
+            task=current_task,
+            attempt=execution.attempt,
+            status="failed",
+            error_type=type(exc).__name__,
+            result_data=current_task.result_data if current_task is not None else None,
         )
+        if lease_lost:
+            return
 
         record = transition_execution(
             db,
