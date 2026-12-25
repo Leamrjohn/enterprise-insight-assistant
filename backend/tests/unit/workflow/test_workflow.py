@@ -932,6 +932,7 @@ def test_reviewer_node_preserves_final_answer_and_review_evidence(monkeypatch) -
         "plan": {},
         "data_result": state["data_result"],
         "knowledge_result": state["knowledge_result"],
+        "asked_question": state["question"],
         "retry_context": state["retry_context"],
     }
     assert result == {

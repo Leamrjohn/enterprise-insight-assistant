@@ -54,6 +54,7 @@ def test_disguised_citation_without_documents_blocks_publication(answer):
     valid, details = _validate_final_answer(
         answer=answer,
         question="销售额是多少？",
+        asked="",
         user_id=1,
         data_result=DATA,
         knowledge_evidences=[],
@@ -118,6 +119,7 @@ def test_ordinary_data_answers_are_not_refused_as_citations(answer):
     _, details = _validate_final_answer(
         answer=answer,
         question="销售额是多少？",
+        asked="",
         user_id=1,
         data_result=DATA,
         knowledge_evidences=[],
@@ -148,6 +150,7 @@ def test_disguised_citation_next_to_a_valid_one_blocks_publication(fake):
     valid, details = _validate_final_answer(
         answer=f"销售额100[来源: 1]，另见{fake}",
         question="销售额是多少？",
+        asked="",
         user_id=1,
         data_result=DATA,
         knowledge_evidences=[{"chunk_id": 1, "content": "销售额 100"}],
@@ -170,6 +173,7 @@ def test_document_titles_and_codes_next_to_a_valid_citation_are_not_refused(answ
     _, details = _validate_final_answer(
         answer=answer,
         question="销售额是多少？",
+        asked="",
         user_id=1,
         data_result=DATA,
         knowledge_evidences=[{"chunk_id": 1, "content": "销售额 100"}],
