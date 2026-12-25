@@ -159,12 +159,6 @@ def coverage_by_point(
 
 
 _SOURCE_NAMES = {"data": "经营数据", "knowledge": "公司资料"}
-_STATUS_WORDS = {
-    "evidence": "有证据",
-    "confirmed_none": "确认没有",
-    "insufficient": "不足",
-    "unavailable": "不可用",
-}
 _COVERED = ("evidence", "confirmed_none")
 # Limitations that already say a source is missing.
 _SOURCE_LIMITATIONS = {
@@ -175,13 +169,11 @@ _SOURCE_LIMITATIONS = {
         "citation_relevance_unverified",
     },
 }
-_KIND_WORDS = {
-    "full_answer": "本次问题已完整回答",
-    "partial_answer": "本次只回答了一部分",
-    "confirmed_none": "本次核对后确认没有相关内容",
-    "cannot_answer": "本次没有得到答案",
-}
-_OPENING = re.compile(rf"\A(?:{'|'.join(_KIND_WORDS.values())})（[^（）\n]*）。\n")
+_OPENING_PREFIX = "本次用到的来源："
+_SOURCE_PATTERN = "|".join(re.escape(name) for name in _SOURCE_NAMES.values())
+_OPENING = re.compile(
+    rf"\A{_OPENING_PREFIX}(?:{_SOURCE_PATTERN})(?:、(?:{_SOURCE_PATTERN}))*。\n"
+)
 
 
 def with_coverage_limitations(
@@ -204,21 +196,23 @@ def with_coverage_limitations(
 
 
 def with_coverage_opening(
-    report: FinalAnalysisReport, points: list[dict[str, Any]], kind: str | None
+    report: FinalAnalysisReport, points: list[dict[str, Any]]
 ) -> FinalAnalysisReport:
-    """Decision 43: the report opens with how much of the question it answers.
+    """Issue #294: the report opens with which sources contributed evidence to it.
 
-    Never the point's own words: they carry conversation content that a colleague
-    reading the report may not see.
+    Code knows which sources are in the report, not whether the answer is right or
+    complete.  Never the point's own words: they carry conversation content that a
+    colleague reading the report may not see.
     """
-    if not points or kind not in _KIND_WORDS:
-        return report  # coverage was not computed, or nothing was answered with it
-    if kind == "confirmed_none" and any(p["status"] not in _COVERED for p in points):
-        kind = "partial_answer"  # one source is silent, the other was not read
-    rows = "；".join(
-        f"{_SOURCE_NAMES[p['source']]}：{_STATUS_WORDS[p['status']]}" for p in points
+    used = list(
+        dict.fromkeys(
+            _SOURCE_NAMES[p["source"]] for p in points if p["status"] == "evidence"
+        )
     )
-    summary = f"{_KIND_WORDS[kind]}（{rows}）。\n{report.executive_summary}"
+    if not used:
+        return report
+    body = without_coverage_opening(report.executive_summary)
+    summary = f"{_OPENING_PREFIX}{'、'.join(used)}。\n{body}"
     return report.model_copy(update={"executive_summary": summary})
 
 
