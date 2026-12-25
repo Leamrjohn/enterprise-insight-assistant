@@ -278,6 +278,22 @@ def test_untraceable_queries_are_refused(relaxed, sql):
             "SELECT SUM(x.q) AS q FROM (SELECT a.quantity AS q FROM inventory_movements a "
             "JOIN inventory_movements b ON b.product_id = a.product_id) x"
         ),
+        (
+            "SELECT SUM(a.quantity) AS q FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)"
+        ),
+        (
+            "SELECT SUM(a.quantity) AS q FROM ((inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id))"
+        ),
+        (
+            "SELECT SUM(x.q) AS q FROM (SELECT a.quantity AS q FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)) x"
+        ),
+        (
+            "SELECT COUNT(x.id) AS n FROM (SELECT a.id FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)) x"
+        ),
     ],
 )
 def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):

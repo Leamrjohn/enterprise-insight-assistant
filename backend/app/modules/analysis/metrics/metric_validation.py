@@ -1,9 +1,11 @@
 """Deterministic metric, time, unit, and SQL-lineage validation."""
 
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from itertools import count
 
 import sqlglot
 from app.core.config.snapshot import runtime_settings
@@ -82,14 +84,100 @@ class _CtePkPassthrough:
     verbatim_columns: frozenset[str]
 
 
-def _select_table_aliases(scope: exp.Select) -> dict[str, str]:
+@dataclass(frozen=True)
+class _SourceLeaf:
+    index: int
+    alias: str
+    name: str
+    is_table: bool
+
+
+@dataclass(frozen=True)
+class _JoinStep:
+    left: "_SourceLeaf | _JoinStep"
+    right: "_SourceLeaf | _JoinStep"
+    join: exp.Join
+
+
+_RelationNode = _SourceLeaf | _JoinStep
+_DERIVED_QUERY = (exp.Select, exp.SetOperation, exp.Values)
+
+
+def _is_derived_subquery(subquery: exp.Subquery) -> bool:
+    inner: exp.Expression = subquery.this
+    while isinstance(inner, exp.Subquery) and not inner.args.get("joins"):
+        inner = inner.this
+    return isinstance(inner, _DERIVED_QUERY)
+
+
+def _build_relation_node(expr: exp.Expression, indices: "count[int]") -> _RelationNode:
+    if isinstance(expr, exp.Paren) or (
+        isinstance(expr, exp.Subquery) and not _is_derived_subquery(expr)
+    ):
+        node = _build_relation_node(expr.this, indices)
+    else:
+        is_table = isinstance(expr, exp.Table)
+        alias = expr.alias_or_name
+        name = expr.name if is_table else (alias or expr.sql(dialect="postgres")[:40])
+        node = _SourceLeaf(
+            index=next(indices), alias=alias, name=name, is_table=is_table
+        )
+    for join in expr.args.get("joins") or []:
+        node = _JoinStep(
+            left=node, right=_build_relation_node(join.this, indices), join=join
+        )
+    return node
+
+
+def _select_relation_tree(scope: exp.Select) -> _RelationNode | None:
     from_ = scope.args.get("from_")
-    sources = [from_.this] if from_ is not None else []
-    sources += [join.this for join in scope.args.get("joins") or []]
+    if from_ is None:
+        return None
+    indices = count()
+    node = _build_relation_node(from_.this, indices)
+    for join in scope.args.get("joins") or []:
+        node = _JoinStep(
+            left=node, right=_build_relation_node(join.this, indices), join=join
+        )
+    for lateral in scope.args.get("laterals") or []:
+        node = _JoinStep(
+            left=node,
+            right=_build_relation_node(lateral, indices),
+            join=exp.Join(this=lateral),
+        )
+    return node
+
+
+def _relation_leaves(node: _RelationNode | None) -> list[_SourceLeaf]:
+    if node is None:
+        return []
+    if isinstance(node, _SourceLeaf):
+        return [node]
+    return _relation_leaves(node.left) + _relation_leaves(node.right)
+
+
+def select_joins(scope: exp.Expression) -> list[exp.Join]:
+    """All JOINs in one SELECT's own FROM clause, including parenthesized ones."""
+    if not isinstance(scope, exp.Select):
+        return []
+
+    def walk(node: _RelationNode | None) -> list[exp.Join]:
+        if node is None or isinstance(node, _SourceLeaf):
+            return []
+        return [*walk(node.left), node.join, *walk(node.right)]
+
+    return walk(_select_relation_tree(scope))
+
+
+def _select_table_aliases(scope: exp.Select) -> dict[str, str]:
+    leaves = [
+        leaf for leaf in _relation_leaves(_select_relation_tree(scope)) if leaf.is_table
+    ]
+    counts = Counter(leaf.alias for leaf in leaves)
     return {
-        source.alias_or_name: source.name
-        for source in sources
-        if isinstance(source, exp.Table)
+        leaf.alias: leaf.name
+        for leaf in leaves
+        if leaf.alias and counts[leaf.alias] == 1
     }
 
 
@@ -111,7 +199,7 @@ def _cte_pk_passthrough_sources(
         cte_select = cte.this
         if not isinstance(cte_select, exp.Select):
             continue
-        if cte_select.args.get("joins"):
+        if select_joins(cte_select):
             continue
         from_ = cte_select.args.get("from_")
         if from_ is None or not isinstance(from_.this, exp.Table):
@@ -265,7 +353,7 @@ def _assess_one_metric(
         )
     try:
         statements = sqlglot.parse(sql, read="postgres")
-    except ParseError:
+    except (ParseError, RecursionError):
         return MetricQueryAssessment(
             status="irrelevant",
             reason="无法从候选 SQL 提取指标血缘。",
@@ -1692,32 +1780,35 @@ def _key_metadata(
     )
 
 
+def _on_equalities(join: exp.Join) -> list[Equality]:
+    condition = join.args.get("on")
+    terms = list(condition.flatten()) if isinstance(condition, exp.And) else []
+    equalities: list[Equality] = []
+    for term in terms or ([condition] if condition is not None else []):
+        if (
+            isinstance(term, exp.EQ)
+            and isinstance(term.this, exp.Column)
+            and isinstance(term.expression, exp.Column)
+            and term.this.table
+            and term.expression.table
+        ):
+            equalities.append(
+                (
+                    term.this.table,
+                    term.this.name,
+                    term.expression.table,
+                    term.expression.name,
+                )
+            )
+    return equalities
+
+
 def _join_equalities(scope: exp.Select) -> list[Equality]:
     """column = column pairs in the ON clauses of this SELECT's joins.
 
     Only top-level AND terms count: an OR or a function hides which rows match.
     """
-    equalities: list[Equality] = []
-    for join in scope.args.get("joins") or []:
-        condition = join.args.get("on")
-        terms = list(condition.flatten()) if isinstance(condition, exp.And) else []
-        for term in terms or ([condition] if condition is not None else []):
-            if (
-                isinstance(term, exp.EQ)
-                and isinstance(term.this, exp.Column)
-                and isinstance(term.expression, exp.Column)
-                and term.this.table
-                and term.expression.table
-            ):
-                equalities.append(
-                    (
-                        term.this.table,
-                        term.this.name,
-                        term.expression.table,
-                        term.expression.name,
-                    )
-                )
-    return equalities
+    return [eq for join in select_joins(scope) for eq in _on_equalities(join)]
 
 
 def rows_kept_once(
@@ -1799,45 +1890,90 @@ def _fan_out_tables(
     scope = aggregate.find_ancestor(exp.Select)
     if scope is None:
         return []
-    from_ = scope.args.get("from_")
-    sources = [from_.this] if from_ is not None else []
-    sources += [join.this for join in scope.args.get("joins") or []]
-    aliases = {
-        source.alias_or_name: source.name
-        for source in sources
-        if isinstance(source, exp.Table)
-    }
+    tree = _select_relation_tree(scope)
+    if tree is None:
+        return []
+    leaves = _relation_leaves(tree)
+    alias_counts = Counter(leaf.alias for leaf in leaves)
     cte_map = passthrough_ctes or {}
     cte_alias_info: dict[str, _CtePkPassthrough] = {}
     resolved_aliases: dict[str, str] = {}
-    for alias, table in aliases.items():
-        if table in cte_map and cte_map[table].base_table == aggregate_table:
-            resolved_aliases[alias] = aggregate_table
-            cte_alias_info[alias] = cte_map[table]
+    slot_by_index: dict[int, str] = {}
+    for leaf in leaves:
+        slot = (
+            leaf.alias
+            if leaf.is_table and leaf.alias and alias_counts[leaf.alias] == 1
+            else f"#{leaf.index}"
+        )
+        slot_by_index[leaf.index] = slot
+        if (
+            leaf.is_table
+            and leaf.name in cte_map
+            and cte_map[leaf.name].base_table == aggregate_table
+        ):
+            resolved_aliases[slot] = aggregate_table
+            cte_alias_info[slot] = cte_map[leaf.name]
         else:
-            resolved_aliases[alias] = table
-    start = {
-        alias for alias, table in resolved_aliases.items() if table == aggregate_table
-    }
-    if not start:
+            resolved_aliases[slot] = leaf.name
+
+    if aggregate_table not in resolved_aliases.values():
         # The aggregate reads a CTE or derived table; lineage checks judge those.
         return []
-    equalities = [
-        eq
-        for eq in _join_equalities(scope)
-        if (
+    candidates = [
+        slot
+        for slot, table in resolved_aliases.items()
+        if table == aggregate_table and not slot.startswith("#")
+    ]
+    if len(candidates) <= 1:
+        start = set(candidates)
+    else:
+        referenced = {
+            col.table for col in aggregate.find_all(exp.Column) if col.table
+        } & set(candidates)
+        start = referenced if len(referenced) == 1 else {candidates[0]}
+
+    foreign_keys, unique_columns = _key_metadata(catalog)
+
+    def valid_cte_eq(eq: Equality) -> bool:
+        return (
             eq[0] not in cte_alias_info
             or eq[1] in cte_alias_info[eq[0]].verbatim_columns
-        )
-        and (
+        ) and (
             eq[2] not in cte_alias_info
             or eq[3] in cte_alias_info[eq[2]].verbatim_columns
         )
-    ]
-    foreign_keys, unique_columns = _key_metadata(catalog)
-    kept = rows_kept_once(
-        start, resolved_aliases, equalities, foreign_keys, unique_columns
+
+    def walk_tree(
+        node: _RelationNode,
+    ) -> tuple[set[str], list[Equality], set[str]]:
+        if isinstance(node, _SourceLeaf):
+            return {slot_by_index[node.index]}, [], set()
+        left_slots, left_eqs, left_unsafe = walk_tree(node.left)
+        right_slots, right_eqs, right_unsafe = walk_tree(node.right)
+        unsafe = left_unsafe | right_unsafe
+        side = (node.join.side or "").upper()
+        if side in ("LEFT", "FULL") and start and start <= left_slots:
+            left_kept = rows_kept_once(
+                start, resolved_aliases, left_eqs, foreign_keys, unique_columns
+            )
+            unsafe |= left_slots - left_kept
+        if side in ("RIGHT", "FULL") and start and start <= right_slots:
+            right_kept = rows_kept_once(
+                start, resolved_aliases, right_eqs, foreign_keys, unique_columns
+            )
+            unsafe |= right_slots - right_kept
+        step_eqs = [
+            eq
+            for eq in _on_equalities(node.join)
+            if valid_cte_eq(eq)
+            and not (side in ("LEFT", "FULL") and {eq[0], eq[2]} <= left_slots)
+            and not (side in ("RIGHT", "FULL") and {eq[0], eq[2]} <= right_slots)
+        ]
+        return left_slots | right_slots, left_eqs + right_eqs + step_eqs, unsafe
+
+    all_slots, all_eqs, unsafe = walk_tree(tree)
+    kept = (
+        rows_kept_once(start, resolved_aliases, all_eqs, foreign_keys, unique_columns)
+        - unsafe
     )
-    return sorted(
-        {resolved_aliases[alias] for alias in resolved_aliases if alias not in kept}
-    )
+    return sorted({resolved_aliases[slot] for slot in all_slots if slot not in kept})

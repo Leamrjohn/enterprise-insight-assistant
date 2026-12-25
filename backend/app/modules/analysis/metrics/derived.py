@@ -167,7 +167,7 @@ def _whole_months(
     if date(year, month, monthrange(year, month)[1]) >= today:
         return False
     starts = False
-    for condition in (query.args.get("where"), *(query.args.get("joins") or [])):
+    for condition in (query.args.get("where"), *query.find_all(exp.Join)):
         for node in condition.walk() if condition is not None else ():
             if not isinstance(node, _PLAIN_CONDITION):
                 return False

@@ -114,6 +114,15 @@ def test_a_period_that_may_cut_a_month_derives_nothing(old, new):
     assert _derive(MONTHLY.replace(old, new), MONTHS) == []
 
 
+def test_a_month_cut_inside_a_parenthesized_join_derives_nothing():
+    sql = MONTHLY.replace(
+        "FROM sales_orders o",
+        "FROM (sales_orders o JOIN customers c ON c.id = o.customer_id"
+        " AND o.order_date <= DATE '2025-09-15')",
+    )
+    assert _derive(sql, MONTHS) == []
+
+
 def test_rows_finer_than_what_is_shown_derive_nothing():
     # PostgreSQL groups by the input column of that name, so by day.
     sql = MONTHLY.replace("AS month", "AS order_date").replace(

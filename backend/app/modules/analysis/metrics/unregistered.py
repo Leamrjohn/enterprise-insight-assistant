@@ -35,6 +35,7 @@ from app.modules.analysis.metrics.metric_validation import (
     loses_decimals,
     misnamed_unit_reason,
     scales_a_ratio,
+    select_joins,
     to_decimal,
 )
 from sqlglot import exp
@@ -451,7 +452,7 @@ class _Query:
     def check_repeated_rows(self) -> None:
         """A join may repeat rows; SUM, AVG and COUNT must prove that it does not."""
         for select in self.reported:
-            joined = bool(select.args.get("joins"))
+            joined = bool(select_joins(select))
             for node in select.find_all(exp.Sum, exp.Avg, exp.Count):
                 if node.find_ancestor(exp.Select) is not select or _is_count_distinct(
                     node
@@ -505,7 +506,7 @@ class _Query:
             value = value.this
         if isinstance(value, (exp.Sum, exp.Count)):
             return not _is_count_distinct(value)
-        if source.expression.args.get("joins") or isinstance(value, exp.Avg):
+        if select_joins(source.expression) or isinstance(value, exp.Avg):
             return False
         if id(value) not in self._once:
             self._once[id(value)] = all(map(self._adds_once, _addends(value)))
@@ -518,7 +519,7 @@ class _Query:
             if isinstance(source, exp.Table):
                 continue
             inner = source.expression
-            if inner.args.get("joins"):
+            if select_joins(inner):
                 if not whole_rows or not inner.args.get("group"):
                     return False
             elif not self._rows_once(inner, whole_rows):

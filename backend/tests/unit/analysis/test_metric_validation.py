@@ -1166,3 +1166,161 @@ def test_sql_written_as_the_join_rule_advises_passes(sql) -> None:
     assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
 
     assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT SUM(o.total_amount) FROM (sales_orders o JOIN sales_order_items i ON i.order_id = o.id) WHERE {_W}",
+        f"SELECT SUM(o.total_amount) FROM (((sales_orders o JOIN sales_order_items i ON i.order_id = o.id))) WHERE {_W}",
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN (customers c JOIN crm_notes n ON n.customer_id = c.id)"
+            f" ON c.id = o.customer_id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            f" JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (customers c JOIN crm_notes n ON n.customer_id = c.id)"
+            f" JOIN sales_orders o ON o.customer_id = c.id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM ("
+            "(sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN (sales_order_items i JOIN products p ON p.id = i.product_id)"
+            f" ON i.order_id = o.id) WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN (SELECT order_id FROM sales_order_items) i ON i.order_id = o.id"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            f" JOIN unnest(ARRAY[1, 2]) AS u(x) ON TRUE WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            f" JOIN sales_orders o2 ON o2.customer_id = o.customer_id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM (sales_order_items o"
+            f" JOIN sales_orders o ON o.id = o.order_id) WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN customers c ON TRUE"
+            " LEFT JOIN invoices iv ON iv.order_id = o.id AND c.id = o.customer_id"
+            f" WHERE {_W}"
+        ),
+    ],
+    ids=[
+        "single_parens",
+        "nested_parens",
+        "mixed_right_parens",
+        "mixed_left_parens_target_inside",
+        "mixed_left_parens_fanout_inside",
+        "both_sides_nested_parens",
+        "derived_table_join",
+        "unnest_join",
+        "self_join_fanout",
+        "duplicate_alias_shadowing",
+        "outer_join_on_cannot_rescue_preserved_side",
+    ],
+)
+def test_nested_and_non_table_joins_cannot_bypass_fan_out_check(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+    assert "重复计算" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM ("
+            "(sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN shipments s ON s.order_id = o.id)"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN shipments s ON s.order_id = o.id"
+            f" WHERE {_W}"
+        ),
+    ],
+    ids=[
+        "single_parens_many_to_one",
+        "nested_parens_many_to_one_and_one_to_one",
+        "mixed_parens_safe_joins",
+    ],
+)
+def test_safe_key_joins_inside_parentheses_still_pass(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+def test_undeclared_aggregate_checks_see_tables_inside_parenthesized_joins() -> None:
+    rewritten_in_parens = (
+        "SELECT SUM(o.total_amount) AS a,"
+        " (SELECT SUM(iv.invoice_amount * 2)"
+        "  FROM (invoices iv JOIN sales_orders o2 ON o2.id = iv.order_id)"
+        "  JOIN customers c ON c.id = o2.customer_id) AS b"
+        f" FROM sales_orders o WHERE {_W}"
+    )
+    assessment = assess_metric_query(
+        rewritten_in_parens, _contract(*_REV), catalog=DEMO_CATALOG
+    )
+    assert assessment.status == "insufficient", assessment.reason
+    assert "未声明" in assessment.reason
+
+    repeated_in_parens = (
+        "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) AS a,"
+        " SUM(o.total_amount) AS b"
+        f" FROM (sales_orders o JOIN sales_order_items i ON i.order_id = o.id) WHERE {_W}"
+    )
+    repeated_assessment = assess_metric_query(
+        repeated_in_parens, _contract(*_GROSS[0]), catalog=DEMO_CATALOG
+    )
+    assert repeated_assessment.status == "insufficient", repeated_assessment.reason
+    assert "未声明" in repeated_assessment.reason
+
+
+def test_cte_passthrough_rejects_parenthesized_outer_and_inner_fanout() -> None:
+    outer_paren = (
+        "WITH top_orders AS ("
+        "  SELECT o.id, o.customer_id FROM sales_orders o"
+        f"  WHERE {_W} LIMIT 20"
+        ") SELECT COUNT(t.id) FROM (top_orders t"
+        " JOIN sales_order_items i ON i.order_id = t.id)"
+    )
+    inner_paren = (
+        "WITH bad_orders AS ("
+        "  SELECT o.id FROM (sales_orders o"
+        "  JOIN sales_order_items i ON i.order_id = o.id)"
+        f"  WHERE {_W}"
+        ") SELECT COUNT(t.id) FROM bad_orders t"
+    )
+    outer_assessment = assess_metric_query(
+        outer_paren, _contract(*_CNT), catalog=DEMO_CATALOG
+    )
+    assert outer_assessment.status == "insufficient", outer_assessment.reason
+    assert "sales_order_items" in outer_assessment.reason
+    assert "重复计算" in outer_assessment.reason
+
+    inner_assessment = assess_metric_query(
+        inner_paren, _contract(*_CNT), catalog=DEMO_CATALOG
+    )
+    assert inner_assessment.status == "insufficient", inner_assessment.reason
