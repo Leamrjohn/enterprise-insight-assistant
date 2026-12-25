@@ -480,7 +480,13 @@ export function AssistantWorkspacePage({
   const showCancel =
     canAnalyze && Boolean(task && CANCELLABLE_STATUSES.has(task.status));
   const showRetry =
-    canAnalyze && Boolean(task && RETRYABLE_STATUSES.has(task.status));
+    canAnalyze &&
+    Boolean(
+      task &&
+        (typeof task.can_retry === "boolean"
+          ? task.can_retry
+          : RETRYABLE_STATUSES.has(task.status)),
+    );
   const needsClarification = isWaitingForUser(task?.status);
   const clarificationPrompt =
     task?.assistant_content ||
