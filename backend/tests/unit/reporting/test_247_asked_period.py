@@ -174,6 +174,8 @@ def test_what_nobody_said_is_still_refused(answer: str, source: str) -> None:
         "2025年的一月销售额为1200",
         "2025年，一月份销售额为1200",
         "2025年、上半年销售额为1200",
+        "2025年的前三个月销售额为1200",
+        "2025年，第一个月销售额为1200",
     ],
 )
 def test_a_whole_year_does_not_vouch_for_a_part_of_it(answer: str) -> None:
@@ -190,6 +192,12 @@ _JOINED = (
 _TICKETS = (
     "SELECT {} FROM sales_orders o JOIN service_tickets t ON t.order_id = o.id WHERE "
     "o.order_date >= DATE '2025-01-01' AND o.order_date < DATE '2026-01-01'"
+)
+_BRACKETED = (
+    "SELECT {} FROM (sales_orders JOIN service_tickets "
+    "ON service_tickets.order_id = sales_orders.id) WHERE "
+    "sales_orders.order_date >= DATE '2025-01-01' "
+    "AND sales_orders.order_date < DATE '2026-01-01'"
 )
 
 
@@ -256,6 +264,8 @@ _TICKETS = (
         _TICKETS.format("COUNT(DISTINCT o.id), COUNT(1)"),
         _TICKETS.format("o.id, t.hours"),
         _TICKETS.format("o.id, t.*"),
+        _BRACKETED.format("COUNT(DISTINCT service_tickets.id)"),
+        _BRACKETED.format("SUM(sales_orders.total_amount), COUNT(*)"),
         _sql(YEAR, "SUM(g)").replace(
             "sales_orders", "sales_orders, generate_series(1, 3) g"
         ),

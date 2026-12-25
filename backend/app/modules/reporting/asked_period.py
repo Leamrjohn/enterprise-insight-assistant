@@ -38,8 +38,8 @@ _AFTER = re.compile(
     rf"\s*(?:$|[^\w，,、]|[{_DIGITS}第季份上中下年月底末初前后内止起至到截首尾头半元正腊春夏秋冬Qq]"
     r"|国庆|清明|端午|劳动节"
     # "2025年的第一季度", "2025年，一月份"
-    rf"|[的，,、]\s*(?:第?[{_DIGITS}]+\s*(?:个?季|月|[上中下]?旬|周)"
-    r"|[上中下头前后][半一二三四两]?[年季旬月]|[元正冬腊]月|[春夏秋冬]|国庆|[Qq]\d)"
+    rf"|[的，,、]\s*(?:第?[{_DIGITS}]+\s*(?:个?[季月]|[上中下]?旬|周)"
+    rf"|[上中下头前后][半{_DIGITS}]*个?[年季旬月]|[元正冬腊]月|[春夏秋冬]|国庆|[Qq]\d)"
     r"|[^。；;，,、\n]*?(?:到期|期满|届满|截止|失效|终止|过期)"
     r"|[以之][前后来]|为止|开始|[生失]效|期满|届满|终止|结束|过期)"
     # "2025年7月，合同30日到期": a day without its month belongs to this period.
@@ -127,7 +127,9 @@ def _shows_only_dated_figures(
     An aggregate must read tables the catalog counts by that column; a plain column
     may also come from a table without one, such as a customer's name.
     """
-    joined = bool(select.args.get("joins"))
+    joined = (
+        select.find(exp.Join) is not None
+    )  # FROM (a JOIN b) hides it one level down
     for shown in select.expressions:
         if any(
             not isinstance(star.parent, exp.Count) for star in shown.find_all(exp.Star)
