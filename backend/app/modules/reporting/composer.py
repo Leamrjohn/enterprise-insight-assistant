@@ -6,6 +6,7 @@ from app.modules.analysis.metrics.facts import (
     FACT_ROWS,
     build_confirmed_facts,
     build_data_evidence,
+    is_unregistered,
     label_evidence_columns,
     stated_rows,
 )
@@ -72,6 +73,14 @@ def compose_report(
             for item in data_result.get("evidence") or []
         ),
         rows_cut=any(item.cut for item in stated_rows(data_evidence)),
+        unregistered=any(
+            is_unregistered(item.evidence)
+            or (
+                item.evidence.metric_assessment is not None
+                and item.evidence.metric_assessment.has_undeclared_figures
+            )
+            for item in stated_rows(data_evidence)
+        ),
         unindexed=len(_unindexed(data_result, knowledge_result)),
         sentences_removed=(knowledge_result.get("attempts") or {}).get(
             "sentences_removed", 0
@@ -334,6 +343,7 @@ def _limitations(
     documents_confirmed_none: bool = False,
     truncated: bool = False,
     rows_cut: bool = False,
+    unregistered: bool = False,
     unindexed: int = 0,
     sentences_removed: int = 0,
     not_reranked: bool = False,
@@ -376,6 +386,15 @@ def _limitations(
                     f"（每项查询最多 {FACT_ROWS} 行），其余见数据证据。"
                 ),
                 next_step="需要逐行结论时请缩小范围。",
+            )
+        )
+    if unregistered:
+        # W2-0, decision 5: a note, not a gap; the figures still answer the question.
+        limitations.append(
+            Limitation(
+                code="metric_unregistered",
+                message=("部分数据的口径未登记：统计方法由模型按问题推断，未经确认。"),
+                next_step="引用前请核对数据证据里的查询；常用的数字可请管理员登记口径。",
             )
         )
     if truncated:

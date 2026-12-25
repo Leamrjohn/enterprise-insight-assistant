@@ -5,10 +5,27 @@ column means, which filters are mandatory, or what unit it carries.  Those
 facts live here as reviewed, source-controlled product configuration.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
 MetricUnit = Literal["CNY", "count", "days"]
+
+# W2-0: (divisor, name) a result column may show instead of the metric's own unit.
+UNIT_CONVERSIONS: dict[MetricUnit, tuple[tuple[int, str], ...]] = {
+    "CNY": ((10_000, "万元"), (100_000_000, "亿元")),
+}
+
+
+def named_unit(column: str) -> str | None:
+    """The converted unit a column name states; the tail of 百万元 is not one."""
+    match = re.search(r"(?<![十百千万亿\d])(?:万元|亿元)", column)
+    return match[0] if match else None
+
+
+# Metric check results whose rows may be stated.  "unregistered" (W2-0) passed the
+# checks but uses the model's own definition, so everything shown from it says so.
+USABLE_METRIC_STATUSES = ("supported", "unregistered")
 
 
 @dataclass(frozen=True)
