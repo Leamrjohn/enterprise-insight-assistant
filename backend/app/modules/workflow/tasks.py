@@ -109,8 +109,6 @@ from app.modules.workflow.lifecycle.execution import (
     transition_execution,
 )
 from app.modules.workflow.lifecycle.publication import (
-    STOPPED_EARLY_REASONS,
-    CompletionDecision,
     answer_result,
     approved_decision,
     decide_completion,
@@ -755,34 +753,6 @@ def _report_coverage(
         return []
 
 
-def _opening_kind(
-    result_data: dict[str, Any],
-    report: FinalAnalysisReport,
-    decision: CompletionDecision,
-    review_result: dict[str, Any],
-) -> str | None:
-    """The answer kind the report opens with; a draft's is what approval publishes."""
-    data_result = result_data.get("data_result")
-    knowledge_result = result_data.get("knowledge_result")
-    terminal = result_data.get("terminal_result") or {}
-    answer = result_data["answer_result"]
-    if decision.report_location == "report_draft":
-        answer = answer_result(
-            decision=approved_decision(report, data_result, knowledge_result),
-            outcome=terminal.get("outcome"),
-            report=report,
-            data_result=data_result,
-            knowledge_result=knowledge_result,
-        )
-    kind = (answer or {}).get("kind")
-    if kind == "full_answer" and (
-        review_result.get("review_status") == "partial"
-        or terminal.get("reason") in STOPPED_EARLY_REASONS
-    ):
-        return "partial_answer"  # approval forgets why the draft was cut short
-    return kind
-
-
 def _output_settings(db, record: AnalysisTask) -> tuple[str, str]:
     """P0.5: the user's display preference and the company's review policy.
 
@@ -986,9 +956,7 @@ def _save_workflow_result(
         knowledge_result=workflow_result.get("knowledge_result"),
     )
     if report is not None and points:
-        report = with_coverage_opening(
-            report, points, _opening_kind(result_data, report, decision, review_result)
-        )
+        report = with_coverage_opening(report, points)
         result_data["report"] = report.model_dump(mode="json")
     error_message = (
         "分析工作流未能生成可返回的结果。" if task_status == "failed" else None
