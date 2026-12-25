@@ -43,18 +43,24 @@ it("shows a member's own use and warns near the cap", async () => {
   expect(await screen.findByText("$4.10 / $5.00，已用到八成以上")).toBeTruthy();
 });
 
-it("saves the caps an owner types and clears an emptied one", async () => {
+it("sends only the caps an owner changed, null for an emptied one", async () => {
   const user = userEvent.setup();
   const api = new ApiClient("t");
   vi.spyOn(api, "modelSpend").mockResolvedValue(spend);
-  const company = vi.spyOn(api, "updateCompanyCaps").mockResolvedValue(spend);
+  const raised = { ...spend, company: { ...spend.company!, own_cap: "30.000000", member_cap: null } };
+  const company = vi.spyOn(api, "updateCompanyCaps").mockResolvedValue(raised);
   const member = vi.spyOn(api, "updateMemberCap").mockResolvedValue(spend);
   render(<CompanySpendCard api={api} onUnauthorized={() => false} />);
 
   expect(await screen.findByText("$1.00 / $5.00")).toBeTruthy(); // the default applies
   await user.clear(screen.getByLabelText("每个成员的默认上限"));
   await user.click(screen.getByRole("button", { name: "保存公司额度" }));
-  await waitFor(() => expect(company).toHaveBeenCalledWith("20", null));
+  await waitFor(() => expect(company).toHaveBeenCalledWith({ member: null }));
+  // Another tab raised the company's cap meanwhile: the box follows it.
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(/^公司上限/).value).toBe("30"));
+  await user.click(screen.getByRole("button", { name: "保存公司额度" }));
+  expect(await screen.findByText("没有改动。")).toBeTruthy();
+  expect(company).toHaveBeenCalledTimes(1);
   await user.type(await screen.findByLabelText("王分析 的单独上限"), "0");
   await user.click(screen.getByRole("button", { name: "保存 王分析 的上限" }));
   await waitFor(() => expect(member).toHaveBeenCalledWith(2, "0"));

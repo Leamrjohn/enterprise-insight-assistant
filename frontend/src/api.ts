@@ -65,7 +65,7 @@ export class ApiClient {
   updateMe = (name: string, default_output_mode?: OutputMode) => this.request<CurrentUser>("/auth/me", { method: "PATCH", body: JSON.stringify({ name, ...(default_output_mode ? { default_output_mode } : {}) }) });
   updateCompanySettings = (review_policy: ReviewPolicy) => this.request<{ review_policy: ReviewPolicy }>("/company/settings", { method: "PATCH", body: JSON.stringify({ review_policy }) });
   modelSpend = () => this.request<ModelSpend>("/company/model-spend");
-  updateCompanyCaps = (company: string | null, member: string | null) => this.request<ModelSpend>("/company/model-caps", { method: "PUT", body: JSON.stringify({ company, member }) });
+  updateCompanyCaps = (caps: { company?: string | null; member?: string | null }) => this.request<ModelSpend>("/company/model-caps", { method: "PATCH", body: JSON.stringify(caps) });
   updateMemberCap = (memberId: number, cap: string | null) => this.request<ModelSpend>(`/company/members/${memberId}/model-cap`, { method: "PUT", body: JSON.stringify({ cap }) });
   changePassword = (current_password: string, new_password: string) => this.request<void>("/auth/me/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) });
   logout = () => this.request<void>("/auth/logout", { method: "POST" });

@@ -26,8 +26,10 @@ Cap = Annotated[Decimal, Field(ge=0, max_digits=8, decimal_places=2)] | None
 
 
 class CompanyCapsUpdate(BaseModel):
-    company: Cap
-    member: Cap
+    """A field left out keeps its cap, so a stale page cannot undo another's."""
+
+    company: Cap = None
+    member: Cap = None
 
 
 class MemberCapUpdate(BaseModel):
@@ -122,7 +124,7 @@ def get_model_spend(
     return _spend_out(db, context)
 
 
-@router.put("/company/model-caps", response_model=ModelSpendOut)
+@router.patch("/company/model-caps", response_model=ModelSpendOut)
 def set_company_caps(
     request: CompanyCapsUpdate,
     context: CurrentCompanyContext = Depends(require_owner),
@@ -130,18 +132,21 @@ def set_company_caps(
 ) -> ModelSpendOut:
     _require_enabled()
     company: Company = context.company
-    _check(request.company, _company_cap(None))
-    _check(request.member, _company_cap(request.company))
-    company.monthly_model_max_cost = request.company
-    company.member_monthly_model_max_cost = request.member
+    old = (company.monthly_model_max_cost, company.member_monthly_model_max_cost)
+    sent = request.model_dump(exclude_unset=True)
+    new = (sent.get("company", old[0]), sent.get("member", old[1]))
+    if "company" in sent:
+        _check(new[0], _company_cap(None))
+    _check(new[1], _company_cap(new[0]))
+    company.monthly_model_max_cost, company.member_monthly_model_max_cost = new
     db.commit()
     # shortcut: no audit-event table yet; a log line is the record.
     logger.info(
-        "company %s model caps set by user %s: company=%s member=%s",
+        "company %s model caps (company, member) set by user %s: %s -> %s",
         company.id,
         context.user.id,
-        request.company,
-        request.member,
+        [str(cap) for cap in old],
+        [str(cap) for cap in new],
     )
     return _spend_out(db, context)
 
@@ -162,13 +167,15 @@ def set_member_cap(
     )
     if member is None:
         raise HTTPException(status_code=404, detail="member not found")
+    old = member.monthly_model_max_cost
     member.monthly_model_max_cost = request.cap
     db.commit()
     logger.info(
-        "company %s member %s model cap set by user %s: %s",
+        "company %s member %s model cap set by user %s: %s -> %s",
         context.company.id,
         member_id,
         context.user.id,
+        old,
         request.cap,
     )
     return _spend_out(db, context)

@@ -8,6 +8,7 @@ const usd = (value: string) => `$${Number(value).toFixed(2)}`;
 
 function used(spent: string, cap: string | null): string {
   if (cap === null) return `${usd(spent)}（没有单独限额）`;
+  if (Number(cap) === 0) return `${usd(spent)}（不许用）`;
   const near = Number(spent) >= Number(cap) * 0.8;
   return `${usd(spent)} / ${usd(cap)}${near ? "，已用到八成以上" : ""}`;
 }
@@ -52,23 +53,32 @@ export function CompanySpendCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
-  async function save(update: Promise<ModelSpend>) {
-    setBusy(true);
+  /** Sends only the boxes changed here: this page may be older than the caps. */
+  async function save(
+    event: FormEvent<HTMLFormElement>,
+    send: (changed: Record<string, string | null>) => Promise<ModelSpend>,
+  ) {
+    event.preventDefault();
+    const changed = Object.fromEntries(
+      [...event.currentTarget.querySelectorAll("input")]
+        .filter((box) => box.value !== box.defaultValue)
+        .map((box) => [box.name, box.value || null]), // an empty box: no cap
+    );
     setError("");
     setNotice("");
+    if (Object.keys(changed).length === 0) {
+      setNotice("没有改动。");
+      return;
+    }
+    setBusy(true);
     try {
-      setCompany((await update).company);
+      setCompany((await send(changed)).company);
       setNotice("模型额度已保存。");
     } catch (reason) {
       fail(reason);
     } finally {
       setBusy(false);
     }
-  }
-
-  /** An empty box means no cap. */
-  function read(event: FormEvent<HTMLFormElement>, name: string): string | null {
-    return String(new FormData(event.currentTarget).get(name) ?? "").trim() || null;
   }
 
   if (!company && !error) return null;
@@ -89,14 +99,12 @@ export function CompanySpendCard({
           <p>公司本月：{used(company.spent, company.cap)}</p>
           <form
             className="v3-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save(api.updateCompanyCaps(read(event, "company"), read(event, "member")));
-            }}
+            onSubmit={(event) => void save(event, api.updateCompanyCaps)}
           >
             <label className="v3-field">
               公司上限（最高 {usd(company.highest_cap)}）
               <input
+                key={company.own_cap} // a loaded cap replaces what the box showed
                 className="v3-input"
                 name="company"
                 type="number"
@@ -110,6 +118,7 @@ export function CompanySpendCard({
             <label className="v3-field">
               每个成员的默认上限
               <input
+                key={company.member_cap}
                 className="v3-input"
                 name="member"
                 type="number"
@@ -141,12 +150,12 @@ export function CompanySpendCard({
                     <td className="v3-tabular">{used(member.spent, member.cap ?? company.member_cap)}</td>
                     <td>
                       <form
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void save(api.updateMemberCap(member.member_id, read(event, "cap")));
-                        }}
+                        onSubmit={(event) =>
+                          void save(event, ({ cap }) => api.updateMemberCap(member.member_id, cap))
+                        }
                       >
                         <input
+                          key={member.cap}
                           className="v3-input"
                           name="cap"
                           type="number"
