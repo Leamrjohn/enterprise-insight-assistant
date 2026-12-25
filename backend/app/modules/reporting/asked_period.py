@@ -127,9 +127,8 @@ def _shows_only_dated_figures(
     An aggregate must read tables the catalog counts by that column; a plain column
     may also come from a table without one, such as a customer's name.
     """
-    joined = (
-        select.find(exp.Join) is not None
-    )  # FROM (a JOIN b) hides it one level down
+    # FROM (a JOIN b) hides it one level down
+    joined = select.find(exp.Join) is not None
     for shown in select.expressions:
         if any(
             not isinstance(star.parent, exp.Count) for star in shown.find_all(exp.Star)
