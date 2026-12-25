@@ -15,6 +15,7 @@ import calendar
 from datetime import date
 from typing import Any
 
+from app.modules.analysis.metrics.metric_catalog import USABLE_METRIC_STATUSES
 from app.modules.analysis.planner.facts import extract_question_facts
 from app.modules.analysis.planner.rules import matching_rules
 
@@ -139,17 +140,21 @@ def assumption_limitations(assumptions: list[dict] | None) -> list[dict]:
 
 
 def all_time_limitations(data_result: dict | None) -> list[dict]:
-    """Says so when a confirmed metric was computed without any time limit.
+    """Says so when a stated figure was computed without any time limit.
 
     Read from the stored evidence: only an all-time question may pass the metric
     check without the metric's time column.
     """
     for evidence in (data_result or {}).get("evidence") or []:
         metric = evidence.get("metric_assessment") or {}
+        unlimited = metric.get("time_column") not in (
+            metric.get("lineage_columns") or []
+        )
         if (
-            metric.get("status") == "supported"
-            and metric.get("time_column")
-            and metric["time_column"] not in (metric.get("lineage_columns") or [])
+            metric.get("status") in USABLE_METRIC_STATUSES
+            # An unregistered query has no time column when nothing limits it.
+            and (metric.get("time_column") or metric["status"] == "unregistered")
+            and unlimited
         ):
             return [
                 {

@@ -38,7 +38,6 @@ from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.data.sql_generation import (
     SQL_DATE_RULE,
     SQL_NO_WRITE_RULE,
-    SQL_NUMERIC_ASSERTION_RULE,
     SQL_PURPOSE_RULE,
     _catalog_contains_column,
     _evaluation_scope_instruction,
@@ -46,6 +45,7 @@ from app.modules.analysis.data.sql_generation import (
     column_name_rule,
     metric_contract_lines,
     metric_ref_rule,
+    numeric_assertion_rule,
     suspected_data_instruction,
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
@@ -246,7 +246,7 @@ def build_data_tool_prompt(
             "可验证指标契约（写 SQL 前先用 metric_lookup 查所用指标的单位、聚合方式、时间字段和固定筛选）：",
             *metric_contract_lines(catalog, brief=True, question=question),
             metric_ref_rule(),
-            SQL_NUMERIC_ASSERTION_RULE,
+            numeric_assertion_rule(),
             SQL_DATE_RULE,
             "",
             "当前公司可用的表（字段用 describe_table 查看）：",
@@ -411,7 +411,7 @@ class _DataToolSession:
                 review.reason,
                 missing_requirements=review.missing_requirements,
             )
-        if metric_assessment.status != "supported":
+        if not metric_assessment.usable:
             return self._refuse(
                 "metric_contract_" + metric_assessment.status,
                 metric_assessment.reason,

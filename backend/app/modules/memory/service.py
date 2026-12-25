@@ -761,6 +761,10 @@ class MemorySubject:
     grouping: tuple[str, ...] = ()
 
 
+def _has_unregistered(report: FinalAnalysisReport) -> bool:
+    return any(item.code == "metric_unregistered" for item in report.limitations)
+
+
 def memory_subject(
     question: str, evaluation_facts: dict, report: FinalAnalysisReport, today: date
 ) -> MemorySubject | None:
@@ -774,6 +778,8 @@ def memory_subject(
     the Planner's period wording ("本月" -> "2026-12"); the wording itself is
     kept only when neither parses ("2026-Q4").
     """
+    if _has_unregistered(report):
+        return None  # another figure than the registered one its key would name
     metrics = sorted(
         {
             reference
@@ -1019,7 +1025,7 @@ def persist_report_memory(
             )
         ),
         source_document_ids=_source_document_ids(db, report),
-        confidence=0.9 if report.complete else 0.6,
+        confidence=(0.9 if report.complete and not _has_unregistered(report) else 0.6),
         importance=memory_importance(report),
         business_valid_until=valid_until,
         expires_at=expires_at,
