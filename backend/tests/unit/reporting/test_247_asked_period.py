@@ -140,6 +140,9 @@ _MADE_UP = [
     "到期日期：2025年7月，数量30台",
     "合同于2025年7月签订，数量30台",
     "数量30台，到期：2025年7月。",
+    "质保期限：2025年7月，数量30台",
+    "到期月份：2025年7月，数量30台",
+    "2025年7月合同到期，数量30台",
 ]
 
 
@@ -159,7 +162,19 @@ def test_what_nobody_said_is_still_refused(answer: str, source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "answer", ["2025年1月销售额为1200", "2025年Q三销售额为1200", "2025年头三季为1200"]
+    "answer",
+    [
+        "2025年1月销售额为1200",
+        "2025年Q三销售额为1200",
+        "2025年头三季为1200",
+        "2025年元月销售额为1200",
+        "2025年春季销售额为1200",
+        "2025年国庆销售额为1200",
+        "2025年的第一季度销售额为1200",
+        "2025年的一月销售额为1200",
+        "2025年，一月份销售额为1200",
+        "2025年、上半年销售额为1200",
+    ],
 )
 def test_a_whole_year_does_not_vouch_for_a_part_of_it(answer: str) -> None:
     data = _data(_sql(YEAR))
@@ -170,6 +185,11 @@ _JOINED = (
     "SELECT SUM(o.total_amount) FROM sales_orders o "
     "JOIN customers c ON o.customer_id = c.id{on} WHERE "
     "o.order_date >= DATE '2025-01-01' AND o.order_date < DATE '2026-01-01'{where}"
+)
+
+_TICKETS = (
+    "SELECT {} FROM sales_orders o JOIN service_tickets t ON t.order_id = o.id WHERE "
+    "o.order_date >= DATE '2025-01-01' AND o.order_date < DATE '2026-01-01'"
 )
 
 
@@ -210,6 +230,35 @@ _JOINED = (
             "ON a.id = b.id WHERE a.order_date >= '2025-01-01' "
             "AND b.order_date < '2026-01-01'"
         ),
+        # one month's row of the year, shown with or without its month
+        _sql(
+            YEAR,
+            "EXTRACT(MONTH FROM order_date) AS m, SUM(total_amount)",
+            "GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+        ),
+        _sql(YEAR, tail="GROUP BY date_trunc('month', order_date) LIMIT 1"),
+        _sql(YEAR, tail="GROUP BY id ORDER BY MAX(order_date) LIMIT 1"),
+        _sql(YEAR, "*", "LIMIT 1"),
+        # the column is there without its name
+        _sql(f"{YEAR} AND sales_orders::text LIKE '%2025-01-%'"),
+        _JOINED.format(on="", where=" AND o::text LIKE '%2025-01-%'"),
+        _JOINED.replace("c ON o.customer_id = c.id{on}", "c USING (order_date)").format(
+            where=""
+        ),
+        _JOINED.replace("JOIN customers c ON o.customer_id = c.id{on}", "{on}")
+        .replace("sales_orders o", "sales_orders o NATURAL JOIN purchase_orders p")
+        .format(on="", where=""),
+        # figures of a table whose own dates are not limited
+        _TICKETS.format("COUNT(DISTINCT o.id), COUNT(DISTINCT t.id)"),
+        _TICKETS.format("COUNT(DISTINCT o.id), COUNT(DISTINCT T.id)"),
+        _TICKETS.format("COUNT(DISTINCT o.id), SUM(hours)"),
+        _TICKETS.format("COUNT(DISTINCT o.id), COUNT(*)"),
+        _TICKETS.format("COUNT(DISTINCT o.id), COUNT(1)"),
+        _TICKETS.format("o.id, t.hours"),
+        _TICKETS.format("o.id, t.*"),
+        _sql(YEAR, "SUM(g)").replace(
+            "sales_orders", "sales_orders, generate_series(1, 3) g"
+        ),
         "not sql (",
     ],
 )
@@ -222,10 +271,32 @@ def test_a_query_of_another_period_does_not_vouch(sql: str) -> None:
     )
 
 
-def test_a_plain_join_is_read() -> None:
-    period = queried_period(_JOINED.format(on="", where=" AND c.id < 9"), COLUMN)
+@pytest.mark.parametrize(
+    "sql",
+    [
+        _JOINED.format(on="", where=" AND c.id < 9"),
+        # a table on the way, whose figures are not shown
+        _TICKETS.format("SUM(o.total_amount)"),
+        # a customer's name has no date; an item's date is its order's
+        _JOINED.format(on="", where=" GROUP BY c.name").replace(
+            "SELECT ", "SELECT c.name, "
+        ),
+        _JOINED.format(on="", where="")
+        .replace(
+            "JOIN customers c ON o.customer_id = c.id",
+            "JOIN sales_order_items i ON i.order_id = o.id",
+        )
+        .replace("o.total_amount", "i.line_amount"),
+        _sql(YEAR, "COUNT(*)"),
+    ],
+)
+def test_a_plain_query_is_read(sql: str) -> None:
+    period = queried_period(sql, COLUMN)
     assert period is not None
     assert [day.isoformat() for day in period] == ["2025-01-01", "2025-12-31"]
+
+
+def test_no_time_column_no_period() -> None:
     assert queried_period(_sql(YEAR), None) is None
 
 

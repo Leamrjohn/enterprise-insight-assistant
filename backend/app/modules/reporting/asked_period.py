@@ -14,6 +14,7 @@ from app.modules.analysis.metrics.metric_validation import (
     _only_time_column,
     _select_table_aliases,
 )
+from app.modules.analysis.metrics.unregistered import _TIME_COLUMNS, _conjuncts
 from app.modules.knowledge.rag.validity import explicit_periods
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
@@ -27,12 +28,19 @@ _PERIOD = re.compile(
     r"|\s*第?[一二三四]季度|[上下]半年)?"
 )
 # A deadline, a start or a finer date says something else than the period asked about.
+# shortcut: a list of the usual words, none can be complete; a deadline or season in
+# other words passes, as it does beside a year the evidence does show.
 _BEFORE = re.compile(
-    r"(?:截[至止]|[自至为是]|(?<!提)到|(?<![关对由至])于|最迟|最晚|日期?|期|时间)"
+    r"(?:截[至止]|[自至为是]|(?<!提)到|(?<![关对由至])于|最迟|最晚|日期?|期限?|时限|月份?|时间)"
     r"[:：]?\s*$"
 )
 _AFTER = re.compile(
-    rf"\s*(?:$|[^\w，,、]|[{_DIGITS}第季份上中下年月底末初前后内止起至到截首尾头半腊Qq]"
+    rf"\s*(?:$|[^\w，,、]|[{_DIGITS}第季份上中下年月底末初前后内止起至到截首尾头半元正腊春夏秋冬Qq]"
+    r"|国庆|清明|端午|劳动节"
+    # "2025年的第一季度", "2025年，一月份"
+    rf"|[的，,、]\s*(?:第?[{_DIGITS}]+\s*(?:个?季|月|[上中下]?旬|周)"
+    r"|[上中下头前后][半一二三四两]?[年季旬月]|[元正冬腊]月|[春夏秋冬]|国庆|[Qq]\d)"
+    r"|[^。；;，,、\n]*?(?:到期|期满|届满|截止|失效|终止|过期)"
     r"|[以之][前后来]|为止|开始|[生失]效|期满|届满|终止|结束|过期)"
     # "2025年7月，合同30日到期": a day without its month belongs to this period.
     rf"|[^。；;\n]*?(?<![月\s{_DIGITS}])\s*[{_DIGITS}]+\s*[日号]"
@@ -52,7 +60,8 @@ def queried_period(sql: object, time_column: object) -> Period | None:
     """The first and last day a query kept, or None when that is open to doubt.
 
     Read only from a single SELECT that bounds the time column on both sides, with
-    AND alone, and that tests no column of that name anywhere else.
+    AND alone, and that uses the column nowhere else: grouped by month, a row is no
+    figure of the year.
     """
     if not isinstance(sql, str) or not isinstance(time_column, str):
         return None
@@ -60,30 +69,32 @@ def queried_period(sql: object, time_column: object) -> Period | None:
         select = sqlglot.parse_one(sql, read="postgres")
     except SqlglotError:
         return None
-    where = select.args.get("where")
     table, _, name = time_column.lower().rpartition(".")
+    tables = [item.name.lower() for item in select.find_all(exp.Table)]
     if (
         not isinstance(select, exp.Select)
-        or where is None
         or len(list(select.find_all(exp.Select))) != 1
-        or [item.name.lower() for item in select.find_all(exp.Table)].count(table) != 1
+        or tables.count(table) != 1
+        # USING and NATURAL compare the column without naming it as one.
+        or any(
+            join.args.get("using") or join.args.get("method")
+            for join in select.find_all(exp.Join)
+        )
     ):
         return None
     aliases = _select_table_aliases(select)
     bounds = [
         part
-        for part in _conjuncts(where.this)
+        for part in _conjuncts(select.args.get("where"))
         if _only_time_column(part, aliases, time_column)
     ]
     read = {id(column) for part in bounds for column in part.find_all(exp.Column)}
+    # o::text holds the whole row, its date too.
+    hidden = {name, *tables, *(alias.lower() for alias in aliases)}
     if any(
-        column.name.lower() == name
-        and id(column) not in read
-        and column.find_ancestor(
-            exp.Where, exp.Join, exp.Having, exp.Case, exp.Filter, exp.Predicate
-        )
+        column.name.lower() in hidden and id(column) not in read
         for column in select.find_all(exp.Column)
-    ):
+    ) or not _shows_only_dated_figures(select, aliases, time_column.lower()):
         return None
     starts: list[date] = []
     ends: list[date] = []
@@ -108,16 +119,35 @@ def queried_period(sql: object, time_column: object) -> Period | None:
     return (starts[0], ends[0]) if len(starts) == len(ends) == 1 else None
 
 
-def _conjuncts(node: exp.Expression) -> list[exp.Expression]:
-    node = node.unnest()
-    if isinstance(node, exp.And):
-        return [*_conjuncts(node.left), *_conjuncts(node.right)]
-    return [node]
+def _shows_only_dated_figures(
+    select: exp.Select, aliases: dict[str, str], time_column: str
+) -> bool:
+    """Every figure shown belongs to the time column, not to a joined table's own dates.
+
+    An aggregate must read tables the catalog counts by that column; a plain column
+    may also come from a table without one, such as a customer's name.
+    """
+    joined = bool(select.args.get("joins"))
+    for shown in select.expressions:
+        if any(
+            not isinstance(star.parent, exp.Count) for star in shown.find_all(exp.Star)
+        ):
+            return False
+        if joined and any(
+            aggregate.find(exp.Column) is None
+            for aggregate in shown.find_all(exp.AggFunc)
+        ):
+            return False  # COUNT(*) counts the joined rows
+        for column in shown.find_all(exp.Column) if joined else ():
+            table = aliases.get(column.table, "").lower()
+            other = None if column.find_ancestor(exp.AggFunc) else time_column
+            if not table or _TIME_COLUMNS.get(table, other) != time_column:
+                return False
+    return True
 
 
 def _day(node: exp.Expression) -> date:
-    literal = node.find(exp.Literal)
-    return date.fromisoformat(literal.this if literal is not None else "")
+    return date.fromisoformat(next(node.find_all(exp.Literal)).this)
 
 
 def without_asked_periods(
