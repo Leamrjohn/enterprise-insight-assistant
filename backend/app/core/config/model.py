@@ -47,6 +47,10 @@ class ModelConfig(ConfigDomain):
     analysis_task_model_max_total_tokens: int = 20000
     analysis_task_model_max_cost: Decimal = Decimal("0.15")
     company_monthly_model_max_cost: Decimal = Decimal("50.00")
+    # W4-3: off, only the two caps above apply; on, also the platform's, a
+    # company's own and its members' (companies and company_members columns).
+    model_spend_layers_enabled: bool = False
+    platform_monthly_model_max_cost: Decimal = Decimal("200.00")
     analysis_task_max_wall_seconds: int = 300
     analysis_task_max_attempts: int = 4
     # Model attempts per node before the task fails (planning.py, data_agent.py).
@@ -86,6 +90,7 @@ class ModelConfig(ConfigDomain):
     @field_validator(
         "analysis_task_model_max_cost",
         "company_monthly_model_max_cost",
+        "platform_monthly_model_max_cost",
     )
     @classmethod
     def model_validate_positive_model_cost(cls, value: Decimal) -> Decimal:

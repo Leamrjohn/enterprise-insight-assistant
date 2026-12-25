@@ -50,6 +50,13 @@ EXAMPLE_VALUES = {
 }
 
 COMMENTS = {
+    "MODEL_SPEND_LAYERS_ENABLED": [
+        "模型花费是否再按平台、公司自己和成员的月度额度拦截（W4-3）；默认关，只看单任务和全局公司上限",
+        "公司和成员的额度存在库里，只会比全局公司上限更紧；改后重启 API 和 Worker 生效",
+    ],
+    "PLATFORM_MONTHLY_MODEL_MAX_COST": [
+        "全部公司加起来的每月模型花费上限（美元）；上面的开关打开后才起作用",
+    ],
     "RAG_RETRIEVAL_POLICY": [
         (
             "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"

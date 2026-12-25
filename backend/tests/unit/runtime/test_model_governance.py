@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 from app.core.gateway.local import LocalModelGateway
+from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     estimate_chat_prompt_tokens,
@@ -384,3 +385,23 @@ def test_local_rerank_resource_has_a_durable_non_monetary_settlement() -> None:
     assert record.cost == 0
     assert record.resource_usage == {"candidate_count": 10, "question_characters": 12}
     assert task.model_budget_usage["calls"] == 0
+
+
+def test_an_own_allowance_call_keeps_its_request_fingerprint(monkeypatch) -> None:
+    """Issue #324: the allowance's budget key once took the fingerprint's place."""
+    monkeypatch.setattr(
+        model_governance, "_idempotency_key", lambda *_a, **_k: "fingerprint"
+    )
+    monkeypatch.setattr(
+        model_governance, "_interrupted_run_answer", lambda _scope, _key: None
+    )
+    task = Task()
+    task.model_budget_snapshot["semantic_review_max_calls"] = 1
+    db = FakeDb(task)
+    with model_call_scope(
+        db, task=task, attempt=Attempt(), node_name="semantic_review"
+    ):
+        reserve_model_call(provider="local", model_name="m")
+        with pytest.raises(ModelBudgetExceeded, match="semantic review budget"):
+            reserve_model_call(provider="local", model_name="m")
+    assert [record.idempotency_key for record in db.records] == ["fingerprint"]

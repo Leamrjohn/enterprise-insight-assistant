@@ -30,7 +30,8 @@ build/
 .DS_Store
 Thumbs.db
 .kilo/
-.agents/
+.agents/*
+!.agents/hooks.json
 # Claude Code：共享的钩子、技能、子代理进版本库；本机设置（settings.local.json 等）仍忽略。
 .claude/*
 !.claude/settings.json
