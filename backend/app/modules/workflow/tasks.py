@@ -108,6 +108,10 @@ from app.modules.workflow.lifecycle.execution import (
     task_execution_exhaustion_reason,
     transition_execution,
 )
+from app.modules.workflow.lifecycle.explanation import (
+    UNFINISHED_STATUSES,
+    build_task_unfinished_explanation,
+)
 from app.modules.workflow.lifecycle.publication import (
     STOPPED_EARLY_REASONS,
     CompletionDecision,
@@ -907,7 +911,6 @@ def _save_workflow_result(
         return
     if _stop_if_cancelled(db, record):
         return
-    _record_plan_rules(db, record, execution, workflow_result.get("plan"))
 
     result_data = jsonable_encoder(
         {
@@ -1011,6 +1014,20 @@ def _save_workflow_result(
             for k, v in (result_data.get("review_result") or {}).items()
             if k != "report"
         }
+    if task_status in UNFINISHED_STATUSES:
+        explanation = build_task_unfinished_explanation(
+            db,
+            task=record,
+            attempt=execution.attempt,
+            status=task_status,
+            error_type=getattr(record, "error_type", None),
+            result_data=result_data,
+        )
+        if explanation is not None:
+            result_data["unfinished_explanation"] = explanation
+        if _stop_if_cancelled(db, record):
+            return
+    _record_plan_rules(db, record, execution, workflow_result.get("plan"))
     held = task_status == "awaiting_review"
     if held:
         create_review_request(db, task=record, reason_code=decision.reason_code)
@@ -1097,6 +1114,17 @@ def _publish_approved_draft(
         data_result=result_data.get("data_result"),
         knowledge_result=result_data.get("knowledge_result"),
     )
+    if approved.task_status in UNFINISHED_STATUSES:
+        explanation = build_task_unfinished_explanation(
+            db,
+            task=record,
+            attempt=execution.attempt,
+            status=approved.task_status,
+            error_type=getattr(record, "error_type", None),
+            result_data=result_data,
+        )
+        if explanation is not None:
+            result_data["unfinished_explanation"] = explanation
     summary = result_data.get("answer") or report.executive_summary
     if not finish_execution(
         db,
@@ -1157,6 +1185,19 @@ def _finish_exhausted(
         }.get(error_type, "task_attempts_exhausted")
     if _publish_kept_result(db, execution, kept_reason):
         return True
+    current_task = db.get(AnalysisTask, execution.attempt.task_id)
+    explanation = (
+        build_task_unfinished_explanation(
+            db,
+            task=current_task,
+            attempt=execution.attempt,
+            status="failed",
+            error_type=error_type,
+            result_data=current_task.result_data,
+        )
+        if current_task is not None and current_task.status == "running"
+        else None
+    )
     record = transition_execution(
         db,
         attempt=execution.attempt,
@@ -1170,6 +1211,11 @@ def _finish_exhausted(
     )
     if record is None:
         return False
+    if explanation is not None:
+        record.result_data = {
+            **(record.result_data or {}),
+            "unfinished_explanation": explanation,
+        }
     keep_extracted_state(db, task=record)
     record.duration_ms = _duration_ms(db, record)
     _sync_assistant_message(
@@ -1478,6 +1524,30 @@ def process_analysis_task(self, task_id: int):
             return
         if _publish_kept_result(db, execution, "model_budget_exhausted"):
             return
+        exhausted_result_data: dict[str, Any] = {
+            "type": "model_budget_exhausted",
+            "error_code": exc.code,
+            "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
+            "answer_result": {
+                "kind": "cannot_answer",
+                "reason_code": "model_budget_exhausted",
+            },
+        }
+        current_task = db.get(AnalysisTask, execution.attempt.task_id)
+        explanation = (
+            build_task_unfinished_explanation(
+                db,
+                task=current_task,
+                attempt=execution.attempt,
+                status="incomplete",
+                error_type=exc.code,
+                result_data=exhausted_result_data,
+            )
+            if current_task is not None and current_task.status == "running"
+            else None
+        )
+        if explanation is not None:
+            exhausted_result_data["unfinished_explanation"] = explanation
         record = transition_execution(
             db,
             attempt=execution.attempt,
@@ -1496,15 +1566,7 @@ def process_analysis_task(self, task_id: int):
         record.duration_ms = _duration_ms(db, record)
         # W0-4: nothing reviewed was kept, so do not say it was.
         record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
-        record.result_data = {
-            "type": "model_budget_exhausted",
-            "error_code": exc.code,
-            "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
-            "answer_result": {
-                "kind": "cannot_answer",
-                "reason_code": "model_budget_exhausted",
-            },
-        }
+        record.result_data = exhausted_result_data
         _sync_assistant_message(
             db,
             record,
@@ -1595,6 +1657,19 @@ def process_analysis_task(self, task_id: int):
             logger.warning("Task %s published what it had", task_id, exc_info=True)
             return
         logger.exception("Task %s failed without retry", task_id)
+        current_task = db.get(AnalysisTask, execution.attempt.task_id)
+        explanation = (
+            build_task_unfinished_explanation(
+                db,
+                task=current_task,
+                attempt=execution.attempt,
+                status="failed",
+                error_type=type(exc).__name__,
+                result_data=current_task.result_data,
+            )
+            if current_task is not None and current_task.status == "running"
+            else None
+        )
 
         record = transition_execution(
             db,
@@ -1610,6 +1685,11 @@ def process_analysis_task(self, task_id: int):
         if record is None:
             logger.info("Task %s was cancelled while handling an error", task_id)
             return
+        if explanation is not None:
+            record.result_data = {
+                **(record.result_data or {}),
+                "unfinished_explanation": explanation,
+            }
 
         keep_extracted_state(db, task=record)
         record.duration_ms = _duration_ms(db, record)

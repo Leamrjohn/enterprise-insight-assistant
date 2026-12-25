@@ -105,5 +105,11 @@
     "file": "conversation/summary.md",
     "variables": [],
     "sha256": "40b862a11ac8e5f42f80f2c2c771057a194b13d8fe70f7e302f9f3ab78eba507"
+  },
+  "workflow.unfinished_explanation": {
+    "version": "1.0.0",
+    "file": "workflow/unfinished_explanation.md",
+    "variables": [],
+    "sha256": "18e09522fa5d7aa060c18e711394ce2bdafdb07e539bc1f67f9971c5d0ef34ed"
   }
 }

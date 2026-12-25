@@ -916,9 +916,16 @@ def test_case_limits_leave_out_state_extraction_and_summary_calls() -> None:
         ModelCallRecord(node_name="state_extract", charge_kind="provider_model"),
         ModelCallRecord(node_name="planner", charge_kind="provider_model"),
         ModelCallRecord(node_name="summary", charge_kind="provider_model"),
+        ModelCallRecord(
+            node_name="unfinished_explanation", charge_kind="provider_model"
+        ),
     ]
     task = AnalysisTask(
-        model_budget_snapshot={"state_extract_max_calls": 1, "summary_max_calls": 1}
+        model_budget_snapshot={
+            "state_extract_max_calls": 1,
+            "summary_max_calls": 1,
+            "unfinished_explanation_max_calls": 2,
+        }
     )
     assert [call.node_name for call in _answer_path(calls, task)] == ["planner"]
 

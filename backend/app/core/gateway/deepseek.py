@@ -133,6 +133,7 @@ class DeepSeekGateway(ModelGateway):
         call_fn: Callable[[int | None], _T],
         *,
         timeout_override: int | None,
+        max_retries: int | None = None,
     ) -> _T:
         """Bounded single backoff retry in the gateway (total <= MAX_LLM_TIMEOUT_SECONDS)."""
         # shortcut: 读超时重试可能重复计费，等 unknown 费用率上升时改为只重试 429 和发送前连接失败。
@@ -144,7 +145,12 @@ class DeepSeekGateway(ModelGateway):
             if timeout_override is not None
             else per_call_timeout * 2,
         )
-        for attempt in range(self.transient_max_retries + 1):
+        retries = (
+            self.transient_max_retries
+            if max_retries is None
+            else max(0, int(max_retries))
+        )
+        for attempt in range(retries + 1):
             remaining = total_budget - (time.monotonic() - started_at)
             effective_override = (
                 timeout_override if attempt == 0 else max(1, int(remaining))
@@ -152,7 +158,7 @@ class DeepSeekGateway(ModelGateway):
             try:
                 return call_fn(effective_override)
             except RetryableModelError:
-                if attempt >= self.transient_max_retries:
+                if attempt >= retries:
                     raise
                 backoff = min(
                     self.retry_backoff_seconds, max(0.0, per_call_timeout / 2.0)
@@ -173,6 +179,7 @@ class DeepSeekGateway(ModelGateway):
         *,
         json_mode: bool = False,
         timeout_override: int | None = None,
+        max_retries: int | None = None,
     ) -> str:
         with fallback_chain_scope(self.model_name):
             # Without tools _chat_once returns the text.
@@ -186,6 +193,7 @@ class DeepSeekGateway(ModelGateway):
                         timeout_override=override,
                     ),
                     timeout_override=timeout_override,
+                    max_retries=max_retries,
                 ),
             )
 

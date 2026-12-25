@@ -301,6 +301,47 @@ def test_fallback_gateway_does_not_mask_permanent_error():
     assert fallback.chat_calls == []
 
 
+def test_fallback_gateway_falls_back_on_primary_timeout_only_when_requested(
+    monkeypatch,
+):
+    timeout_err = RetryableModelError("primary timed out")
+    timeout_err.__cause__ = APITimeoutError(
+        request=Request("POST", "https://api.deepseek.com/chat/completions")
+    )
+
+    # Default (workflow nodes): primary timeout still skips fallback.
+    default_primary = _StubGateway(chat_result=timeout_err)
+    default_fallback = _StubGateway(chat_result="should-not-run")
+    default_gw = FallbackModelGateway(
+        primary=default_primary, fallback=default_fallback
+    )
+    with pytest.raises(RetryableModelError, match="primary timed out"):
+        default_gw.chat("问题")
+    assert default_fallback.chat_calls == []
+
+    # Opt-in (W4-4 explanation): primary gets half the bounded timeout and
+    # switches to fallback on timeout with the remaining half.
+    ticks = iter([100.0, 108.0])
+    monkeypatch.setattr("app.core.gateway.fallback.time.monotonic", lambda: next(ticks))
+    primary = _StubGateway(chat_result=timeout_err)
+    fallback = _StubGateway(chat_result='{"wanted":"查销售","advice":"default"}')
+    gateway = FallbackModelGateway(
+        primary=primary, fallback=fallback, max_total_timeout_seconds=60
+    )
+
+    answer = gateway.chat(
+        "问题",
+        system_prompt="规则",
+        json_mode=True,
+        timeout_override=16,
+        fallback_on_timeout=True,
+        max_retries=0,
+    )
+    assert answer == '{"wanted":"查销售","advice":"default"}'
+    assert primary.chat_calls[0]["timeout_override"] == 8
+    assert fallback.chat_calls[0]["timeout_override"] == 8
+
+
 def test_fallback_gateway_supports_tool_calling_fallback():
     primary = _StubGateway(tool_result=RetryableModelError("rate limited"))
     expected = ToolChatResponse(
