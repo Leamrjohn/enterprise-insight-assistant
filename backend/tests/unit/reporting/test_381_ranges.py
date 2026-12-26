@@ -30,6 +30,7 @@ SIGNS = [
     ("3月-2天", "2天"),
     ("5天-8%", "增长8%"),
     ("预算10万-5%", "增长5%"),
+    # 8%-5% may be a range too, but guessing so would back a wrong "占比8%" here
     ("占比35%-8%", "占比8%"),
     ("占比5%-8", "8"),
     ("5天-8", "8"),
@@ -65,7 +66,7 @@ def test_both_ends_of_a_range_are_positive(source, upper, negative):
 @pytest.mark.parametrize("source, positive", SIGNS)
 def test_a_minus_sign_is_still_one(source, positive):
     assert not numbers_backed_by(positive, [source])
-    assert any(item.value < 0 for item in read_quantities(source))
+    assert read_quantities(source)[-1].value < 0
 
 
 def test_an_answer_may_write_a_range_with_a_hyphen():
