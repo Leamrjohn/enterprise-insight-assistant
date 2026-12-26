@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from app.modules.workflow import tasks
 from app.modules.workflow.lifecycle import event_fold
 from app.modules.workflow.lifecycle.execution import (
@@ -91,6 +92,45 @@ def test_a_resume_never_replaces_the_freshly_loaded_suspected_data(monkeypatch):
         resume_state={"suspected_data": None},
     )
     assert seen["suspected_data"] == fresh
+
+
+@pytest.mark.parametrize(
+    ("data_result", "expected"),
+    [
+        ({"status": "ready"}, ["new", "standing", "cleared"]),
+        (None, ["new", "standing"]),  # the router cleared it: the data is read again
+    ],
+    ids=["reused", "read-again"],
+)
+def test_a_resume_keeps_the_saved_marks_only_with_the_data_they_describe(
+    monkeypatch, data_result, expected
+):
+    # #370: a mark is also cleared when its value gets corrected, and the saved
+    # data still holds the old value.
+    from app.modules.workflow.orchestration import graph
+
+    seen = {}
+
+    class _Graph:
+        def invoke(self, state, _config):
+            seen.update(state)
+            return state
+
+    monkeypatch.setattr(graph, "workflow", _Graph())
+    cleared, standing, new = (
+        {"table": name} for name in ("cleared", "standing", "new")
+    )
+    graph.run_analysis(
+        "销售额",
+        1,
+        suspected_data=[new, standing],
+        resume_next_node="reviewer_node",
+        resume_state={
+            "data_result": data_result,
+            "suspected_data": [standing, cleared],
+        },
+    )
+    assert [mark["table"] for mark in seen["suspected_data"]] == expected
 
 
 def test_a_saved_state_adds_new_marks_and_drops_none(monkeypatch):
