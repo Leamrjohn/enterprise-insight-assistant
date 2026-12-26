@@ -257,6 +257,24 @@ def scope_documents(cases, own_documents, hashes, read_corpus):
     return documents, sorted(versions, key=lambda v: (v["version_group"], v["version_number"]))
 
 
+def _approved_answer(report, result_data: dict) -> dict | None:
+    """The answer approving a held draft would give; reads what _publish_approved_draft reads (#386)."""
+    from app.modules.workflow.lifecycle.publication import (
+        answer_result,
+        approved_decision,
+    )
+
+    terminal = result_data.get("terminal_result") or {}
+    facts = {"data_result": result_data.get("data_result"),
+             "knowledge_result": result_data.get("knowledge_result")}
+    decision = approved_decision(
+        report, **facts,
+        review_status=(result_data.get("review_result") or {}).get("review_status"),
+        terminal_reason=terminal.get("reason"),
+    )
+    return answer_result(decision=decision, outcome=terminal.get("outcome"), report=report, **facts)
+
+
 def run_container(payload):
     import httpx
     from app.core.security import hash_password
@@ -505,7 +523,7 @@ def run_container(payload):
                                 db,
                                 case_id=case.case_id,
                                 task_id=row["task_id"],
-                                include_awaiting_review_draft=include_draft,
+                                approved_answer=_approved_answer if include_draft else None,
                             ))
                         row["passed"], row["violations"] = score.passed, list(score.violations)
                         row["unknown_checks"] = list(score.unknown_checks)
