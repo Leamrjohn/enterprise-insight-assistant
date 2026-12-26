@@ -1,9 +1,11 @@
 """Deterministic metric, time, unit, and SQL-lineage validation."""
 
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from itertools import count
 
 import sqlglot
 from app.core.config.snapshot import runtime_settings
@@ -82,15 +84,157 @@ class _CtePkPassthrough:
     verbatim_columns: frozenset[str]
 
 
-def _select_table_aliases(scope: exp.Select) -> dict[str, str]:
+@dataclass(frozen=True)
+class _SourceLeaf:
+    index: int
+    alias: str
+    name: str
+    is_table: bool
+    subquery: exp.Select | None = None
+
+
+@dataclass(frozen=True)
+class _JoinStep:
+    left: "_SourceLeaf | _JoinStep"
+    right: "_SourceLeaf | _JoinStep"
+    join: exp.Join
+
+
+@dataclass(frozen=True)
+class _StepInfo:
+    node: "_JoinStep"
+    left_slots: frozenset[str]
+    right_slots: frozenset[str]
+    side: str
+    eqs: list["Equality"]
+
+
+_RelationNode = _SourceLeaf | _JoinStep
+_DERIVED_QUERY = (exp.Select, exp.SetOperation, exp.Values)
+
+
+def _unwrapped_subquery_body(subquery: exp.Subquery) -> exp.Expression:
+    inner: exp.Expression = subquery.this
+    while isinstance(inner, exp.Subquery) and not inner.args.get("joins"):
+        inner = inner.this
+    return inner
+
+
+def _is_derived_subquery(subquery: exp.Subquery) -> bool:
+    return isinstance(_unwrapped_subquery_body(subquery), _DERIVED_QUERY)
+
+
+def _build_relation_node(expr: exp.Expression, indices: "count[int]") -> _RelationNode:
+    if isinstance(expr, exp.Paren) or (
+        isinstance(expr, exp.Subquery) and not _is_derived_subquery(expr)
+    ):
+        node = _build_relation_node(expr.this, indices)
+    else:
+        is_table = isinstance(expr, exp.Table)
+        alias = expr.alias_or_name
+        name = expr.name if is_table else (alias or expr.sql(dialect="postgres")[:40])
+        subquery: exp.Select | None = None
+        if isinstance(expr, exp.Subquery) and not expr.alias_column_names:
+            inner = _unwrapped_subquery_body(expr)
+            if isinstance(inner, exp.Select):
+                subquery = inner
+        node = _SourceLeaf(
+            index=next(indices),
+            alias=alias,
+            name=name,
+            is_table=is_table,
+            subquery=subquery,
+        )
+    for join in expr.args.get("joins") or []:
+        node = _JoinStep(
+            left=node, right=_build_relation_node(join.this, indices), join=join
+        )
+    return node
+
+
+def _select_relation_tree(scope: exp.Select) -> _RelationNode | None:
     from_ = scope.args.get("from_")
-    sources = [from_.this] if from_ is not None else []
-    sources += [join.this for join in scope.args.get("joins") or []]
+    if from_ is None:
+        return None
+    indices = count()
+    node = _build_relation_node(from_.this, indices)
+    for join in scope.args.get("joins") or []:
+        node = _JoinStep(
+            left=node, right=_build_relation_node(join.this, indices), join=join
+        )
+    for lateral in scope.args.get("laterals") or []:
+        node = _JoinStep(
+            left=node,
+            right=_build_relation_node(lateral, indices),
+            join=exp.Join(this=lateral),
+        )
+    return node
+
+
+def _relation_leaves(node: _RelationNode | None) -> list[_SourceLeaf]:
+    if node is None:
+        return []
+    if isinstance(node, _SourceLeaf):
+        return [node]
+    return _relation_leaves(node.left) + _relation_leaves(node.right)
+
+
+def select_joins(scope: exp.Expression) -> list[exp.Join]:
+    """All JOINs in one SELECT's own FROM clause, including parenthesized ones."""
+    if not isinstance(scope, exp.Select):
+        return []
+
+    def walk(node: _RelationNode | None) -> list[exp.Join]:
+        if node is None or isinstance(node, _SourceLeaf):
+            return []
+        return [*walk(node.left), node.join, *walk(node.right)]
+
+    return walk(_select_relation_tree(scope))
+
+
+def _select_table_aliases(scope: exp.Select) -> dict[str, str]:
+    leaves = _relation_leaves(_select_relation_tree(scope))
+    counts = Counter(leaf.alias for leaf in leaves if leaf.alias)
     return {
-        source.alias_or_name: source.name
-        for source in sources
-        if isinstance(source, exp.Table)
+        leaf.alias: leaf.name
+        for leaf in leaves
+        if leaf.is_table and leaf.alias and counts[leaf.alias] == 1
     }
+
+
+def _own_scope_aliases(
+    scope: exp.Select, cte_names: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """Aliases defined in one SELECT, marking non-physical sources as '(name)'."""
+    leaves = _relation_leaves(_select_relation_tree(scope))
+    counts = Counter(leaf.alias for leaf in leaves if leaf.alias)
+    mapping: dict[str, str] = {}
+    for leaf in leaves:
+        if not leaf.alias:
+            mapping[""] = "()"
+            continue
+        if counts[leaf.alias] > 1 or not leaf.is_table:
+            mapping[leaf.alias] = f"({leaf.alias})"
+        elif leaf.name in cte_names:
+            mapping[leaf.alias] = f"({leaf.name})"
+        else:
+            mapping[leaf.alias] = leaf.name
+    return mapping
+
+
+def _scope_aliases(
+    scope: exp.Select | None, cte_names: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """Visible aliases in scope: outer SELECTs first, overridden by inner ones."""
+    chain: list[exp.Select] = []
+    curr: exp.Expression | None = scope
+    while isinstance(curr, exp.Select):
+        chain.append(curr)
+        curr = curr.find_ancestor(exp.Select)
+    merged: dict[str, str] = {}
+    for sel in reversed(chain):
+        merged.update(_own_scope_aliases(sel, cte_names))
+    return merged
 
 
 def _cte_pk_passthrough_sources(
@@ -111,7 +255,7 @@ def _cte_pk_passthrough_sources(
         cte_select = cte.this
         if not isinstance(cte_select, exp.Select):
             continue
-        if cte_select.args.get("joins"):
+        if select_joins(cte_select):
             continue
         from_ = cte_select.args.get("from_")
         if from_ is None or not isinstance(from_.this, exp.Table):
@@ -265,7 +409,7 @@ def _assess_one_metric(
         )
     try:
         statements = sqlglot.parse(sql, read="postgres")
-    except ParseError:
+    except (ParseError, RecursionError):
         return MetricQueryAssessment(
             status="irrelevant",
             reason="无法从候选 SQL 提取指标血缘。",
@@ -280,15 +424,23 @@ def _assess_one_metric(
             lineage_columns=(),
         )
     statement = statements[0]
-    aliases = {
-        table.alias_or_name: table.name for table in statement.find_all(exp.Table)
-    }
+    cte_names = frozenset(cte.alias_or_name for cte in statement.find_all(exp.CTE))
+    # One table may be read twice, e.g. for two periods.
+    single_table_query = (
+        len({table.alias_or_name for table in statement.find_all(exp.Table)}) == 1
+    )
     lineage_columns = tuple(
         sorted(
             {
-                _canonical_column(column, aliases)
+                col_name
                 for column in statement.find_all(exp.Column)
-                if column.table or len(aliases) == 1
+                for col_scope in (column.find_ancestor(exp.Select) or statement,)
+                for scope_map in (_scope_aliases(col_scope, cte_names),)
+                if (column.table or single_table_query)
+                and not (col_name := _canonical_column(column, scope_map)).startswith(
+                    "("
+                )
+                and not col_name.startswith(".")
             }
         )
     )
@@ -300,7 +452,7 @@ def _assess_one_metric(
             definition=definition,
             lineage_columns=lineage_columns,
         )
-    if _has_disallowed_no_data_default(statement, aliases, definition):
+    if _has_disallowed_no_data_default(statement, cte_names, definition):
         return MetricQueryAssessment(
             status="insufficient",
             reason=f"候选 SQL 未按指标定义聚合：{definition.aggregate_display}",
@@ -309,7 +461,7 @@ def _assess_one_metric(
         )
     passthrough_ctes = _cte_pk_passthrough_sources(statement, definition)
     aggregates = _required_aggregates(
-        statement, aliases, definition, passthrough_ctes=passthrough_ctes
+        statement, cte_names, definition, passthrough_ctes=passthrough_ctes
     )
     if not aggregates:
         return MetricQueryAssessment(
@@ -322,7 +474,12 @@ def _assess_one_metric(
     # not carry a rewritten one (FILTER, * 2, CASE) in another column.
     aggregates = [node for node in aggregates if _is_reported(node)]
     if not aggregates or not all(
-        _reported_as_is(node, aliases, definition.time_column, definition.unit)
+        _reported_as_is(
+            node,
+            _scope_aliases(node.find_ancestor(exp.Select) or statement, cte_names),
+            definition.time_column,
+            definition.unit,
+        )
         for node in aggregates
     ):
         return MetricQueryAssessment(
@@ -359,11 +516,11 @@ def _assess_one_metric(
             lineage_columns=lineage_columns,
         )
     undeclared_reason = _undeclared_aggregate_reason(
-        statement, aliases, definition, declared=aggregates, catalog=catalog
+        statement, cte_names, definition, declared=aggregates, catalog=catalog
     )
     if undeclared_reason is None and runtime_settings().metric_gate_relaxed_enabled:
         undeclared_reason = _integer_division_reason(
-            statement, aliases
+            statement, cte_names
         ) or misnamed_unit_reason(statement)
     if undeclared_reason is not None:
         return MetricQueryAssessment(
@@ -373,12 +530,12 @@ def _assess_one_metric(
             lineage_columns=lineage_columns,
         )
     for node in aggregates:
-        cte_source = _aggregate_passthrough_cte(node, aliases, passthrough_ctes)
+        cte_source = _aggregate_passthrough_cte(node, passthrough_ctes)
         if cte_source is not None:
             # Mandatory filters were already verified inside the single-table CTE.
             continue
         scope = node.find_ancestor(exp.Select) or statement
-        scope_aliases = _select_table_aliases(scope) or aliases
+        scope_aliases = _scope_aliases(scope, cte_names)
         for column, expected_value in definition.mandatory_equals:
             if not _has_required_equality(scope, scope_aliases, column, expected_value):
                 return MetricQueryAssessment(
@@ -400,7 +557,7 @@ def _assess_one_metric(
         )
     scope_reason = _comparison_scope_reason(
         statement,
-        aliases=aliases,
+        cte_names=cte_names,
         contract=contract,
         evaluation_scope=evaluation_scope,
         safe_aggregates=aggregates,
@@ -481,7 +638,7 @@ def _current_only_reason(
 
 def _undeclared_aggregate_reason(
     statement: exp.Select,
-    aliases: dict[str, str],
+    cte_names: frozenset[str],
     definition: MetricDefinition,
     *,
     declared: list[exp.Expression],
@@ -496,7 +653,7 @@ def _undeclared_aggregate_reason(
     """
     declared_ids = {id(node) for node in declared}
     declared_table = definition.aggregate_source_column.split(".", 1)[0]
-    cte_names = {cte.alias_or_name for cte in statement.find_all(exp.CTE)}
+    cte_markers = {f"({name})" for name in cte_names}
     for node in statement.find_all(exp.Sum, exp.Avg, exp.Count):
         if (
             id(node) in declared_ids
@@ -515,8 +672,10 @@ def _undeclared_aggregate_reason(
             )
         ):
             continue
+        if aggregates_outer_rows(node, catalog):
+            return OUTER_ROWS_REASON
         scope = node.find_ancestor(exp.Select) or statement
-        scope_aliases = _select_table_aliases(scope) or aliases
+        scope_aliases = _scope_aliases(scope, cte_names)
         columns = _value_columns(node, scope_aliases)
         # Kept short: the advice at the end must survive a length limit.
         figure = node.sql(dialect="postgres")
@@ -533,11 +692,11 @@ def _undeclared_aggregate_reason(
         if not tables:
             # COUNT(*) or THEN 1 names no table: it must count the declared metric's rows, or
             # else some table's.  Whether its label fits those rows is not checked.
-            tables = set(scope_aliases.values())
+            tables = set(_own_scope_aliases(scope, cte_names).values())
             if declared_table in tables:
                 tables = {declared_table}
         # A CTE's grain is unknown; a formula over tables follows the finest one.
-        if not tables or tables & cte_names:
+        if not tables or tables & cte_markers:
             continue
         repeated = [_fan_out_tables(node, table, catalog) for table in sorted(tables)]
         if all(repeated):
@@ -548,18 +707,74 @@ def _undeclared_aggregate_reason(
     return None
 
 
-def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[str]:
+def _value_nodes(aggregate: exp.Expression) -> list[exp.Column]:
     """Columns whose value is aggregated; a CASE condition only picks rows."""
     picking = {
         id(column)
         for branch in aggregate.find_all(exp.If)
         for column in branch.this.find_all(exp.Column)
     }
-    return {
-        _canonical_column(column, aliases)
-        for column in aggregate.find_all(exp.Column)
-        if id(column) not in picking
-    }
+    return [
+        column for column in aggregate.find_all(exp.Column) if id(column) not in picking
+    ]
+
+
+def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[str]:
+    return {_canonical_column(column, aliases) for column in _value_nodes(aggregate)}
+
+
+OUTER_ROWS_REASON = (
+    "候选 SQL 在子查询里汇总外层查询的列，会按外层关联后的行或子查询的行数重复计算；"
+    "请把聚合写在读取该表的那一层。"
+)
+
+
+def aggregates_outer_rows(
+    aggregate: exp.Expression, catalog: SnapshotCatalog | None = None
+) -> bool:
+    """The aggregate reads outer columns and none of its own SELECT's.
+
+    SQL computes it in the outer query then, over that query's joined rows, or, with
+    a condition on the inner table, adds the outer value once per inner row.  Either
+    way the inner FROM says nothing about repeated rows.
+    """
+    scope = aggregate.find_ancestor(exp.Select)
+    whole = aggregate.parent if isinstance(aggregate.parent, exp.Filter) else aggregate
+    # A subquery inside the aggregate reads its own rows.
+    nested = {id(select) for select in whole.find_all(exp.Select)}
+    readers = [
+        reader
+        for column in _value_nodes(aggregate) or whole.find_all(exp.Column)
+        if (reader := _reading_select(column, catalog)) is not None
+        and id(reader) not in nested
+    ]
+    return bool(readers) and all(reader is not scope for reader in readers)
+
+
+def _reading_select(
+    column: exp.Column, catalog: SnapshotCatalog | None
+) -> exp.Select | None:
+    """The nearest enclosing SELECT whose own FROM supplies the column."""
+    table, name = column.table.lower(), column.name.lower()
+
+    def supplies(leaf: _SourceLeaf) -> bool:
+        # COUNT(o) names a whole row of o.
+        if leaf.alias.lower() == (table or name):
+            return True
+        if table:
+            return False
+        if leaf.subquery is not None:
+            names = {shown.lower() for shown in leaf.subquery.named_selects}
+            return bool(names & {name, "*"})
+        known = catalog.tables.get(leaf.name) if leaf.is_table and catalog else None
+        return known is None or name in known
+
+    select = column.find_ancestor(exp.Select)
+    while select is not None:
+        if any(map(supplies, _relation_leaves(_select_relation_tree(select)))):
+            return select
+        select = select.find_ancestor(exp.Select)
+    return None
 
 
 def _rewrites_metric_column(
@@ -812,7 +1027,7 @@ INTEGER_DIVISION_REASON = (
 
 
 def _integer_division_reason(
-    statement: exp.Select, aliases: dict[str, str]
+    statement: exp.Select, cte_names: frozenset[str]
 ) -> str | None:
     for division in statement.find_all(exp.Div):
         if (
@@ -820,8 +1035,9 @@ def _integer_division_reason(
             and division.find(exp.AggFunc) is not None
             and loses_decimals(
                 division,
-                _select_table_aliases(division.find_ancestor(exp.Select) or statement)
-                or aliases,
+                _scope_aliases(
+                    division.find_ancestor(exp.Select) or statement, cte_names
+                ),
             )
         ):
             return INTEGER_DIVISION_REASON
@@ -945,7 +1161,7 @@ def _null_guard(case: exp.Case, branch: exp.Expression) -> bool:
 def _comparison_scope_reason(
     statement: exp.Select,
     *,
-    aliases: dict[str, str],
+    cte_names: frozenset[str],
     contract: QueryContract,
     evaluation_scope: dict[str, object] | None,
     safe_aggregates: list[exp.Expression] | None = None,
@@ -979,17 +1195,17 @@ def _comparison_scope_reason(
     metric_scopes: list[tuple[exp.Select, dict[str, str]]] = []
     seen_scope_ids: set[int] = set()
     for node in safe_aggregates or []:
-        cte_source = _aggregate_passthrough_cte(node, aliases, cte_map)
+        cte_source = _aggregate_passthrough_cte(node, cte_map)
         if cte_source is not None:
             scope_sel, scope_aliases = cte_source.select, cte_source.aliases
         else:
             scope_sel = node.find_ancestor(exp.Select) or statement
-            scope_aliases = _select_table_aliases(scope_sel) or aliases
+            scope_aliases = _scope_aliases(scope_sel, cte_names)
         if id(scope_sel) not in seen_scope_ids:
             seen_scope_ids.add(id(scope_sel))
             metric_scopes.append((scope_sel, scope_aliases))
     if not metric_scopes:
-        metric_scopes.append((statement, _select_table_aliases(statement) or aliases))
+        metric_scopes.append((statement, _scope_aliases(statement, cte_names)))
 
     matching_wheres: list[tuple[exp.Where, dict[str, str]]] = []
     if single is not None:
@@ -1399,7 +1615,7 @@ def equality_filters(sql: str) -> set[str] | None:
                 and values
                 and all(isinstance(value, exp.Literal) for value in values)
             ):
-                name = _canonical_column(column, aliases)
+                name = _subject_column(column, aliases)
                 pairs |= {f"{name}={value.this}" for value in values}
     return pairs
 
@@ -1427,16 +1643,34 @@ def grouping_columns(sql: str) -> set[str] | None:
                 and 1 <= int(item.this) <= len(select.expressions)
             ):
                 item = select.expressions[int(item.this) - 1].unalias()
-            found = {_canonical_column(c, aliases) for c in item.find_all(exp.Column)}
+            found = {_subject_column(c, aliases) for c in item.find_all(exp.Column)}
             # Grouped by something without a column: still not the plain total.
             columns |= found or {item.sql(dialect="postgres")}
     return columns
 
 
-def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
-    # With one table in the query an unqualified column can only belong to it.
+def _subject_column(column: exp.Column, aliases: dict[str, str]) -> str:
+    """The column name inside stored memory keys: changing it orphans old memories."""
     if not column.table and len(aliases) == 1:
         return f"{next(iter(aliases.values()))}.{column.name}"
+    return f"{aliases.get(column.table, column.table)}.{column.name}"
+
+
+def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
+    # With one table in the query an unqualified column can only belong to it.
+    if not column.table:
+        inner = column.find_ancestor(exp.Select)
+        if inner is not None and aliases:
+            own = _own_scope_aliases(inner)
+            if len(own) == 1:
+                only_alias = next(iter(own))
+                if only_alias in aliases:
+                    return f"{aliases[only_alias]}.{column.name}"
+        if len(aliases) == 1:
+            return f"{next(iter(aliases.values()))}.{column.name}"
+        return f".{column.name}"
+    if aliases and column.table not in aliases:
+        return f"().{column.name}"
     return f"{aliases.get(column.table, column.table)}.{column.name}"
 
 
@@ -1447,7 +1681,7 @@ def _canonical_expression(argument: exp.Expression, aliases: dict[str, str]) -> 
         if isinstance(node, exp.Column):
             # As PostgreSQL resolves names: the subquery's own tables come first.
             inner = node.find_ancestor(exp.Select)
-            own = _select_table_aliases(inner) if inner is not None else {}
+            own = _own_scope_aliases(inner) if inner is not None else {}
             scope = {**aliases, **own} if node.table or not own else own
             table, name = _canonical_column(node, scope).split(".", 1)
             return exp.column(name, table=table)
@@ -1541,7 +1775,7 @@ def _matches_metric_argument(
 
 def _has_disallowed_no_data_default(
     statement: exp.Select,
-    aliases: dict[str, str],
+    cte_names: frozenset[str],
     definition: MetricDefinition,
 ) -> bool:
     """True when SUM/AVG masks empty or NULL values via COALESCE or CASE ELSE."""
@@ -1549,10 +1783,8 @@ def _has_disallowed_no_data_default(
         return False
     aggregate_type = _AGGREGATE_NODES[definition.aggregate_function]
     for aggregate in statement.find_all(aggregate_type):
-        scope = aggregate.find_ancestor(exp.Select)
-        scope_aliases = (
-            _select_table_aliases(scope) if scope is not None else None
-        ) or aliases
+        scope = aggregate.find_ancestor(exp.Select) or statement
+        scope_aliases = _scope_aliases(scope, cte_names)
         argument = aggregate.this
         if isinstance(argument, exp.Case):
             ifs = argument.args.get("ifs") or []
@@ -1606,7 +1838,6 @@ def _is_valid_conditional_sum_case(
 
 def _aggregate_passthrough_cte(
     aggregate: exp.Expression,
-    aliases: dict[str, str],
     passthrough_ctes: dict[str, _CtePkPassthrough],
 ) -> _CtePkPassthrough | None:
     if not passthrough_ctes or not isinstance(aggregate, exp.Count):
@@ -1617,9 +1848,10 @@ def _aggregate_passthrough_cte(
     if not isinstance(argument, exp.Column) or not argument.table:
         return None
     scope = aggregate.find_ancestor(exp.Select)
-    scope_aliases = _select_table_aliases(scope) if scope is not None else aliases
-    cte_name = scope_aliases.get(argument.table, argument.table)
-    cte_info = passthrough_ctes.get(cte_name)
+    scope_aliases = _select_table_aliases(scope) if scope is not None else {}
+    if argument.table not in scope_aliases:
+        return None
+    cte_info = passthrough_ctes.get(scope_aliases[argument.table])
     if cte_info is not None and argument.name in cte_info.pk_columns:
         return cte_info
     return None
@@ -1627,7 +1859,7 @@ def _aggregate_passthrough_cte(
 
 def _required_aggregates(
     statement: exp.Select,
-    aliases: dict[str, str],
+    cte_names: frozenset[str],
     definition: MetricDefinition,
     *,
     passthrough_ctes: dict[str, _CtePkPassthrough] | None = None,
@@ -1639,10 +1871,10 @@ def _required_aggregates(
         # A defaulted sum or avg would report 0 where the honest answer is "no data".
         if aggregate.find_ancestor(exp.Coalesce) is not None:
             continue
-        scope = aggregate.find_ancestor(exp.Select)
-        scope_aliases = (
-            _select_table_aliases(scope) if scope is not None else None
-        ) or aliases
+        if aggregates_outer_rows(aggregate):
+            continue
+        scope = aggregate.find_ancestor(exp.Select) or statement
+        scope_aliases = _scope_aliases(scope, cte_names)
         argument = aggregate.this
         if _is_count_distinct(aggregate):
             argument = argument.expressions[0]
@@ -1654,7 +1886,7 @@ def _required_aggregates(
         ):
             found.append(aggregate)
             continue
-        if _aggregate_passthrough_cte(aggregate, scope_aliases, cte_map) is not None:
+        if _aggregate_passthrough_cte(aggregate, cte_map) is not None:
             found.append(aggregate)
     return found
 
@@ -1692,32 +1924,35 @@ def _key_metadata(
     )
 
 
+def _on_equalities(join: exp.Join) -> list[Equality]:
+    condition = join.args.get("on")
+    terms = list(condition.flatten()) if isinstance(condition, exp.And) else []
+    equalities: list[Equality] = []
+    for term in terms or ([condition] if condition is not None else []):
+        if (
+            isinstance(term, exp.EQ)
+            and isinstance(term.this, exp.Column)
+            and isinstance(term.expression, exp.Column)
+            and term.this.table
+            and term.expression.table
+        ):
+            equalities.append(
+                (
+                    term.this.table,
+                    term.this.name,
+                    term.expression.table,
+                    term.expression.name,
+                )
+            )
+    return equalities
+
+
 def _join_equalities(scope: exp.Select) -> list[Equality]:
     """column = column pairs in the ON clauses of this SELECT's joins.
 
     Only top-level AND terms count: an OR or a function hides which rows match.
     """
-    equalities: list[Equality] = []
-    for join in scope.args.get("joins") or []:
-        condition = join.args.get("on")
-        terms = list(condition.flatten()) if isinstance(condition, exp.And) else []
-        for term in terms or ([condition] if condition is not None else []):
-            if (
-                isinstance(term, exp.EQ)
-                and isinstance(term.this, exp.Column)
-                and isinstance(term.expression, exp.Column)
-                and term.this.table
-                and term.expression.table
-            ):
-                equalities.append(
-                    (
-                        term.this.table,
-                        term.this.name,
-                        term.expression.table,
-                        term.expression.name,
-                    )
-                )
-    return equalities
+    return [eq for join in select_joins(scope) for eq in _on_equalities(join)]
 
 
 def rows_kept_once(
@@ -1781,6 +2016,58 @@ def rows_kept_once(
     return kept
 
 
+def _repeats_own_rows(select: exp.Select) -> bool:
+    """unnest() is Unnest in FROM but Explode in the SELECT list; the SQL validator
+    allows no other set-returning function."""
+    return select.find(exp.Unnest, exp.Explode) is not None
+
+
+def _is_one_row_select(select: exp.Select | None) -> bool:
+    return (
+        select is not None
+        and not select.args.get("group")
+        and not _repeats_own_rows(select)
+        and any(
+            agg.find_ancestor(exp.Select) is select
+            and agg.find_ancestor(exp.Window) is None
+            for proj in select.expressions
+            for agg in proj.find_all(exp.AggFunc)
+        )
+    )
+
+
+def _grouped_unique_column(select: exp.Select | None) -> str | None:
+    if (
+        select is None
+        or _repeats_own_rows(select)
+        or select.args.get("distinct") is not None
+    ):
+        return None
+    group = select.args.get("group")
+    if (
+        group is None
+        or len(group.expressions) != 1
+        or any(value for key, value in group.args.items() if key != "expressions")
+    ):
+        return None
+    target = group.expressions[0]
+    if (
+        isinstance(target, exp.Literal)
+        and not target.is_string
+        and target.this.isdigit()
+    ):
+        pos = int(target.this) - 1
+        return (
+            select.expressions[pos].alias_or_name or None
+            if 0 <= pos < len(select.expressions)
+            else None
+        )
+    for proj in select.expressions:
+        if proj.unalias() == target and proj.alias_or_name:
+            return proj.alias_or_name
+    return None
+
+
 def _fan_out_tables(
     aggregate: exp.Expression,
     aggregate_table: str,
@@ -1799,45 +2086,230 @@ def _fan_out_tables(
     scope = aggregate.find_ancestor(exp.Select)
     if scope is None:
         return []
-    from_ = scope.args.get("from_")
-    sources = [from_.this] if from_ is not None else []
-    sources += [join.this for join in scope.args.get("joins") or []]
-    aliases = {
-        source.alias_or_name: source.name
-        for source in sources
-        if isinstance(source, exp.Table)
-    }
+    tree = _select_relation_tree(scope)
+    if tree is None or isinstance(tree, _SourceLeaf):
+        return []
+    leaves = _relation_leaves(tree)
+    alias_counts = Counter(leaf.alias for leaf in leaves if leaf.alias)
     cte_map = passthrough_ctes or {}
     cte_alias_info: dict[str, _CtePkPassthrough] = {}
     resolved_aliases: dict[str, str] = {}
-    for alias, table in aliases.items():
-        if table in cte_map and cte_map[table].base_table == aggregate_table:
-            resolved_aliases[alias] = aggregate_table
-            cte_alias_info[alias] = cte_map[table]
+    display_names: dict[str, str] = {}
+    slot_by_index: dict[int, str] = {}
+    one_row_slots: set[str] = set()
+    extra_unique: set[tuple[str, str]] = set()
+    for leaf in leaves:
+        unambiguous = bool(leaf.alias and alias_counts[leaf.alias] == 1)
+        slot = leaf.alias if unambiguous else f"#{leaf.index}"
+        slot_by_index[leaf.index] = slot
+        display_names[slot] = leaf.name
+        if (
+            unambiguous
+            and leaf.is_table
+            and leaf.name in cte_map
+            and cte_map[leaf.name].base_table == aggregate_table
+        ):
+            resolved_aliases[slot] = aggregate_table
+            cte_alias_info[slot] = cte_map[leaf.name]
+        elif leaf.is_table:
+            resolved_aliases[slot] = leaf.name
         else:
-            resolved_aliases[alias] = table
-    start = {
-        alias for alias, table in resolved_aliases.items() if table == aggregate_table
-    }
-    if not start:
+            table_token = f"({leaf.alias or leaf.name})"
+            resolved_aliases[slot] = table_token
+            if unambiguous:
+                if _is_one_row_select(leaf.subquery):
+                    one_row_slots.add(slot)
+                if ucol := _grouped_unique_column(leaf.subquery):
+                    extra_unique.add((table_token, ucol))
+
+    if aggregate_table not in resolved_aliases.values():
         # The aggregate reads a CTE or derived table; lineage checks judge those.
         return []
-    equalities = [
-        eq
-        for eq in _join_equalities(scope)
-        if (
+    candidates = [
+        slot
+        for slot, table in resolved_aliases.items()
+        if table == aggregate_table and not slot.startswith("#")
+    ]
+    if len(candidates) <= 1:
+        start = set(candidates)
+    else:
+        referenced = {
+            col.table for col in aggregate.find_all(exp.Column) if col.table
+        } & set(candidates)
+        start = referenced if len(referenced) == 1 else {candidates[0]}
+
+    base_fks, base_unique = _key_metadata(catalog)
+    unique_columns = base_unique | frozenset(extra_unique)
+
+    def valid_cte_eq(eq: Equality) -> bool:
+        return (
             eq[0] not in cte_alias_info
             or eq[1] in cte_alias_info[eq[0]].verbatim_columns
-        )
-        and (
+        ) and (
             eq[2] not in cte_alias_info
             or eq[3] in cte_alias_info[eq[2]].verbatim_columns
         )
-    ]
-    foreign_keys, unique_columns = _key_metadata(catalog)
-    kept = rows_kept_once(
-        start, resolved_aliases, equalities, foreign_keys, unique_columns
+
+    steps_by_id: dict[int, list[_StepInfo]] = {}
+
+    def collect_slots(node: _RelationNode) -> frozenset[str]:
+        if isinstance(node, _SourceLeaf):
+            steps_by_id[id(node)] = []
+            return frozenset({slot_by_index[node.index]})
+        left_slots = collect_slots(node.left)
+        right_slots = collect_slots(node.right)
+        side = (node.join.side or "").upper()
+        step_eqs = [
+            eq
+            for eq in _on_equalities(node.join)
+            if valid_cte_eq(eq)
+            and {eq[0], eq[2]} <= (left_slots | right_slots)
+            and not (side in ("LEFT", "FULL") and {eq[0], eq[2]} <= left_slots)
+            and not (side in ("RIGHT", "FULL") and {eq[0], eq[2]} <= right_slots)
+        ]
+        info = _StepInfo(node, left_slots, right_slots, side, step_eqs)
+        steps_by_id[id(node)] = [
+            *steps_by_id[id(node.left)],
+            *steps_by_id[id(node.right)],
+            info,
+        ]
+        return left_slots | right_slots
+
+    all_slots = collect_slots(tree)
+    steps = steps_by_id[id(tree)]
+    all_eqs = [eq for step in steps for eq in step.eqs]
+    derived_fks: set[ForeignKey] = set()
+    for a1, c1, a2, c2 in all_eqs:
+        t1, t2 = resolved_aliases.get(a1, ""), resolved_aliases.get(a2, "")
+        if (t1, c1) in extra_unique and t2:
+            derived_fks.add((t2, c2, t1, c1))
+        if (t2, c2) in extra_unique and t1:
+            derived_fks.add((t1, c1, t2, c2))
+    foreign_keys = base_fks | frozenset(derived_fks)
+
+    def step_is_forced(step: _StepInfo, non_null: set[str]) -> bool:
+        if step.side == "LEFT":
+            return bool(step.right_slots & non_null)
+        if step.side == "RIGHT":
+            return bool(step.left_slots & non_null)
+        if step.side == "FULL":
+            return bool(step.left_slots & non_null) and bool(
+                step.right_slots & non_null
+            )
+        return bool((step.left_slots | step.right_slots) & non_null)
+
+    def expand_one_row(reached: set[str], *, active_steps: list[_StepInfo]) -> set[str]:
+        kept_set = set(reached)
+        grew = True
+        while grew:
+            grew = False
+            for step in active_steps:
+                if (
+                    step.right_slots <= one_row_slots
+                    and step.side in ("", "LEFT")
+                    and (step.left_slots & kept_set)
+                    and not (step.right_slots <= kept_set)
+                ):
+                    kept_set |= step.right_slots
+                    grew = True
+                if (
+                    step.left_slots <= one_row_slots
+                    and step.side in ("", "RIGHT")
+                    and (step.right_slots & kept_set)
+                    and not (step.left_slots <= kept_set)
+                ):
+                    kept_set |= step.left_slots
+                    grew = True
+        return kept_set
+
+    unsafe: set[str] = set()
+    visited_checks: set[tuple[int, frozenset[str]]] = set()
+
+    def check_preserved(sub: _RelationNode, entry: set[str]) -> None:
+        key = (id(sub), frozenset(entry))
+        if not entry or isinstance(sub, _SourceLeaf) or key in visited_checks:
+            return
+        visited_checks.add(key)
+        sub_steps = steps_by_id[id(sub)]
+        non_null = set(entry)
+        changed = True
+        while changed:
+            changed = False
+            for step in sub_steps:
+                if not step_is_forced(step, non_null):
+                    continue
+                for left_alias, _, right_alias, _ in step.eqs:
+                    for alias in (left_alias, right_alias):
+                        if alias not in non_null:
+                            non_null.add(alias)
+                            changed = True
+
+        forced_steps = [step for step in sub_steps if step_is_forced(step, non_null)]
+        forced_ids = {id(step) for step in forced_steps}
+        forced_kept: set[str] = set()
+        grown = set(entry)
+        while grown != forced_kept:
+            forced_kept = grown
+            # An outer join that may stay empty still adds at most one row per key, but
+            # its ON may be used only once every table on its preserved side is proven:
+            # it removes no repeated row there.  FULL joins are left out on purpose.
+            usable = [
+                step
+                for step in sub_steps
+                if id(step) in forced_ids
+                or not step.side
+                or (step.side == "LEFT" and step.left_slots <= forced_kept)
+                or (step.side == "RIGHT" and step.right_slots <= forced_kept)
+            ]
+            grown = expand_one_row(
+                rows_kept_once(
+                    forced_kept,
+                    resolved_aliases,
+                    [eq for step in usable for eq in step.eqs],
+                    foreign_keys,
+                    unique_columns,
+                ),
+                active_steps=usable,
+            )
+        for step in sub_steps:
+            if (
+                step.side in ("LEFT", "FULL")
+                and (step.left_slots & non_null)
+                and not (step.right_slots & non_null)
+            ):
+                unsafe.update(step.left_slots - forced_kept)
+                step_kept = rows_kept_once(
+                    forced_kept & step.left_slots,
+                    resolved_aliases,
+                    step.eqs,
+                    foreign_keys,
+                    unique_columns,
+                )
+                check_preserved(step.node.right, step_kept & step.right_slots)
+            if (
+                step.side in ("RIGHT", "FULL")
+                and (step.right_slots & non_null)
+                and not (step.left_slots & non_null)
+            ):
+                unsafe.update(step.right_slots - forced_kept)
+                step_kept = rows_kept_once(
+                    forced_kept & step.right_slots,
+                    resolved_aliases,
+                    step.eqs,
+                    foreign_keys,
+                    unique_columns,
+                )
+                check_preserved(step.node.left, step_kept & step.left_slots)
+
+    check_preserved(tree, start)
+
+    kept = (
+        expand_one_row(
+            rows_kept_once(
+                start, resolved_aliases, all_eqs, foreign_keys, unique_columns
+            ),
+            active_steps=steps,
+        )
+        - unsafe
     )
-    return sorted(
-        {resolved_aliases[alias] for alias in resolved_aliases if alias not in kept}
-    )
+    return sorted({display_names[slot] for slot in all_slots if slot not in kept})
