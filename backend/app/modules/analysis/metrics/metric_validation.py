@@ -25,7 +25,7 @@ from app.modules.analysis.metrics.metric_catalog import (
     named_unit,
 )
 from sqlglot import exp
-from sqlglot.errors import ParseError, SqlglotError
+from sqlglot.errors import SqlglotError
 
 
 @dataclass(frozen=True)
@@ -414,7 +414,7 @@ def _assess_one_metric(
         )
     try:
         statements = sqlglot.parse(sql, read="postgres")
-    except (ParseError, RecursionError):
+    except (SqlglotError, RecursionError):
         return MetricQueryAssessment(
             status="irrelevant",
             reason="无法从候选 SQL 提取指标血缘。",

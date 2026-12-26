@@ -2061,3 +2061,26 @@ def test_one_table_read_twice_without_aliases_passes(
     )
 
     assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(total_amount) FROM sales_orders WHERE status = 'delivered",
+        'SELECT SUM(total_amount) AS "销售额 FROM sales_orders',
+        "SELECT SUM(total_amount) FROM sales_orders /* 本月",
+        "SELECT SUM(total_amount) FROM sales_orders WHERE status = $$delivered",
+    ],
+    ids=["string", "identifier", "comment", "dollar_quote"],
+)
+@pytest.mark.parametrize(
+    "reference", ["revenue/v1", "revenue/v1,delivered_order_count/v1"]
+)
+def test_unclosed_text_is_refused_not_raised(sql: str, reference: str) -> None:
+    assessment = assess_metric_query(
+        sql, _revenue_contract(metric_definition_ref=reference)
+    )
+
+    assert assessment.status == "irrelevant"
+    assert not assessment.usable
+    assert assessment.reason == "无法从候选 SQL 提取指标血缘。"
