@@ -100,6 +100,36 @@ def test_a_failed_search_keeps_the_answer_the_data_gave(searches) -> None:
     terminal, decision = _run("hybrid", READY_DATA)
 
     assert len(searches) == 2
-    assert terminal["outcome"] == "completed"
+    # #235: a partial answer says so, as a non-retryable failed side already does.
+    assert terminal["outcome"] == "insufficient_evidence"
     assert decision.task_status == "completed"
     assert decision.publication == "published_partial"
+
+
+@pytest.mark.parametrize("rejected", ["data", "knowledge"])
+def test_235_a_blocked_retry_with_only_an_explanation_is_not_completed(
+    rejected,
+) -> None:
+    failed = {
+        "status": "retryable_error",
+        "error_code": "business_db_execution_failed",
+        "retry_hint": "retry",
+    }
+    state = {
+        "plan": {"route": f"{rejected}_only"},
+        f"{rejected}_outcome": failed,
+        "final_answer": "本次没有查到可用结果。",
+        "external_retry_count": 2,
+    }
+    terminal = smart_router._smart_router_node(state).update["terminal_result"]
+    decision = decide_completion(
+        final_answer=state["final_answer"],
+        terminal_outcome=terminal["outcome"],
+        terminal_reason=terminal["reason"],
+        review_status="partial",
+        report=None,
+        company_id=1,
+    )
+
+    assert decision.task_status == "incomplete"
+    assert terminal["outcome"] == "insufficient_evidence"
