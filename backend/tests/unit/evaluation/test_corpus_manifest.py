@@ -6,7 +6,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-
 from scripts.data import generate_business_data as generator
 from scripts.data.generate_business_data import write_artifact
 
