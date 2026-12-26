@@ -95,11 +95,12 @@ def standing_citations(
 ) -> dict[int, int]:
     """chunk_id -> document_id of the citations whose passage still stands.
 
-    Indexing a document again replaces its chunk rows, so a chunk id alone cannot
-    be checked afterwards.  The citation stands when the same document, not
-    retired, still has the same full text and holds the same passage; a citation
-    without recorded hashes never does.  Whether the reader may see the document
-    is the caller's check.
+    An edit changes the document at once but its chunk rows only when it is
+    indexed again, so a chunk id proves nothing in between and is gone afterwards.
+    The citation stands when the same document, not retired, still has the same
+    full text and holds the same passage.  A document that had no stored text must
+    still have none and hold that very row; a citation without a passage hash never
+    stands.  Whether the reader may see the document is the caller's check.
     """
     wanted = {}
     for citation in citations:
@@ -109,13 +110,14 @@ def standing_citations(
             source.get("document_sha256"),
             source.get("content_sha256"),
         )
-        if all(key):
+        if key[0] and key[2]:
             wanted[citation["chunk_id"]] = key
     if company_id is None or not wanted:
         return {}
     held = {
-        tuple(row)
-        for row in db.query(
+        (chunk_id, tuple(key))
+        for chunk_id, *key in db.query(
+            DocumentChunk.id,
             DocumentChunk.document_id,
             text_sha256(Documents.content),
             text_sha256(DocumentChunk.content),
@@ -129,4 +131,9 @@ def standing_citations(
             text_sha256(DocumentChunk.content).in_({key[2] for key in wanted.values()}),
         )
     }
-    return {chunk_id: key[0] for chunk_id, key in wanted.items() if key in held}
+    texts = {key for _, key in held if key[1]}
+    return {
+        chunk_id: key[0]
+        for chunk_id, key in wanted.items()
+        if key in texts or (chunk_id, key) in held
+    }
