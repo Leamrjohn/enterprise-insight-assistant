@@ -115,6 +115,7 @@ from app.modules.workflow.lifecycle.execution import (
     wrap_up_reason,
 )
 from app.modules.workflow.lifecycle.explanation import (
+    STOPS,
     UNFINISHED_STATUSES,
     build_task_unfinished_explanation,
 )
@@ -641,18 +642,23 @@ def _wait_for_budget(db, execution: ClaimedExecution, reason: str) -> bool:
     return True
 
 
-def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
+def _finish_budget_exhausted(
+    db, execution: ClaimedExecution, reason: str = ModelBudgetExceeded.code
+) -> None:
     """End a task without model budget: publish what it kept, or incomplete."""
-    if _publish_kept_result(db, execution, "model_budget_exhausted"):
+    if _publish_kept_result(db, execution, reason):
         return
+    limitation = "模型调用预算已耗尽，未继续生成或修复内容。"
+    # W0-4: nothing reviewed was kept, so do not say it was.
+    summary = "模型调用预算已耗尽，本次没有可发布的结果。"
+    if reason != ModelBudgetExceeded.code:
+        # A monthly cap (#330): say whose, and what helps.
+        limitation = summary = "".join(STOPS[reason])
     exhausted_result_data: dict[str, Any] = {
-        "type": "model_budget_exhausted",
-        "error_code": ModelBudgetExceeded.code,
-        "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
-        "answer_result": {
-            "kind": "cannot_answer",
-            "reason_code": "model_budget_exhausted",
-        },
+        "type": reason,
+        "error_code": reason,
+        "limitation": limitation,
+        "answer_result": {"kind": "cannot_answer", "reason_code": reason},
     }
     current_task = db.get(AnalysisTask, execution.attempt.task_id)
     explanation, lease_lost = _explain_for_wrap_up(
@@ -660,7 +666,7 @@ def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
         task=current_task,
         attempt=execution.attempt,
         status="incomplete",
-        error_type=ModelBudgetExceeded.code,
+        error_type=reason,
         result_data=exhausted_result_data,
     )
     if lease_lost:
@@ -674,17 +680,16 @@ def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
         task_status="incomplete",
         stage="completed",
         attempt_status="incomplete",
-        error_type=ModelBudgetExceeded.code,
-        error_message="模型调用预算已耗尽，未继续生成或修复内容。",
-        recovery_instruction="model_budget_exhausted_stop",
+        error_type=reason,
+        error_message=limitation,
+        recovery_instruction=f"{reason}_stop",
         next_node=None,
     )
     if record is None:
         return
     keep_extracted_state(db, task=record)
     record.duration_ms = _duration_ms(db, record)
-    # W0-4: nothing reviewed was kept, so do not say it was.
-    record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
+    record.result_summary = summary
     record.result_data = exhausted_result_data
     _sync_assistant_message(
         db,
@@ -1655,7 +1660,7 @@ def process_analysis_task(self, task_id: int):
         # Only its own budget: adding to that does not lift a monthly cap.
         if exc.layer == "task" and _wait_for_budget(db, execution, exc.code):
             return
-        _finish_budget_exhausted(db, execution)
+        _finish_budget_exhausted(db, execution, exc.code)
         return
     except SoftTimeLimitExceeded:
         # Before `except Exception`: Celery's soft limit subclasses Exception.

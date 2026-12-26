@@ -30,7 +30,42 @@ def test_planner_keeps_ordinary_exception_classification():
     assert result.error_code == "planner_unexpected_error"
 
 
-def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
+@pytest.mark.parametrize(
+    ("layer", "code", "summary"),
+    [
+        (
+            "task",
+            "model_budget_exhausted",
+            "模型调用预算已耗尽，本次没有可发布的结果。",
+        ),
+        # #330: a monthly cap says whose it is, and never to ask a smaller question.
+        (
+            "member",
+            "member_monthly_budget_exhausted",
+            (
+                "你本月的模型额度不够继续分析，所以停止。"
+                "请联系公司所有者调整额度，或等下个月再提问。"
+            ),
+        ),
+        (
+            "company",
+            "company_monthly_budget_exhausted",
+            (
+                "公司本月的模型额度不够继续分析，所以停止。"
+                "请联系公司所有者，或等下个月再提问。"
+            ),
+        ),
+        # The platform's is not named to a company.
+        (
+            "platform",
+            "monthly_budget_exhausted",
+            "本月的模型额度不够继续分析，所以停止。请联系管理员，或等下个月再提问。",
+        ),
+    ],
+)
+def test_worker_handles_planner_budget_without_retry_or_publish(
+    monkeypatch, layer, code, summary
+):
     db = MagicMock()
     db.query.return_value.filter.return_value.all.return_value = []
     db.query.return_value.filter.return_value.first.return_value = None
@@ -77,7 +112,9 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
     monkeypatch.setattr(tasks, "_save_workflow_result", publish)
     retry = MagicMock(side_effect=AssertionError("budget exhaustion must not retry"))
     monkeypatch.setattr(tasks.process_analysis_task, "retry", retry)
-    planner = failing_planner(ModelBudgetExceeded("offline budget exhausted"))
+    planner = failing_planner(
+        ModelBudgetExceeded("offline budget exhausted", layer=layer)
+    )
 
     def run(question, user_id, **kwargs):
         return planner.run(AgentInput(question=question, user_id=user_id))
@@ -86,12 +123,11 @@ def test_worker_handles_planner_budget_without_retry_or_publish(monkeypatch):
     tasks.process_analysis_task.run(1)
     assert transition.call_count == 1
     assert transition.call_args.kwargs["task_status"] == "incomplete"
-    assert transition.call_args.kwargs["error_type"] == "model_budget_exhausted"
-    assert (
-        transition.call_args.kwargs["recovery_instruction"]
-        == "model_budget_exhausted_stop"
-    )
-    assert record.result_data["type"] == "model_budget_exhausted"
+    assert transition.call_args.kwargs["error_type"] == code
+    assert transition.call_args.kwargs["recovery_instruction"] == f"{code}_stop"
+    assert record.result_data["type"] == code
+    assert record.result_data["answer_result"]["reason_code"] == code
+    assert record.result_summary == summary
     assert "report" not in record.result_data
     publish.assert_not_called()
     retry.assert_not_called()

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from app.modules.knowledge.tool import RAGTool
+from app.modules.runtime.model_governance import MONTHLY_STOP_CODES
 from app.modules.runtime.tool_guard import is_infrastructure_failure, outcome_of_failure
 from app.modules.runtime.tools.errors import ERROR_CLASSES, ErrorClass, classify
 
@@ -104,6 +105,7 @@ def test_no_tool_failure_is_built_without_an_error_code():
         ("mcp_transport_unavailable", ErrorClass.INFRA),
         ("tool_budget_exhausted", ErrorClass.EXHAUSTED),
         ("task_cancelled", ErrorClass.TASK_STOP),
+        *((code, ErrorClass.TASK_STOP) for code in MONTHLY_STOP_CODES.values()),
     ],
 )
 def test_classify_reads_the_table(code, expected):
