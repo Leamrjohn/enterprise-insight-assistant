@@ -643,9 +643,8 @@ class SemanticReviewService:
                 )
             except ContextBudgetExceeded:
                 extended, extended_manifest = {}, None
-            if {k: v for k, v in extended.items() if k not in tried} == {
-                k: v for k, v in payload.items() if k not in tried
-            }:
+            # Inferences already let in count as well: memories may not touch them.
+            if {k: v for k, v in extended.items() if k != name} == payload:
                 shown.add(name)
                 system_prompt, payload, manifest = prompt, extended, extended_manifest
             else:
