@@ -337,10 +337,13 @@ def extend_task_budget_endpoint(
 def decline_task_budget_endpoint(
     conversation_id: int,
     task_id: int,
-    context: CurrentCompanyContext = Depends(get_current_company_context),
+    context: CurrentCompanyContext = Depends(require_analysis_permission),
     db: Session = Depends(get_db),
 ):
-    """W4-3 (#341): end a task that waits for budget with what it already has."""
+    """W4-3 (#341): end a task that waits for budget with what it already has.
+
+    That may still pay for one call, the unfinished explanation.
+    """
     try:
         resumed = resume_waiting_task_service(
             db,

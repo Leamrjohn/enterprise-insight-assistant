@@ -2,12 +2,17 @@
 
 from contextlib import nullcontext
 from copy import deepcopy
+from uuid import uuid4
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
 from app.core.settings import get_settings
+from app.main import app
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.repository import get_assistant_message_by_task_id
+from app.modules.identity.authentication import get_current_user
+from app.modules.identity.models import User
+from app.modules.organizations.models import CompanyMember
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
@@ -274,5 +279,36 @@ def test_a_monthly_cap_offers_and_adds_nothing(chat, monkeypatch) -> None:
     assert refused.status_code == 409
     assert "公司本月的模型额度" in refused.json()["detail"]
     asked.db.expire_all()
+    assert asked.task.status == "waiting_user"
+    assert asked.task.model_budget_snapshot == budget
+
+
+def test_only_the_member_who_asked_may_choose_and_only_with_analysis_rights(
+    chat,
+) -> None:
+    asked = chat()
+    budget = asked.work(BROKEN_OFF).model_budget_snapshot
+    own = asked.db.query(CompanyMember).filter_by(user_id=asked.task.user_id).one()
+    # So an added segment is always paid by the member the task belongs to.
+    colleague = User(name="colleague", api_key=f"colleague-{uuid4().hex}")
+    asked.db.add(colleague)
+    asked.db.flush()
+    asked.db.add(
+        CompanyMember(
+            company_id=own.company_id,
+            user_id=colleague.id,
+            role="owner",
+            status="approved",
+        )
+    )
+    asked.db.commit()
+    as_owner = app.dependency_overrides[get_current_user]
+    app.dependency_overrides[get_current_user] = lambda: colleague
+    assert [asked.choose(a) for a in ("extend", "decline")] == [404, 404]
+
+    app.dependency_overrides[get_current_user] = as_owner
+    own.role = "viewer"
+    asked.db.commit()
+    assert [asked.choose(a) for a in ("extend", "decline")] == [403, 403]
     assert asked.task.status == "waiting_user"
     assert asked.task.model_budget_snapshot == budget
