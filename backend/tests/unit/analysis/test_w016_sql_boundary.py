@@ -76,7 +76,10 @@ def test_an_order_number_keeps_its_digits_and_an_integer_phone_is_masked():
 
 def test_non_finite_values_become_null():
     rows = [(float("nan"), float("inf"), Decimal("NaN"), 1.5)]
-    assert _mask_sensitive_rows(rows) == [(None, None, None, 1.5)]
+    masked = _mask_sensitive_rows(rows)
+    assert masked == [(None, None, None, 1.5)]
+    assert masked.non_finite  # #270: these blanks are records, not missing ones
+    assert not _mask_sensitive_rows([(None, 1.5)]).non_finite
 
 
 @pytest.mark.parametrize(

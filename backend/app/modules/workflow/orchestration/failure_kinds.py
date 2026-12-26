@@ -39,6 +39,8 @@ NODE_FAILURE_KINDS: dict[str, FailureKind] = {
     "metric_contract_incomplete": "insufficient_evidence",
     "metric_contract_insufficient": "insufficient_evidence",
     "metric_contract_irrelevant": "insufficient_evidence",
+    # An answer, as knowledge_confirmed_none is; the router and coverage read the code.
+    "no_matching_records": "insufficient_evidence",
     # Knowledge side.
     "knowledge_invalid_output": "source_failed",
     "knowledge_retrieval_failed": "source_failed",

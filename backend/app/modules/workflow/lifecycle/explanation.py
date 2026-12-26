@@ -99,7 +99,8 @@ STOPS: dict[str, tuple[str, str]] = {
     "insufficient_evidence_empty_report": _NOT_ENOUGH,
     "insufficient_evidence_without_report": _NOT_ENOUGH,
     "workflow_failed": ("没有得到可以发布的结果，所以停止。", _MORE_EVIDENCE),
-    # Read from the journal: publication says workflow_failed for both.
+    # Without a kept answer publication says workflow_failed for both: read from
+    # the journal then.
     "planning_too_long": (
         "问题或对话太长，一次分析放不下，所以停止。",
         "请缩小问题范围后重新提问。",

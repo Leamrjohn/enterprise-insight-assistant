@@ -9,6 +9,7 @@ from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.analysis.action_loop import (
     ActionLoopAgent,
     build_knowledge_result_from_evidences,
+    only_empty_results,
 )
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.metrics.facts import (
@@ -23,6 +24,7 @@ from app.modules.runtime.model_governance import (
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
+from app.modules.workflow.orchestration.nodes._common import _no_records_update
 from app.modules.workflow.orchestration.nodes.planning_context import (
     planning_context,
 )
@@ -164,7 +166,21 @@ def _loop_step(state: WorkflowState, tools: Toolset) -> NodeStep:
                 checkpoint_patch={"stage": "planning"},
             ).model_dump(),
         }
-        if outcome.data_evidences:
+        # With documents the result stays "ready": its SQL marks suspected data for
+        # human review and is what the evidence review reads.
+        if not outcome.knowledge_evidences and only_empty_results(
+            outcome.data_evidences
+        ):
+            first = outcome.data_evidences[0]
+            update |= _no_records_update(
+                {
+                    "error": first["result_assessment"]["reason"],
+                    "attempts": {"action_loop": outcome.telemetry},
+                    "candidate": first,
+                },
+                {"stage": "querying_data"},
+            )
+        elif outcome.data_evidences:
             data_result = {
                 "status": "ready",
                 "evidence": outcome.data_evidences,

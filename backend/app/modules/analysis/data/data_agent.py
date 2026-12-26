@@ -475,6 +475,7 @@ class DataAgent(Agent):
                     rows=rows,
                     contract=candidate.query_contract,
                     catalog=self._snapshot_catalog,
+                    non_finite=bool((result.data or {}).get("non_finite")),
                 )
                 claim_assessment = assess_numeric_assertion(
                     candidate.query_contract.numeric_assertion
@@ -674,6 +675,7 @@ class DataAgent(Agent):
                 rows=rows,
                 contract=contract,
                 catalog=self._snapshot_catalog,
+                non_finite=bool((result.data or {}).get("non_finite")),
             )
             claim_assessment = assess_numeric_assertion(
                 contract.numeric_assertion if contract is not None else None,

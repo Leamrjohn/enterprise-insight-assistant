@@ -5,7 +5,6 @@ plan.requested_output_mode / analysis_depth alignment, and static fallback."""
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -20,9 +19,9 @@ from app.modules.analysis.action_loop import ActionLoopAgent
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Toolset
-from app.modules.reporting.composer import compose_report
+from app.modules.reporting.composer import NO_MATCHING_RECORDS, compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
-from app.modules.reporting.schemas import has_gaps
+from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ACTION_LOOP_NODE_NAME,
@@ -31,9 +30,15 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     compute_action_loop_budget,
 )
+from app.modules.workflow.lifecycle.publication import (
+    answer_result,
+    decide_completion,
+)
 from app.modules.workflow.orchestration import graph as graph_module
 from app.modules.workflow.orchestration import toolsets
 from app.modules.workflow.orchestration.nodes import action_loop as action_loop_node_mod
+from app.modules.workflow.orchestration.nodes.reviewer import _reviewer_node
+from app.modules.workflow.orchestration.nodes.smart_router import _smart_router_node
 
 CATALOG = SnapshotCatalog(
     tables={
@@ -43,6 +48,8 @@ CATALOG = SnapshotCatalog(
         "customers": frozenset({"id", "region_code", "tier"}),
     },
     joins=frozenset({("sales_orders", "customer_id", "customers", "id")}),
+    # As in the business database; #270: a blank total proves "no records" only then.
+    not_null_columns=frozenset({("sales_orders", "total_amount")}),
 )
 
 
@@ -444,6 +451,32 @@ def test_early_stop_with_partial_evidence_forces_partial_report_with_limitation(
     assert any(lim["code"] == "action_loop_incomplete" for lim in report["limitations"])
 
 
+def test_the_loop_does_not_keep_a_stored_nan_as_no_records():
+    blank = {"columns": ["销售额"], "rows": [[None]], "non_finite": True}
+    gateway = _ScriptedGateway(
+        [
+            ToolChatResponse(None, (ToolCall("c1", "run_sql", _sql_args()),)),
+            ToolChatResponse("放弃"),
+        ]
+    )
+    outcome = ActionLoopAgent(
+        tools=Toolset.of(
+            _FakeTool("sql_query", lambda _p: ToolOutput(success=True, data=blank))
+        ),
+        snapshot_catalog=CATALOG,
+        gateway=gateway,
+        sleep=lambda _s: None,
+    ).run(
+        question="2025年8月销售额及原因",
+        user_id=7,
+        company_id=3,
+        document_ids=[],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+    assert outcome.data_evidences == []
+
+
 def test_a_confirmed_empty_result_the_loop_hands_over_is_not_a_fact(monkeypatch):
     """W2-1: the report must not state "区域为华东，销售额未返回" as a fact."""
     one_round = get_settings().model_copy(update={"action_loop_max_rounds": 1})
@@ -460,9 +493,7 @@ def test_a_confirmed_empty_result_the_loop_hands_over_is_not_a_fact(monkeypatch)
     )
     outcome = ActionLoopAgent(
         tools=Toolset.of(sql_tool),
-        snapshot_catalog=replace(
-            CATALOG, not_null_columns=frozenset({("sales_orders", "total_amount")})
-        ),
+        snapshot_catalog=CATALOG,
         gateway=_ScriptedGateway(
             [ToolChatResponse(None, (ToolCall("c1", "run_sql", json.dumps(args)),))]
         ),
@@ -485,6 +516,197 @@ def test_a_confirmed_empty_result_the_loop_hands_over_is_not_a_fact(monkeypatch)
     )
     assert report.confirmed_facts == []
     assert report.data_evidence == []
+
+
+# --- 4b. #272: only "no records" and no documents -> the fixed route's answer -----
+
+_EMPTY = ToolOutput(success=True, data={"columns": ["销售额"], "rows": [[None]]})
+_FOUND = ToolOutput(success=True, data={"columns": ["销售额"], "rows": [[50000]]})
+_UNREADABLE = ToolOutput(success=True, data={"columns": ["其他"], "rows": [[1]]})
+_DOWN = ToolOutput(success=False, error="连不上", error_code="business_db_unavailable")
+
+
+def _query(call_id: str, month: int = 8) -> ToolChatResponse:
+    sql = _sql_args().replace("2025-09-01", f"2025-{month + 1:02}-01")
+    sql = sql.replace("2025-08-01", f"2025-{month:02}-01")
+    return ToolChatResponse(None, (ToolCall(call_id, "run_sql", sql),))
+
+
+def _finish(evidence_ids: list[str], chunk_ids: list[int]) -> ToolChatResponse:
+    args = {
+        "resolved_question": "2025年8月销售额是多少",
+        "selected_evidence_ids": evidence_ids,
+        "cited_chunk_ids": chunk_ids,
+        "knowledge_answer": "8月进行了渠道调整。" if chunk_ids else None,
+        "requested_output_mode": "auto",
+        "analysis_depth": "point",
+        "reason": "已查询",
+    }
+    return ToolChatResponse(
+        None, (ToolCall("done", "finish_analysis", json.dumps(args)),)
+    )
+
+
+def _loop_state(monkeypatch, responses, results, **settings) -> dict[str, Any]:
+    """The workflow state after the real loop ran on these model and tool replies."""
+    monkeypatch.setattr(
+        "app.modules.analysis.action_loop.runtime_settings",
+        lambda: get_settings().model_copy(update=settings),
+    )
+    monkeypatch.setattr(
+        "app.modules.analysis.action_loop.get_model_gateway",
+        lambda: _ScriptedGateway(responses),
+    )
+    monkeypatch.setattr(
+        action_loop_node_mod.SnapshotCatalog, "from_snapshot", lambda _s: CATALOG
+    )
+    monkeypatch.setattr(action_loop_node_mod, "_frozen_document_titles", lambda _s: [])
+    replies = list(results)
+    chunk = {"chunk_id": 101, "document_id": 9, "content": "8月进行了渠道调整。"}
+    tools = Toolset.of(
+        _FakeTool("sql_query", lambda _p: replies.pop(0)),
+        _FakeTool(
+            "rag_search",
+            lambda _p: ToolOutput(success=True, data={"evidences": [chunk]}),
+        ),
+    )
+    state: dict[str, Any] = {
+        "question": "2025年8月销售额是多少",
+        "user_id": 7,
+        "company_id": 3,
+        "document_ids": [9],
+        "tool_runtime": object(),
+        "schema_catalog": {},
+        "business_data_source": object(),
+        "semantic_review_enabled": False,
+    }
+    step = action_loop_node_mod._loop_step(state, tools)  # type: ignore[arg-type]
+    return {**state, **step.update}
+
+
+def _published(state: dict[str, Any]):
+    """Reviewer, router and the publication decision, as the task runs them."""
+    state = {**state, **_reviewer_node(state).update}  # type: ignore[arg-type]
+    state.update(_smart_router_node(state).update)  # type: ignore[arg-type]
+    report = FinalAnalysisReport.model_validate(state["review_result"]["report"])
+    inputs = {
+        "report": report,
+        "data_result": state["data_result"],
+        "knowledge_result": state.get("knowledge_result"),
+    }
+    terminal = state["terminal_result"]
+    decision = decide_completion(
+        final_answer=state["final_answer"],
+        terminal_outcome=terminal["outcome"],
+        terminal_reason=terminal["reason"],
+        review_status=state["review_result"]["review_status"],
+        company_id=3,
+        **inputs,
+    )
+    answer = answer_result(decision=decision, outcome=terminal["outcome"], **inputs)
+    return state, report, decision, answer
+
+
+def test_only_empty_results_without_documents_answer_no_records(monkeypatch):
+    state = _loop_state(
+        monkeypatch,
+        [_query("c1"), _query("c2", month=7), _finish(["E1", "E2"], [])],
+        [_EMPTY, _EMPTY],
+    )
+    data = state["data_result"]
+    assert (data["status"], data["error_code"]) == (
+        "insufficient_evidence",
+        "no_matching_records",
+    )
+    assert state["data_outcome"]["status"] == "no_matching_records"
+    assert "2025-08-01" in data["candidate"]["sql"]
+    # The fixed route's shape, key for key.
+    assert set(data) == {"status", "error_code", "error", "attempts", "candidate"}
+
+    state, report, decision, answer = _published(state)
+
+    assert state["final_answer"] == NO_MATCHING_RECORDS
+    assert report.executive_summary == NO_MATCHING_RECORDS
+    assert report.confirmed_facts == []
+    assert state["review_result"]["answer_validation"]["numbers_valid"] is True
+    assert state["routing_action"] == "stop"
+    # Partial, never a full answer: the same as the fixed route.
+    assert decision.publication == "published_partial"
+    assert answer == {"kind": "confirmed_none", "reason_code": "no_matching_records"}
+
+
+@pytest.mark.parametrize(
+    ("responses", "results", "statuses"),
+    [
+        (
+            [_query("c1"), _query("c2", month=7), _finish(["E1", "E2"], [])],
+            [_EMPTY, _FOUND],
+            ["no_matching_records", "supported"],
+        ),
+        (
+            [
+                _query("c1"),
+                ToolChatResponse(
+                    None, (ToolCall("c2", "search_documents", '{"query": "渠道"}'),)
+                ),
+                _finish(["E1"], [101]),
+            ],
+            [_EMPTY],
+            ["no_matching_records"],
+        ),
+    ],
+    ids=["another result has rows", "documents are cited"],
+)
+def test_other_evidence_keeps_every_result(monkeypatch, responses, results, statuses):
+    """The stored SQL is what marks suspected data for human review."""
+    data = _loop_state(monkeypatch, responses, results)["data_result"]
+
+    assert data["status"] == "ready"
+    assert [e["result_assessment"]["status"] for e in data["evidence"]] == statuses
+
+
+def test_a_loop_out_of_rounds_says_no_records_but_never_in_full(monkeypatch):
+    state = _loop_state(monkeypatch, [_query("c1")], [_EMPTY], action_loop_max_rounds=1)
+    state, report, decision, _answer = _published(state)
+
+    assert state["final_answer"] == NO_MATCHING_RECORDS
+    assert "action_loop_incomplete" in {item.code for item in report.limitations}
+    assert decision.publication == "published_partial"
+
+
+@pytest.mark.parametrize(
+    ("second", "outcome", "code"),
+    [
+        (_DOWN, "failed", "business_db_unavailable"),
+        (_UNREADABLE, "insufficient_evidence", "max_rounds"),
+    ],
+    ids=["the database went down", "a result could not be judged"],
+)
+def test_an_interrupted_loop_does_not_claim_no_records(
+    monkeypatch, second, outcome, code
+):
+    """W2-1's rule for the fixed route: then only the model may say "no records"."""
+    state = _loop_state(
+        monkeypatch,
+        [_query("c1"), _query("c2", month=7)],
+        [_EMPTY, second],
+        action_loop_max_rounds=2,
+    )
+
+    assert "data_result" not in state
+    assert state["terminal_result"]["outcome"] == outcome
+    assert state["terminal_result"]["error_code"] == code
+    assert NO_MATCHING_RECORDS not in state["final_answer"]
+
+
+def test_a_loop_that_ran_no_query_does_not_claim_no_records(monkeypatch):
+    look = ToolCall("c1", "describe_table", '{"tables": ["customers"]}')
+    state = _loop_state(
+        monkeypatch, [ToolChatResponse(None, (look,))], [], action_loop_max_rounds=1
+    )
+
+    assert "data_result" not in state
+    assert state["terminal_result"]["error_code"] == "max_rounds"
 
 
 # --- 5. Gateway unsupported -> clean fallback to static planner_node ------------
