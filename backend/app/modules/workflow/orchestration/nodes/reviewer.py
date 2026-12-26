@@ -137,6 +137,9 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
             next_node="smart_router_node",
             update=update,
         )
+    # #236: result_data does not keep this code; the worker log does.
+    error_code = result.error_code or "reviewer_failed"
+    logger.warning("Reviewer failed", extra={"error_code": error_code})
     return NodeStep(
         next_node="smart_router_node",
         update={
@@ -148,7 +151,7 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
                     else stop_status(result.error_code)
                 ),
                 output={},
-                error_code=result.error_code or "reviewer_failed",
+                error_code=error_code,
                 retry_hint="retry" if result.retryable else "stop",
                 checkpoint_patch={"stage": "composing_report"},
             ).model_dump(),

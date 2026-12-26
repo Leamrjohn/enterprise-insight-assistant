@@ -5,7 +5,6 @@ import json
 import pytest
 from app.modules.reporting.composer import compose_report
 from app.modules.reporting.inference import InferenceDraft, attach_inferences
-from app.modules.reporting.numeric_validation import numbers_backed_by
 from app.modules.reporting.placeholders import (
     LIST_MARK,
     PLACEHOLDER,
@@ -259,8 +258,3 @@ def test_a_cause_copies_the_passage_it_cites():
     assert _attach(statement="费用上调三成", citation_chunk_ids=[7])
     assert not _attach(statement="费用上调三成")
     assert not _attach(statement="费用上调四成", citation_chunk_ids=[7])
-
-
-def test_the_new_check_is_needed():
-    # What the check before publication lets through on its own: it reads digits only.
-    assert numbers_backed_by("约三成客户", ["没有数字"])

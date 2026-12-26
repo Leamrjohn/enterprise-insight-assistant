@@ -186,7 +186,7 @@ def read_quantities(text: str) -> tuple[Quantity, ...]:
                 Decimal(number)
                 if re.fullmatch(r"\d+(?:\.\d+)?", number)
                 else _chinese_value(number)
-                if number[0] not in "0123456789."
+                if number[0] != "." and not number[0].isdecimal()
                 else None
             )
             add(value, "%" if percent[1] == "百" else "‰", start, end, end)

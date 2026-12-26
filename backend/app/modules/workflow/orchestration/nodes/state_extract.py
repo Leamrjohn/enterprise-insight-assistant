@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from app.core.gateway.factory import get_model_gateway
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.conversations.state_extractor import extract_state_update
-from app.modules.conversations.state_update import apply_update
+from app.modules.conversations.state_update import apply_update, mark_read
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.runtime.model_tiers import gateway_for
@@ -54,6 +54,10 @@ def _state_extract_node(state: WorkflowState) -> NodeStep:
     new_state, rejected = apply_update(
         frozen["state"], extraction.updates, [*history, current]
     )
+    if extraction.error is None:
+        new_state = mark_read(
+            new_state, extraction.updates, rejected, current, history=history
+        )
     return NodeStep(
         next_node=_route_after_state_extract(state),
         update={

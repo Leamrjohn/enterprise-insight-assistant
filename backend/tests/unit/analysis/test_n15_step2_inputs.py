@@ -4,7 +4,10 @@ import json
 from types import SimpleNamespace
 
 from app.modules.analysis.action_loop import _history_texts
-from app.modules.analysis.planner.planning import build_planning_repair_prompt
+from app.modules.analysis.planner.planning import (
+    _standing_constraints_note,
+    build_planning_repair_prompt,
+)
 from app.modules.conversations.state import empty_state
 from app.modules.conversations.state_update import apply_update
 from app.modules.reporting.semantic_review_service import _review_history
@@ -60,6 +63,16 @@ def test_the_repair_prompt_explains_the_standing_requests():
             "那8月呢？", STANDING, json.dumps({"action": "analyze"}), error
         )
     assert "standing_constraints 是用户更早提出" in prompt
+
+
+def test_a_request_beside_the_state_says_which_of_the_two_wins():
+    # #266: the state may be older than a request it missed.
+    held = {"constraints": {"region": {"value": "华东", "source_message_id": 1}}}
+    rule = "id 更大的要求与某一项冲突时"
+    both = _standing_constraints_note({**STANDING, "conversation_state": held})
+    assert rule in both
+    for state in ({}, {"conversation_state": empty_state()}):
+        assert rule not in _standing_constraints_note({**STANDING, **state})
 
 
 def test_the_scope_analysed_becomes_the_subject():
