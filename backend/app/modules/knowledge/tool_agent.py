@@ -21,7 +21,9 @@ from app.modules.knowledge.agent import (
     CONFIRMED_FACTS_DATA_NOTE,
     CONFIRMED_FACTS_RULES,
     KnowledgeAgent,
+    _ref,
     _shown_facts,
+    ready_data,
 )
 from app.modules.knowledge.analysis_result import AnalysisCitation, QuotedCitation
 from app.modules.knowledge.number_check import NumberCheck
@@ -306,6 +308,25 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
             )
         return prompt
 
+    def _answer_from_found(
+        self, input: AgentInput, session: _KnowledgeToolSession
+    ) -> AgentOutput | None:
+        """#251: the fixed route's answer from what was found before a tool went
+        down; None without a cited one, as the outage may be why."""
+        if not session.retrieved:
+            return None
+        refs = [_ref(evidence) for evidence in session.retrieved.values()]
+        data = ready_data(session.brief.question, refs, session.retrieved)
+        output = self._search_and_answer(input, ToolOutput(success=True, data=data))
+        if not output.evidence:
+            return None
+        output.attempts = {
+            **session.attempts,
+            **(output.attempts or {}),
+            "search_interrupted": True,
+        }
+        return output
+
     def run(self, input: AgentInput) -> AgentOutput:
         if input.context.get("feedback"):
             return super().run(input)
@@ -353,6 +374,10 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
             session.attempts["switched_from"] = session.switched_from
         if session.final is not None:
             return session.final
+        if loop.stop_reason == "unavailable":
+            answered = self._answer_from_found(input, session)
+            if answered is not None:
+                return answered
         if loop.stop_reason in ("denied", "exhausted", "unavailable"):
             failure = session.failure
             return AgentOutput(

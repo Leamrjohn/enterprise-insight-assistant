@@ -82,6 +82,26 @@ def _ref(evidence: dict) -> EvidenceRef:
     return EvidenceRef(**{key: evidence[key] for key in known & evidence.keys()})
 
 
+def ready_data(
+    question: str,
+    refs: list[EvidenceRef],
+    retrieved: dict[int, dict],
+    room: int = EVIDENCE_MAX_CHARS,
+) -> dict:
+    """What a search returns when ready, for passages that several searches found."""
+    fitted = fit_evidences(question, refs, room)
+    system_prompt, user_prompt, allowed = build_prompt(question, fitted, room)
+    return {
+        "status": "ready",
+        "evidences": [
+            {**retrieved[ref.chunk_id], "content": ref.content} for ref in fitted
+        ],
+        "system_prompt": system_prompt,
+        "user_prompt": user_prompt,
+        "allowed_chunk_ids": sorted(allowed),
+    }
+
+
 def _by_point(
     points: dict[int, str], sentences: Iterable[CheckedSentence], answer: str
 ) -> list[dict] | None:
@@ -274,29 +294,29 @@ class KnowledgeAgent(Agent):
                 known = chosen.get(ref.chunk_id)
                 if known is None or len(ref.content) > len(known.content):
                     chosen[ref.chunk_id] = ref
-        question = parameters["question"]
-        fitted = fit_evidences(question, list(chosen.values()), room)
-        system_prompt, user_prompt, allowed = build_prompt(question, fitted, room)
         retrieved = {e["chunk_id"]: e for _, evidences in found for e in evidences}
+        ready = ready_data(
+            parameters["question"], list(chosen.values()), retrieved, room
+        )
         return ToolOutput(
             success=True,
             data={
                 **notes,
-                "status": "ready",
-                "evidences": [
-                    {**retrieved[ref.chunk_id], "content": ref.content}
-                    for ref in fitted
-                ],
-                "system_prompt": system_prompt,
-                "user_prompt": user_prompt,
-                "allowed_chunk_ids": sorted(allowed),
+                **ready,
                 # "The documents say nothing" needs every point's passages read.
-                "incomplete": len(found) < len(points) or allowed != set(retrieved),
+                "incomplete": len(found) < len(points)
+                or set(ready["allowed_chunk_ids"]) != set(retrieved),
             },
         )
 
     def run(self, input: AgentInput) -> AgentOutput:
         """执行知识检索"""
+        return self._search_and_answer(input)
+
+    def _search_and_answer(
+        self, input: AgentInput, found: ToolOutput | None = None
+    ) -> AgentOutput:
+        """With ``found``, answers from that result instead of searching."""
         feedback = input.context.get("feedback") or {}
         same_scope_retry = (
             feedback.get("target") == "knowledge"
@@ -320,7 +340,7 @@ class KnowledgeAgent(Agent):
             room = EVIDENCE_MAX_CHARS - len(points_rule) - len(listed)
             result = self._search_points(points, parameters, room)
         else:
-            result = self._tools.call("rag_search", parameters)
+            result = found or self._tools.call("rag_search", parameters)
         if not result.success:
             return AgentOutput(
                 success=False,
