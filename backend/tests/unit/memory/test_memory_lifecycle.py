@@ -23,7 +23,9 @@ from app.modules.memory.service import (
 from app.modules.memory.sources import MemorySource
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
+from app.tool_service import writes
 from fastapi.testclient import TestClient
 
 
@@ -494,3 +496,47 @@ def test_api_cannot_write_memory_content(world, api):
     )
     assert response.status_code == 200
     assert memory.content == {"confirmed_facts": [{"statement": "x"}]}
+
+
+def _vector_requests(db, memory) -> int:
+    return (
+        db.query(AnalysisTaskOutboxEvent)
+        .filter_by(
+            task_id=memory.source_task_id, event_type="memory.embedding_requested"
+        )
+        .count()
+    )
+
+
+@pytest.mark.parametrize(
+    ("decision", "embedding", "requests"),
+    [("restore", None, 1), ("restore", [1.0] + [0.0] * 383, 0), ("revoke", None, 0)],
+)
+def test_api_review_asks_for_a_vector_only_when_one_is_missing(
+    world, api, decision, embedding, requests
+):
+    """#365."""
+    memory = world.add("x", status="flagged", embedding=embedding)
+    response = api(world.owner).post(
+        f"/memories/{memory.id}/review", json={"decision": decision, "reason": "r"}
+    )
+    assert response.status_code == 200
+    assert _vector_requests(world.db, memory) == requests
+
+
+def test_undoing_a_write_asks_for_the_restored_memorys_vector(world):
+    """#365: the new memory is revoked, the one it replaced comes back."""
+    old = world.add("old", status="superseded")
+    new = world.add("new")
+    old.superseded_by_id = new.id
+    world.db.flush()
+
+    writes.undo_write_memory(
+        world.db,
+        SimpleNamespace(
+            result={"memory_id": new.id, "created": True, "superseded_ids": [old.id]},
+            actor_id=world.owner.id,
+        ),
+    )
+    assert _vector_requests(world.db, old) == 1
+    assert _vector_requests(world.db, new) == 0

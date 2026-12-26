@@ -10,6 +10,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from app.db.clock import database_now
+from app.modules.memory.models import AnalysisMemory
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
@@ -72,6 +73,14 @@ def create_conversation_summary_event(db: Session, *, task_id: int) -> None:
 def create_memory_embedding_event(db: Session, *, task_id: int) -> None:
     """Request the vector in the transaction that saves the task's memory (#243)."""
     _create_follow_up_event(db, task_id=task_id, event_type=MEMORY_EMBEDDING_REQUESTED)
+
+
+def request_missing_memory_vector(db: Session, memory: AnalysisMemory) -> None:
+    """#365: the worker skips a memory that is not active and settles its event,
+    so ask again, in the same transaction, when one is made active without a vector.
+    """
+    if memory.status == "active" and memory.embedding is None:
+        create_memory_embedding_event(db, task_id=memory.source_task_id)
 
 
 def publish_analysis_task_event(

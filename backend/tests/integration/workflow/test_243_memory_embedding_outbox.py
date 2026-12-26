@@ -16,6 +16,7 @@ from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
+from app.tool_service import writes
 from tests.integration.workflow.test_w04_timeout_recover import (
     company_task,  # noqa: F401
 )
@@ -164,6 +165,24 @@ def test_a_vector_leaves_the_call_of_a_running_summary_alone(ct, embedder):
     ct.db.expire_all()
     assert call.billing_status == "reserved"
     assert (ct.db.get(AnalysisTask, ct.id).model_budget_usage or {}) == before
+
+
+def test_a_memory_forgotten_before_its_vector_gets_one_when_restored(ct, embedder):
+    """#365: the first request was settled while the memory was not active."""
+    user_id = _publish(ct).user_id
+    memory = _memory(ct)
+    memory_service.forget_memory(ct.db, memory, actor_user_id=user_id, reason="x")
+    ct.db.commit()
+    assert _run(ct) == "skipped"
+
+    operation = SimpleNamespace(
+        result={"memory_id": memory.id, "previous_status": "active"},
+        actor_id=user_id,
+    )
+    writes.undo_forget(ct.db, operation)
+    ct.db.commit()
+    assert _run(ct) == "saved"
+    assert list(_memory(ct).embedding) == VECTOR
 
 
 def test_a_vector_that_keeps_crashing_stops(ct, embedder):

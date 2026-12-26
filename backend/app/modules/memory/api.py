@@ -33,7 +33,7 @@ from app.modules.organizations.access import (
     require_admin,
 )
 from app.modules.reviews.service import readable_tasks
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 from sqlalchemy.orm import Session
 
@@ -299,6 +299,7 @@ def flag(
 def review(
     memory_id: int,
     request: ReviewRequest,
+    app_request: Request,
     context: CurrentCompanyContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -316,6 +317,7 @@ def review(
         )
     except MemoryTransitionError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+    app_request.app.state.request_missing_memory_vector(db, memory)
     db.commit()
     return memory
 
