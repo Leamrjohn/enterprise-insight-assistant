@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Any
@@ -1491,6 +1492,34 @@ def record_model_call(
     record.billing_status = billing_status
     record.settled_at = database_now(scope.db)
     scope.db.commit()
+
+
+def mark_interrupted_calls_unknown(
+    db: Session, *, task: AnalysisTask, now: datetime, **calls: Any
+) -> None:
+    """Settle the matching calls a dead worker left reserved.
+
+    They may have been billed, so what they reserved stays charged.
+    The caller holds the task's row lock and commits.
+    """
+    unsettled = (
+        db.query(ModelCallRecord)
+        .filter_by(task_id=task.id, billing_status="reserved", **calls)
+        .with_for_update()
+        .all()
+    )
+    if not unsettled:
+        return
+    usage = dict(task.model_budget_usage or {})
+    usage["unknown_cost_calls"] = int(usage.get("unknown_cost_calls", 0)) + len(
+        unsettled
+    )
+    task.model_budget_usage = usage
+    for call in unsettled:
+        call.billing_status = "unknown"
+        call.result_category = "unknown"
+        call.error_code = "execution_lease_expired_before_settlement"
+        call.settled_at = now
 
 
 def prompt_provenance(
