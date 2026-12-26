@@ -34,6 +34,20 @@ NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
 NO_MATCHING_RECORDS = "经营数据已查询，本次查询范围内没有找到匹配的记录。"
 
 
+def every_result_empty(data_result: dict) -> bool:
+    """Queries ran and every one of them matched nothing, without the error code: the
+    action loop hands over such results as "ready" when documents came along."""
+    evidence = data_result.get("evidence") or []
+    return (
+        data_result.get("status") == "ready"
+        and bool(evidence)
+        and all(
+            (item.get("result_assessment") or {}).get("status") == "no_matching_records"
+            for item in evidence
+        )
+    )
+
+
 def render_evidence_purpose(purpose: object) -> str:
     """Compatibility export for existing Reviewer rendering."""
     return _render_evidence_purpose(purpose)

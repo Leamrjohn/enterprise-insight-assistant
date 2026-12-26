@@ -5,6 +5,7 @@ plan.requested_output_mode / analysis_depth alignment, and static fallback."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,6 +23,7 @@ from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Tool
 from app.modules.reporting.composer import NO_MATCHING_RECORDS, compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
+from app.modules.reporting.semantic_review import EvidenceSemanticReview
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ACTION_LOOP_NODE_NAME,
@@ -32,7 +34,9 @@ from app.modules.runtime.model_governance import (
 )
 from app.modules.workflow.lifecycle.publication import (
     answer_result,
+    approved_decision,
     decide_completion,
+    report_has_answer,
 )
 from app.modules.workflow.orchestration import graph as graph_module
 from app.modules.workflow.orchestration import toolsets
@@ -584,7 +588,7 @@ def _loop_state(monkeypatch, responses, results, **settings) -> dict[str, Any]:
     return {**state, **step.update}
 
 
-def _published(state: dict[str, Any]):
+def _published(state: dict[str, Any], **policy):
     """Reviewer, router and the publication decision, as the task runs them."""
     state = {**state, **_reviewer_node(state).update}  # type: ignore[arg-type]
     state.update(_smart_router_node(state).update)  # type: ignore[arg-type]
@@ -602,6 +606,7 @@ def _published(state: dict[str, Any]):
         review_status=state["review_result"]["review_status"],
         company_id=3,
         **inputs,
+        **policy,
     )
     answer = answer_result(decision=decision, outcome=terminal["outcome"], **inputs)
     return state, report, decision, answer
@@ -686,6 +691,99 @@ def test_empty_results_beside_documents_are_said_too(monkeypatch):
     assert report.document_findings
     assert decision.publication == "published_partial"
     assert answer["kind"] == "partial_answer"
+
+
+_SEARCH = ToolChatResponse(
+    None, (ToolCall("c3", "search_documents", '{"query": "渠道"}'),)
+)
+
+
+def _documents_dropped(monkeypatch, responses, results, **settings) -> dict[str, Any]:
+    """The loop's state, with an evidence review that will reject its documents."""
+    review = EvidenceSemanticReview(verdict="partial", reason="资料没有回答该问题。")
+    monkeypatch.setattr(
+        "app.modules.reporting.reviewer_agent.SemanticReviewService",
+        lambda: SimpleNamespace(review_evidence=lambda **_k: review),
+    )
+    state = _loop_state(monkeypatch, responses, results, **settings)
+    assert state["data_result"]["status"] == "ready"
+    return {**state, "semantic_review_enabled": True}
+
+
+def test_empty_results_whose_documents_were_dropped_confirm_none(monkeypatch):
+    """Issue #393: the same as the fixed route, published no more than before."""
+    state = _documents_dropped(
+        monkeypatch,
+        [_query("c1"), _query("c2", month=7), _SEARCH, _finish(["E1", "E2"], [101])],
+        [_EMPTY, _EMPTY],
+    )
+    done, report, decision, answer = _published(state)
+
+    assert done["final_answer"].startswith(NO_MATCHING_RECORDS)
+    assert report.executive_summary == NO_MATCHING_RECORDS
+    assert not report.document_findings and not report.complete
+    # Never a new plan: a failed one could then publish what was not before (#256).
+    assert done["routing_action"] == "stop"
+    assert decision.task_status == "completed"
+    assert decision.publication == "published_partial"
+    assert answer == {"kind": "confirmed_none", "reason_code": "no_matching_records"}
+
+    # The gates before it are untouched.
+    _, _, failed, answer = _published(
+        state, deterministic_validation={"status": "failed"}
+    )
+    assert failed.publication == "not_published"
+    assert answer["kind"] == "cannot_answer"
+    _, _, held, answer = _published(state, review_policy="strict", render_mode="report")
+    assert held.publication == "awaiting_human_review"
+    assert answer is None
+    approved = approved_decision(
+        report,
+        done["data_result"],
+        done["knowledge_result"],
+        review_status=done["review_result"]["review_status"],
+        terminal_reason=done["terminal_result"]["reason"],
+    )
+    assert approved == decision
+
+    # A data result that failed confirms nothing, whatever evidence it carries.
+    failed_data = {**done["data_result"], "status": "failed"}
+    assert not report_has_answer(report, failed_data, done["knowledge_result"])
+
+
+@pytest.mark.parametrize(
+    ("responses", "results", "settings", "kind"),
+    [
+        (
+            [
+                _query("c1"),
+                _query("c2", month=7),
+                _SEARCH,
+                _finish(["E1", "E2"], [101]),
+            ],
+            [_EMPTY, _FOUND],
+            {},
+            "partial_answer",
+        ),
+        (
+            [_query("c1"), _SEARCH],
+            [_EMPTY],
+            {"action_loop_max_rounds": 2},
+            "cannot_answer",
+        ),
+    ],
+    ids=["one has rows", "cut short"],
+)
+def test_dropped_documents_alone_do_not_confirm_none(
+    monkeypatch, responses, results, settings, kind
+):
+    state = _documents_dropped(monkeypatch, responses, results, **settings)
+    state, report, decision, answer = _published(state)
+
+    assert NO_MATCHING_RECORDS not in state["final_answer"]
+    assert report.executive_summary != NO_MATCHING_RECORDS
+    assert decision.publication == "published_partial"
+    assert answer["kind"] == kind
 
 
 def test_a_loop_out_of_rounds_says_no_records_but_never_in_full(monkeypatch):
