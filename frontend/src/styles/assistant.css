@@ -261,6 +261,10 @@
   border-radius: 18px;
   border: 1px solid var(--v3-border-soft);
   background: #fbfcfe;
+}
+
+.v3-report-card,
+.v3-report-announce {
   display: flex;
   flex-direction: column;
   gap: 14px;
