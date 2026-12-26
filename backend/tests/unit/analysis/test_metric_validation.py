@@ -1,3 +1,4 @@
+from dataclasses import replace
 from itertools import combinations
 from types import SimpleNamespace
 
@@ -1515,3 +1516,146 @@ def test_legitimate_two_stage_and_outer_join_queries_pass(
     assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
 
     assert assessment.status == "supported", assessment.reason
+
+
+_REGION_CATALOG = replace(
+    DEMO_CATALOG,
+    tables={**DEMO_CATALOG.tables, "regions": frozenset({"code"})},
+    joins=_DEMO_FOREIGN_KEYS | {("customers", "region_code", "regions", "code")},
+)
+_LEFT_C = "LEFT JOIN customers c ON c.id = o.customer_id"
+_LEFT_S = "LEFT JOIN shipments s ON s.order_id = o.id"
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (_REV, f"{_S} {_LEFT_C} {_LEFT_S} WHERE {_W}"),
+        (
+            _REV,
+            (
+                "SELECT c.region_code, m.id, SUM(o.total_amount) FROM sales_orders o"
+                f" {_LEFT_C} LEFT JOIN employees m ON m.id = o.sales_rep_id"
+                f" WHERE {_W} GROUP BY c.region_code, m.id"
+            ),
+        ),
+        (
+            _REV,
+            f"{_S} {_LEFT_C} LEFT JOIN regions r ON r.code = c.region_code WHERE {_W}",
+        ),
+        (
+            _REV,
+            (
+                f"{_S} {_LEFT_C} LEFT JOIN regions r ON r.code = c.region_code"
+                f" {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+        (
+            _CNT,
+            f"{_K} {_LEFT_C} LEFT JOIN invoices iv ON iv.order_id = o.id WHERE {_W}",
+        ),
+        (
+            _GROSS[0],
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity)"
+                " FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id"
+                f" LEFT JOIN products p ON p.id = i.product_id {_LEFT_C} {_LEFT_S}"
+                f" WHERE {_W}"
+            ),
+        ),
+        (
+            _CNT,
+            (
+                "WITH t AS (SELECT o.id, o.customer_id, o.sales_rep_id"
+                f" FROM sales_orders o WHERE {_W})"
+                " SELECT c.region_code, COUNT(t.id) FROM t"
+                " LEFT JOIN customers c ON c.id = t.customer_id"
+                " LEFT JOIN employees m ON m.id = t.sales_rep_id GROUP BY c.region_code"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount) FROM shipments s"
+                " RIGHT JOIN (customers c RIGHT JOIN sales_orders o"
+                f" ON c.id = o.customer_id) ON s.order_id = o.id WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"{_S} LEFT JOIN (customers c JOIN regions r ON r.code = c.region_code)"
+                f" ON c.id = o.customer_id {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"{_S} LEFT JOIN (SELECT MAX(id) AS m FROM customers) t ON TRUE"
+                f" {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+    ],
+    ids=[
+        "customer_then_shipment",
+        "two_dimensions_grouped",
+        "order_customer_region_chain",
+        "chain_then_shipment",
+        "count_with_two_left_joins",
+        "gross_profit_with_three_left_joins",
+        "count_cte_with_two_left_joins",
+        "two_right_joins",
+        "inner_join_inside_the_optional_side",
+        "one_row_subquery_then_shipment",
+    ],
+)
+def test_consecutive_outer_joins_along_keys_pass(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=_REGION_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "joins",
+    [
+        f"{_LEFT_C} LEFT JOIN sales_order_items i ON i.order_id = o.id",
+        f"LEFT JOIN sales_order_items i ON i.order_id = o.id {_LEFT_C}",
+        # The first ON matches one employee at most, yet every employee's row stays.
+        (
+            "JOIN employees m ON TRUE LEFT JOIN customers c"
+            f" ON c.id = o.customer_id AND c.account_manager_id = m.id {_LEFT_S}"
+        ),
+        (
+            f"JOIN invoices iv ON TRUE {_LEFT_C}"
+            " FULL JOIN shipments s ON s.order_id = o.id AND iv.order_id = s.order_id"
+        ),
+        (
+            "LEFT JOIN ((customers c JOIN employees m ON TRUE)"
+            " LEFT JOIN crm_notes n ON n.customer_id = c.id AND n.employee_id = m.id)"
+            f" ON c.id = o.customer_id {_LEFT_S}"
+        ),
+        (
+            "JOIN (SELECT order_id, unnest(ARRAY[1, 2]) AS u"
+            " FROM sales_order_items GROUP BY order_id) i ON i.order_id = o.id"
+        ),
+        "JOIN (SELECT MAX(id) AS m, unnest(ARRAY[1, 2]) AS u FROM customers) t ON TRUE",
+    ],
+    ids=[
+        "second_left_join_is_order_items",
+        "first_left_join_is_order_items",
+        "first_left_join_cannot_vouch_for_its_kept_side",
+        "full_join_cannot_vouch_for_its_kept_side",
+        "cross_join_inside_the_optional_side",
+        "unnest_beside_a_group_key",
+        "unnest_beside_a_one_row_total",
+    ],
+)
+def test_repeating_joins_beside_outer_joins_are_rejected(joins: str) -> None:
+    assessment = assess_metric_query(
+        f"{_S} {joins} WHERE {_W}", _contract(*_REV), catalog=_REGION_CATALOG
+    )
+
+    assert assessment.status == "insufficient", assessment.reason
+    assert "重复计算" in assessment.reason

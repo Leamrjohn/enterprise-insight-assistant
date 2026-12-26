@@ -1557,7 +1557,7 @@ def equality_filters(sql: str) -> set[str] | None:
                 and values
                 and all(isinstance(value, exp.Literal) for value in values)
             ):
-                name = _canonical_column(column, aliases)
+                name = _subject_column(column, aliases)
                 pairs |= {f"{name}={value.this}" for value in values}
     return pairs
 
@@ -1585,10 +1585,17 @@ def grouping_columns(sql: str) -> set[str] | None:
                 and 1 <= int(item.this) <= len(select.expressions)
             ):
                 item = select.expressions[int(item.this) - 1].unalias()
-            found = {_canonical_column(c, aliases) for c in item.find_all(exp.Column)}
+            found = {_subject_column(c, aliases) for c in item.find_all(exp.Column)}
             # Grouped by something without a column: still not the plain total.
             columns |= found or {item.sql(dialect="postgres")}
     return columns
+
+
+def _subject_column(column: exp.Column, aliases: dict[str, str]) -> str:
+    """The column name inside stored memory keys: changing it orphans old memories."""
+    if not column.table and len(aliases) == 1:
+        return f"{next(iter(aliases.values()))}.{column.name}"
+    return f"{aliases.get(column.table, column.table)}.{column.name}"
 
 
 def _canonical_column(column: exp.Column, aliases: dict[str, str]) -> str:
@@ -1949,11 +1956,17 @@ def rows_kept_once(
     return kept
 
 
+def _repeats_own_rows(select: exp.Select) -> bool:
+    """unnest() is Unnest in FROM but Explode in the SELECT list; the SQL validator
+    allows no other set-returning function."""
+    return select.find(exp.Unnest, exp.Explode) is not None
+
+
 def _is_one_row_select(select: exp.Select | None) -> bool:
     return (
         select is not None
         and not select.args.get("group")
-        and select.find(exp.Unnest) is None
+        and not _repeats_own_rows(select)
         and any(
             agg.find_ancestor(exp.Select) is select
             and agg.find_ancestor(exp.Window) is None
@@ -1966,7 +1979,7 @@ def _is_one_row_select(select: exp.Select | None) -> bool:
 def _grouped_unique_column(select: exp.Select | None) -> str | None:
     if (
         select is None
-        or select.find(exp.Unnest) is not None
+        or _repeats_own_rows(select)
         or select.args.get("distinct") is not None
     ):
         return None
@@ -2172,13 +2185,32 @@ def _fan_out_tables(
                             changed = True
 
         forced_steps = [step for step in sub_steps if step_is_forced(step, non_null)]
-        forced_eqs = [eq for step in forced_steps for eq in step.eqs]
-        forced_kept = expand_one_row(
-            rows_kept_once(
-                entry, resolved_aliases, forced_eqs, foreign_keys, unique_columns
-            ),
-            active_steps=forced_steps,
-        )
+        forced_ids = {id(step) for step in forced_steps}
+        forced_kept: set[str] = set()
+        grown = set(entry)
+        while grown != forced_kept:
+            forced_kept = grown
+            # An outer join that may stay empty still adds at most one row per key, but
+            # its ON may be used only once every table on its preserved side is proven:
+            # it removes no repeated row there.  FULL joins are left out on purpose.
+            usable = [
+                step
+                for step in sub_steps
+                if id(step) in forced_ids
+                or not step.side
+                or (step.side == "LEFT" and step.left_slots <= forced_kept)
+                or (step.side == "RIGHT" and step.right_slots <= forced_kept)
+            ]
+            grown = expand_one_row(
+                rows_kept_once(
+                    forced_kept,
+                    resolved_aliases,
+                    [eq for step in usable for eq in step.eqs],
+                    foreign_keys,
+                    unique_columns,
+                ),
+                active_steps=usable,
+            )
         for step in sub_steps:
             if (
                 step.side in ("LEFT", "FULL")
