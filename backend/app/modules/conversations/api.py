@@ -295,7 +295,8 @@ def extend_task_budget_endpoint(
     context: CurrentCompanyContext = Depends(require_analysis_permission),
     db: Session = Depends(get_db),
 ):
-    """W4-3 (#341): go on with a task that waits for budget.
+    """W4-3 (#341): go on with a task that waits for budget, or ask an admin when
+    that takes more than the member's cap (``budget_wait.approval_expires_at``).
 
     A later call may still be refused when others spend the month's rest first.
     """
@@ -361,7 +362,8 @@ def _resumed_out(db: Session, resumed) -> ConversationTaskOut:
     if resumed is None:
         raise HTTPException(status_code=404, detail="task not found")
     task, event_id = resumed
-    publish_analysis_task_event(db, event_id=event_id)
+    if event_id is not None:
+        publish_analysis_task_event(db, event_id=event_id)
     return _conversation_task_out(db, task)
 
 

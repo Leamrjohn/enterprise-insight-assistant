@@ -10,6 +10,13 @@ from app.modules.workflow.delivery.outbox import (
     pending_event_ids,
     publish_analysis_task_event,
 )
+from app.modules.workflow.lifecycle.budget_approval import (
+    ApprovalClosed,
+    end_unapproved,
+    has_expired,
+    open_approval,
+    open_requests,
+)
 from app.modules.workflow.lifecycle.execution import (
     recover_expired_executions,
     settle_stranded_task,
@@ -118,3 +125,35 @@ def reconcile_stranded_analysis_tasks() -> dict[str, int]:
         "exhausted": exhausted,
         "delivered": _deliver(redeliver),
     }
+
+
+@celery_app.task(name="app.modules.workflow.outbox_tasks.expire_budget_approvals")
+def expire_budget_approvals() -> int:
+    """W4-3 (#341): end the tasks whose request for budget got no answer in time.
+
+    Also with the switch off, so that no task waits for an answer that cannot come.
+    """
+    db = SessionLocal()
+    expired = 0
+    try:
+        for task in open_requests(db).order_by(AnalysisTask.id).all():
+            approval = open_approval(task)
+            if approval is None or not has_expired(db, approval):
+                continue
+            try:
+                end_unapproved(
+                    db,
+                    task,
+                    request_id=approval["id"],
+                    reason="budget_approval_expired",
+                    actor_id=None,
+                )
+            except ApprovalClosed:  # answered since it was read
+                db.rollback()
+                continue
+            # One commit per task keeps each row lock short.
+            db.commit()
+            expired += 1
+    finally:
+        db.close()
+    return expired

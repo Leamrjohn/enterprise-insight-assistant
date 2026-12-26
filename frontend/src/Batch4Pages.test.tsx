@@ -480,6 +480,45 @@ describe("ApprovalsCenterPage & SafeJsonBlock (Batch 4)", () => {
     expect((approve[1] as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("lets an admin approve or, once confirmed, reject a budget request (#341)", async () => {
+    const request = {
+      id: 7,
+      task_id: 70,
+      user_name: "小王",
+      amount: "0.15",
+      requested_at: "2026-12-26T00:00:00Z",
+      expires_at: "2026-12-27T00:00:00Z",
+    };
+    const budgetApprovals = vi.fn().mockResolvedValue([request]);
+    const approveBudget = vi.fn().mockRejectedValue(new ApiError(409, "公司本月的模型额度不够，不能批准。"));
+    const rejectBudget = vi.fn().mockResolvedValue({ task_id: 70, status: "incomplete" });
+    const api = {
+      reviewRequests: vi.fn().mockResolvedValue([]),
+      writeOperations: vi.fn().mockResolvedValue([]),
+      budgetApprovals,
+      approveBudget,
+      rejectBudget,
+    } as unknown as ApiClient;
+    render(<ApprovalsCenterPage api={api} user={makeUser("admin")} />);
+    await userEvent.click(screen.getByRole("tab", { name: "追加预算申请" }));
+
+    expect(await screen.findByText("小王 申请再用一份预算，最多 $0.15")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "批准追加" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("公司本月的模型额度不够");
+    expect(approveBudget).toHaveBeenCalledWith(7);
+
+    await userEvent.click(screen.getByRole("button", { name: "拒绝追加" }));
+    expect(rejectBudget).not.toHaveBeenCalled();
+    budgetApprovals.mockResolvedValue([]);
+    await userEvent.click(screen.getByRole("button", { name: "确认拒绝" }));
+    expect(await screen.findByText("当前没有需要你处理的追加预算申请。")).toBeTruthy();
+    expect(rejectBudget).toHaveBeenCalledWith(7);
+
+    cleanup();
+    render(<ApprovalsCenterPage api={api} user={makeUser("analyst")} />);
+    expect(screen.queryByRole("tab", { name: "追加预算申请" })).toBeNull();
+  });
+
   it("hides report review tab for non-admin and calls onUnauthorized on 401", async () => {
     const onUnauthorized = vi.fn();
     const reviewRequests = vi.fn();
