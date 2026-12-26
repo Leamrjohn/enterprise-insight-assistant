@@ -20,8 +20,9 @@ def validate_citations(
     """
     校验答案中的引用编号是否真实存在，且在任务所属公司里对当前用户可见。
 
-    evidences 是本次检索到的证据：资料在检索后重新入库、文字没变时，
-    旧编号凭其中记下的哈希找到所属文档，可见性规则照常适用。
+    evidences 是本次检索到的证据：记了来源的，一律凭其中的哈希核对文字并找到
+    所属文档，编号还在也不例外（资料改了、还没重新入库时旧编号仍在）；
+    可见性规则照常适用。
 
     返回：(is_valid, invalid_ids)
     """
@@ -45,17 +46,15 @@ def validate_citations(
             .filter(DocumentChunk.id.in_(unique_ids))
             .all()
         )
+        by_text = [
+            evidence
+            for evidence in evidences
+            if evidence.get("chunk_id") in unique_ids and evidence.get("source")
+        ]
+        for evidence in by_text:
+            document_of.pop(evidence["chunk_id"], None)
         document_of.update(
-            standing_citations(
-                db,
-                company_id=company_id,
-                citations=[
-                    evidence
-                    for evidence in evidences
-                    if evidence.get("chunk_id") in unique_ids
-                    and evidence["chunk_id"] not in document_of
-                ],
-            )
+            standing_citations(db, company_id=company_id, citations=by_text)
         )
         visible = visible_document_ids(
             db,
