@@ -115,6 +115,7 @@ from app.modules.workflow.lifecycle.execution import (
     wrap_up_reason,
 )
 from app.modules.workflow.lifecycle.explanation import (
+    STOPS,
     UNFINISHED_STATUSES,
     build_task_unfinished_explanation,
 )
@@ -511,8 +512,8 @@ def _maintain_execution_lease(execution: ClaimedExecution):
 def _data_only_state(
     db, record: AnalysisTask, execution: ClaimedExecution
 ) -> dict | None:
-    """W0-5: a mixed question stopped before any review keeps the data it already
-    has, reported with the document side as failed.
+    """W0-5, #250: a question stopped before any review keeps the data it already
+    has; a mixed one reports the document side as failed.
 
     The report comes from the same Reviewer, without its semantic review (a model
     call), so numbers are checked and nothing from the documents is published.
@@ -520,8 +521,9 @@ def _data_only_state(
     state = latest_workflow_state(db, task_id=record.id) or {}
     data = state.get("data_result") or {}
     history = state.get("loop_history") or [{}]
+    route = (state.get("plan") or {}).get("route")
     if (
-        (state.get("plan") or {}).get("route") != "hybrid"
+        route not in {"hybrid", "data_only"}
         # A review that already ran has decided on this data; never go around it.
         # A document retry clears that review but keeps the data.
         or state.get("review_result")
@@ -539,10 +541,11 @@ def _data_only_state(
         "question": record.question,
         "user_id": record.user_id,
         "company_id": record.company_id,
-        "knowledge_result": {
-            "status": "failed",
-            "error_code": "knowledge_stopped_early",
-        },
+        "knowledge_result": (
+            {"status": "failed", "error_code": "knowledge_stopped_early"}
+            if route == "hybrid"
+            else None
+        ),
         "semantic_review_enabled": False,
     }
     # Same write-ahead entry as in the graph: a crash here counts for the step too.
@@ -552,6 +555,16 @@ def _data_only_state(
     if not review.get("report") or review.get("review_outcome") == "validation_failed":
         return None
     review["semantic_review_error"] = "任务提前停止，未执行证据语义复核。"
+    if route == "data_only":
+        # Nothing else in this report says it is short of a full answer.
+        review["review_status"] = review["review_outcome"] = "partial"
+        review["report"]["limitations"].append(
+            {
+                "code": "semantic_review_not_run",
+                "message": "任务提前停止，本次查询结果没有经过语义复核，只做了数字和格式校验。",
+                "next_step": "引用前请核对数据证据里的查询，或稍后重试。",
+            }
+        )
     return state
 
 
@@ -575,7 +588,7 @@ def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
 
 def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     """W0-4: on a budget, time or model service stop, publish the last reviewed
-    result, or (W0-5) the data a mixed question already has.
+    result, or (W0-5, #250) the data the question already has.
 
     It goes through the same save path as a normal finish: deterministic
     validation, the review hold, cancellation and lease checks all apply, and
@@ -641,18 +654,23 @@ def _wait_for_budget(db, execution: ClaimedExecution, reason: str) -> bool:
     return True
 
 
-def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
+def _finish_budget_exhausted(
+    db, execution: ClaimedExecution, reason: str = ModelBudgetExceeded.code
+) -> None:
     """End a task without model budget: publish what it kept, or incomplete."""
-    if _publish_kept_result(db, execution, "model_budget_exhausted"):
+    if _publish_kept_result(db, execution, reason):
         return
+    limitation = "模型调用预算已耗尽，未继续生成或修复内容。"
+    # W0-4: nothing reviewed was kept, so do not say it was.
+    summary = "模型调用预算已耗尽，本次没有可发布的结果。"
+    if reason != ModelBudgetExceeded.code:
+        # A monthly cap (#330): say whose, and what helps.
+        limitation = summary = "".join(STOPS[reason])
     exhausted_result_data: dict[str, Any] = {
-        "type": "model_budget_exhausted",
-        "error_code": ModelBudgetExceeded.code,
-        "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
-        "answer_result": {
-            "kind": "cannot_answer",
-            "reason_code": "model_budget_exhausted",
-        },
+        "type": reason,
+        "error_code": reason,
+        "limitation": limitation,
+        "answer_result": {"kind": "cannot_answer", "reason_code": reason},
     }
     current_task = db.get(AnalysisTask, execution.attempt.task_id)
     explanation, lease_lost = _explain_for_wrap_up(
@@ -660,7 +678,7 @@ def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
         task=current_task,
         attempt=execution.attempt,
         status="incomplete",
-        error_type=ModelBudgetExceeded.code,
+        error_type=reason,
         result_data=exhausted_result_data,
     )
     if lease_lost:
@@ -674,17 +692,16 @@ def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
         task_status="incomplete",
         stage="completed",
         attempt_status="incomplete",
-        error_type=ModelBudgetExceeded.code,
-        error_message="模型调用预算已耗尽，未继续生成或修复内容。",
-        recovery_instruction="model_budget_exhausted_stop",
+        error_type=reason,
+        error_message=limitation,
+        recovery_instruction=f"{reason}_stop",
         next_node=None,
     )
     if record is None:
         return
     keep_extracted_state(db, task=record)
     record.duration_ms = _duration_ms(db, record)
-    # W0-4: nothing reviewed was kept, so do not say it was.
-    record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
+    record.result_summary = summary
     record.result_data = exhausted_result_data
     _sync_assistant_message(
         db,
@@ -1655,7 +1672,7 @@ def process_analysis_task(self, task_id: int):
         # Only its own budget: adding to that does not lift a monthly cap.
         if exc.layer == "task" and _wait_for_budget(db, execution, exc.code):
             return
-        _finish_budget_exhausted(db, execution)
+        _finish_budget_exhausted(db, execution, exc.code)
         return
     except SoftTimeLimitExceeded:
         # Before `except Exception`: Celery's soft limit subclasses Exception.

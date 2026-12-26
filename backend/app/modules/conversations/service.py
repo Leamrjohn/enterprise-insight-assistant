@@ -585,6 +585,9 @@ def _stopped_early(task: AnalysisTask) -> bool:
     reason = (data.get("publication") or {}).get("reason_code") or data.get("type")
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
+        "member_monthly_budget_exhausted",
+        "company_monthly_budget_exhausted",
+        "monthly_budget_exhausted",
         "task_deadline_exceeded",
         "task_attempts_exhausted",
         "step_interrupted_twice",
