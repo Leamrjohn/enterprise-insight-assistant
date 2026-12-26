@@ -396,6 +396,7 @@ jobs:
             build=true
           elif [ "$EVENT" = pull_request ]; then
             files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+            echo "$files"
             if grep -qE '^(backend/(docker|requirements)/|backend/\.dockerignore$|\.github/workflows/ci\.yml$)' <<< "$files"; then
               build=true
             fi
