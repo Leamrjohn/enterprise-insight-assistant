@@ -198,7 +198,7 @@ logical_call_id = 7f3a…（一次逻辑调用只有一个）
 | `business_db_execution_failed`、`mcp_transport_unavailable`、`local_embedding_failed`、`local_rerank_failed`、`template_query_execution_failed`、`tool_runtime_unexpected_error` | INFRA |
 | `sql_timeout_policy_invalid`、`rag_timeout_policy_invalid`、`template_query_not_implemented` | INFRA（配置或实现问题，不应由模型修正） |
 | `tool_budget_exhausted` | EXHAUSTED |
-| `model_budget_exhausted`、`task_cancelled` | TASK_STOP |
+| `model_budget_exhausted`、`*monthly_budget_exhausted`（成员、公司等月度额度）、`task_cancelled` | TASK_STOP |
 
 `sql_statement_timeout` 归 CALLER，与现有判断一致（`tool_guard.py:54`）：超时通常是语句本身的问题。
 
