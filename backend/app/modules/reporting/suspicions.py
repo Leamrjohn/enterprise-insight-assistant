@@ -37,6 +37,14 @@ def tables_read(sql_texts: list[str]) -> set[str] | None:
     return tables
 
 
+def merged_marks(
+    now: list[dict[str, Any]], saved: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """For results saved earlier: a mark is also cleared when its value is
+    corrected, but these results were read before that (#259, #370)."""
+    return now + [mark for mark in saved or [] if mark not in now]
+
+
 def suspected_limitations(
     marks: list[dict[str, Any]], sql_texts: list[str]
 ) -> list[dict[str, str]]:
