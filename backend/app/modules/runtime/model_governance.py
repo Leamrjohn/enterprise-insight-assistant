@@ -1074,12 +1074,6 @@ def reserve_model_call(
         and hasattr(scope.db, "query")
         and get_settings().model_spend_layers_enabled
     )
-    if layered:
-        # The lease heartbeat locks this row, then the task: lock in its order, or
-        # the two could wait for each other while this call holds the platform lock.
-        scope.db.query(TaskExecutionAttempt.id).filter(
-            TaskExecutionAttempt.id == scope.attempt.id
-        ).with_for_update(read=True, key_share=True).one_or_none()
     task = scope.db.get(
         AnalysisTask, scope.task.id, with_for_update=True, populate_existing=True
     )

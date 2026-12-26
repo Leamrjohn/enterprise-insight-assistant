@@ -61,6 +61,7 @@ class JsonFormatter(logging.Formatter):
             "error_type",
             "is_graph_repair",
             "error_code",
+            "sqlstate",  # the code only, never the statement or its values
             # Counts and names only, never prompt, answer or evidence text.
             "invalid_fields",
             "model",

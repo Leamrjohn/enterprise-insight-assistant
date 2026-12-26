@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
+from app.modules.reporting.composer import compose_report
 from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 from app.modules.workflow.schemas import TaskOut
 
@@ -426,6 +427,9 @@ def _save_company_report(
     *,
     limitations: list[dict],
     output_settings: tuple[str, str] = ("auto", "auto"),
+    report: dict | None = None,
+    review_status: str = "complete",
+    **state,
 ) -> tuple:
     """Save a company-scoped causal report; return (record, created review reasons)."""
     monkeypatch.setattr(analysis_tasks, "persist_report_memory", lambda *_a, **_k: None)
@@ -438,7 +442,7 @@ def _save_company_report(
         "create_review_request",
         lambda _db, *, task, reason_code: created.append((task.id, reason_code)),
     )
-    report = {
+    report = report or {
         "executive_summary": "经营数据确认下降，原因仍需人工复核。",
         "confirmed_facts": [
             {
@@ -482,7 +486,8 @@ def _save_company_report(
         record,
         {
             "final_answer": "待审核结论。",
-            "review_result": {"review_status": "complete", "report": report},
+            "review_result": {"review_status": review_status, "report": report},
+            **state,
         },
         monkeypatch,
         output_settings=output_settings,
@@ -528,6 +533,49 @@ def test_worker_holds_a_formal_report_built_on_suspected_data_for_review(
     }
     assert record.result_data["publication"]["decision"] == "awaiting_human_review"
     assert created == [(record.id, "suspected_data_formal_report")]
+
+
+@pytest.mark.parametrize(
+    ("marked", "error_code", "status"),
+    [
+        ("orders", "no_matching_records", "awaiting_review"),
+        ("refunds", "no_matching_records", "awaiting_review"),
+        ("suppliers", "no_matching_records", "completed"),
+        # A failed query is not behind anything: as before.
+        ("orders", "sql_semantic_unsupported", "incomplete"),
+    ],
+    ids=["first-query", "other-query", "table-not-read", "query-not-used"],
+)
+def test_no_records_from_a_marked_table_wait_for_review(
+    monkeypatch, marked, error_code, status
+) -> None:
+    # #361: the wrong value may be the very one the filter missed.
+    mark = {"key_column": "id", "key_value": "1", "column": "month", "note": "填错"}
+    data_result = {
+        "status": "insufficient_evidence",
+        "error_code": error_code,
+        "candidate": {"sql": "SELECT id FROM orders WHERE month = 8"},
+        "other_candidates": [{"sql": "SELECT id FROM refunds WHERE month = 8"}],
+    }
+    report = compose_report(
+        data_result=data_result, knowledge_result={}, route="data_only"
+    )
+    record, created = _save_company_report(
+        monkeypatch,
+        limitations=[],
+        report=report.model_dump(mode="json"),
+        review_status="partial",
+        suspected_data=[{**mark, "table": marked}],
+        data_result=data_result,
+    )
+
+    held = status == "awaiting_review"
+    assert record.status == status
+    assert record.result_data["suspected_data_present"] is held
+    assert created == ([(record.id, "suspected_data_formal_report")] if held else [])
+    if held:
+        assert record.report is None
+        assert "填错" in str(record.result_data["report_draft"]["limitations"])
 
 
 def test_worker_marks_retryable_planner_failure_as_failed(monkeypatch) -> None:

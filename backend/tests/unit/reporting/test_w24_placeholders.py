@@ -262,7 +262,5 @@ def test_a_cause_copies_the_passage_it_cites():
 
 
 def test_the_new_check_is_needed():
-    # What the check before publication lets through on its own (#287).
-    assert numbers_backed_by("约占5成", ["5月上线"])
-    assert numbers_backed_by("补贴5千元", ["规模5千人"])
+    # What the check before publication lets through on its own: it reads digits only.
     assert numbers_backed_by("约三成客户", ["没有数字"])

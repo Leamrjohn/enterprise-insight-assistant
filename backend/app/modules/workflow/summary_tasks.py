@@ -40,8 +40,9 @@ from app.modules.runtime.model_governance import model_call_scope
 from app.modules.runtime.model_tiers import gateway_for
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.workflow.delivery.outbox import (
-    claim_conversation_summary_event,
-    settle_conversation_summary_event,
+    CONVERSATION_SUMMARY_REQUESTED,
+    claim_follow_up_event,
+    settle_follow_up_event,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -172,7 +173,9 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
 def summarize_conversation(task_id: int) -> str:
     db = SessionLocal()
     try:
-        execution_id = claim_conversation_summary_event(db, task_id=task_id)
+        execution_id = claim_follow_up_event(
+            db, task_id=task_id, event_type=CONVERSATION_SUMMARY_REQUESTED
+        )
         if execution_id is None:
             return "no_event"
         if get_settings().conversation_summary_mode == "off":
@@ -180,7 +183,7 @@ def summarize_conversation(task_id: int) -> str:
         else:
             outcome = run_summary(db, task_id, get_model_gateway())
         # Not reached after a crash or an exception: the event is redelivered.
-        settle_conversation_summary_event(db, execution_id=execution_id)
+        settle_follow_up_event(db, execution_id=execution_id)
         return outcome
     finally:
         db.close()

@@ -620,8 +620,11 @@ def test_only_empty_results_without_documents_answer_no_records(monkeypatch):
     )
     assert state["data_outcome"]["status"] == "no_matching_records"
     assert "2025-08-01" in data["candidate"]["sql"]
-    # The fixed route's shape, key for key.
-    assert set(data) == {"status", "error_code", "error", "attempts", "candidate"}
+    # The fixed route's shape, key for key, and the SQL of the other query (#361).
+    fixed_route = {"status", "error_code", "error", "attempts", "candidate"}
+    assert set(data) == fixed_route | {"other_candidates"}
+    (other,) = data["other_candidates"]
+    assert "2025-07-01" in other["sql"]
 
     state, report, decision, answer = _published(state)
 
@@ -663,6 +666,26 @@ def test_other_evidence_keeps_every_result(monkeypatch, responses, results, stat
 
     assert data["status"] == "ready"
     assert [e["result_assessment"]["status"] for e in data["evidence"]] == statuses
+
+
+def test_empty_results_beside_documents_are_said_too(monkeypatch):
+    """Issue #355: the documents answer, and the user learns no record matched."""
+    monkeypatch.setattr(
+        "app.modules.workflow.orchestration.nodes.reviewer.validate_citations",
+        lambda *_a, **_k: (True, []),
+    )
+    search = ToolChatResponse(
+        None, (ToolCall("c2", "search_documents", '{"query": "渠道"}'),)
+    )
+    state = _loop_state(
+        monkeypatch, [_query("c1"), search, _finish(["E1"], [101])], [_EMPTY]
+    )
+    state, report, decision, answer = _published(state)
+
+    assert state["final_answer"].startswith(f"{NO_MATCHING_RECORDS}\n文档线索")
+    assert report.document_findings
+    assert decision.publication == "published_partial"
+    assert answer["kind"] == "partial_answer"
 
 
 def test_a_loop_out_of_rounds_says_no_records_but_never_in_full(monkeypatch):

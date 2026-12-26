@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import pytest
 from app.db.session import set_tenant_scope
 from app.modules.analysis.data.sql_generation import suspected_data_instruction
+from app.modules.analysis.data.sql_validator import validate_sql
 from app.modules.identity.models import User
 from app.modules.organizations.models import (
     BusinessDataSource,
@@ -240,6 +241,41 @@ def test_the_report_names_only_labels_on_tables_the_evidence_read():
     assert (
         "CUST-0280" in limitations[0]["message"] and TABLE in limitations[0]["message"]
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "customers AS c WHERE c.name ~ 'a'",
+        "customers AS c WHERE c.name ~ 'a' COLLATE \"C\"",
+        "customers AS c WHERE ARRAY[c.name] @> ARRAY['a']",
+        "customers AS c WHERE ARRAY[c.name] && ARRAY['a']",
+        "customers AS c WHERE c.id # 1 > 0",
+        "ONLY customers AS c",
+    ],
+)
+def test_postgres_only_syntax_does_not_lose_the_label(source):
+    """#376: the validator lets these run, so the report must read them too."""
+    sql = f"SELECT COUNT(*) FROM {source}"
+    validate_sql(sql, {"customers"})
+    marks = [
+        {**CELL, "table": "customers", "note": "n"},
+        {**CELL, "table": "suppliers", "note": "n"},
+    ]
+
+    (limitation,) = suspected_limitations(marks, [sql])
+
+    assert limitation["message"].startswith("customers 表")
+
+
+def test_sql_nobody_can_read_may_have_used_every_labelled_table():
+    marks = [{**CELL, "note": "n"}, {**CELL, "table": "suppliers", "note": "n"}]
+    readable = f"SELECT region_code FROM {TABLE}"
+
+    # One fails to parse, the other already to split into tokens.
+    for broken in ("SELECT (", "SELECT 'a"):
+        assert len(suspected_limitations(marks, [readable, broken])) == 2
+    assert suspected_limitations(marks, []) == []
 
 
 # --- the ops script ----------------------------------------------------------

@@ -84,7 +84,10 @@ from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
-from app.modules.workflow.delivery.outbox import create_conversation_summary_event
+from app.modules.workflow.delivery.outbox import (
+    create_conversation_summary_event,
+    create_memory_embedding_event,
+)
 from app.modules.workflow.lifecycle.budget_extension import (
     WAITING_MESSAGE,
     wait_for_budget,
@@ -843,7 +846,10 @@ def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> N
     db.flush()
     try:
         with db.begin_nested():
-            persist_report_memory(db, task=record, report=report)
+            memory = persist_report_memory(db, task=record, report=report)
+            # A report that repeats an older memory returns that one: no new vector.
+            if memory is not None and memory.source_task_id == record.id:
+                create_memory_embedding_event(db, task_id=record.id)
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
     except Exception as exc:
@@ -1254,17 +1260,21 @@ def _publish_approved_draft(
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
+    terminal_result = result_data.get("terminal_result") or {}
+    approved = approved_decision(
+        report,
+        result_data.get("data_result"),
+        result_data.get("knowledge_result"),
+        review_status=(result_data.get("review_result") or {}).get("review_status"),
+        terminal_reason=terminal_result.get("reason"),
+    )
     result_data["publication"] = {
-        "decision": "published" if report.complete else "published_partial",
-        "report_location": "report",
+        **approved.publication_record(),
         "reason_code": "human_review_approved",
     }
-    approved = approved_decision(
-        report, result_data.get("data_result"), result_data.get("knowledge_result")
-    )
     result_data["answer_result"] = answer_result(
         decision=approved,
-        outcome=(result_data.get("terminal_result") or {}).get("outcome"),
+        outcome=terminal_result.get("outcome"),
         report=report,
         data_result=result_data.get("data_result"),
         knowledge_result=result_data.get("knowledge_result"),

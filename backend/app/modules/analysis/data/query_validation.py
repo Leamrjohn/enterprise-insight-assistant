@@ -111,28 +111,14 @@ def _empty_measures(
     """
     if None not in rows[0]:
         return None
-    try:
-        statement = qualify(
-            sqlglot.parse_one(sql, read="postgres"),
-            dialect="postgres",
-            validate_qualify_columns=False,
-            quote_identifiers=False,
-        )
-    except SqlglotError:
+    # Reading LATERAL comes second: it may only add rejections, never lift one.
+    read = _read_measures(sql, len(columns)) or _read_measures(
+        sql, len(columns), open_laterals=True
+    )
+    if read is None:
         return None
-    scope = build_scope(statement)
-    if not isinstance(statement, exp.Query) or scope is None:
-        return None
-    if len(statement.selects) != len(columns):
-        return None
-    measures = [
-        index
-        for index, output in enumerate(statement.selects)
-        if _is_measure(output, scope)
-    ]
-    if not measures or any(
-        row[index] is not None for row in rows for index in measures
-    ):
+    statement, scope, measures = read
+    if any(row[index] is not None for row in rows for index in measures):
         return None
     if (
         len(rows) == 1
@@ -144,6 +130,70 @@ def _empty_measures(
             reason="在当前筛选范围内未找到可聚合的匹配记录。",
         )
     return _unproven()
+
+
+def _read_measures(
+    sql: str, width: int, *, open_laterals: bool = False
+) -> tuple[exp.Query, Scope, list[int]] | None:
+    """The query and the positions of its measures; None when it shows none."""
+    try:
+        statement = sqlglot.parse_one(sql, read="postgres")
+        if open_laterals and not _open_laterals(statement):
+            return None
+        statement = qualify(
+            statement,
+            dialect="postgres",
+            validate_qualify_columns=False,
+            quote_identifiers=False,
+        )
+    except SqlglotError:
+        return None
+    scope = build_scope(statement)
+    if not isinstance(statement, exp.Query) or scope is None:
+        return None
+    if len(statement.selects) != width:
+        return None
+    if open_laterals:
+        _show_outer_sources(scope)
+    measures = [
+        index
+        for index, output in enumerate(statement.selects)
+        if _is_measure(output, scope)
+    ]
+    return (statement, scope, measures) if measures else None
+
+
+def _open_laterals(statement: exp.Expression) -> bool:
+    """#273: sqlglot hides what a LATERAL (SELECT …) returns, but knows it for a plain
+    subquery.  LATERAL only changes what the subquery may read, not what it returns.
+    """
+    laterals = [
+        node
+        for node in statement.find_all(exp.Lateral)
+        if isinstance(node.this, exp.Subquery)
+    ]
+    for lateral in laterals:
+        subquery = lateral.this
+        subquery.set("alias", lateral.args.get("alias"))
+        lateral.replace(subquery)
+    return bool(laterals)
+
+
+def _show_outer_sources(scope: Scope) -> None:
+    """Let each inner query read the FROM items to its left and those further out.
+
+    Only to its left: two items that read each other would never end.
+    shortcut: sqlglot lists a parenthesised JOIN last, so a LATERAL after one misses its
+    totals and stays evidence as before; order by position in the text if that matters.
+    """
+    for inner in reversed(list(scope.traverse())):  # outer queries first
+        outer: dict = {}
+        for name, source in inner.parent.sources.items() if inner.parent else ():
+            if source is inner:
+                break
+            if name not in inner.sources:
+                outer[name] = source
+        inner.sources = outer | inner.sources
 
 
 # These count or order the result's own rows: a value here measures no business data.
