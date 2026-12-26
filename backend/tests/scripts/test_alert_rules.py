@@ -3,6 +3,8 @@
 Fails until you add the missing rules and docs/operations/alert_runbook.md.
 """
 
+import json
+import re
 from pathlib import Path
 
 import yaml
@@ -39,3 +41,13 @@ def test_every_alert_has_severity_and_a_runbook_heading():
     for rule in _rules():
         assert rule["labels"]["severity"] in {"critical", "high", "medium"}
         assert f"## {rule['annotations']['runbook']}" in runbook
+
+
+def test_every_database_metric_alerted_on_has_a_dashboard_panel():
+    path = ROOT / "ops/observability/grafana/dashboards/platform.json"
+    panels = json.loads(path.read_text(encoding="utf-8"))["panels"]
+    shown = " ".join(target["expr"] for panel in panels for target in panel["targets"])
+    alerted = set(
+        re.findall(r"agent_db_\w+", " ".join(rule["expr"] for rule in _rules()))
+    )
+    assert alerted - {"agent_db_volume_up"} <= set(re.findall(r"agent_db_\w+", shown))
