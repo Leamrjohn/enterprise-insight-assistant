@@ -45,7 +45,7 @@ def task_watermark(state: WorkflowState, tools: Toolset) -> dict | None:
 def dated_tables(data_result: Any) -> list[str]:
     """The dated tables behind the answer, also when it is "no such records"."""
     used = tables_read(evidence_sql(data_result))
-    return [table for table in TIME_COLUMNS if table in used]
+    return [table for table in TIME_COLUMNS if used is None or table in used]
 
 
 def _labels(tables: list[str]) -> str:

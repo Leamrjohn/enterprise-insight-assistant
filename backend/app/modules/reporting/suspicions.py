@@ -4,7 +4,7 @@ from typing import Any
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import SqlglotError
 
 
 def evidence_sql(data_result: Any) -> list[str]:
@@ -20,22 +20,27 @@ def evidence_sql(data_result: Any) -> list[str]:
     ]
 
 
-def tables_read(sql_texts: list[str]) -> set[str]:
+def tables_read(sql_texts: list[str]) -> set[str] | None:
+    """The tables the SQL reads; None when one text cannot be parsed, so it may
+    have read any table and nothing may be left out (#376)."""
     tables: set[str] = set()
     for text in sql_texts:
         try:
             tables |= {
-                table.name for table in sqlglot.parse_one(text).find_all(exp.Table)
+                table.name
+                for table in sqlglot.parse_one(text, read="postgres").find_all(
+                    exp.Table
+                )
             }
-        except ParseError:
-            continue  # validated SQL parses; an unparsable one names no table
+        except SqlglotError:
+            return None
     return tables
 
 
 def suspected_limitations(
     marks: list[dict[str, Any]], sql_texts: list[str]
 ) -> list[dict[str, str]]:
-    """One limitation per labelled cell whose table the evidence SQL read."""
+    """One limitation per labelled cell whose table the evidence SQL may have read."""
     used = tables_read(sql_texts)
     return [
         {
@@ -48,5 +53,5 @@ def suspected_limitations(
             "next_step": "请数据负责人核实该值；确认有误后可走数据修正流程更正。",
         }
         for mark in marks
-        if mark.get("table") in used
+        if used is None or mark.get("table") in used
     ]
