@@ -7,6 +7,7 @@ from app.modules.conversations.summary_update import (
     messages_to_summarize,
     planner_summary,
     window_start,
+    without_gone_sources,
 )
 
 
@@ -100,3 +101,12 @@ def test_an_item_citing_a_message_still_in_the_history_is_left_out():
 
 def test_an_empty_summary_gives_nothing():
     assert planner_summary({"items": []}, window_start_id=5) == []
+
+
+def test_a_source_that_is_no_longer_history_is_removed_from_its_items():
+    items = _summary([1, 2], [2], [3])["items"]
+    assert without_gone_sources(items, {1, 3}) == [
+        {"text": "要点0", "source_message_ids": [1]},
+        {"text": "要点2", "source_message_ids": [3]},
+    ]
+    assert items[0]["source_message_ids"] == [1, 2]  # the saved summary is untouched

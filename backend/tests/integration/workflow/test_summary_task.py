@@ -477,12 +477,16 @@ def test_the_summary_waits_for_a_reply_that_has_no_text_yet(db_session, status) 
     assert summary["covered_through"] == ids[3]
 
 
-def test_a_reply_already_passed_over_is_merged_when_it_is_published(db_session) -> None:
+# The window starts at index 4; a switch may have let the summary reach into it.
+@pytest.mark.parametrize("covered", [3, 7])
+def test_a_reply_already_passed_over_is_merged_when_it_is_published(
+    db_session, covered
+) -> None:
     """#302: progress saved before the stop above existed, or read while paused."""
     task = _task(db_session, 12)
     ids = _ids(db_session, task)
-    items = [{"text": "要点", "source_message_ids": [ids[0]]}]
-    _save(db_session, task, items=items, covered_through=ids[3])
+    items = [{"text": "要点", "source_message_ids": [ids[covered]]}]
+    _save(db_session, task, items=items, covered_through=ids[covered])
     late = _reply_of(db_session, task, ids[1], status="awaiting_review")
     _publish(db_session, late, ids[1])
     gateway = FakeGateway(items)
@@ -491,7 +495,8 @@ def test_a_reply_already_passed_over_is_merged_when_it_is_published(db_session) 
     assert gateway.prompts[0].count('"role"') == 1
     assert "迟到的报告" in gateway.prompts[0]
     summary = load_summary(db_session, task.conversation_id).summary
-    assert summary["covered_through"] == ids[3]
+    assert summary["covered_through"] == ids[covered]
+    assert summary["items"] == items
 
 
 def test_an_item_lost_while_merging_a_late_reply_ends_the_promise(

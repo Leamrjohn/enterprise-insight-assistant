@@ -314,6 +314,25 @@ def wrap_up_task(db: Session, task: AnalysisTask) -> None:
     )
 
 
+def first_unfinished_reply_id(
+    db: Session, *, conversation_id: int, after_message_id: int
+) -> int | None:
+    """#302: the oldest reply after ``after_message_id`` whose text is still to come.
+
+    Not one that waits for the user: they may never come back to it.
+    """
+    return (
+        db.query(func.min(ConversationMessage.id))
+        .join(AnalysisTask, AnalysisTask.id == ConversationMessage.analysis_task_id)
+        .filter(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.id > after_message_id,
+            AnalysisTask.status.in_((*_INFLIGHT_TASK_STATUSES, "awaiting_review")),
+        )
+        .scalar()
+    )
+
+
 def close_answered_questions(
     db: Session, *, conversation_id: int, answer_message_id: int
 ) -> list[AnalysisTask]:
