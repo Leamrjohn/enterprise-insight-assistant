@@ -1,4 +1,4 @@
-"""#318: a rewrite that repeats the SQL just refused is not run or reviewed again."""
+"""#318: a rewrite that repeats the SQL just refused is not run again."""
 
 from types import SimpleNamespace
 
@@ -92,42 +92,59 @@ def test_a_changed_sql_still_runs() -> None:
     assert output.success and len(ran) == 2
 
 
-def test_the_same_sql_is_not_reviewed_again() -> None:
-    """Nor with another contract, nor when a second review would refuse it: the
-    refusal of the tool, which reads only the SQL, is what the router gets."""
-    reviewed: list[str] = []
-
-    def review_sql(*, candidate, **_kwargs):
-        reviewed.append(candidate.sql)
-        if len(reviewed) == 1:
-            return SimpleNamespace(decision="execute")
-        return SimpleNamespace(decision="repair", reason="r", missing_requirements=[])
-
+@pytest.mark.parametrize(
+    ("second_contract", "second_review", "code"),
+    [
+        ({}, "execute", "sql_validation_error"),
+        ({}, "repair", "sql_semantic_unsupported"),
+        # Not the planned measure: this one leads to a new plan.
+        ({"required_concepts": ["回款"]}, "execute", "query_contract_incomplete"),
+    ],
+)
+def test_every_check_before_the_run_still_reads_the_repeated_sql(
+    second_contract, second_review, code
+) -> None:
     # A registered metric, so the metric gate lets the SQL through to the tool.
-    candidate = _candidate(
+    sql = (
         "SELECT SUM(o.total_amount) AS revenue FROM sales_orders o "
         "WHERE o.status = 'delivered' AND o.order_date >= DATE '2025-01-01' "
-        "AND o.order_date < DATE '2025-02-01'",
-        {
-            **CONTRACT,
-            "metric_definition_ref": "revenue/v1",
-            "time_scope_column": "sales_orders.order_date",
-        },
+        "AND o.order_date < DATE '2025-02-01'"
     )
-    changed = candidate.model_copy(deep=True)
-    changed.query_contract.required_concepts = ["回款"]
+    contract = {
+        **CONTRACT,
+        "metric_definition_ref": "revenue/v1",
+        "time_scope_column": "sales_orders.order_date",
+    }
+    decisions = iter(["execute", second_review])
+
+    def review_sql(**_kwargs):
+        return SimpleNamespace(
+            decision=next(decisions), reason="r", missing_requirements=[]
+        )
+
     tool = FakeSQLTool([_refusal("sql_validation_error")] * 2)
     output = DataAgent(
-        sql_generator=FakeSQLGenerator(outcomes=[candidate, changed]),
+        sql_generator=FakeSQLGenerator(
+            outcomes=[
+                _candidate(sql, contract),
+                _candidate(sql, {**contract, **second_contract}),
+            ]
+        ),
         sql_tool=tool,
         semantic_reviewer=SimpleNamespace(review_sql=review_sql),
     ).run(
-        AgentInput(question="q", user_id=1, context={"semantic_review_enabled": True})
+        AgentInput(
+            question="q",
+            user_id=1,
+            context={
+                "semantic_review_enabled": True,
+                "plan": {"intent": {"required_capabilities": ["销售额"]}},
+            },
+        )
     )
 
-    assert output.error_code == "sql_validation_error"
-    assert len(reviewed) == 1
-    assert [call.parameters for call in tool.inputs] == [{"sql": candidate.sql}]
+    assert output.error_code == code
+    assert [call.parameters for call in tool.inputs] == [{"sql": sql}]
 
 
 def test_a_rewrite_for_missing_columns_that_repeats_the_sql_does_not_run() -> None:
