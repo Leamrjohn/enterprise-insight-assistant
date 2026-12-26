@@ -370,6 +370,22 @@ def test_a_mark_changed_since_the_checkpoint_holds_the_kept_report(
     _assert_held_for_the_mark(_work(company_task))
 
 
+def test_no_records_from_a_marked_table_hold_the_kept_report(monkeypatch, company_task):
+    # #361: the real Reviewer writes this report, and the review request is stored.
+    state = _marked_report(
+        monkeypatch, company_task, reviewed=False, then=[], now=[MARK]
+    )
+    (evidence,) = state["data_result"]["evidence"]
+    state["data_result"] = {
+        "status": "insufficient_evidence",
+        "error_code": "no_matching_records",
+        "error": "没有匹配的经营记录。",
+        "candidate": {**evidence, "rows": []},
+    }
+    _graph(monkeypatch, _review_then(ModelBudgetExceeded("spent"), state))
+    _assert_held_for_the_mark(_work(company_task))
+
+
 @MARKS_THEN_AND_NOW
 def test_a_mark_changed_since_a_failed_save_holds_the_report_saved_again(
     monkeypatch, company_task, then, now
