@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
+import { BudgetApprovals } from "../components/BudgetApprovals";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { citationSource } from "../components/ReportPanel";
 import type {
@@ -81,7 +82,7 @@ export function ApprovalsCenterPage({
   onUnauthorized?: () => void;
 }) {
   const isAdmin = user.role === "owner" || user.role === "admin";
-  const [tab, setTab] = useState<"reviews" | "writes">(
+  const [tab, setTab] = useState<"reviews" | "budgets" | "writes">(
     isAdmin ? "reviews" : "writes",
   );
   const [reviews, setReviews] = useState<ReviewRequest[]>([]);
@@ -141,7 +142,7 @@ export function ApprovalsCenterPage({
     setError("");
     setNotice("");
     if (tab === "reviews" && isAdmin) void loadReviews();
-    else void loadWrites();
+    else if (tab === "writes") void loadWrites();
   }, [tab, isAdmin, loadReviews, loadWrites]);
 
   async function handleApproveReview(req: ReviewRequest) {
@@ -242,7 +243,7 @@ export function ApprovalsCenterPage({
         title="审批中心"
         subtitle={
           isAdmin
-            ? "集中处理报告人工发布审核与受控写操作审批；草稿仅在审批中心对管理员可见。"
+            ? "集中处理报告人工发布审核、追加预算申请与受控写操作审批；草稿仅在审批中心对管理员可见。"
             : "查看并处理本人任务关联的受控写操作记录。"
         }
       />
@@ -258,6 +259,17 @@ export function ApprovalsCenterPage({
               onClick={() => setTab("reviews")}
             >
               报告人工审核（{reviews.length}）
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "budgets"}
+              className={tab === "budgets" ? "v3-btn-primary" : "v3-btn-secondary"}
+              onClick={() => setTab("budgets")}
+            >
+              追加预算申请
             </button>
           )}
           <button
@@ -448,6 +460,10 @@ export function ApprovalsCenterPage({
               </section>
             )}
           </section>
+        )}
+
+        {tab === "budgets" && isAdmin && (
+          <BudgetApprovals api={api} onUnauthorized={onUnauthorized} />
         )}
 
         {tab === "writes" && (

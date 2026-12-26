@@ -25,6 +25,7 @@ from app.modules.workflow.lifecycle.model_budget import configured_model_budget
 
 def test_the_switch_is_off_by_default() -> None:
     assert Settings().task_budget_extension_enabled is False
+    assert Settings().task_budget_approval_enabled is False
 
 
 def test_each_segment_adds_the_original_budget_once() -> None:

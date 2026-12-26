@@ -832,6 +832,35 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
       expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
     });
 
+    it("waits for an admin when more budget passes the member's cap, and goes on by itself", async () => {
+      const asked = {
+        ...waiting,
+        budget_wait: { can_extend: false, remaining: 2, approval_expires_at: "2026-12-27T00:00:00Z" },
+      };
+      const task = vi.fn().mockResolvedValueOnce(waiting).mockResolvedValueOnce(asked).mockResolvedValue(makeTask());
+      open({ task, extendTaskBudget: vi.fn().mockResolvedValue(asked) });
+      const more = await screen.findByRole("button", { name: "继续尝试" });
+
+      vi.useFakeTimers();
+      await act(async () => {
+        more.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getAllByText("等待批准").length).toBeGreaterThan(0);
+      expect(screen.getByText(/已向公司管理员申请/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "继续尝试" })).toBeNull();
+      expect(screen.getByRole("button", { name: "先看已有结果" })).toBeTruthy();
+      const calls = task.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS - 1);
+      });
+      expect(task.mock.calls.length).toBe(calls);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS + 1);
+      });
+      expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
+    });
+
     it("says why more budget is refused and keeps both choices", async () => {
       open({
         extendTaskBudget: vi.fn().mockRejectedValue(new ApiError(409, "你本月的模型额度不够再试一次。")),

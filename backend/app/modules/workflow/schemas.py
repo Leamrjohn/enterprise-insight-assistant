@@ -75,6 +75,9 @@ class BudgetWaitOut(BaseModel):
 
     can_extend: bool
     remaining: int
+    # Set while an admin has not answered the request for more (a segment over
+    # the member's monthly cap).
+    approval_expires_at: datetime | None = None
 
 
 class ConversationTaskOut(BaseModel):

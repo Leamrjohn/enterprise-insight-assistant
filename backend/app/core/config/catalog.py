@@ -65,6 +65,10 @@ COMMENTS = {
         "单任务预算用完且有进展时，是否停下来让用户选择“继续尝试”（W4-3，#341）；默认关",
         "每次多给一份单任务预算，最多两次，所以单任务最多花到上限的 3 倍；仍受月度上限约束",
     ],
+    "TASK_BUDGET_APPROVAL_ENABLED": [
+        "“继续尝试”超过成员本月额度时，是否改为向公司管理员或所有者申请（W4-3，#341）；默认关，直接拒绝",
+        "要同时打开 TASK_BUDGET_EXTENSION_ENABLED 和 MODEL_SPEND_LAYERS_ENABLED；批准不超过公司和平台上限，24 小时没人处理按未完成结束",
+    ],
     "RAG_RETRIEVAL_POLICY": [
         (
             "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"

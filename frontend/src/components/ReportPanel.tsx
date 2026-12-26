@@ -53,7 +53,10 @@ export function isWaitingForUser(status?: TaskStatus): boolean {
 }
 
 /** The task waits for its user to add budget or end it, not for an answer (#341). */
-export const BUDGET_WAIT_LABEL = "等你决定";
+export function budgetWaitLabel(task: Task): string | undefined {
+  if (!task.budget_wait) return undefined;
+  return task.budget_wait.approval_expires_at ? "等待批准" : "等你决定";
+}
 
 export function TaskStatusBadge({
   status,
@@ -171,7 +174,7 @@ export function ReportView({
   }
 
   if (isWaitingForUser(task.status)) {
-    const waitLabel = task.budget_wait ? BUDGET_WAIT_LABEL : meta.label;
+    const waitLabel = budgetWaitLabel(task) ?? meta.label;
     return (
       <section className="v3-report-card v3-report-clarify" role="status">
         <div className="v3-report-head">

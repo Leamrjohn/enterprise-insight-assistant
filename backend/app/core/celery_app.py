@@ -66,6 +66,10 @@ celery_app.conf.update(
             "task": "app.modules.workflow.outbox_tasks.reconcile_stranded_analysis_tasks",
             "schedule": 60.0,
         },
+        "expire-budget-approvals": {
+            "task": "app.modules.workflow.outbox_tasks.expire_budget_approvals",
+            "schedule": 60.0,
+        },
         "cleanup-expired-memories": {
             "task": "app.modules.memory.tasks.cleanup_expired_memories",
             # A clock time: an interval would restart whenever beat restarts.

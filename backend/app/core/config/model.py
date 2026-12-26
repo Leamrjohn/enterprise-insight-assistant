@@ -54,6 +54,9 @@ class ModelConfig(ConfigDomain):
     # W4-3 (#341): on, a task that spent its budget may wait for its user to add
     # up to MAX_BUDGET_EXTENSIONS more of the same size.
     task_budget_extension_enabled: bool = False
+    # W4-3 (#341): on, such a segment over the member's monthly cap asks an admin
+    # or owner instead of being refused.
+    task_budget_approval_enabled: bool = False
     analysis_task_max_wall_seconds: int = 300
     analysis_task_max_attempts: int = 4
     # Model attempts per node before the task fails (planning.py, data_agent.py).
