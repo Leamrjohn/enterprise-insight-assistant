@@ -18,10 +18,15 @@ logger = logging.getLogger(__name__)
 
 ANALYSIS_TASK_CREATED = "analysis_task.created"
 CONVERSATION_SUMMARY_REQUESTED = "conversation.summary_requested"
+MEMORY_EMBEDDING_REQUESTED = "memory.embedding_requested"
 PUBLISH_LEASE_SECONDS = 30
 DELIVERY_LEASE_SECONDS = 120
-# A summary that crashes this many times is dropped; the next publish catches up.
-MAX_SUMMARY_RUNS = 3
+# A follow-up job that crashes this many times is dropped, with this error code.
+MAX_FOLLOW_UP_RUNS = 3
+_FOLLOW_UP_EXHAUSTED = {
+    CONVERSATION_SUMMARY_REQUESTED: "summary_runs_exhausted",
+    MEMORY_EMBEDDING_REQUESTED: "memory_embedding_runs_exhausted",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,17 +50,28 @@ def create_analysis_task_event(db: Session, *, task_id: int) -> AnalysisTaskOutb
     return event
 
 
-def create_conversation_summary_event(db: Session, *, task_id: int) -> None:
-    """Request the summary in the transaction that publishes the task."""
+def _create_follow_up_event(db: Session, *, task_id: int, event_type: str) -> None:
     db.add(
         AnalysisTaskOutboxEvent(
             task_id=task_id,
-            event_type=CONVERSATION_SUMMARY_REQUESTED,
+            event_type=event_type,
             payload={"task_id": task_id},
             status="pending",
         )
     )
     db.flush()
+
+
+def create_conversation_summary_event(db: Session, *, task_id: int) -> None:
+    """Request the summary in the transaction that publishes the task."""
+    _create_follow_up_event(
+        db, task_id=task_id, event_type=CONVERSATION_SUMMARY_REQUESTED
+    )
+
+
+def create_memory_embedding_event(db: Session, *, task_id: int) -> None:
+    """Request the vector in the transaction that saves the task's memory (#243)."""
+    _create_follow_up_event(db, task_id=task_id, event_type=MEMORY_EMBEDDING_REQUESTED)
 
 
 def publish_analysis_task_event(
@@ -70,7 +86,7 @@ def publish_analysis_task_event(
         return False
     event = db.get(AnalysisTaskOutboxEvent, claim.event_id)
     assert event is not None
-    if event.event_type not in (ANALYSIS_TASK_CREATED, CONVERSATION_SUMMARY_REQUESTED):
+    if event.event_type not in (ANALYSIS_TASK_CREATED, *_FOLLOW_UP_EXHAUSTED):
         raise ValueError(f"unsupported outbox event type: {event.event_type}")
 
     task_id = event.payload.get("task_id")
@@ -80,14 +96,15 @@ def publish_analysis_task_event(
     enqueue_task = enqueue
     if enqueue_task is None:
         # Import lazily to avoid a service <-> Celery module import cycle.
+        from app.modules.workflow.memory_tasks import embed_report_memory
         from app.modules.workflow.summary_tasks import summarize_conversation
         from app.modules.workflow.tasks import process_analysis_task
 
-        job = (
-            summarize_conversation
-            if event.event_type == CONVERSATION_SUMMARY_REQUESTED
-            else process_analysis_task
-        )
+        job = {
+            ANALYSIS_TASK_CREATED: process_analysis_task,
+            CONVERSATION_SUMMARY_REQUESTED: summarize_conversation,
+            MEMORY_EMBEDDING_REQUESTED: embed_report_memory,
+        }[event.event_type]
 
         def _enqueue(value: int) -> object:
             return cast(Any, job).delay(task_id=value)
@@ -176,7 +193,7 @@ def claim_analysis_task_event_for_publication(
                 publish_generation=AnalysisTaskOutboxEvent.publish_generation + 1,
                 publish_execution_id=execution_id,
                 publish_lease_expires_at=now + timedelta(seconds=lease_seconds),
-                # A summary worker that died must not block its redelivery.
+                # A follow-up worker that died must not block its redelivery.
                 worker_execution_id=None,
                 last_error=None,
             )
@@ -210,7 +227,7 @@ def mark_analysis_task_event_broker_accepted(
 
     # A Worker's claim locks the task and then this event. Taking them in the same
     # order means the two wait for each other instead of deadlocking.
-    # A summary's delivery is not the task's, so it leaves the task alone.
+    # A follow-up's delivery is not the task's, so it leaves the task alone.
     task = (
         db.get(AnalysisTask, claim.task_id, with_for_update=True)
         if claim.event_type == ANALYSIS_TASK_CREATED
@@ -352,8 +369,8 @@ def cancel_unclaimed_analysis_task_event(db: Session, *, task_id: int) -> bool:
     return updated is not None
 
 
-def claim_conversation_summary_event(db: Session, *, task_id: int) -> str | None:
-    """Lease the task's open summary event to this worker; None if it may not run.
+def claim_follow_up_event(db: Session, *, task_id: int, event_type: str) -> str | None:
+    """Lease the task's open event of this type to this worker; None if it may not run.
 
     The event stays open until it is settled, so the publisher delivers it again
     once the lease of a worker that died has ended.
@@ -362,7 +379,7 @@ def claim_conversation_summary_event(db: Session, *, task_id: int) -> str | None
         select(AnalysisTaskOutboxEvent)
         .where(
             AnalysisTaskOutboxEvent.task_id == task_id,
-            AnalysisTaskOutboxEvent.event_type == CONVERSATION_SUMMARY_REQUESTED,
+            AnalysisTaskOutboxEvent.event_type == event_type,
             AnalysisTaskOutboxEvent.status.in_(_UNCLAIMED_EVENT_STATUSES),
         )
         .order_by(AnalysisTaskOutboxEvent.id)
@@ -379,14 +396,15 @@ def claim_conversation_summary_event(db: Session, *, task_id: int) -> str | None
         return None
     runs = event.payload.get("runs", 0)
     event.publish_execution_id = None
-    if runs >= MAX_SUMMARY_RUNS:
+    if runs >= MAX_FOLLOW_UP_RUNS:
+        error_code = _FOLLOW_UP_EXHAUSTED[event_type]
         event.status = "cancelled"
         event.publish_lease_expires_at = None
-        event.last_error = "summary_runs_exhausted"
+        event.last_error = error_code
         db.commit()
         logger.error(
-            "Conversation summary crashed too often; event dropped",
-            extra={"task_id": task_id, "error_code": "summary_runs_exhausted"},
+            "Follow-up job crashed too often; event dropped",
+            extra={"task_id": task_id, "error_code": error_code},
         )
         return None
     execution_id = str(uuid4())
@@ -399,13 +417,12 @@ def claim_conversation_summary_event(db: Session, *, task_id: int) -> str | None
     return execution_id
 
 
-def settle_conversation_summary_event(db: Session, *, execution_id: str) -> None:
+def settle_follow_up_event(db: Session, *, execution_id: str) -> None:
     """Close the event this worker still owns; a later owner closes its own."""
     db.execute(
         update(AnalysisTaskOutboxEvent)
         .where(
             AnalysisTaskOutboxEvent.worker_execution_id == execution_id,
-            AnalysisTaskOutboxEvent.event_type == CONVERSATION_SUMMARY_REQUESTED,
             AnalysisTaskOutboxEvent.status == "broker_accepted",
         )
         .values(

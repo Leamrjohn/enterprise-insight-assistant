@@ -63,6 +63,7 @@ from app.modules.runtime.writes.platform_models import (
     ReportFeedback,
     SavedReport,
 )
+from app.modules.workflow.delivery.outbox import create_memory_embedding_event
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
 
@@ -556,6 +557,8 @@ def write_memory(db: Session, operation: WriteOperation) -> dict[str, Any]:
         raise service.WriteRejected("memory_gate_refused")
     db.flush()
     created = not existed and memory.source_task_id == task.id
+    if created:
+        create_memory_embedding_event(db, task_id=task.id)
     superseded = [
         row.id
         for row in db.query(AnalysisMemory.id).filter_by(superseded_by_id=memory.id)

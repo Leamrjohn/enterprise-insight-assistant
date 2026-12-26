@@ -7,7 +7,6 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, cast
 
 from app.core.config.memory import MemoryConfig
 from app.core.config.snapshot import runtime_settings
@@ -43,7 +42,6 @@ from app.modules.reporting.schemas import (
 from app.modules.runtime.context_budget import first_facts
 from app.modules.workflow.models import AnalysisTask
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import event as sa_event
 from sqlalchemy import func, literal_column, or_, text
 from sqlalchemy.orm import Session
 
@@ -67,7 +65,6 @@ ARCHIVAL_ROUTE_LIMIT = 30
 MEMORY_EMBEDDING_DIM = 384
 RECENCY_HALF_LIFE_DAYS = 90
 MIN_RECENCY = 0.25
-_PENDING_EMBEDDING_BACKFILL_KEY = "_pending_memory_embedding_backfill"
 _IDENTIFYING_TOKEN = re.compile(r"\d{3,}")
 _YEAR_TOKEN = re.compile(r"20\d{2}")
 _NOT_A_WORD = re.compile(r"[^\w]+")
@@ -191,46 +188,6 @@ def compute_memory_embedding(
     memory.embedding = [float(v) for v in vector]
     db.flush()
     return True
-
-
-def _enqueue_memory_embedding_backfill(memory_id: int, company_id: int) -> None:
-    """Dispatch async embedding backfill after commit without slowing publish."""
-    if runtime_settings().app_env == "test":
-        return
-    from app.modules.memory.tasks import backfill_memory_embedding
-
-    try:
-        cast(Any, backfill_memory_embedding).delay(memory_id, company_id)
-    except Exception as exc:  # noqa: BLE001 - keyword search works without embedding
-        logger.warning(
-            "Memory %s embedding backfill was not queued: %s",
-            memory_id,
-            type(exc).__name__,
-        )
-
-
-def _schedule_memory_embedding_backfill(
-    db: Session, *, memory_id: int, company_id: int
-) -> None:
-    pending = db.info.setdefault(_PENDING_EMBEDDING_BACKFILL_KEY, [])
-    pending.append((memory_id, company_id))
-
-
-@sa_event.listens_for(Session, "after_commit")
-def _dispatch_pending_memory_embedding_backfill(session: Session) -> None:
-    # Releasing a savepoint fires this too, before other sessions see the row.
-    if session.in_nested_transaction():
-        return
-    pending = session.info.pop(_PENDING_EMBEDDING_BACKFILL_KEY, None)
-    if not pending:
-        return
-    for memory_id, company_id in pending:
-        _enqueue_memory_embedding_backfill(memory_id, company_id)
-
-
-@sa_event.listens_for(Session, "after_rollback")
-def _clear_pending_memory_embedding_backfill(session: Session) -> None:
-    session.info.pop(_PENDING_EMBEDDING_BACKFILL_KEY, None)
 
 
 def _token_weight(token: str) -> int:
@@ -1032,9 +989,6 @@ def persist_report_memory(
     )
     db.add(memory)
     db.flush()
-    _schedule_memory_embedding_backfill(
-        db, memory_id=memory.id, company_id=memory.company_id
-    )
     _audit(
         db,
         memory,

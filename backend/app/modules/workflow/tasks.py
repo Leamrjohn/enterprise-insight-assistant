@@ -84,7 +84,10 @@ from app.modules.runtime.tool_guard import redis_breaker_store
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
-from app.modules.workflow.delivery.outbox import create_conversation_summary_event
+from app.modules.workflow.delivery.outbox import (
+    create_conversation_summary_event,
+    create_memory_embedding_event,
+)
 from app.modules.workflow.lifecycle.budget_extension import (
     WAITING_MESSAGE,
     wait_for_budget,
@@ -835,7 +838,10 @@ def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> N
     """Optional: a memory that cannot be saved must not undo the publication."""
     try:
         with db.begin_nested():
-            persist_report_memory(db, task=record, report=report)
+            memory = persist_report_memory(db, task=record, report=report)
+            # A report that repeats an older memory returns that one: no new vector.
+            if memory is not None and memory.source_task_id == record.id:
+                create_memory_embedding_event(db, task_id=record.id)
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
     except Exception:
