@@ -12,14 +12,18 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date
 from html import escape
-from typing import Literal
+from typing import Any, Literal
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.modules.knowledge.rag.validity import ValidityWindow
 from app.modules.reporting.numeric_validation import digits_backed_by, numbers_backed_by
-from app.modules.runtime.context.engine import build_context, require_fit
+from app.modules.runtime.context.engine import (
+    ContextPolicy,
+    build_context,
+    require_fit,
+)
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.support import SUPPORT
 from app.modules.runtime.model_governance import model_context_scope
@@ -287,6 +291,21 @@ def apply_code_checks(
     return SupportOutcome(tuple(checked))
 
 
+def knowledge_manifest(
+    policy: ContextPolicy, sections: dict[str, Any]
+) -> ContextManifest | None:
+    """What the ledger records with one document call: nothing when off, marked
+    when only measured; enforce raises for one that cannot fit."""
+    mode = runtime_settings().context_knowledge_mode
+    if mode == "off":
+        return None
+    build = build_context(policy, sections)
+    if mode == "shadow":
+        return replace(build.manifest, policy=f"{policy.version}:shadow")
+    require_fit(build)
+    return build.manifest
+
+
 def support_context_manifest(
     question: str,
     sentences: list[str],
@@ -299,10 +318,7 @@ def support_context_manifest(
 
     The policy shrinks nothing, so a check that fits is sent exactly as built.
     """
-    mode = runtime_settings().context_knowledge_mode
-    if mode == "off":
-        return None
-    build = build_context(
+    return knowledge_manifest(
         SUPPORT,
         {
             "system": system_prompt,
@@ -312,10 +328,6 @@ def support_context_manifest(
             "confirmed_facts": confirmed_facts,
         },
     )
-    if mode == "shadow":
-        return replace(build.manifest, policy=f"{SUPPORT.version}:shadow")
-    require_fit(build)
-    return build.manifest
 
 
 def check_support(

@@ -435,6 +435,9 @@ class _ActionLoopSession:
                 return ToolReply(
                     {"error": metric_assessment.reason}, "repairable", code
                 )
+        if metric_assessment.unreadable:
+            code = "metric_contract_" + metric_assessment.status
+            return ToolReply({"error": metric_assessment.reason}, "repairable", code)
 
         self.sql_attempts += 1
         result: ToolOutput = self._tools.call("sql_query", {"sql": candidate.sql})
