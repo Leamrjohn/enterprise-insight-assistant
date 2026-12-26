@@ -183,6 +183,8 @@ def _show_outer_sources(scope: Scope) -> None:
     """Let each inner query read the FROM items to its left and those further out.
 
     Only to its left: two items that read each other would never end.
+    shortcut: sqlglot lists a parenthesised JOIN last, so a LATERAL after one misses its
+    totals and stays evidence as before; order by position in the text if that matters.
     """
     for inner in reversed(list(scope.traverse())):  # outer queries first
         outer: dict = {}

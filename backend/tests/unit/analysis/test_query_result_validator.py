@@ -329,6 +329,20 @@ BLANK_TOTAL = f"LATERAL ({OF_CUSTOMER.format('SUM(o.total_amount) AS s')}) l"
             f"SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, {BLANK_TOTAL}, "
             "LATERAL (SELECT x.r FROM (SELECT l.s AS r) x) m"
         ),
+        # Other sources before, between and around them, and a CTE of the same query.
+        (
+            "WITH c AS (SELECT * FROM customers) SELECT c.name AS 区域, m.r AS 销售额 "
+            f"FROM c JOIN regions g ON g.id = c.id JOIN {BLANK_TOTAL} ON true "
+            "JOIN regions z ON true JOIN LATERAL (SELECT l.s AS r) m ON true"
+        ),
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM regions g, (customers c JOIN {BLANK_TOTAL} "
+            "ON true JOIN LATERAL (SELECT 1 AS r UNION ALL SELECT l.s) m ON true)"
+        ),
+        (
+            "SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, LATERAL (SELECT k.r FROM "
+            f"regions g, {BLANK_TOTAL}, LATERAL (WITH w AS (SELECT l.s AS r) SELECT w.r FROM w) k) m"
+        ),
     ],
 )
 def test_a_blank_total_read_through_lateral_is_no_evidence(sql):
@@ -350,6 +364,11 @@ def test_a_blank_total_read_through_lateral_is_no_evidence(sql):
         (
             "LATERAL (SELECT x.s FROM (SELECT c.contract_end_date AS s) x) l, "
             "LATERAL (SELECT SUM(o.id) AS s FROM sales_orders o) x"
+        ),
+        # Its own table t hides the total named t outside.
+        (
+            f"{BLANK_TOTAL.removesuffix('l')} t, "
+            "LATERAL (SELECT t.contract_end_date AS s FROM customers t) l"
         ),
     ],
 )
