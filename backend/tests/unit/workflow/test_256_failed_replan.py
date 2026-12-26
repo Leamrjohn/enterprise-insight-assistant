@@ -7,15 +7,18 @@ from types import SimpleNamespace
 
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
+from app.core.exceptions import PermanentModelError
 from app.modules.analysis.planner import planning
 from app.modules.analysis.planner.planning import (
     CONTEXT_TOO_LONG_TEXT,
     PlannerInputs,
     planner_context,
 )
+from app.modules.analysis.tool_protocol import Toolset
 from app.modules.conversations.service import task_can_retry
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.workflow.orchestration.graph import run_analysis
+from app.modules.workflow.orchestration.nodes import planner as planner_nodes
 from app.modules.workflow.orchestration.nodes import reviewer as reviewer_nodes
 from app.modules.workflow.orchestration.router import build_feedback
 
@@ -70,17 +73,20 @@ def question_at_the_limit() -> str:
     return question
 
 
-def _run(monkeypatch, state: dict) -> tuple[dict, list[dict]]:
-    monkeypatch.setattr(planning, "get_model_gateway", lambda: None)
+def _run(
+    monkeypatch, state: dict, *, question: str | None = None, gateway=None, tools=False
+) -> tuple[dict, list[dict]]:
+    monkeypatch.setattr(planning, "get_model_gateway", lambda: gateway)
     monkeypatch.setattr(
         reviewer_nodes, "validate_citations", lambda *_a, **_k: (True, [])
     )
     saved = []
     result = run_analysis(
-        question_at_the_limit(),
+        question or question_at_the_limit(),
         1,
         company_id=3,
         semantic_review_enabled=False,
+        tool_runtime=object() if tools else None,
         checkpoint_callback=lambda _node, _next, patch: saved.append(patch),
         resume_next_node="reviewer_node",
         resume_state=state,
@@ -106,6 +112,36 @@ def test_the_replan_is_too_long_and_the_reviewed_answer_is_only_in_a_checkpoint(
     assert result["review_result"] is None
     kept = [s for s in saved if s.get("review_result")]
     assert kept[-1]["review_result"]["report"]["document_findings"]
+
+
+@pytest.mark.parametrize("tools", [False, True], ids=["fixed", "tool-route"])
+def test_a_model_that_refuses_the_replan_is_a_planning_failure_not_an_exception(
+    monkeypatch, tools
+):
+    # So the worker ends it in one place, never in its PermanentModelError branch.
+    calls = []
+
+    class Refuses:
+        def chat(self, *_a, **_k):
+            calls.append(1)
+            raise PermanentModelError("bad request")
+
+    monkeypatch.setattr(planner_nodes, "model_tools_enabled", lambda _company: tools)
+    monkeypatch.setattr(planner_nodes, "build_toolset", lambda *_a: Toolset.of())
+    result, _saved = _run(
+        monkeypatch,
+        first_round(),
+        question="销售额为什么下降？",
+        gateway=Refuses(),
+        tools=tools,
+    )
+    assert calls
+    assert result["terminal_result"] == {
+        "outcome": "failed",
+        "stage": "planning",
+        "error_code": "planner_model_permanent_error",
+        "retryable": False,
+    }
 
 
 REPORT = {
