@@ -34,8 +34,8 @@ from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.context.policies.number_repair import NUMBER_REPAIR
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
+    extra_calls_fit,
     model_context_scope,
-    retry_round_fits,
 )
 from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import BaseModel, Field, ValidationError
@@ -78,8 +78,8 @@ class NumberCheck:
         checked = [self._first_check(text) for text in drafts]
         failed = [index for index, (_, problems) in enumerate(checked) if problems]
         # The rewrite, the support check, then the evidence review; tokens at the
-        # p90 per call (_TOKENS_PER_CALL in smart_router).
-        if failed and retry_round_fits({"knowledge": 2, "reviewer": 1}, 9_600):
+        # p90 per call (TOKENS_PER_CALL in model_governance).
+        if failed and extra_calls_fit({"knowledge": 2, "reviewer": 1}, 9_600):
             for index, text in self._rewrite(
                 gateway, [(index, drafts[index], checked[index][1]) for index in failed]
             ).items():

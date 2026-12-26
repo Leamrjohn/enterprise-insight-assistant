@@ -195,7 +195,7 @@ def test_a_sentence_that_stays_wrong_goes_and_the_report_says_so(rewrite):
 def test_without_budget_nothing_is_rewritten(monkeypatch):
     asked = []
     monkeypatch.setattr(
-        number_check, "retry_round_fits", lambda *needed: asked.append(needed)
+        number_check, "extra_calls_fit", lambda *needed: asked.append(needed)
     )
     output, calls = _run(
         _answer("退货须在30天内提出。超过五成须审批。"),

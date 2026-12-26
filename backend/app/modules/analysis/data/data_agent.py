@@ -33,7 +33,7 @@ from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
-    retry_round_fits,
+    extra_calls_fit,
 )
 from pydantic import ValidationError
 
@@ -160,7 +160,7 @@ class DataAgent(Agent):
         needed, tokens = {"data": 2, "reviewer": 1}, 8_000
         if (input.context.get("plan") or {}).get("route") != "data_only":
             needed, tokens = {**needed, "knowledge": 2}, 12_600
-        if not retry_round_fits(needed, tokens):
+        if not extra_calls_fit(needed, tokens):
             return first
         recorded = len(repair.attempts["rejections"])
         try:
