@@ -55,7 +55,9 @@ def _amount(words: str) -> tuple[Decimal, str] | None:
     whole, _, part = words.partition("分之")
     if part:
         whole = f"一{whole}" if whole[0] in "百千万" else whole
-        return _chinese_value(part) * 100 / _chinese_value(whole), "%"
+        divisor = _chinese_value(whole)
+        # 九零亿 is no number: the reader makes it 0
+        return (_chinese_value(part) * 100 / divisor, "%") if divisor else None
     found = read_quantities(words)
     if len(found) != 1 or found[0].value is None:
         return None
@@ -70,7 +72,7 @@ def _figures(text: str) -> list[_Figure]:
     for item in read_quantities(text):
         words = item.text
         # numeric_validation reads digits; 几家, 半天 and 百分之几 give no amount.
-        if re.search(r"[\da-z]|^几(?![十百千万亿])|^半|分之$", words):
+        if re.search(r"[\da-z]|^几(?![十百千万亿])|^半|分之\.*$", words):
             continue
         # 三四成 is no 34; 三百多家, 两年半 and 三成五 lie between two round numbers.
         pair = words[:2].replace("两", "二") in _DIGITS

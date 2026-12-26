@@ -92,6 +92,7 @@ def test_the_same_figure_in_other_words_passes(answer, source):
         "一方面成本上升",
         "统一成本口径",
         "百分之几",
+        "占百分之...",
     ],
 )
 def test_words_that_state_no_figure_pass(answer):
@@ -118,6 +119,11 @@ def test_figures_are_refused_when_the_query_gave_nothing():
         False,
         ["答案提及 三成，但数据源中未找到相符的数值"],
     )
+
+
+def test_a_malformed_fraction_is_refused_not_a_crash():
+    assert not numbers_backed_by("九零亿分之五", ["没有数字"])
+    assert not numbers_backed_by("占百分之３.", ["没有数字"])
 
 
 def test_a_chinese_source_backs_no_digits():
