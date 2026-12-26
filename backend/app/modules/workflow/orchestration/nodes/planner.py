@@ -28,6 +28,7 @@ from app.modules.analysis.planner.clarification import (
     GIVEN_FEEDBACK,
     given_slots,
     nothing_is_missing,
+    stated_periods,
 )
 from app.modules.analysis.planner.direct_reply import (
     FIGURE_FEEDBACK,
@@ -164,8 +165,10 @@ def _time_assumption(
         return None, None
     if not may_assume_time(state["question"], plan, business_today()):
         return None, None
-    if "time_range" in _given(state):  # stated, so there is nothing to assume
-        return None, None
+    if runtime_settings().clarification_check_enabled and stated_periods(
+        state["question"]
+    ):
+        return None, None  # #305: written out, so there is nothing to assume
     reply = build_toolset("data", state).call("data_freshness", {})
     if not reply.success:
         return None, None

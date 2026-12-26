@@ -253,12 +253,18 @@ def test_otherwise_one_call_and_the_same_question(run, options) -> None:
     assert len(contexts) == 1
 
 
-def test_a_stated_period_is_never_replaced_by_an_assumed_one(run) -> None:
+@pytest.mark.parametrize(
+    "question",
+    [
+        "2025年哪类产品的利润最拖后腿？",
+        # Unsure what is wanted, but the period is there all the same.
+        "2025年除华东外，哪类产品的利润最拖后腿？",
+    ],
+)
+def test_a_stated_period_is_never_replaced_by_an_assumed_one(run, question) -> None:
     first = _ask("time_range")
     # tool_runtime set: without the check this would read data_freshness.
-    result, contexts = run(
-        first, question="2025年哪类产品的利润最拖后腿？", tool_runtime=object()
-    )
+    result, contexts = run(first, question=question, tool_runtime=object())
     assert result["plan"] == first
     assert len(contexts) == 1
 

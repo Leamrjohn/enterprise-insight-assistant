@@ -53,7 +53,7 @@ GIVEN_FEEDBACK = {
 }
 
 
-def _stated_periods(question: str) -> tuple:
+def stated_periods(question: str) -> tuple:
     """Periods written with their year: read the same whatever today is."""
     facts, later = (
         extract_question_facts(question, today)
@@ -70,7 +70,7 @@ def given_slots(question: str, catalog: SnapshotCatalog | None) -> set[str]:
         return set()
     columns = {column for column, _ in match_entity_values(catalog, question)}
     given = {slot for slot, named in _SLOT_COLUMNS.items() if columns & set(named)}
-    periods = _stated_periods(question)
+    periods = stated_periods(question)
     if periods:
         given.add("time_range")
     if len(periods) > 1:
