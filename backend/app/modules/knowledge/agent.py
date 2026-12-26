@@ -2,7 +2,8 @@
 
 import hashlib
 import logging
-from dataclasses import replace
+from collections.abc import Iterable
+from dataclasses import fields, replace
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
@@ -13,12 +14,19 @@ from app.core.exceptions import (
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
-from app.modules.analysis.tool_protocol import Tool, Toolset
+from app.modules.analysis.tool_protocol import Tool, ToolOutput, Toolset
 from app.modules.knowledge.number_check import NumberCheck, Quotes
+from app.modules.knowledge.rag.engine import (
+    EVIDENCE_MAX_CHARS,
+    EvidenceRef,
+    build_prompt,
+    fit_evidences,
+)
 from app.modules.knowledge.rag.result_parser import parse_analysis_result
 from app.modules.knowledge.rag.support import (
     CheckedSentence,
     check_support,
+    points_block,
     split_sentences,
 )
 from app.modules.knowledge.rag.validity import (
@@ -65,6 +73,37 @@ def _shown_facts(brief: RetrievalBrief, numbers: NumberCheck | None) -> list[str
         for fact_id, statement in zip(
             brief.confirmed_fact_ids, brief.confirmed_fact_statements, strict=True
         )
+    ]
+
+
+def _ref(evidence: dict) -> EvidenceRef:
+    """A search result as the prompt builder takes it."""
+    known = {field.name for field in fields(EvidenceRef)}
+    return EvidenceRef(**{key: evidence[key] for key in known & evidence.keys()})
+
+
+def _by_point(
+    points: dict[int, str], sentences: Iterable[CheckedSentence], answer: str
+) -> list[dict] | None:
+    """#299: what is left of the answer for each point; None when the check left a
+    sentence unassigned, since a point it answers would then look unanswered."""
+    standing = [
+        sentence
+        for sentence in sentences
+        if sentence.kept and sentence.chunk_ids and sentence.text.strip() in answer
+    ]
+    if any(sentence.points is None for sentence in standing):
+        return None
+    return [
+        {
+            "position": number,
+            "sentences": [
+                {"text": sentence.text.strip(), "chunk_ids": list(sentence.chunk_ids)}
+                for sentence in standing
+                if number in (sentence.points or ())
+            ],
+        }
+        for number in points
     ]
 
 
@@ -199,6 +238,63 @@ class KnowledgeAgent(Agent):
             parameters["document_ids"] = input.context["document_ids"]
         return parameters
 
+    def _search_points(
+        self, points: dict[int, str], parameters: dict, room: int
+    ) -> ToolOutput:
+        """#299: one search per point, merged into the result of a single search.
+
+        Each point gets an equal share of ``room``, so one with many good passages
+        cannot push out the others.  A failed search fails them all, as it does for
+        the whole question; no model has been paid yet.
+        """
+        found: list[tuple[str, list[dict]]] = []
+        unindexed: set[int] = set()
+        degraded = False
+        data: dict = {}
+        for point in points.values():
+            result = self._tools.call("rag_search", {**parameters, "question": point})
+            data = result.data or {}
+            status = data.get("status")
+            if not result.success or status not in ("ready", "insufficient_evidence"):
+                return result
+            degraded = degraded or bool(data.get("degraded"))
+            unindexed.update(data.get("unindexed_document_ids") or [])
+            if status == "ready":
+                found.append((point, data["evidences"]))
+        notes = {
+            **({"degraded": True} if degraded else {}),
+            **({"unindexed_document_ids": sorted(unindexed)} if unindexed else {}),
+        }
+        if not found:
+            return ToolOutput(success=True, data={**data, **notes})
+        chosen: dict[int, EvidenceRef] = {}
+        for point, evidences in found:
+            refs = [_ref(evidence) for evidence in evidences]
+            for ref in fit_evidences(point, refs, room // len(found)):
+                known = chosen.get(ref.chunk_id)
+                if known is None or len(ref.content) > len(known.content):
+                    chosen[ref.chunk_id] = ref
+        question = parameters["question"]
+        fitted = fit_evidences(question, list(chosen.values()), room)
+        system_prompt, user_prompt, allowed = build_prompt(question, fitted, room)
+        retrieved = {e["chunk_id"]: e for _, evidences in found for e in evidences}
+        return ToolOutput(
+            success=True,
+            data={
+                **notes,
+                "status": "ready",
+                "evidences": [
+                    {**retrieved[ref.chunk_id], "content": ref.content}
+                    for ref in fitted
+                ],
+                "system_prompt": system_prompt,
+                "user_prompt": user_prompt,
+                "allowed_chunk_ids": sorted(allowed),
+                # "The documents say nothing" needs every point's passages read.
+                "incomplete": len(found) < len(points) or allowed != set(retrieved),
+            },
+        )
+
     def run(self, input: AgentInput) -> AgentOutput:
         """执行知识检索"""
         feedback = input.context.get("feedback") or {}
@@ -214,7 +310,17 @@ class KnowledgeAgent(Agent):
             "question": brief.question,
             **self._search_parameters(input),
         }
-        result = self._tools.call("rag_search", parameters)
+        # #299: the points of the question to look up one by one, by number.
+        points: dict[int, str] = input.context.get("points") or {}
+        points_rule = listed = ""
+        if points:
+            points_rule = get_prompt_registry().text("knowledge.answer_points_rule")
+            listed = points_block(points)
+            # The passages make room, so the prompt is no longer than for one search.
+            room = EVIDENCE_MAX_CHARS - len(points_rule) - len(listed)
+            result = self._search_points(points, parameters, room)
+        else:
+            result = self._tools.call("rag_search", parameters)
         if not result.success:
             return AgentOutput(
                 success=False,
@@ -248,8 +354,8 @@ class KnowledgeAgent(Agent):
             )
 
         gateway = self._gateway or get_model_gateway()
-        system_prompt = data["system_prompt"]
-        user_prompt = data["user_prompt"]
+        system_prompt = data["system_prompt"] + points_rule
+        user_prompt = data["user_prompt"] + listed
         numbers = self._number_check(
             input,
             brief,
@@ -266,7 +372,7 @@ class KnowledgeAgent(Agent):
 
         def manifest_of(shown_facts: list[str]) -> ContextManifest | None:
             return answer_context_manifest(
-                question=parameters["question"],
+                question=parameters["question"] + listed,
                 system_prompt=system_prompt,
                 evidences=[
                     evidence["content"]
@@ -341,7 +447,9 @@ class KnowledgeAgent(Agent):
                 for citation in parsed_result.citations
                 if isinstance(citation.quote, str)
             ],
+            points=points,
             search_complete=not attempts.get("degraded")
+            and not data.get("incomplete")
             and not attempts.get("unindexed_document_ids")
             and {evidence["chunk_id"] for evidence in data["evidences"]}
             <= set(data["allowed_chunk_ids"]),
@@ -361,6 +469,7 @@ class KnowledgeAgent(Agent):
         search_complete: bool = False,
         numbers: NumberCheck | None = None,
         quotes: Quotes | None = None,
+        points: dict[int, str] | None = None,
     ) -> AgentOutput:
         """Run the support check and keep only what the citations really say."""
         retrieved_evidences = {evidence["chunk_id"]: evidence for evidence in evidences}
@@ -390,6 +499,7 @@ class KnowledgeAgent(Agent):
                     evidences=evidences,
                     window=ValidityWindow.from_parameter(validity_window),
                     confirmed_facts=brief.confirmed_fact_statements,
+                    points=points,
                 )
             except (
                 StructuredOutputError,
@@ -449,6 +559,10 @@ class KnowledgeAgent(Agent):
                 return no_claim("", "knowledge_no_supported_claim")
             if numbers.removed:
                 attempts["sentences_removed"] = numbers.removed
+        if points and outcome is not None:
+            by_point = _by_point(points, outcome.sentences, answer)
+            if by_point is not None:
+                attempts["points"] = by_point
 
         cited_evidences = []
         for chunk_id in cited_chunk_ids:

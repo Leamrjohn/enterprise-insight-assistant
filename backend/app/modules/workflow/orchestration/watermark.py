@@ -13,8 +13,8 @@ from app.modules.analysis.tool_protocol import Toolset
 from app.modules.reporting.suspicions import evidence_sql, tables_read
 from app.modules.workflow.orchestration.state import WorkflowState
 
-# Two more rounds of two queries and one document search; a note may not cost those.
-_CALLS_KEPT = 6
+# Two more rounds of two queries and one document search; an extra may not cost those.
+CALLS_KEPT = 6
 
 
 def measure(tools: Toolset) -> dict[str, dict[str, Any]]:
@@ -38,7 +38,7 @@ def task_watermark(state: WorkflowState, tools: Toolset) -> dict | None:
     # Kept when empty too: a later attempt must know these figures are not its own.
     return {
         "attempt_id": runtime.attempt_id,
-        "tables": measure(tools) if runtime.calls_left() > _CALLS_KEPT else {},
+        "tables": measure(tools) if runtime.calls_left() > CALLS_KEPT else {},
     }
 
 

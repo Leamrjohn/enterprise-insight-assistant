@@ -61,6 +61,7 @@ def _saved(
     review_status: str = "complete",
     reason: str | None = None,
     policy: tuple[str, str] = ("auto", "auto"),
+    points: list[dict] | None = None,
 ) -> dict:
     flag = (
         FeatureFlags().report_coverage_opening_enabled if enabled is None else enabled
@@ -85,6 +86,7 @@ def _saved(
             "final_answer": "回答。",
             "data_result": data,
             "knowledge_result": knowledge,
+            "points": points,
             "terminal_result": {"outcome": "completed", "reason": reason},
             "review_result": {"review_status": review_status, "report": dict(report)},
         },
