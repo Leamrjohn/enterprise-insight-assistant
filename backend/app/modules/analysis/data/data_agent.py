@@ -435,9 +435,9 @@ class DataAgent(Agent):
                 catalog=self._snapshot_catalog,
                 all_time=all_time,
             )
-            if (
+            if not metric_assessment.usable and (
                 input.context.get("semantic_review_enabled")
-                and not metric_assessment.usable
+                or metric_assessment.unreadable
             ):
                 _record_rejection(
                     attempts,
