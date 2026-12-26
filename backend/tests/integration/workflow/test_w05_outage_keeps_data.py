@@ -1,5 +1,6 @@
 """W0-5: when the model service fails on the document side of a mixed question,
-the worker still publishes the data that was already there.
+the worker still publishes the data that was already there.  So it does (#250) when
+a question about data alone stops in the review of its evidence.
 
 Real worker, graph, DeepSeek gateway (with its own retry) and budget ledger; only
 the provider client, the document search and the finished data node are faked.
@@ -18,6 +19,7 @@ from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.conversations.service import _stopped_early
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company
+from app.modules.reporting import semantic_review_service
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.orchestration import nodes
 from app.modules.workflow.tasks import process_analysis_task
@@ -92,6 +94,12 @@ def outage(monkeypatch):
             chat=SimpleNamespace(completions=SimpleNamespace(create=create))
         )
         monkeypatch.setattr(knowledge_agent, "get_model_gateway", lambda: gateway)
+        after_data_node = "knowledge_node"
+        if route == "data_only":
+            after_data_node = "reviewer_node"
+            monkeypatch.setattr(
+                semantic_review_service, "get_model_gateway", lambda: gateway
+            )
         rag = _Rag(
             ToolOutput(
                 success=True,
@@ -120,8 +128,8 @@ def outage(monkeypatch):
                     kwargs["checkpoint_callback"](
                         "reviewer_node", "smart_router_node", state
                     )
-                kwargs["checkpoint_callback"]("data_node", "knowledge_node", after_data)
-                resume_next_node, resume_state = "knowledge_node", after_data
+                kwargs["checkpoint_callback"]("data_node", after_data_node, after_data)
+                resume_next_node, resume_state = after_data_node, after_data
             return real(
                 *args,
                 resume_next_node=resume_next_node,
@@ -135,9 +143,9 @@ def outage(monkeypatch):
     return start
 
 
-def _budgeted(db, task_id):
+def _budgeted(db, task_id, **changes):
     task = db.get(AnalysisTask, task_id)
-    task.model_budget_snapshot = BUDGET
+    task.model_budget_snapshot = {**BUDGET, **changes}
     db.commit()
 
 
@@ -154,7 +162,9 @@ def worker(task_row):  # noqa: F811
         db.expire_all()
         return db.get(AnalysisTask, task_id)
 
-    return SimpleNamespace(run=run, task=task)
+    return SimpleNamespace(
+        run=run, task=task, budget=lambda **changes: _budgeted(db, task_id, **changes)
+    )
 
 
 def _retries_spent(monkeypatch):
@@ -237,6 +247,30 @@ def test_an_outage_that_eats_the_budget_publishes_the_ready_data(outage, worker)
 def test_the_time_limit_publishes_the_ready_data(outage, worker):
     outage(SoftTimeLimitExceeded())
     _assert_data_published(worker.run(), "task_deadline_exceeded")
+
+
+def _assert_not_semantically_reviewed(report):
+    assert "semantic_review_not_run" in [item["code"] for item in report["limitations"]]
+
+
+@pytest.mark.parametrize("review_calls", [0, 1])
+def test_data_alone_is_published_when_its_review_spends_the_budget(
+    outage, worker, review_calls
+):
+    """Before the first review call, or before the repair of its broken output."""
+    calls = outage("not json", route="data_only")
+    worker.budget(max_calls_per_node=review_calls)
+    task = worker.run()
+    _assert_data_published(task, "model_budget_exhausted")
+    _assert_not_semantically_reviewed(task.result_data["report"])
+    assert len(calls) == review_calls
+
+
+def test_data_alone_is_published_when_its_review_runs_out_of_time(outage, worker):
+    outage(SoftTimeLimitExceeded(), route="data_only")
+    task = worker.run()
+    _assert_data_published(task, "task_deadline_exceeded")
+    _assert_not_semantically_reviewed(task.result_data["report"])
 
 
 EMPTY_ROUND = {
@@ -322,16 +356,27 @@ def test_a_report_that_cannot_be_built_leaves_the_stop_as_it_was(
     assert (task.status, task.error_type) == ("failed", "RetryableModelError")
 
 
-def test_a_strict_company_still_reviews_the_kept_report(outage, rows):  # noqa: F811
+@pytest.mark.parametrize(
+    ("route", "stop"),
+    [("hybrid", REFUSED), ("data_only", SoftTimeLimitExceeded())],
+)
+def test_a_strict_company_still_reviews_the_kept_report(
+    outage,
+    rows,  # noqa: F811
+    route,
+    stop,
+):
     user_id, company_id, task_id = rows
     with _session(company_id) as db:
         db.get(Company, company_id).review_policy = "strict"
         db.get(User, user_id).default_output_mode = "report"
         _budgeted(db, task_id)
-    outage(REFUSED)
+    outage(stop, route=route)
     process_analysis_task.run(task_id=task_id)
     with _session(company_id) as db:
         task = db.get(AnalysisTask, task_id)
         assert task.status == "awaiting_review"
         assert "report" not in task.result_data
         assert task.result_data["report_draft"]["confirmed_facts"]
+        if route == "data_only":
+            _assert_not_semantically_reviewed(task.result_data["report_draft"])
