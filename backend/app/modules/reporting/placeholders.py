@@ -12,10 +12,9 @@ from functools import lru_cache
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.facts import (
-    _metric_ref,
     build_data_evidence,
-    column_labels,
     evidence_title,
+    fact_labels,
     stated_rows,
 )
 from app.modules.analysis.metrics.metric_catalog import named_unit
@@ -285,7 +284,7 @@ def fact_figures(data_result: dict) -> Figures:
     figures = Figures({}, {}, {})
     number = derived_number = 0
     for evidence, rows, _cut, derived in stated_rows(build_data_evidence(data_result)):
-        labels = column_labels(evidence.columns, _metric_ref(evidence))
+        labels = fact_labels(evidence)
         assessment = evidence.metric_assessment
         whole = [row for row in evidence.rows if len(row) == len(evidence.columns)]
         for row in whole[: len(rows)]:
