@@ -56,7 +56,7 @@ from app.modules.analysis.data.tool_agent import (
 )
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
-from app.modules.analysis.planner.direct_reply import states_a_figure
+from app.modules.analysis.planner.direct_reply import states_a_finding
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.rag.validity import business_today, resolve_validity_window
@@ -590,18 +590,18 @@ class _ActionLoopSession:
             self.held_direct is None
             and args.action == "direct_response"
             and runtime_settings().direct_reply_check_enabled
-            and states_a_figure(args.response_message)
+            and states_a_finding(args.response_message)
         ):
             # Once: a second one is accepted, and planner_terminal_node replaces it.
             self.held_direct = args
             return ToolReply(
                 {
-                    "error": "直接回复里不能写数字。"
+                    "error": "直接回复里不能写数字或经营结论。"
                     + (
                         "已经查到证据，请用 finish_analysis 提交。"
                         if self.evidence or self.retrieved
-                        else "需要数字就先查询再用 finish_analysis 提交；"
-                        "只是问候或说明能力时，去掉数字后重新提交。"
+                        else "需要数字或结论就先查询再用 finish_analysis 提交；"
+                        "只是问候或说明能力时，去掉它们后重新提交。"
                     )
                 },
                 "repairable",

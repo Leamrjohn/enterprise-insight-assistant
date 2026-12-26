@@ -40,6 +40,8 @@ class WorkflowState(TypedDict):
     data_watermark: NotRequired[dict | None]
     # W3-1: what the question asks for, one entry per point; absent when not split.
     points: NotRequired[list[dict] | None]
+    # #305: the part left out of the plan, with what the user is told about it.
+    unclear: NotRequired[dict | None]
     attachment_context: list[dict]
     document_ids: list[int] | None
     business_data_source: BusinessDataSource | None

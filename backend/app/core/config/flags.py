@@ -29,9 +29,13 @@ class FeatureFlags(ConfigDomain):
     report_coverage_opening_enabled: bool = True
     # Whether the Planner sees what each source can answer and splits the question.
     planner_points_enabled: bool = False
-    # Whether a direct reply that states a figure is planned again or replaced, and
-    # a declined question is told what can be asked (W3-4).
+    # Whether a direct reply that states a figure or conclusion is planned again or
+    # replaced, a declined question is told what can be asked (W3-4), and code answers
+    # "你能做什么" from the sources the task may use (issue #305).
     direct_reply_check_enabled: bool = False
+    # Whether a question that is only partly clear gets its clear part answered and one
+    # question back about the rest (issue #305).
+    partial_clarification_enabled: bool = False
     # Whether the plan's period also decides which document versions are valid, and an
     # assumed period survives a replan (W3-5).
     plan_period_enabled: bool = False

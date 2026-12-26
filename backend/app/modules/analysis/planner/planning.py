@@ -14,6 +14,7 @@ from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
 from app.modules.analysis.planner.planner_decision import (
+    PartialDecision,
     PlannerDecision,
     enforce_explicit_document_evidence_contract,
     route_over_points,
@@ -231,6 +232,21 @@ def _capability_block(capabilities: list[dict] | None) -> str:
         "需要的来源没有卡片时照实写，不要换成别的来源。"
         "route 要包含所有点的来源。action 不是 analyze 时 points 写 []。"
     )
+
+
+# #305: added after either prompt with PARTIAL_CLARIFICATION_ENABLED only.
+UNCLEAR_PART_NOTE = (
+    "\n本轮再多加一个字段 unclear，平时写 null。问题里有几件事，其中一部分条件齐全、"
+    "另一部分缺少必要条件时，不要选 needs_clarification：action 用 analyze，"
+    "resolved_question、intent、evaluation_scope（以及要求写的 points）只写条件齐全的部分，"
+    "缺条件的部分写进 unclear，格式为"
+    '{"point":"费用是多少","missing_slots":["time_range"]}。'
+    "point 从 question 里逐字抄下缺条件的那一段，不超过 80 字；有几处就抄最主要的一处。"
+    "missing_slots 的取值和 clarification 相同，最多三个，几处缺的都写上。"
+    "没有写进 resolved_question 的部分必须写进 unclear，不能悄悄略去。"
+    "历史里已经给出的条件不算缺。整个问题都缺条件时仍选 needs_clarification，"
+    "unclear 写 null；action 不是 analyze 时 unclear 也写 null。"
+)
 
 
 def build_planning_user_prompt(
@@ -578,6 +594,13 @@ class PlanningService:
             _history_complete(conversation_context)
         )
 
+        # shortcut: not in prepare(): the tool route's submit_plan has no such field;
+        # add it there when that route leaves its allowlist.
+        partial = runtime_settings().partial_clarification_enabled
+        decision_type = PartialDecision if partial else PlannerDecision
+        note = UNCLEAR_PART_NOTE if partial else ""
+        prompt += note
+
         last_failure: ValidationError | RetryableModelError | None = None
         last_raw_output = ""
 
@@ -653,7 +676,7 @@ class PlanningService:
                 raise
 
             try:
-                decision = PlannerDecision.model_validate_json(raw_output)
+                decision = decision_type.model_validate_json(raw_output)
                 return finalize_decision(
                     question, decision, points_asked=bool(capabilities)
                 )
@@ -681,6 +704,7 @@ class PlanningService:
                     core_memory=core_memory,
                     capabilities=capabilities,
                 )
+                prompt += note
 
         if isinstance(last_failure, RetryableModelError):
             raise last_failure
