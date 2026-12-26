@@ -11,6 +11,7 @@ from app.modules.evaluation.observation import _TERMINAL_OUTCOMES
 from app.modules.memory.service import PERSISTABLE_MEMORY_STATUSES
 from app.modules.observability.schemas import TaskStatusFilter
 from app.modules.reviews.schemas import TaskStatus as ReviewTaskStatus
+from app.modules.runtime.model_governance import MONTHLY_STOP_CODES
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
 from app.modules.workflow.lifecycle.task_state import (
@@ -125,6 +126,7 @@ def test_an_incomplete_task_is_never_saved_to_memory() -> None:
     ("status", "reason", "retryable"),
     [
         ("incomplete", "model_budget_exhausted", True),
+        *(("incomplete", code, True) for code in MONTHLY_STOP_CODES.values()),
         ("incomplete", "task_deadline_exceeded", True),
         ("partial", "model_budget_exhausted", True),
         ("completed", "model_budget_exhausted", True),

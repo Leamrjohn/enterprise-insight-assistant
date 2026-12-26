@@ -124,8 +124,17 @@ _SEGMENT_KEYS = (
 )
 
 
+# Why a task stopped when a monthly cap refused: a smaller question does not lift it
+# (#330).  The platform is not named, for a company may get to read its code.
+MONTHLY_STOP_CODES = {
+    "member": "member_monthly_budget_exhausted",
+    "company": "company_monthly_budget_exhausted",
+    "platform": "monthly_budget_exhausted",
+}
+
+
 class ModelBudgetExceeded(RuntimeError):
-    """Stable, non-retryable signal: a task has exhausted its model allowance."""
+    """Stable, non-retryable signal: no model allowance is left, see ``layer``."""
 
     code = "model_budget_exhausted"
 
@@ -133,6 +142,7 @@ class ModelBudgetExceeded(RuntimeError):
         """``layer`` is whose limit refused: task, member, company or platform."""
         super().__init__(message)
         self.layer = layer
+        self.code = MONTHLY_STOP_CODES.get(layer, self.code)
 
 
 class ModelCallCancelled(RuntimeError):
