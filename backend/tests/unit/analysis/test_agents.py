@@ -13,7 +13,9 @@ from app.core.exceptions import (
 )
 from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import DataAgent
+from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import PlannerDecision
@@ -1229,6 +1231,50 @@ def test_data_agent_replays_previously_validated_sql_without_regenerating() -> N
     assert generator.calls == []
     assert tool.inputs[0].parameters == {"sql": "SELECT total_sales FROM monthly_sales"}
     assert result.attempts["replayed_sql"] == 1
+
+
+@pytest.mark.parametrize("replayed", [False, True])
+@pytest.mark.parametrize(
+    ("flag", "code"),
+    [({}, "no_matching_records"), ({"non_finite": True}, "invalid_result_shape")],
+)
+def test_data_agent_does_not_call_a_stored_nan_no_records(replayed, flag, code) -> None:
+    candidate = SQLCandidate(
+        sql='SELECT SUM(o.total_amount) AS "销售额" FROM sales_orders o',
+        purpose="查询销售额",
+        query_contract=QueryContract(
+            required_concepts=["销售额"],
+            expected_columns=["销售额"],
+            result_kind="aggregate",
+        ),
+    )
+    assert candidate.query_contract is not None
+    feedback = {
+        "target": "data",
+        "mode": "replay_validated_sql",
+        "previous_sql": candidate.sql,
+        "query_contract": candidate.query_contract.model_dump(),
+    }
+    data = {"columns": ["销售额"], "rows": [(None,)], **flag}
+    result = DataAgent(
+        sql_generator=FakeSQLGenerator(candidate=candidate),
+        sql_tool=FakeSQLTool(ToolOutput(success=True, data=data)),
+        data_source=object(),  # type: ignore[arg-type]
+        snapshot_catalog=SnapshotCatalog(
+            tables={"sales_orders": frozenset({"total_amount"})},
+            joins=frozenset(),
+            not_null_columns=frozenset({("sales_orders", "total_amount")}),
+        ),
+    ).run(
+        AgentInput(
+            question="销售额是多少？",
+            user_id=1,
+            context={"feedback": feedback} if replayed else {},
+        )
+    )
+
+    assert (result.success, result.error_code) == (False, code)
+    assert ("replayed_sql" in result.attempts) is replayed
 
 
 def test_data_agent_replay_rechecks_registered_metric_contract() -> None:

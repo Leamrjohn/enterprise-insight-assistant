@@ -456,6 +456,7 @@ class _ActionLoopSession:
             rows=rows,
             contract=candidate.query_contract,
             catalog=self._catalog,
+            non_finite=bool((result.data or {}).get("non_finite")),
         )
         assert candidate.query_contract is not None
         claim_assessment = assess_numeric_assertion(
