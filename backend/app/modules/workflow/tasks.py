@@ -1260,17 +1260,21 @@ def _publish_approved_draft(
     result_data.pop("report_draft", None)
     result_data["report"] = report.model_dump(mode="json")
     result_data["review"] = {"status": "approved"}
+    terminal_result = result_data.get("terminal_result") or {}
+    approved = approved_decision(
+        report,
+        result_data.get("data_result"),
+        result_data.get("knowledge_result"),
+        review_status=(result_data.get("review_result") or {}).get("review_status"),
+        terminal_reason=terminal_result.get("reason"),
+    )
     result_data["publication"] = {
-        "decision": "published" if report.complete else "published_partial",
-        "report_location": "report",
+        **approved.publication_record(),
         "reason_code": "human_review_approved",
     }
-    approved = approved_decision(
-        report, result_data.get("data_result"), result_data.get("knowledge_result")
-    )
     result_data["answer_result"] = answer_result(
         decision=approved,
-        outcome=(result_data.get("terminal_result") or {}).get("outcome"),
+        outcome=terminal_result.get("outcome"),
         report=report,
         data_result=result_data.get("data_result"),
         knowledge_result=result_data.get("knowledge_result"),
