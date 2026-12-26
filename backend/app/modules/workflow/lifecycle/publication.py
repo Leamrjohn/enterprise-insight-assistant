@@ -250,24 +250,24 @@ def approved_decision(
     report: FinalAnalysisReport,
     data_result: dict | None,
     knowledge_result: dict | None,
+    *,
+    review_status: object,
+    terminal_reason: object,
 ) -> CompletionDecision:
-    """What approving a held draft publishes (codex #2181): the report's own result,
-    not a rerun of decide_completion, which would hold the draft for review again.
-
-    Step 2a-2: completed even if partial (answer_result says so), but approving a
-    report without an answer does not make it one.
+    """What approving a held draft publishes (codex #2181): what the same report gets
+    without a review hold.  Approving neither completes a report that was cut short
+    (#293) nor gives an answer to one without any.
     """
-    ended = (
-        "completed"
-        if report_has_answer(report, data_result, knowledge_result)
-        else "incomplete"
-    )
-    return CompletionDecision(
-        ended,
-        ended,
-        "published" if report.complete else "published_partial",
-        "report",
-        "report_validated" if report.complete else "report_partial",
+    return decide_completion(
+        final_answer=report.executive_summary,
+        terminal_outcome=None,
+        review_status=review_status,
+        report=report,
+        company_id=None,
+        review_policy="off",  # already reviewed: never held again
+        terminal_reason=terminal_reason,
+        data_result=data_result,
+        knowledge_result=knowledge_result,
     )
 
 

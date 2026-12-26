@@ -1,5 +1,6 @@
 """A failed statement is reported without the values it carried.  All data is fake."""
 
+import json
 import logging
 import re
 import sys
@@ -145,6 +146,10 @@ def test_business_query_error_is_logged_without_values(
     for record in caplog.records:
         assert VALUE not in JsonFormatter().format(record)
         assert VALUE not in str(record.__dict__.get("error"))
+    (failed,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    logged = JsonFormatter().format(failed)
+    assert json.loads(logged)["sqlstate"] == error[0].sqlstate
+    assert "SELECT" not in logged
     # SQL repair reads the reason from here.
     assert failure.value.diag.message_primary == error[1]
 

@@ -27,6 +27,10 @@ from app.modules.runtime.model_governance import (
 )
 from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import (
+    CANCELLED_BEFORE_SETTLEMENT,
+    ModelCallRecord,
+)
 from app.modules.workflow.lifecycle.checkpoint import (
     CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
@@ -1525,6 +1529,39 @@ def recover_expired_executions(
         db.commit()
     db.commit()
     return task_ids
+
+
+def settle_cancelled_calls(db: Session) -> None:
+    """Settle the call a cancelled task's Worker was in when it died.
+
+    Only calls ``cancel_task`` marked: older rows are not backfilled.
+    """
+    now = database_now(db)
+    left = (
+        db.query(ModelCallRecord.task_id, ModelCallRecord.execution_attempt_id)
+        .join(
+            TaskExecutionAttempt,
+            TaskExecutionAttempt.id == ModelCallRecord.execution_attempt_id,
+        )
+        .filter(
+            ModelCallRecord.billing_status == "reserved",
+            ModelCallRecord.error_code == CANCELLED_BEFORE_SETTLEMENT,
+            TaskExecutionAttempt.lease_expires_at <= now,
+        )
+        .distinct()
+        .all()
+    )
+    for task_id, attempt_id in left:
+        # Task before calls, as in every settlement.
+        task = db.get(
+            AnalysisTask, task_id, with_for_update=True, populate_existing=True
+        )
+        if task is not None:
+            mark_interrupted_calls_unknown(
+                db, task=task, now=now, execution_attempt_id=attempt_id
+            )
+        # One commit per task keeps each row lock short.
+        db.commit()
 
 
 def stranded_retrying_task_ids(
