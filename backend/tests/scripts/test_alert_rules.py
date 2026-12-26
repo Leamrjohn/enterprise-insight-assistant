@@ -17,6 +17,11 @@ REQUIRED = {
     "TasksStranded",
     "ExporterDown",
     "UnknownCostSpike",
+    "DatabaseDiskLow",
+    "DatabaseVolumeSignalDown",
+    "TransactionIdAgeHigh",
+    "AutovacuumOverdue",
+    "CheckpointOverdue",
 }
 
 

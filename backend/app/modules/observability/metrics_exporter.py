@@ -6,7 +6,9 @@ Every scrape runs a few aggregate queries in a read-only transaction: counts
 and ages only, never questions, answers, SQL or document text, and no label
 with a task, user or company id (each would be its own time series).  It also
 reports how old the worker and beat heartbeats are (O4), read from the shared
-heartbeat volume.  Application code is unchanged; the exporter only reads.
+heartbeat volume, the database server's own background health (#332) and the
+free space on its volume, taken from the capacity-signal service.  The exporter
+only reads.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from pathlib import Path
 
 from app.core.settings import get_settings
 from app.db.engine import create_value_free_engine
+from app.modules.observability.repository import database_volume_available_bytes
 from prometheus_client import start_http_server
 from prometheus_client.core import REGISTRY, GaugeMetricFamily
 from prometheus_client.registry import Collector
@@ -63,6 +66,21 @@ QUERIES = {
         "SELECT count(*) FROM model_call_records WHERE billing_status = 'reserved' "
         f"AND created_at < now() - interval '{RESERVED_BILLING_STALE_AFTER}'"
     ),
+    # The statistics views and control functions below are readable by any role.
+    # Transaction ids are cluster-wide, so every database counts.
+    "xid_age": text("SELECT max(age(datfrozenxid)) FROM pg_database"),
+    # Twice autovacuum's default trigger (50 + 20%), with a floor for small tables.
+    # Only tables of the platform database are visible from this connection.
+    "autovacuum_overdue": text(
+        "SELECT count(*) FROM pg_stat_user_tables "
+        "WHERE n_dead_tup > 1000 + 0.4 * n_live_tup"
+    ),
+    # Age of the last checkpoint, and WAL written since the point it can redo from.
+    "checkpoint": text(
+        "SELECT extract(epoch FROM now() - checkpoint_time), "
+        "pg_wal_lsn_diff(pg_current_wal_lsn(), redo_lsn) "
+        "FROM pg_control_checkpoint()"
+    ),
 }
 
 
@@ -102,6 +120,7 @@ def build_metrics(
     *,
     up: bool,
     duration: float,
+    volume: dict[str, int | None],
 ) -> Iterator[GaugeMetricFamily]:
     """Turn query rows into metric families; statuses with no rows report 0."""
     yield GaugeMetricFamily(
@@ -121,6 +140,20 @@ def build_metrics(
         if age is not None:
             heartbeat.add_metric([name], age)
     yield heartbeat
+    # Empty when no signal is configured; None when it could not be read.
+    if volume:
+        available = volume["available_bytes"]
+        yield GaugeMetricFamily(
+            "agent_db_volume_up",
+            "1 when the database volume signal was read.",
+            value=int(available is not None),
+        )
+        if available is not None:
+            yield GaugeMetricFamily(
+                "agent_db_volume_available_bytes",
+                "Free bytes on the platform database volume.",
+                value=available,
+            )
     if not up:
         return
 
@@ -169,6 +202,27 @@ def build_metrics(
         f"Ledger rows still reserved after {RESERVED_BILLING_STALE_AFTER}.",
         value=results["reserved_billing_stale"][0][0],
     )
+    yield GaugeMetricFamily(
+        "agent_db_xid_age",
+        "Age of the oldest unfrozen transaction id in any database.",
+        value=results["xid_age"][0][0],
+    )
+    yield GaugeMetricFamily(
+        "agent_db_autovacuum_overdue_tables",
+        "Platform tables with far more dead rows than autovacuum should leave.",
+        value=results["autovacuum_overdue"][0][0],
+    )
+    checkpoint_age, wal_bytes = results["checkpoint"][0]
+    yield GaugeMetricFamily(
+        "agent_db_checkpoint_age_seconds",
+        "Seconds since the last completed checkpoint started.",
+        value=float(checkpoint_age),
+    )
+    yield GaugeMetricFamily(
+        "agent_db_wal_since_checkpoint_bytes",
+        "WAL bytes written since the last checkpoint's redo point.",
+        value=float(wal_bytes),
+    )
 
 
 class PlatformCollector(Collector):
@@ -192,8 +246,17 @@ class PlatformCollector(Collector):
             name: heartbeat_age_seconds(self._heartbeat_dir, name, now)
             for name in HEARTBEATS
         }
+        duration = time.monotonic() - started
+        volume: dict[str, int | None] = {}
+        try:
+            available = database_volume_available_bytes()
+            if available is not None:
+                volume["available_bytes"] = available
+        except Exception:
+            logger.exception("metrics_exporter_volume_signal_failed")
+            volume["available_bytes"] = None
         return list(
-            build_metrics(results, ages, up=up, duration=time.monotonic() - started)
+            build_metrics(results, ages, up=up, duration=duration, volume=volume)
         )
 
 
