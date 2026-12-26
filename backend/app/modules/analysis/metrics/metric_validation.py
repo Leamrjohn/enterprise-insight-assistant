@@ -520,10 +520,12 @@ def _assess_one_metric(
     undeclared_reason = _undeclared_aggregate_reason(
         statement, cte_names, definition, declared=aggregates, catalog=catalog
     )
-    if undeclared_reason is None and runtime_settings().metric_gate_relaxed_enabled:
+    if undeclared_reason is None:
         undeclared_reason = _integer_division_reason(
             statement, cte_names
-        ) or misnamed_unit_reason(statement)
+        ) or _scaled_figure_reason(statement, catalog)
+    if undeclared_reason is None and runtime_settings().metric_gate_relaxed_enabled:
+        undeclared_reason = misnamed_unit_reason(statement)
     if undeclared_reason is not None:
         return MetricQueryAssessment(
             status="insufficient",
@@ -1262,6 +1264,264 @@ def _integer_division_reason(
     return None
 
 
+def _computed_as(
+    column: exp.Column, catalog: SnapshotCatalog | None
+) -> list[exp.Expression]:
+    """What the subquery or CTE behind a column computes it with; empty if unknown."""
+    reader, leaves = _column_source(column, catalog)
+    if reader is None or len(leaves) != 1:
+        return []
+    found = []
+    for body in _source_bodies(leaves[0], reader):
+        shown = [
+            projection.unalias()
+            for projection in (body.selects if isinstance(body, exp.Select) else [])
+            if projection.alias_or_name.lower() == column.name.lower()
+        ]
+        if len(shown) != 1:
+            return []
+        found += shown
+    return found
+
+
+_MAX_LAYERS = 3  # queries a ratio or a date is followed through
+_MAX_TRACED = 50  # columns looked up behind one value
+
+# What is behind a column of a query already looked at, by query and column name.
+_Traced = dict[tuple[int, str], set[bool | None]]
+
+
+def _holds_data(
+    node: exp.Expression,
+    catalog: SnapshotCatalog | None,
+    traced: _Traced | None = None,
+) -> bool | None:
+    """True: a table's value or a row count is in it.  False: only numbers written in
+    the SQL, such as 1.1, SUM(10), (SELECT 1.1) or a CTE's column that is one.
+    None: it cannot be traced (UNION, VALUES, a CTE that reads its own name)."""
+    if node.find(exp.Count) is not None:
+        return True
+    traced = {} if traced is None else traced
+    unknown = False
+    for column in node.find_all(exp.Column):
+        reader, leaves = _column_source(column, catalog)
+        behind: set[bool | None] = set()
+        for leaf in leaves if reader is not None else []:
+            behind |= _source_data(leaf, reader, column.name.lower(), catalog, traced)
+        if behind == {True}:
+            return True
+        unknown = unknown or behind != {False}
+    return None if unknown else False
+
+
+def _source_data(
+    leaf: _SourceLeaf,
+    select: exp.Select | None,
+    name: str,
+    catalog: SnapshotCatalog | None,
+    traced: _Traced,
+) -> set[bool | None]:
+    """_holds_data for one column of a source; empty when it has no such column."""
+    if select is None:
+        return {None}
+    found: set[bool | None] = set()
+    for body in _source_bodies(leaf, select):
+        if not isinstance(body, exp.Select):
+            found.add(True if body is None and leaf.is_table else None)
+            continue
+        key = (id(body), name)
+        if key not in traced:
+            if len(traced) >= _MAX_TRACED:
+                return {None}
+            traced[key] = {None}  # met again below: the query reads its own name
+            shown = [
+                projection.unalias()
+                for projection in body.selects
+                if projection.alias_or_name.lower() == name
+            ]
+            behind = {_holds_data(value, catalog, traced) for value in shown}
+            if not shown and body.is_star:
+                for inner in _relation_leaves(_select_relation_tree(body)):
+                    known = catalog.tables.get(inner.name) if catalog else None
+                    if not known or name in known:
+                        behind |= _source_data(inner, body, name, catalog, traced)
+            traced[key] = behind
+        found |= traced[key]
+    return found
+
+
+def _is_one_number(node: exp.Expression) -> bool:
+    node = _unwrapped(node)
+    return is_number(node) and node.is_number and Decimal(node.name) == 1
+
+
+def _scaled_figure_reason(
+    statement: exp.Select, catalog: SnapshotCatalog | None
+) -> str | None:
+    """Why a shown figure is no data: a number written in the SQL scales or shifts it.
+
+    Every SELECT and every operation is judged, so MAX(x) * 1.1 stays refused below
+    another query or beside a ratio.  A threshold (refund > revenue * 0.1) only picks
+    rows.
+    shortcut: arithmetic only; a constant hidden in a CASE branch or in another
+    function is not read, add it when models write that.
+    """
+    for node in statement.find_all(
+        exp.Mul, exp.Div, exp.Mod, exp.Pow, exp.Add, exp.Sub
+    ):
+        if not _is_reported(node) or node.find_ancestor(exp.Where, exp.Having):
+            continue
+        fixed = [
+            _holds_data(side, catalog) is False for side in (node.this, node.expression)
+        ]
+        if fixed[0] == fixed[1]:
+            continue
+        constant, value = node.this, node.expression
+        if fixed[1]:
+            constant, value = value, constant
+        if not _keeps_the_figure(node, constant, value, catalog):
+            figure = node.sql(dialect="postgres")
+            if len(figure) > 80:
+                figure = figure[:80] + "…"
+            return (
+                f"候选 SQL 的输出 {figure} 用写死的数字改写了数值；请直接输出原值，"
+                "占比写 分子 * 100.0 / 分母，变化率写 (本期 - 上期) * 100.0 / 上期。"
+            )
+    return None
+
+
+def _keeps_the_figure(
+    node: exp.Expression,
+    constant: exp.Expression,
+    value: exp.Expression,
+    catalog: SnapshotCatalog | None,
+) -> bool:
+    """The arithmetic with a constant that states no new number, listed."""
+    if _is_date_label(node):
+        return True
+    if isinstance(node, exp.Mul):
+        return (
+            _is_one_number(constant)
+            or (
+                _is_hundred(constant)
+                and (
+                    _is_ratio(value, catalog)
+                    # value * 100.0 / total: the division comes after.
+                    or (
+                        scales_a_ratio(node)
+                        and (division := node.find_ancestor(exp.Div)) is not None
+                        and bool(_holds_data(value, catalog))
+                        and bool(_holds_data(division.expression, catalog))
+                    )
+                )
+            )
+            # SUM(hours * r.fee): a rate for each line that a CTE states by name.
+            or (
+                constant.find(exp.Column) is not None
+                and node.find_ancestor(exp.AggFunc) is not None
+            )
+        )
+    if isinstance(node, exp.Div):
+        return constant is node.expression and (
+            _is_one_number(constant)
+            or is_declared_conversion(node)
+            # amount * (1 - fee / 100.0): the rate is stored as a percentage.
+            or (
+                _is_hundred(constant)
+                and isinstance(node.parent, (exp.Add, exp.Sub))
+                and _is_line_factor(node.parent)
+            )
+        )
+    if isinstance(node, (exp.Add, exp.Sub)):
+        return _is_date(constant, catalog) or (
+            _is_one_number(constant)
+            and (_is_ratio(value, catalog) or _is_line_factor(node))
+        )
+    return False
+
+
+def _is_date(
+    node: exp.Expression, catalog: SnapshotCatalog | None, depth: int = 0
+) -> bool:
+    node = node.unnest()
+    if isinstance(node, (exp.Min, exp.Max)):
+        node = node.this
+    if isinstance(node, exp.Column) and depth < _MAX_LAYERS:
+        computed = _computed_as(node, catalog)
+        return bool(computed) and all(
+            _is_date(value, catalog, depth + 1) for value in computed
+        )
+    return isinstance(node, (exp.Interval, exp.CurrentDate, exp.CurrentTimestamp)) or (
+        isinstance(node, exp.Cast)
+        and node.to.this
+        in (
+            exp.DataType.Type.DATE,
+            exp.DataType.Type.TIMESTAMP,
+            exp.DataType.Type.TIMESTAMPTZ,
+        )
+    )
+
+
+def _is_date_label(node: exp.Expression) -> bool:
+    """(EXTRACT(MONTH FROM d) - 1) / 3 + 1 names a quarter; it is no figure."""
+    columns = list(node.find_all(exp.Column))
+    return (
+        bool(columns)
+        and node.find_ancestor(exp.AggFunc) is None
+        and node.find(exp.AggFunc, exp.Window, exp.Query) is None
+        and all(column.find_ancestor(exp.Extract) for column in columns)
+    )
+
+
+def _is_line_factor(node: exp.Expression) -> bool:
+    """The (1 - discount_rate) of SUM(amount * (1 - discount_rate))."""
+    top = node
+    while isinstance(top.parent, exp.Paren):
+        top = top.parent
+    product = top.parent
+    if not isinstance(product, exp.Mul) or node.find_ancestor(exp.AggFunc) is None:
+        return False
+    rates = [side for side in (node.this, node.expression) if not _is_one_number(side)]
+    rate = _unwrapped(rates[0]) if len(rates) == 1 else node
+    if isinstance(rate, exp.Div) and _is_hundred(rate.expression):
+        rate = _unwrapped(rate.this)
+    other = product.expression if top is product.this else product.this
+    return isinstance(rate, exp.Column) and other.find(exp.Column) is not None
+
+
+def _is_ratio(
+    node: exp.Expression, catalog: SnapshotCatalog | None, depth: int = 0
+) -> bool:
+    """One figure divided by another, also as a subquery's column.
+
+    What cannot be traced to such a division is no ratio.
+    """
+    while (
+        isinstance(node, exp.Paren)
+        or to_decimal(node)
+        # Rounded to a whole number first, a share would be 0 or 100.
+        or (isinstance(node, exp.Round) and (decimals_of(node) or 0) >= 2)
+    ):
+        node = node.this
+    if isinstance(node, exp.Div):
+        return all(_holds_data(side, catalog) for side in (node.this, node.expression))
+    if isinstance(node, (exp.Add, exp.Sub)):
+        sides = (node.this, node.expression)
+        rest = [side for side in sides if not _is_one_number(side)]
+        return len(rest) == 1 and _is_ratio(rest[0], catalog, depth)
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]]
+        values.append(node.args.get("default") or exp.Null())
+        shown = [value for value in values if not isinstance(value, exp.Null)]
+        return bool(shown) and all(_is_ratio(value, catalog, depth) for value in shown)
+    if isinstance(node, exp.Column) and depth < _MAX_LAYERS:
+        computed = _computed_as(node, catalog)
+        return bool(computed) and all(
+            _is_ratio(value, catalog, depth + 1) for value in computed
+        )
+    return False
+
+
 def _reported_as_is(
     aggregate: exp.Expression,
     aliases: dict[str, str],
@@ -1438,6 +1698,7 @@ def _comparison_scope_reason(
         if not _is_bounded_time_predicate(where.this, select_aliases, time_col):
             return (
                 f"候选 SQL 的时间谓词缺少完整的上下界限定：{comparison} 与 {current}。"
+                + _written_dates_hint([where.this], select_aliases, time_col)
             )
         matching_wheres.append((where, select_aliases))
 
@@ -1680,7 +1941,16 @@ def _single_period_reason(
                 return None
     if not read_any:
         return None  # only forms not read here: let them through
-    return f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。"
+    return f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。" + next(
+        filter(
+            None,
+            (
+                _written_dates_hint(conditions, aliases, time_col)
+                for conditions, (_, aliases) in zip(scoped, metric_scopes, strict=True)
+            ),
+        ),
+        "",
+    )
 
 
 def _previous_month(month: str) -> str:
@@ -1724,10 +1994,34 @@ def _expr_references_time_column(
     )
 
 
+# All that a bound on written dates is made of: no clock, INTERVAL or second column.
+_WRITTEN_BOUND_NODES = (
+    (exp.EQ, exp.In, exp.Between, exp.GTE, exp.GT, exp.LTE, exp.LT)
+    + (exp.Column, exp.Identifier, exp.Literal, exp.Var, exp.Paren)
+    + (exp.Cast, exp.DataType, exp.Date, exp.StrToDate, exp.TimeToStr)
+    + (exp.DateTrunc, exp.TimestampTrunc, exp.Extract, exp.AtTimeZone)
+)
+
+
+def _is_written_bound(comparison: exp.Expression) -> bool:
+    parts = list(comparison.walk())
+    return (
+        all(isinstance(part, _WRITTEN_BOUND_NODES) for part in parts)
+        and sum(isinstance(part, exp.Column) for part in parts) == 1
+    )
+
+
 def _time_bound_flags(
-    predicate: exp.Expression, aliases: dict[str, str], time_col: str
+    predicate: exp.Expression,
+    aliases: dict[str, str],
+    time_col: str,
+    *,
+    written: bool = False,
 ) -> tuple[bool, bool]:
-    """Return (has_lower_bound, has_upper_bound) for time_col in a predicate tree."""
+    """Return (has_lower_bound, has_upper_bound) for time_col in a predicate tree.
+
+    written: only dates written out count; <= CURRENT_DATE ends on another day.
+    """
     node = predicate.unnest()
     if isinstance(node, exp.Not):
         return (False, False)
@@ -1735,7 +2029,7 @@ def _time_bound_flags(
         has_lo = False
         has_hi = False
         for part in node.flatten():
-            lo, hi = _time_bound_flags(part, aliases, time_col)
+            lo, hi = _time_bound_flags(part, aliases, time_col, written=written)
             has_lo = has_lo or lo
             has_hi = has_hi or hi
         return (has_lo, has_hi)
@@ -1743,11 +2037,16 @@ def _time_bound_flags(
         parts = list(node.flatten())
         if not parts:
             return (False, False)
-        branch_flags = [_time_bound_flags(part, aliases, time_col) for part in parts]
+        branch_flags = [
+            _time_bound_flags(part, aliases, time_col, written=written)
+            for part in parts
+        ]
         return (
             all(lo for lo, _ in branch_flags),
             all(hi for _, hi in branch_flags),
         )
+    if written and not _is_written_bound(node):
+        return (False, False)
     if isinstance(node, (exp.EQ, exp.In, exp.Between)):
         if _expr_references_time_column(node.this, aliases, time_col):
             return (True, True)
@@ -1774,8 +2073,21 @@ def _time_bound_flags(
 def _is_bounded_time_predicate(
     predicate: exp.Expression, aliases: dict[str, str], time_col: str
 ) -> bool:
-    has_lo, has_hi = _time_bound_flags(predicate, aliases, time_col)
+    has_lo, has_hi = _time_bound_flags(predicate, aliases, time_col, written=True)
     return has_lo and has_hi
+
+
+def _written_dates_hint(
+    conditions: list[exp.Expression], aliases: dict[str, str], time_col: str
+) -> str:
+    """What to change when the bounds are there but are not written dates."""
+    if any(
+        all(_time_bound_flags(condition, aliases, time_col))
+        and not _is_bounded_time_predicate(condition, aliases, time_col)
+        for condition in conditions
+    ):
+        return "起止日期请直接写明，不要用 CURRENT_DATE、INTERVAL 或其他列推算。"
+    return ""
 
 
 def _is_strict_upper_bound(literal: exp.Literal) -> bool:
