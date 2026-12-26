@@ -65,12 +65,18 @@ def _task(db_session, message_count: int, budget=BUDGET) -> AnalysisTask:
                 status="completed",
             )
         )
+    return _task_in(db_session, conversation, budget=budget)
+
+
+def _task_in(
+    db_session, conversation, *, budget=BUDGET, status="completed"
+) -> AnalysisTask:
     task = AnalysisTask(
         user_id=conversation.user_id,
         company_id=conversation.company_id,
         conversation_id=conversation.id,
         question="摘要",
-        status="completed",
+        status=status,
         stage="completed",
         model_budget_snapshot=budget,
     )
@@ -420,3 +426,154 @@ def test_an_empty_answer_keeps_the_old_summary_and_its_progress(db_session) -> N
     loaded = load_summary(db_session, task.conversation_id)
     assert loaded.summary["items"] == old["items"]
     assert loaded.summary["covered_through"] == first
+
+
+def _reply_of(db_session, task, message_id: int, *, status: str) -> AnalysisTask:
+    """Make the message the reply of another task of the conversation."""
+    message = db_session.get(ConversationMessage, message_id)
+    other = _task_in(db_session, message.conversation, status=status)
+    message.analysis_task_id = other.id
+    message.status = status
+    message.content = None if status == "running" else "报告正在等待审核。"
+    db_session.flush()
+    return other
+
+
+def _publish(db_session, other: AnalysisTask, message_id: int) -> None:
+    message = db_session.get(ConversationMessage, message_id)
+    other.status = message.status = "completed"
+    message.content = "迟到的报告"
+    db_session.flush()
+
+
+def _save(db_session, task, **changes) -> None:
+    set_tenant_scope(db_session, task.company_id)
+    assert save_summary(
+        db_session,
+        conversation_id=task.conversation_id,
+        company_id=task.company_id,
+        summary={**empty_summary(), **changes},
+        expected_version=0,
+    )
+
+
+@pytest.mark.parametrize("status", ["running", "awaiting_review"])
+def test_the_summary_waits_for_a_reply_that_has_no_text_yet(db_session, status) -> None:
+    """#302: a report published after later messages still reaches the summary."""
+    task = _task(db_session, 12)
+    ids = _ids(db_session, task)
+    late = _reply_of(db_session, task, ids[1], status=status)
+    items = [{"text": "要点", "source_message_ids": [ids[0]]}]
+
+    assert run_summary(db_session, task.id, FakeGateway(items)) == "saved"
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert summary["covered_through"] == ids[0]
+
+    _publish(db_session, late, ids[1])
+    gateway = FakeGateway(items)
+    assert run_summary(db_session, late.id, gateway) == "saved"
+    assert "迟到的报告" in gateway.prompts[0]
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert summary["covered_through"] == ids[3]
+
+
+# The window starts at index 4; a switch may have let the summary reach into it.
+@pytest.mark.parametrize("covered", [3, 7])
+def test_a_reply_already_passed_over_is_merged_when_it_is_published(
+    db_session, covered
+) -> None:
+    """#302: progress saved before the stop above existed, or read while paused."""
+    task = _task(db_session, 12)
+    ids = _ids(db_session, task)
+    items = [{"text": "要点", "source_message_ids": [ids[covered]]}]
+    _save(db_session, task, items=items, covered_through=ids[covered])
+    late = _reply_of(db_session, task, ids[1], status="awaiting_review")
+    _publish(db_session, late, ids[1])
+    gateway = FakeGateway(items)
+
+    assert run_summary(db_session, late.id, gateway) == "saved"
+    assert gateway.prompts[0].count('"role"') == 1
+    assert "迟到的报告" in gateway.prompts[0]
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert summary["covered_through"] == ids[covered]
+    assert summary["items"] == items
+
+
+def test_an_item_lost_while_merging_a_late_reply_ends_the_promise(
+    db_session, monkeypatch
+) -> None:
+    """#302: covered_through does not move then, so it cannot tell on its own."""
+    monkeypatch.setattr(get_settings(), "complete_history_window_enabled", True)
+    task = _long_history(db_session, 20)
+    ids = _ids(db_session, task)
+    good = {"text": "要点", "source_message_ids": [ids[0]]}
+    task.model_budget_snapshot = {**BUDGET, "summary_max_calls": 2}
+    for _ in range(2):
+        assert run_summary(db_session, task.id, FakeGateway([good])) == "saved"
+    before = load_summary(db_session, task.conversation_id).summary
+    assert complete_through(before) == before["covered_through"]
+    late = _reply_of(db_session, task, ids[1], status="awaiting_review")
+    _publish(db_session, late, ids[1])
+
+    bad = {"text": "编造", "source_message_ids": [0]}
+    assert run_summary(db_session, late.id, FakeGateway([good, bad])) == "saved"
+    after = load_summary(db_session, task.conversation_id).summary
+    assert after["covered_through"] == before["covered_through"]
+    assert complete_through(after) == 0
+
+
+class RepeatingGateway(FakeGateway):
+    """Answers with the items it was given, as the prompt asks when nothing changed."""
+
+    def chat(self, prompt, system_prompt=None, *, json_mode=False) -> str:
+        given = prompt.split("<current_summary>")[1].split("</current_summary>")[0]
+        self.items = json.loads(given)
+        return super().chat(prompt, system_prompt, json_mode=json_mode)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_an_item_citing_a_failure_notice_no_longer_stops_the_summary(
+    db_session, shared
+) -> None:
+    """#302: before W3-3 failure notices counted as history and could be cited."""
+    task = _task(db_session, 12)
+    ids = _ids(db_session, task)
+    notice = db_session.get(ConversationMessage, ids[1])
+    notice.status = "failed"
+    sources = [ids[0], ids[1]] if shared else [ids[1]]
+    _save(
+        db_session,
+        task,
+        items=[{"text": "旧要点", "source_message_ids": sources}],
+        covered_through=ids[1],
+    )
+
+    assert run_summary(db_session, task.id, RepeatingGateway([])) == "saved"
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert summary["items"] == (
+        [{"text": "旧要点", "source_message_ids": [ids[0]]}] if shared else []
+    )
+    assert summary["covered_through"] == ids[3]
+
+
+def test_an_item_that_lost_a_source_is_rebuilt_before_anything_is_promised(
+    db_session, monkeypatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "complete_history_window_enabled", True)
+    task = _long_history(db_session, 20)
+    ids = _ids(db_session, task)
+    db_session.get(ConversationMessage, ids[1]).status = "failed"
+    _save(
+        db_session,
+        task,
+        items=[{"text": "旧要点", "source_message_ids": [ids[0], ids[1]]}],
+        covered_through=ids[3],
+        complete_through=ids[3],
+    )
+    gateway = FakeGateway([{"text": "重写", "source_message_ids": [ids[0]]}])
+
+    assert run_summary(db_session, task.id, gateway) == "saved"
+    assert "旧要点" not in gateway.prompts[0]
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert summary["incremental_count"] == 0
+    assert complete_through(summary) == summary["covered_through"]
