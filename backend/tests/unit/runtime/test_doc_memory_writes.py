@@ -12,6 +12,8 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.tools.authorization import documents_still_visible
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.writes import service
+from app.modules.workflow.delivery.outbox import MEMORY_EMBEDDING_REQUESTED
+from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import writes
 from tests.unit.memory.test_memory_lifecycle import _report
@@ -282,6 +284,15 @@ def _finished(world, user) -> AnalysisTask:
     return task
 
 
+def _vector_requests(world) -> list[int]:
+    return [
+        task_id
+        for (task_id,) in world["db"]
+        .query(AnalysisTaskOutboxEvent.task_id)
+        .filter_by(event_type=MEMORY_EMBEDDING_REQUESTED)
+    ]
+
+
 def test_memory_write_goes_through_the_gate_and_undo_revokes(world):
     task = _finished(world, world["analyst"])
     operation = _approve(
@@ -290,9 +301,21 @@ def test_memory_write_goes_through_the_gate_and_undo_revokes(world):
     memory = world["db"].get(AnalysisMemory, operation.result["memory_id"])
 
     assert (memory.source_task_id, memory.status) == (task.id, "active")
+    assert _vector_requests(world) == [task.id]
 
     _undo(world, operation)
     assert memory.status == "revoked"
+
+
+def test_memory_write_that_repeats_a_memory_requests_no_vector(world):
+    first = _finished(world, world["analyst"])
+    again = _finished(world, world["analyst"])
+    for task in (first, again):
+        operation = _approve(
+            world, _write(world, "memory_write", source_task_id=task.id, reason="记住")
+        )
+    assert operation.result["created"] is False
+    assert _vector_requests(world) == [first.id]
 
 
 def test_memory_write_refuses_someone_elses_report(world):
