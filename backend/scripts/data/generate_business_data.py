@@ -1091,9 +1091,7 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
         )
 
     # 清单里其他种类的文档（版本号里的 +llm）本脚本生成不出来，原样保留。
-    kept = [
-        a for a in previous if a["kind"] not in {"monthly", "reference", "scenario"}
-    ]
+    kept = [a for a in previous if a["path"] not in documents]
     artifacts.extend(kept)
 
     profiles = {
@@ -1136,7 +1134,7 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
 
 本目录由 `backend/scripts/data/generate_business_data.py` 从固定 seed 的业务数据库生成。不要手工修改 Markdown 或 `manifest.json`；数据库重建后重新运行生成器即可同步刷新。
 
-清单版本带 `+llm` 表示除 `monthly/`、`reference/`、`events/` 外还有其他文档：仓库里没有能生成它们的脚本，生成器只按原清单保留它们，内容和数字不会随数据库刷新，删掉后只能从 Git 找回。
+清单版本带 `+llm` 表示除 `monthly/`、`reference/`、`events/` 外还有其他文档：仓库里没有能生成它们的脚本，生成器只按原清单保留它们，内容和数字不会随数据库刷新，从清单里删掉后生成器找不回来，需要从版本控制恢复。
 
 只想刷新文档时运行 `generate_business_knowledge_base.py`；`generate_business_data.py` 会先清空并重建经营库。
 

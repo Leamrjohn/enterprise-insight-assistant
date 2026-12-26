@@ -5,6 +5,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from scripts.data import generate_business_data as generator
 from scripts.data.generate_business_data import write_artifact
 
@@ -30,13 +32,22 @@ def test_generator_writes_lf_on_every_platform(tmp_path):
     assert (tmp_path / "a.md").read_bytes() == b"first\nsecond\n"
 
 
+@pytest.mark.parametrize("extra_kind", [None, "monthly"])
 def test_regenerating_keeps_the_documents_the_generator_cannot_write(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, extra_kind
 ):
     """Rerunning on unchanged data must leave manifest and README byte-identical."""
     corpus = tmp_path / "corpus"
     shutil.copytree(CORPUS, corpus)
     manifest = json.loads((CORPUS / "manifest.json").read_bytes())
+
+    if extra_kind:  # same kind as a generated one, but not a path it writes
+        manifest["artifacts"].append(
+            {"path": "x.md", "sha256": "0", "kind": extra_kind, "source_tables": []}
+        )
+        (corpus / "manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8", newline="\n"
+        )
 
     def committed(path):
         return (CORPUS / path).read_bytes().decode("utf-8")
@@ -45,7 +56,7 @@ def test_regenerating_keeps_the_documents_the_generator_cannot_write(
         return {
             a["path"]: (committed(a["path"]), a["source_tables"], kind)
             for a in manifest["artifacts"]
-            if a["kind"] == kind
+            if a["kind"] == kind and a["path"] != "x.md"
         }
 
     # The three builders are the only database readers.
@@ -66,5 +77,9 @@ def test_regenerating_keeps_the_documents_the_generator_cannot_write(
 
     generator.generate_business_knowledge_base(cur=None)
 
+    if extra_kind:
+        written = json.loads((corpus / "manifest.json").read_bytes())
+        assert written["artifacts"] == manifest["artifacts"]
+        return
     for name in ("manifest.json", "README.md"):
         assert (corpus / name).read_bytes() == (CORPUS / name).read_bytes(), name
