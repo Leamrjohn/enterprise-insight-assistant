@@ -50,6 +50,10 @@ EXAMPLE_VALUES = {
 }
 
 COMMENTS = {
+    "COMPLETE_HISTORY_WINDOW_ENABLED": [
+        "历史窗口是否只按 token 划，并在更早消息都已进摘要时告诉 Planner 没有遗漏（#302）；默认关",
+        "长会话要同时设 CONVERSATION_SUMMARY_MODE=enforce 才起作用；打开前先做 02_context_engine.md 2.6 列的评测",
+    ],
     "MODEL_SPEND_LAYERS_ENABLED": [
         "模型花费是否再按平台、公司自己和成员的月度额度拦截（W4-3）；默认关，只看单任务和全局公司上限",
         "公司和成员的额度存在库里，只会比全局公司上限更紧；改后重启 API 和 Worker 生效",

@@ -9,6 +9,7 @@ review status, so rows saved before that fix are covered too.
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
 from app.modules.reviews.models import ReviewRequest
+from app.modules.runtime.context.compressors import incomplete_history
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -75,5 +76,8 @@ def without_held(snapshot: dict | None, held: dict[int, str]) -> dict | None:
         for m in snapshot.get("messages", [])
     ]
     if SUMMARY_SNAPSHOT_KEY in copy:
+        emptied = copy[SUMMARY_SNAPSHOT_KEY].get("items")
         copy[SUMMARY_SNAPSHOT_KEY] = {**copy[SUMMARY_SNAPSHOT_KEY], "items": []}
+        if emptied and copy.get("history_complete"):
+            copy = incomplete_history(copy)
     return copy

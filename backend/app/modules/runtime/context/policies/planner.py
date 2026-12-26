@@ -16,7 +16,8 @@ PLANNER = ContextPolicy(
     # 7: what the system's last question still lacked (W1-3).
     # 8: the capability cards (W3-1).
     # 9: today's date, for the plan's period (W3-5).
-    version="planner/9",
+    # 10: whether every earlier message is in the history or its summary (#302).
+    version="planner/10",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -29,6 +30,7 @@ PLANNER = ContextPolicy(
             fields=(
                 "messages",
                 "history_truncated",
+                "history_complete",
                 "standing_constraints",
                 "conversation_state",
                 "clarification_missing_fields",
