@@ -100,6 +100,13 @@ class Capped(Chat):
         }
         self.db.commit()
 
+    def sweep(self) -> int:
+        """Run the job; a savepoint left open here would undo it on a later rollback."""
+        self.db.commit()
+        ended = outbox_tasks.expire_budget_approvals()
+        self.db.expire_all()
+        return ended
+
     def audit_events(self) -> list[WorkflowEvent]:
         return (
             self.db.query(WorkflowEvent)
@@ -343,7 +350,7 @@ def test_an_unanswered_request_ends_the_task_even_when_switched_off(
     monkeypatch.setattr(outbox_tasks, "SessionLocal", analysis_tasks.SessionLocal)
     admin = capped.someone("admin")
     request_id = capped.ask()
-    assert outbox_tasks.expire_budget_approvals() == 0
+    assert capped.sweep() == 0
 
     capped.expire()
     assert capped.as_user(admin, "GET").json() == []
@@ -353,10 +360,9 @@ def test_an_unanswered_request_ends_the_task_even_when_switched_off(
 
     monkeypatch.setenv("TASK_BUDGET_APPROVAL_ENABLED", "false")
     get_settings.cache_clear()
-    assert outbox_tasks.expire_budget_approvals() == 1
-    capped.db.expire_all()
+    assert capped.sweep() == 1
     _ended_unfinished(capped, "budget_approval_expired")
-    assert outbox_tasks.expire_budget_approvals() == 0
+    assert capped.sweep() == 0
     assert capped.audit()[-1][:2] == ("expired", None)
 
 
