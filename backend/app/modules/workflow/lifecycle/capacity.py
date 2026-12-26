@@ -39,6 +39,13 @@ def require_task_capacity(settings: Settings) -> None:
         )
 
 
+def read_volume_available_bytes(settings: Settings) -> int:
+    """Free bytes on the database volume; raises unless signed and fresh."""
+    return _validated_available_bytes(
+        _read_capacity_signal(settings), settings=settings
+    )
+
+
 def _read_capacity_signal(settings: Settings) -> dict[str, object]:
     token = settings.analysis_task_capacity_signal_token
     if token is None or settings.analysis_task_capacity_signal_url is None:
