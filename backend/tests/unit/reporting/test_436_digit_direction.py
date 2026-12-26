@@ -60,6 +60,9 @@ def test_another_column_may_still_back_the_fall():
         # the figure has a sign of its own
         ("环比%", -31.2, "变化为-31.2%"),
         ("环比%", -31.2, "下降-31.2%"),
+        ("环比%", 31.2, "下降−31.2%"),
+        ("环比%", 31.2, "下降 －31.2%"),
+        ("环比%", 31.2, "下降负31.2%"),
     ],
 )
 def test_what_may_be_no_rise_or_is_no_fall_stays(column, value, answer):
