@@ -221,8 +221,11 @@ def _credible_memory_flags(
     """Code's last word on the model's suspicions, since a prompt cannot promise.
 
     Nothing found contradicts nothing, and a memory whose every number is in this
-    result agrees with it.  A memory without numbers stays the model's call.
+    result agrees with it.  A memory without numbers stays the model's call, and
+    one the model was not shown is not suspected.
     """
+    if not memories_used:
+        return []
     items = data_result.get("evidence") or []
     rows = [row for item in items for row in item.get("rows") or []]
     chunks = [e.get("content", "") for e in knowledge_result.get("evidences") or []]
@@ -236,7 +239,7 @@ def _credible_memory_flags(
             str(fact.get("statement", ""))
             for fact in (memory.get("content") or {}).get("confirmed_facts") or []
         )
-        for memory in memories_used or []
+        for memory in memories_used
     }
     credible = []
     for flag in review.contradicted_memories:
@@ -609,32 +612,44 @@ class SemanticReviewService:
             qualification_rule=qualification_rule,
             qualification_json=qualification_json,
         )
-        if memories_used:
-            system_prompt += get_prompt_registry().text("review.evidence_memory_rule")
         sections = {
             "question": question,
             "plan": plan,
             "data_result": data_result,
             "knowledge_result": knowledge_result,
             "deterministic_report": report,
-            **({"memories_used": memories_used} if memories_used else {}),
         }
+        evidence_prompt = system_prompt
         payload, manifest = _evidence_context(system_prompt, sections)
-        if inferences:
-            rule = get_prompt_registry().text("review.evidence_inference_rule")
+        # In the order the review reads them.
+        extras = {
+            "memories_used": (memories_used, "review.evidence_memory_rule"),
+            "inferences": (inferences, "review.evidence_inference_rule"),
+        }
+        shown: set[str] = set()
+        # Sent only when they take no room from the evidence: a review that sees
+        # less of it, or none, would cost the answer itself.  Inferences go first:
+        # they reach the answer, a doubted memory only reaches its audit log.
+        for name in ("inferences", "memories_used"):
+            if not extras[name][0]:
+                continue
+            tried = [key for key in extras if key in shown | {name}]
+            prompt = evidence_prompt + "".join(
+                get_prompt_registry().text(extras[key][1]) for key in tried
+            )
             try:
                 extended, extended_manifest = _evidence_context(
-                    system_prompt + rule, {**sections, "inferences": inferences}
+                    prompt, {**sections, **{key: extras[key][0] for key in tried}}
                 )
             except ContextBudgetExceeded:
                 extended, extended_manifest = {}, None
-            # Judged only when they take no room from the evidence: a review that
-            # sees less of it, or none, would cost the answer itself.
-            if {**extended, "inferences": None} == {**payload, "inferences": None}:
-                system_prompt += rule
-                payload, manifest = extended, extended_manifest
+            if {k: v for k, v in extended.items() if k not in tried} == {
+                k: v for k, v in payload.items() if k not in tried
+            }:
+                shown.add(name)
+                system_prompt, payload, manifest = prompt, extended, extended_manifest
             else:
-                logger.info("Inferences left out of the evidence review")
+                logger.info("Left out of the evidence review: %s", name)
         # C3: the first call and any repair record what the policy did.
         with model_context_scope(manifest):
             raw_output = self._chat(system_prompt=system_prompt, payload=payload)
@@ -648,7 +663,10 @@ class SemanticReviewService:
         return review.model_copy(
             update={
                 "contradicted_memories": _credible_memory_flags(
-                    review, memories_used, data_result, knowledge_result
+                    review,
+                    memories_used if "memories_used" in shown else None,
+                    data_result,
+                    knowledge_result,
                 )
             }
         )
