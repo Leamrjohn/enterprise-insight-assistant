@@ -395,3 +395,161 @@ def test_queries_that_reuse_an_outer_name_do_not_loop():
         f"FROM customers c, {BLANK_TOTAL}, LATERAL (SELECT l.s) a, LATERAL (SELECT l.s) b"
     )
     assert _status(sql, [("新区", None)]) == "invalid_result_shape"
+
+
+# --- #387: totals the SQL leaves PostgreSQL to name or to find ---
+
+BY_CUSTOMER = "SELECT customer_id, {} FROM sales_orders GROUP BY 1"
+TOTALS = f"({BY_CUSTOMER.format('SUM(total_amount) AS s')}) l ON l.customer_id = c.id"
+CUSTOMER = ("id", "name", "contract_end_date")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # 1. No AS: PostgreSQL calls the column after the function.
+        *(
+            f"SELECT c.name AS 区域, l.{name} AS 销售额 FROM customers c "
+            f"JOIN ({BY_CUSTOMER.format(total)}) l ON l.customer_id = c.id"
+            for name, total in [
+                ("sum", "SUM(total_amount)"),
+                ("sum", "SUM(total_amount)::numeric"),
+                ("sum", "SUM(total_amount) FILTER (WHERE id > 1)"),
+                ("sum", "(SELECT SUM(t.id) FROM service_tickets t)"),
+                ("round", "ROUND(SUM(total_amount), 2)"),
+                ("bool_or", "BOOL_OR(id > 1)"),
+                ('"case"', "CASE WHEN true THEN MAX(id) END"),
+                ('"?column?"', "SUM(total_amount) / 2"),
+            ]
+        ),
+        (
+            "SELECT c.name AS 区域, l.sum AS 销售额 FROM customers c, "
+            f"LATERAL ({OF_CUSTOMER.format('SUM(o.total_amount)')}) l"
+        ),
+        # 2. * over a real table: only PostgreSQL knows how many columns that is.
+        f"SELECT q.name AS 区域, q.s AS 销售额 FROM (SELECT * FROM customers c JOIN {TOTALS}) q",
+        (
+            f"WITH q AS (SELECT c.name, l.* FROM customers c JOIN {TOTALS}) "
+            "SELECT z.name AS 区域, z.s AS 销售额 FROM (SELECT * FROM q, regions) z"
+        ),
+        (
+            "SELECT q.name AS 区域, q.sum AS 销售额 FROM (SELECT * FROM customers c, "
+            f"LATERAL ({OF_CUSTOMER.format('SUM(o.total_amount)')}) l) q"
+        ),
+        # 3. The total of the LATERAL to the left, without its alias.
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, {BLANK_TOTAL}, "
+            "LATERAL (SELECT ROUND(s, 2) AS r) m"
+        ),
+        (
+            f"SELECT c.name AS 区域, n.k AS 销售额 FROM customers c, {BLANK_TOTAL}, "
+            "LATERAL (SELECT 1 AS r UNION ALL SELECT s) m, LATERAL (SELECT r + 1 AS k) n"
+        ),
+        # 4. A parenthesised JOIN stands before the LATERAL that reads it.
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM (customers c JOIN {BLANK_TOTAL} ON true), "
+            "LATERAL (SELECT l.s AS r) m"
+        ),
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM ((customers c JOIN {BLANK_TOTAL} ON true) "
+            "JOIN regions g ON true) JOIN LATERAL (SELECT s AS r) m ON true"
+        ),
+    ],
+)
+def test_a_blank_total_postgres_names_or_finds_is_no_evidence(sql):
+    assert _status(sql, [("新区", None)]) == "invalid_result_shape"
+    assert _status(sql, [("新区", None), ("华东", 100)]) == "supported"
+    assert _status(sql, [("新区", 0)]) == "supported"
+
+
+@pytest.mark.parametrize(
+    ("sql", "columns"),
+    [
+        (f"SELECT c.*, l.s FROM customers c JOIN {TOTALS}", (*CUSTOMER, "s")),
+        (
+            f"SELECT * FROM customers c JOIN {TOTALS}",
+            (*CUSTOMER, "customer_id", "s"),
+        ),
+        # sqlglot lists the table first; the result does not.
+        (
+            f"SELECT * FROM {TOTALS.partition(' ON ')[0]} JOIN customers c ON true",
+            ("customer_id", "s", *CUSTOMER),
+        ),
+        (
+            "SELECT * FROM customers c JOIN (SELECT id, SUM(x) FROM t GROUP BY 1) l USING (id)",
+            (*CUSTOMER, "sum"),
+        ),
+    ],
+)
+def test_a_blank_total_under_a_top_level_star_is_found_by_its_name(sql, columns):
+    def status(total, other=None):
+        row = tuple(
+            total if name in ("s", "sum") else other if name == CUSTOMER[-1] else "甲"
+            for name in columns
+        )
+        return _status(sql, [row], columns=columns)
+
+    assert status(None) == "invalid_result_shape"
+    assert status(None, other="2026-01-01") == "invalid_result_shape"
+    assert status(0) == "supported"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # Another column beside the unnamed total.
+        "LATERAL (SELECT lower(o.note) AS v, SUM(o.id) FROM sales_orders o GROUP BY 1) q",
+        # Only the customer's own columns, though a total named v stands beside them.
+        "(SELECT c.* FROM customers c, (SELECT SUM(id) AS v FROM sales_orders) l) q",
+        # Its own table comes before the total outside, for * and for a bare name.
+        "(SELECT SUM(id) AS v FROM sales_orders) l, LATERAL (SELECT * FROM regions) q",
+        (
+            "(SELECT SUM(id) AS s FROM sales_orders) l, "
+            "LATERAL (SELECT (SELECT s) AS v FROM regions g, service_tickets t) q"
+        ),
+        # The nearest s is a plain field.
+        (
+            "(SELECT SUM(id) AS s FROM sales_orders) l, LATERAL (SELECT (SELECT s) AS v "
+            "FROM (SELECT r.name AS s FROM regions r) n) q"
+        ),
+        # In a UNION, * hides which column stands where.
+        (
+            "(SELECT * FROM regions UNION ALL SELECT r.name, l.v FROM regions r, "
+            "(SELECT SUM(id) AS v FROM sales_orders) l) q"
+        ),
+    ],
+)
+def test_a_blank_field_beside_an_unnamed_or_starred_total_stays_evidence(source):
+    sql = f"SELECT c.name AS 区域, q.v AS 销售额 FROM customers c, {source}"
+    assert _status(sql, [("甲", None)]) == "supported"
+
+
+@pytest.mark.parametrize(
+    ("outputs", "columns", "row"),
+    [
+        ("c.sum, g.*, l.*", ("sum", "id", "sum"), (7, 3, None)),
+        ("g.*, l.*, c.sum", ("id", "sum", "sum"), (3, None, 7)),
+    ],
+)
+def test_a_column_beside_a_star_keeps_its_place(outputs, columns, row):
+    """Two columns called sum: only the one from l.* is the blank total."""
+    sql = f"SELECT {outputs} FROM customers c, regions g, (SELECT SUM(id) FROM t) l"
+    assert _status(sql, [row], columns=columns) == "invalid_result_shape"
+
+
+def test_a_top_level_star_whose_total_cannot_be_located_stays_evidence():
+    """PostgreSQL returns "ceiling", sqlglot prints CEIL: which column is it?"""
+    sql = (
+        "SELECT * FROM customers c, "
+        "(SELECT CEILING(SUM(id)), SUM(total_amount) AS s FROM sales_orders) l"
+    )
+    row = ("甲", "甲", None, 5, None)
+    assert _status(sql, [row], columns=(*CUSTOMER, "ceiling", "s")) == "supported"
+
+
+def test_a_total_found_last_never_confirms_there_are_no_records():
+    sql = (
+        "SELECT '华东' AS 区域, SUM(o.total_amount) AS 销售额 FROM sales_orders o WHERE "
+        "o.total_amount > (SELECT l.avg FROM (SELECT AVG(total_amount) FROM sales_orders) l)"
+    )
+    assert _status(sql, [("华东", None)]) == "invalid_result_shape"

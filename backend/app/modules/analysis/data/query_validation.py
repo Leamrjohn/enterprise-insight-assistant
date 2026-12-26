@@ -8,7 +8,7 @@ from app.modules.analysis.data.query_contract import (
     QueryContract,
     QueryResultAssessment,
 )
-from sqlglot import exp
+from sqlglot import ErrorLevel, exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
@@ -111,17 +111,21 @@ def _empty_measures(
     """
     if None not in rows[0]:
         return None
-    # Reading LATERAL comes second: it may only add rejections, never lift one.
-    read = _read_measures(sql, len(columns)) or _read_measures(
-        sql, len(columns), open_laterals=True
+    # Later readings may only add rejections, never lift one: each is used only when
+    # those before it found no measure.
+    read = _read_measures(sql, columns) or _read_measures(
+        sql, columns, open_laterals=True
     )
+    provable = read is not None
+    read = read or _read_measures(sql, columns, open_laterals=True, spell_out=True)
     if read is None:
         return None
     statement, scope, measures = read
     if any(row[index] is not None for row in rows for index in measures):
         return None
     if (
-        len(rows) == 1
+        provable
+        and len(rows) == 1
         and not non_finite  # a stored NaN is a record
         and _proves_no_records(statement, scope, catalog)
     ):
@@ -133,34 +137,140 @@ def _empty_measures(
 
 
 def _read_measures(
-    sql: str, width: int, *, open_laterals: bool = False
+    sql: str,
+    columns: list[str],
+    *,
+    open_laterals: bool = False,
+    spell_out: bool = False,
 ) -> tuple[exp.Query, Scope, list[int]] | None:
-    """The query and the positions of its measures; None when it shows none."""
+    """The query and the positions of its measures; None when it shows none.
+
+    ``spell_out`` (#387): first write out what the SQL leaves to PostgreSQL.
+    """
     try:
-        statement = sqlglot.parse_one(sql, read="postgres")
-        if open_laterals and not _open_laterals(statement):
+        parsed = sqlglot.parse_one(sql, read="postgres")
+        if not isinstance(parsed, exp.Query):
             return None
+        if open_laterals and not _open_laterals(parsed) and not spell_out:
+            return None
+        stars = [i for i, output in enumerate(parsed.selects) if output.is_star]
+        starred = spell_out and bool(stars)
+        after = len(parsed.selects) - stars[-1] - 1 if stars else 0
+        if spell_out:
+            _name_outputs(parsed)
         statement = qualify(
-            statement,
+            parsed,
             dialect="postgres",
             validate_qualify_columns=False,
             quote_identifiers=False,
         )
+        scope = build_scope(statement)
+        if not isinstance(statement, exp.Query) or scope is None:
+            return None
+        if len(statement.selects) != len(columns) and not starred:
+            return None
+        if spell_out and not _spell_out_stars(scope):
+            return None
+        if open_laterals:
+            _show_outer_sources(scope, in_text_order=spell_out)
+        if spell_out:
+            _find_bare_names(scope)
     except SqlglotError:
         return None
-    scope = build_scope(statement)
-    if not isinstance(statement, exp.Query) or scope is None:
-        return None
-    if len(statement.selects) != width:
-        return None
-    if open_laterals:
-        _show_outer_sources(scope)
     measures = [
         index
         for index, output in enumerate(statement.selects)
         if _is_measure(output, scope)
     ]
+    if starred:
+        # How many columns * returns is unknown here, but the result names them all.
+        # Outputs before the first * and after the last one keep their place.
+        end, shift = len(columns) - after, len(columns) - len(statement.selects)
+        names = {
+            statement.selects[index].output_name
+            for index in measures
+            if stars[0] <= index < end - shift
+        }
+        if not names <= set(columns[stars[0] : end]):
+            return None
+        measures = [
+            *(index for index in measures if index < stars[0]),
+            *(i for i in range(stars[0], end) if columns[i] in names),
+            *(index + shift for index in measures if index >= end - shift),
+        ]
     return (statement, scope, measures) if measures else None
+
+
+def _name_outputs(statement: exp.Expression) -> None:
+    """Give SUM(x) without AS the name PostgreSQL does: sum."""
+    for select in statement.find_all(exp.Select):
+        for output in select.selects:
+            if not output.output_name:
+                name = _default_name(output)
+                output.replace(exp.alias_(output.copy(), name, quoted=True))
+
+
+def _default_name(node: exp.Expression) -> str:
+    """shortcut: ceiling() and variance() are printed under another name, so they stay
+    unnoticed as before; keep the original function names if that matters.
+    """
+    while isinstance(node, exp.Paren | exp.Cast | exp.Subquery):
+        node = node.this
+    if isinstance(node, exp.Query):
+        first = node.selects[0]
+        return first.output_name or _default_name(first)
+    if isinstance(node, exp.Case):
+        return "case"
+    text = node.sql("postgres", unsupported_level=ErrorLevel.IGNORE)
+    name = text.partition("(")[0].lower()
+    called = isinstance(node, exp.Func | exp.Window | exp.Filter | exp.WithinGroup)
+    return name if called and name.isidentifier() else "?column?"
+
+
+def _spell_out_stars(scope: Scope) -> bool:
+    """Add behind each * the columns of the subqueries it covers; it goes on standing for
+    those of real tables, which measure nothing.  False if it is in a UNION: branches
+    are matched by position, and * hides the positions.
+    """
+    for inner in scope.traverse():  # inner queries first
+        if inner.union_scopes:
+            continue
+        outputs: list[exp.Expression] = []
+        for output in inner.expression.selects:
+            outputs.append(output)
+            if not output.is_star:
+                continue
+            if inner.is_union:
+                return False
+            one = output.table if isinstance(output, exp.Column) else None
+            for name, (_, source) in inner.selected_sources.items():
+                if isinstance(source, Scope) and one in (None, name):
+                    outputs += [
+                        exp.column(column, table=name)
+                        for column in source.expression.named_selects
+                        if column != "*"
+                    ]
+        if isinstance(inner.expression, exp.Select):
+            inner.expression.set("expressions", outputs)
+    return True
+
+
+def _find_bare_names(scope: Scope) -> None:
+    """Point a bare s at the nearest subquery that returns s.
+
+    Stops at a real table on the way: it may have an s of its own.
+    """
+    for inner in scope.traverse():
+        for column in inner.columns:
+            level: Scope | None = inner
+            while level and not column.table:
+                hidden = False
+                for name, (_, source) in level.selected_sources.items():
+                    if not isinstance(source, Scope):
+                        hidden = True
+                    elif column.name in source.expression.named_selects:
+                        column.set("table", exp.to_identifier(name))
+                level = None if hidden else level.parent
 
 
 def _open_laterals(statement: exp.Expression) -> bool:
@@ -179,16 +289,22 @@ def _open_laterals(statement: exp.Expression) -> bool:
     return bool(laterals)
 
 
-def _show_outer_sources(scope: Scope) -> None:
+def _show_outer_sources(scope: Scope, *, in_text_order: bool) -> None:
     """Let each inner query read the FROM items to its left and those further out.
 
     Only to its left: two items that read each other would never end.
-    shortcut: sqlglot lists a parenthesised JOIN last, so a LATERAL after one misses its
-    totals and stays evidence as before; order by position in the text if that matters.
+    ``in_text_order``: sqlglot lists a parenthesised JOIN last, wherever it stands.
     """
+    order = {id(node): i for i, node in enumerate(scope.expression.walk(bfs=False))}
     for inner in reversed(list(scope.traverse())):  # outer queries first
+        if inner.parent is None:
+            continue
+        sources = list(inner.parent.sources.items())
+        if in_text_order:
+            place = {name: order[id(node)] for name, node in inner.parent.references}
+            sources.sort(key=lambda item: place.get(item[0], -1))  # further out: first
         outer: dict = {}
-        for name, source in inner.parent.sources.items() if inner.parent else ():
+        for name, source in sources:
             if source is inner:
                 break
             if name not in inner.sources:
