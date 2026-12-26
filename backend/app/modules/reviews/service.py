@@ -336,8 +336,10 @@ def citable_chunk_ids(
 ) -> set[int]:
     """The chunk ids this task's report may cite now; an empty scope denies all.
 
-    Those of its frozen documents, unless retired since, plus the report's own
-    citations that only lost their id because the document was indexed again.
+    Those of its frozen documents, unless retired since.  The report's own
+    citations count by their recorded text, not their id: an edited document keeps
+    its old chunks until it is indexed again.  Reports from before W2-2 recorded
+    none and still go by id.
     """
     document_ids = {
         document_id
@@ -355,14 +357,18 @@ def citable_chunk_ids(
         )
         .all()
     }
-    replaced = [
+    citations = report.get("document_citations") or []
+    present -= {
+        citation.get("chunk_id") for citation in citations if citation.get("source")
+    }
+    by_text = [
         citation
-        for citation in report.get("document_citations") or []
+        for citation in citations
         if citation.get("chunk_id") not in present
         and citation.get("document_id") in document_ids
     ]
     return present | set(
-        standing_citations(db, company_id=company_id, citations=replaced)
+        standing_citations(db, company_id=company_id, citations=by_text)
     )
 
 
