@@ -353,9 +353,16 @@ def _review(**context: object) -> AgentOutput:
             question="华北区2025年3月的销售额是多少？",
             user_id=1,
             context={
-                "plan": {"route": "data_only"},
-                "data_result": _data(_sql(MARCH), column="2025年3月销售额"),
-                "knowledge_result": {},
+                "plan": {"route": "hybrid"},
+                "data_result": _data(_sql(MARCH)),
+                # #281: a column name no longer brings a period into the answer.
+                "knowledge_result": {
+                    "status": "ready",
+                    "answer": "2025年3月销售额受促销影响 [引用:7]",
+                    "evidences": [
+                        {"chunk_id": 7, "document_id": 1, "content": "销售额受促销影响"}
+                    ],
+                },
                 **context,
             },
         )
@@ -366,11 +373,11 @@ def test_only_the_users_own_words_count_not_the_planners() -> None:
     """The question the reviewer works with was rewritten by a model."""
     published = _review(asked_question="华北区2025年3月销售额是多少？")
     assert published.evidence[0]["answer_validation"]["numbers_valid"] is True
-    assert "1200" in (published.answer or "")
+    assert "2025年3月" in (published.answer or "")
     for context in ({}, {"asked_question": "华北区上月销售额是多少？"}):
         refused = _review(**context)
         assert refused.evidence[0]["answer_validation"]["numbers_valid"] is False
-        assert "1200" not in (refused.answer or "")
+        assert "2025年3月" not in (refused.answer or "")
 
 
 def test_the_node_hands_over_what_the_user_typed(
