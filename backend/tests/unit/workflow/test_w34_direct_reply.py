@@ -639,6 +639,9 @@ def test_a_follow_up_that_does_not_fit_ends_as_before(
     ticks = iter(range(0, 1000, 4))
     after, gateway = _loop(_text(), clock=lambda: next(ticks))
     assert len(gateway.requests) == 1
+    # The last round never asks; the others asked and could not send it.
+    asked = "action_loop_max_rounds" not in limit
+    assert after.telemetry.get("text_sent_back", False) is asked
     assert _ending(after) == _ending(before)
 
 
