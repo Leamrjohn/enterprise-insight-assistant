@@ -71,7 +71,11 @@ from app.modules.organizations.models import (
     SchemaSnapshot,
 )
 from app.modules.reporting.schemas import FinalAnalysisReport
-from app.modules.reporting.suspicions import evidence_sql, suspected_limitations
+from app.modules.reporting.suspicions import (
+    evidence_sql,
+    merged_marks,
+    suspected_limitations,
+)
 from app.modules.reporting.validation import ReportValidationError, validate_report
 from app.modules.reviews.service import citable_chunk_ids, create_review_request
 from app.modules.runtime.model_governance import (
@@ -582,15 +586,13 @@ def _is_interruption(exc: Exception) -> bool:
 
 def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
     """Read again: a mark made since the checkpoint must still show in the report
-    and hold it for review.  Marks the state has stay (#259): one is also cleared
-    when its value is corrected, but these results were read before that."""
+    and hold it for review.  Marks the state has stay."""
     if record.company_id is None or record.data_source_id is None:
         return state
     marks = open_suspicions(
         db, company_id=record.company_id, data_source_id=record.data_source_id
     )
-    kept = [mark for mark in state.get("suspected_data") or [] if mark not in marks]
-    return {**state, "suspected_data": marks + kept}
+    return {**state, "suspected_data": merged_marks(marks, state.get("suspected_data"))}
 
 
 def _publish_kept_result(
