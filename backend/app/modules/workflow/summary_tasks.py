@@ -18,7 +18,10 @@ from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
-from app.modules.conversations.repository import history_messages
+from app.modules.conversations.repository import (
+    get_assistant_message_by_task_id,
+    history_messages,
+)
 from app.modules.conversations.review_hold import held_in_conversation
 from app.modules.conversations.service import (
     context_window_start,
@@ -34,6 +37,7 @@ from app.modules.conversations.summary import (
 from app.modules.conversations.summary_update import (
     apply_summary,
     messages_to_summarize,
+    without_gone_sources,
 )
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import model_call_scope
@@ -46,6 +50,7 @@ from app.modules.workflow.delivery.outbox import (
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
+from app.modules.workflow.repository import first_unfinished_reply_id
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -81,6 +86,14 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         return "skipped"
     # conversation_summaries has forced RLS; scope to the task's company.
     set_tenant_scope(db, record.company_id)
+    loaded = load_summary(db, record.conversation_id)
+    covered = loaded.summary.get("covered_through", 0)
+    # #302: covered_through must not pass a reply still being written or reviewed,
+    # or its text would never be read.  Asked before the history is read: a reply
+    # that ends in between only makes this round stop early.
+    unfinished = first_unfinished_reply_id(
+        db, conversation_id=record.conversation_id, after_message_id=covered
+    )
     rows = history_messages(db, conversation_id=record.conversation_id).order_by(
         ConversationMessage.id
     )
@@ -94,18 +107,31 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     start = (summary_window_start if ahead else context_window_start)(messages)
     if start is None:
         return "in_window"
-    loaded = load_summary(db, record.conversation_id)
+    # What is covered stays covered, even if a switch moved the window back.
+    start = max(start, covered + 1)
+    if unfinished is not None:
+        start = min(start, unfinished)
     batch = messages_to_summarize(
         messages,
-        covered_through=loaded.summary.get("covered_through", 0),
+        covered_through=covered,
         window_start_id=start,
         limit=MAX_BATCH_MESSAGES,
     )
+    # This task's own reply, passed over before it had its text: held for review
+    # before the stop above existed, or read while it waited for more budget.
+    reply = get_assistant_message_by_task_id(db, task_id=record.id)
+    if reply is not None and reply.id <= covered:
+        late = [m for m in messages if m.id == reply.id]
+        batch = [*late, *batch][:MAX_BATCH_MESSAGES]
     if not batch:
         return "up_to_date"
 
-    covered = loaded.summary.get("covered_through", 0)
-    unbroken = complete_through(loaded.summary) == covered
+    old_items = loaded.summary.get("items", [])
+    old = {
+        **loaded.summary,
+        "items": without_gone_sources(old_items, {m.id for m in messages}),
+    }
+    unbroken = complete_through(old) == covered and old["items"] == old_items
     # An item was lost: only a rewrite from the messages can bring it back.
     rewrite = loaded.summary.get("incremental_count", 0) >= REWRITE_EVERY or (
         ahead and not unbroken
@@ -130,19 +156,20 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
                 # the next batch as usual instead.
                 rewrite, result = False, None
         if result is None:
-            result = summarize(gateway, summary=loaded.summary, messages=batch)
+            result = summarize(gateway, summary=old, messages=batch)
             # Only what this call saw counts as covered.
-            messages = [m for m in messages if m.id <= batch[-1].id]
+            seen = max(covered, batch[-1].id)
+            messages = [m for m in messages if m.id <= seen]
     if result.error is not None:
         db.commit()
         logger.warning("Task %s summary proposed nothing: %s", record.id, result.error)
         return result.error
 
-    base = empty_summary() if rewrite else loaded.summary
+    base = empty_summary() if rewrite else old
     summary, rejected = apply_summary(
         base, result.items, messages, window_start_id=start
     )
-    if loaded.summary.get("items") and not summary["items"]:
+    if old["items"] and not summary["items"]:
         # N-15: an empty answer would wipe what earlier rounds kept and mark
         # those messages covered; keep the old summary and its progress.
         db.commit()
@@ -151,6 +178,8 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     summary["incremental_count"] = 0 if rewrite else base["incremental_count"] + 1
     if ahead and (rewrite or unbroken) and not rejected and not result.malformed:
         summary["complete_through"] = summary["covered_through"]
+    else:
+        summary.pop("complete_through", None)
     saved = save_summary(
         db,
         conversation_id=record.conversation_id,
