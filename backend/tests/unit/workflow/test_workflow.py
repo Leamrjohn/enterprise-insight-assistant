@@ -995,8 +995,10 @@ def test_reviewer_node_returns_retryable_outcome_without_revealing_error(
     ],
 )
 def test_each_reviewer_failure_has_its_own_code_and_still_fails(
-    state, error_code, stop_reason, caplog
+    state, error_code, stop_reason, caplog, monkeypatch
 ) -> None:
+    # Alembic's fileConfig in the test setup disables loggers created before it.
+    monkeypatch.setattr(workflow_nodes.reviewer.logger, "disabled", False)
     state = {"question": "销售额", "user_id": 1, **state}
     state |= workflow_nodes.reviewer_node(state)
 
