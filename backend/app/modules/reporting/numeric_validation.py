@@ -83,13 +83,20 @@ _SAME_MEASURE = (
 )
 # "5-8%" and "3至5倍" write the unit of both numbers once.
 _RANGE = re.compile(r"[^\S\n]*[-~～–—至到][^\S\n]*(?=\d)")
-# A cell has no unit of its own.  Only a column that names a share, a multiple or a
-# change may stand behind "3倍"; a month, a count or an amount may not (#287).
-_RATIO_CELL = re.compile(
-    r"[率比倍]|折扣|百分|[增降涨跌]幅|(?:提升|下降|变化|增长)(?!额)"
-    r"|(?:^|[\s_])(?:rate|ratio|share|pct|percent|growth|change|multiple|discount)$",
-    re.IGNORECASE,
-)
+# A cell has no unit of its own, so its column must name the ratio, by its last word:
+# neither 对比组订单数 nor a 占比 of 5 (5%) backs "5成".  No column is known to hold 成.
+_RATIO_CELLS = {
+    "‰": re.compile(r"‰|千分"),
+    "倍": re.compile(
+        r"(?:倍数?|比率|(?:^|[\s_])(?:ratio|multiple))[）)]?$", re.IGNORECASE
+    ),
+    "折": re.compile(r"(?:折扣?|(?:^|[\s_])discount)[）)]?$", re.IGNORECASE),
+    "百分点": re.compile(
+        r"百分点|(?:率|占比|比例|提升|下降|变化|增长|[增降涨跌]幅"
+        r"|(?:^|[\s_])(?:rate|growth|change))$",
+        re.IGNORECASE,
+    ),
+}
 # N-14 (user chose 5%, #2029): rounding to the shown digits may hide at most
 # this much, so 5000万 is not "1亿" and 0.5 is not "1次"; 1.23亿 is "1.2亿".
 _MAX_ROUNDING_ERROR = Decimal("0.05")
@@ -112,7 +119,7 @@ class _Source(NamedTuple):
     value: Decimal
     percent: bool
     measure: str
-    ratio_cell: bool = False
+    column: str  # "" for document text
 
 
 def _measure(text: str, match: re.Match[str]) -> str:
@@ -139,7 +146,12 @@ def _measure_fits(number: _Number, source: _Source) -> bool:
     if stated == given:
         return True
     if stated in _RATIOS:
-        return source.ratio_cell and not given
+        if given:
+            return False
+        if stated == "%":  # written 50％ or 百分之50
+            return source.percent
+        cells = _RATIO_CELLS.get(stated)
+        return cells is not None and cells.search(source.column) is not None
     if given in _RATIOS:
         return False
     # "30个自然日" may be told as 30天, and a number without a unit as anything.
@@ -185,19 +197,18 @@ def _source_values(value: object, *, column: str = "") -> list[_Source]:
         return [item for cell in value for item in _source_values(cell, column=column)]
     if value is None or isinstance(value, bool):
         return []
-    ratio_cell = bool(_RATIO_CELL.search(column))
     if isinstance(value, (int, float, Decimal)):
         try:
             number = Decimal(str(value))
         except InvalidOperation:
             return []
-        return [_Source(number, _in_percent_units(number, column), "", ratio_cell)]
+        return [_Source(number, _in_percent_units(number, column), "", column)]
     return [
         _Source(
             amount,
             number.percent or _in_percent_units(amount, column),
             number.measure,
-            ratio_cell,
+            column,
         )
         for number in _read_numbers(str(value))
         if number.scale is not None

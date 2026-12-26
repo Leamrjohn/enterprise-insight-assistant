@@ -82,7 +82,19 @@ def test_the_same_unit_in_other_words_still_passes(answer, source):
 
 @pytest.mark.parametrize(
     "column, answer",
-    [("月份", "约占5成"), ("订单数", "增长5倍"), ("变化额", "提高5个百分点")],
+    [
+        ("月份", "约占5成"),
+        ("订单数", "增长5倍"),
+        ("变化额", "提高5个百分点"),
+        ("对比组订单数", "约占5成"),
+        ("对比组订单数", "增长5倍"),
+        ("折扣订单数", "按5折"),
+        ("增长客户数", "提高5个百分点"),
+        ("变化（笔）", "提高5个百分点"),
+        ("占比", "约占5成"),  # 5%
+        ("毛利率", "增长5倍"),
+        ("订单数", "占比5％"),
+    ],
 )
 def test_a_month_a_count_or_an_amount_backs_no_ratio(column, answer):
     assert not _cell(column, 5, answer)
@@ -93,7 +105,11 @@ def test_a_month_a_count_or_an_amount_backs_no_ratio(column, answer):
     "column, answer",
     [
         ("增长倍数", "增长5倍"),
+        ("提升（倍）", "增长5倍"),
+        ("current_ratio", "为5倍"),
         ("毛利率变化", "提高5个百分点"),
+        ("提升（百分点）", "提高5个百分点"),
+        ("占比", "占百分之5"),
         ("折扣", "按5折"),
         # a cell carries no unit, so any amount may be read from it
         ("账期", "5天"),
