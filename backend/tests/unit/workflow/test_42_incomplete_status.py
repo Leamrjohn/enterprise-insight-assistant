@@ -13,7 +13,11 @@ from app.modules.observability.schemas import TaskStatusFilter
 from app.modules.reviews.schemas import TaskStatus as ReviewTaskStatus
 from app.modules.runtime.model_governance import MONTHLY_STOP_CODES
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
-from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
+from app.modules.workflow.lifecycle.publication import (
+    answer_result,
+    approved_decision,
+    decide_completion,
+)
 from app.modules.workflow.lifecycle.task_state import (
     TASK_TRANSITIONS,
     require_task_transition,
@@ -80,6 +84,45 @@ def test_a_partial_report_is_a_completed_task_with_a_partial_answer(kwargs) -> N
         decision=decision, outcome="completed", report=report, data_result=None
     )
     assert result is not None and result["kind"] == "partial_answer"
+
+
+_GAP = {"code": "data_empty", "message": "无数据。", "next_step": "重试。"}
+_NO_ANSWER = {"confirmed_facts": [], "data_evidence": [], "limitations": [_GAP]}
+
+
+@pytest.mark.parametrize(
+    ("content", "facts", "kind", "publication"),
+    [
+        ({}, {}, "full_answer", "published"),
+        (
+            {},
+            {"terminal_reason": "model_budget_exhausted"},
+            "partial_answer",
+            "published_partial",
+        ),
+        ({}, {"review_status": "partial"}, "partial_answer", "published_partial"),
+        ({"limitations": [_GAP]}, {}, "partial_answer", "published_partial"),
+        (_NO_ANSWER, {}, "cannot_answer", "published_partial"),
+        (
+            _NO_ANSWER,
+            {"terminal_reason": "model_budget_exhausted"},
+            "cannot_answer",
+            "published_partial",
+        ),
+    ],
+)
+def test_approving_a_draft_gives_what_it_would_have_had_without_review(
+    content, facts, kind, publication
+) -> None:
+    report = _report(**content)
+    facts = {"review_status": "completed", "terminal_reason": None} | facts
+    approved = approved_decision(report, None, None, **facts)
+    assert approved == _decision(report=report, **facts)
+    assert approved.publication == publication
+    result = answer_result(
+        decision=approved, outcome="completed", report=report, data_result=None
+    )
+    assert result is not None and result["kind"] == kind
 
 
 def test_a_reviewed_partial_reply_without_a_report_is_a_partial_answer() -> None:
