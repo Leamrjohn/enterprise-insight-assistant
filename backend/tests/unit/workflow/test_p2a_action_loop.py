@@ -668,6 +668,26 @@ def test_other_evidence_keeps_every_result(monkeypatch, responses, results, stat
     assert [e["result_assessment"]["status"] for e in data["evidence"]] == statuses
 
 
+def test_empty_results_beside_documents_are_said_too(monkeypatch):
+    """Issue #355: the documents answer, and the user learns no record matched."""
+    monkeypatch.setattr(
+        "app.modules.workflow.orchestration.nodes.reviewer.validate_citations",
+        lambda *_a, **_k: (True, []),
+    )
+    search = ToolChatResponse(
+        None, (ToolCall("c2", "search_documents", '{"query": "渠道"}'),)
+    )
+    state = _loop_state(
+        monkeypatch, [_query("c1"), search, _finish(["E1"], [101])], [_EMPTY]
+    )
+    state, report, decision, answer = _published(state)
+
+    assert state["final_answer"].startswith(f"{NO_MATCHING_RECORDS}\n文档线索")
+    assert report.document_findings
+    assert decision.publication == "published_partial"
+    assert answer["kind"] == "partial_answer"
+
+
 def test_a_loop_out_of_rounds_says_no_records_but_never_in_full(monkeypatch):
     state = _loop_state(monkeypatch, [_query("c1")], [_EMPTY], action_loop_max_rounds=1)
     state, report, decision, _answer = _published(state)
