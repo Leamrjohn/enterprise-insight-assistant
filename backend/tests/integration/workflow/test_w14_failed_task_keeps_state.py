@@ -1,5 +1,6 @@
 """W1-4: a task that ends without a result still keeps the scope the user set."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import timedelta
 from uuid import uuid4
@@ -29,6 +30,7 @@ from tests.integration.workflow.test_tasks import (
     create_company_context,
     create_conversation_analysis_task,
 )
+from tests.integration.workflow.test_w43_lock_order import _wait_until_blocked
 
 
 class WorkerKilled(BaseException):
@@ -246,7 +248,7 @@ def test_a_state_that_cannot_be_saved_does_not_undo_the_failure(
     def broken(db, **_k):
         db.execute(text("select 1/0"))  # aborts the transaction it runs in
 
-    monkeypatch.setattr(execution, "save_state", broken)
+    monkeypatch.setattr(execution, "merge_into_saved", broken)
     _run(monkeypatch, task_id, RuntimeError("boom"))
     task, loaded = _stored(db, task_id)
     assert (task.status, loaded.version) == ("failed", 0)
@@ -317,3 +319,44 @@ def test_a_finished_older_question_does_not_block_the_save(monkeypatch, frozen_t
     _ask(db, task_id, message_id=0, status="completed")
     _run(monkeypatch, task_id, RuntimeError("boom"))
     assert _stored(db, task_id)[1].state == EXTRACTED
+
+
+@pytest.mark.parametrize("has_row", [False, True])
+def test_a_publish_that_waits_for_another_one_merges_with_it(frozen_task, has_row):
+    """#265: two Workers save at once, with and without a row to lock."""
+    db, task_id = frozen_task
+    other_id = _ask(db, task_id, message_id=2, status="completed").id
+    task, _ = _stored(db, task_id)
+    if has_row:
+        assert save_state(
+            db,
+            conversation_id=task.conversation_id,
+            company_id=task.company_id,
+            state=empty_state(),
+            expected_version=0,
+        )
+        db.commit()
+
+    def publish_other() -> None:
+        with SessionLocal() as own:
+            other = own.get(AnalysisTask, other_id)
+            set_tenant_scope(own, other.company_id)
+            analysis_tasks._save_conversation_state(own, other, _with_region("华南", 2))
+            own.commit()
+
+    ours = _with_region("华东")
+    tier = {**ours["constraints"]["region"], "value": "战略"}
+    ours["constraints"]["customer_tier"] = tier
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            analysis_tasks._save_conversation_state(db, task, ours)
+            waiting = pool.submit(publish_other)
+            _wait_until_blocked(db, "row")
+            db.commit()
+        finally:
+            db.rollback()
+        waiting.result(timeout=30)
+
+    constraints = _stored(db, task_id)[1].state["constraints"]
+    assert constraints["region"]["value"] == "华南"
+    assert constraints["customer_tier"] == tier

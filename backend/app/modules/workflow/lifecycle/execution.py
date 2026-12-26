@@ -16,8 +16,7 @@ from app.db.errors import is_transient_database_error
 from app.db.session import set_tenant_scope
 from app.modules.conversations.state import (
     STATE_SNAPSHOT_KEY,
-    load_state,
-    save_state,
+    merge_into_saved,
 )
 from app.modules.runtime.model_governance import (
     BUDGET_EXTENSION_KEY,
@@ -635,8 +634,8 @@ def task_execution_exhaustion_reason(
     return None
 
 
-def _extracted_constraints(db: Session, *, task: AnalysisTask) -> dict | None:
-    """The standing scope the task's newest checkpoint holds, if it is trusted."""
+def _extracted_state(db: Session, *, task: AnalysisTask) -> dict | None:
+    """The conversation state the task's newest checkpoint holds, if it is trusted."""
     saved = WorkflowCheckpoint.state_patch["workflow_state"]["conversation_state"]
     checkpoint = (
         db.query(WorkflowCheckpoint)
@@ -658,38 +657,16 @@ def _extracted_constraints(db: Session, *, task: AnalysisTask) -> dict | None:
         checkpoint,
         expected_fingerprint=_task_input_fingerprint(db, task_id=task.id),
     )
-    return state["conversation_state"].get("constraints") if state else None
-
-
-def _another_task_may_save_state(
-    db: Session, *, task: AnalysisTask, message_id: int
-) -> bool:
-    """Whether a newer question, or an unfinished one, froze this state too.
-
-    A failed task saving first would make that task's own save a stale one.
-    Compared by message: a retry has a newer task id but answers the old message.
-    """
-    asked = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, "message_id")]
-    others = db.query(AnalysisTask.id).filter(
-        AnalysisTask.conversation_id == task.conversation_id,
-        AnalysisTask.id != task.id,
-        AnalysisTask.context_snapshot.has_key(STATE_SNAPSHOT_KEY),
-        or_(
-            asked.as_integer() > message_id,
-            AnalysisTask.status.in_(
-                ("queued", "running", "retrying", "awaiting_review")
-            ),
-        ),
-    )
-    return bool(db.query(others.exists()).scalar())
+    return state["conversation_state"] if state else None
 
 
 def keep_extracted_state(db: Session, *, task: AnalysisTask) -> None:
     """W1-4: a task that ends without a result keeps the scope its user set.
 
-    Only the constraints: the subject is the last finished analysis, and this
-    is none.  Runs in the transaction that ends the task, before its assistant
-    message is synced: a publish locks the state row and then the conversation.
+    Merged with what other tasks saved since (#265).  The subject stays theirs: it
+    is the last finished analysis, and this is none.  Runs in the transaction that
+    ends the task, before its assistant message is synced: a publish locks the
+    state row and then the conversation.
     """
     frozen = (task.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
     if not frozen or task.conversation_id is None or task.company_id is None:
@@ -700,20 +677,14 @@ def keep_extracted_state(db: Session, *, task: AnalysisTask) -> None:
         # conversation_states has forced RLS; the maintenance jobs set no scope.
         set_tenant_scope(db, task.company_id)
         with db.begin_nested():
-            constraints = _extracted_constraints(db, task=task)
-            if constraints is None or constraints == frozen["state"]["constraints"]:
+            state = _extracted_state(db, task=task)
+            if state is None or state == frozen["state"]:
                 return
-            if _another_task_may_save_state(
-                db, task=task, message_id=frozen["message_id"]
-            ):
-                return
-            current = load_state(db, task.conversation_id)
-            save_state(
+            merge_into_saved(
                 db,
                 conversation_id=task.conversation_id,
                 company_id=task.company_id,
-                state={**current.state, "constraints": constraints},
-                expected_version=frozen["version"],
+                state=state,
                 task_id=task.id,
             )
     except SoftTimeLimitExceeded:

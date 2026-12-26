@@ -67,11 +67,13 @@ def test_the_scope_analysed_becomes_the_subject():
         {
             "conversation_state": empty_state(),
             "plan": {"evaluation_scope": {"entities": ["华东区"], "period": "2025-08"}},
-        }
+        },
+        7,
     )
+    assert saved["clock"] == {"subject": 7}
     assert saved["subject"] == {"entities": ["华东区"], "period": "2025-08"}
 
 
 def test_no_scope_leaves_the_subject_alone():
     state = empty_state()
-    assert _state_with_subject({"conversation_state": state, "plan": {}}) is state
+    assert _state_with_subject({"conversation_state": state, "plan": {}}, 7) is state

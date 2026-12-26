@@ -31,6 +31,7 @@ from app.modules.conversations.state import (
     freeze_state,
     refreeze_for_retry,
 )
+from app.modules.conversations.state_update import without_clock
 from app.modules.conversations.summary import (
     SUMMARY_SNAPSHOT_KEY,
     LoadedSummary,
@@ -469,7 +470,7 @@ def _complete_history(
     )
     history = {k: v for k, v in snapshot.items() if k != SUMMARY_SNAPSHOT_KEY}
     if state and runtime_settings().conversation_state_mode == "enforce":
-        history["conversation_state"] = state["state"]
+        history["conversation_state"] = without_clock(state["state"])
     items = snapshot.get(SUMMARY_SNAPSHOT_KEY, {}).get("items")
     try:
         sent, _manifest = planner_context(

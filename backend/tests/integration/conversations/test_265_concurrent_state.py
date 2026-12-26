@@ -64,7 +64,7 @@ def publish(db_session):
             "plan": {"evaluation_scope": {"entities": [], "period": period}},
         }
         tasks._save_conversation_state(
-            db_session, record, tasks._state_with_subject(result)
+            db_session, record, tasks._state_with_subject(result, message_id)
         )
 
     _publish.stored = lambda: load_state(db_session, conversation.id).state
