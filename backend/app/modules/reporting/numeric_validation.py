@@ -2,6 +2,7 @@
 
 import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from itertools import pairwise
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.facts import render_evidence_purpose
@@ -10,7 +11,8 @@ from app.modules.reporting.citation_patterns import CITATION_PATTERN
 
 # One reader for answers, SQL cells and document text, so both sides agree:
 # - a minus sign counts only when no letter or digit precedes it (2025-03-01 and
-#   SKU-123 give positive parts; 同比-3.2 stays negative);
+#   SKU-123 give positive parts; 同比-3.2 stays negative) and it does not join the
+#   two ends of a range (5%-8%, see range_ends);
 # - 1,234,567 is one number, never 1 / 234 / 567;
 # - a trailing % or unit belongs to the number. The whole Chinese multiplier chain
 #   is read (百万亿, never 百万 + 亿); a chain or English word missing from
@@ -138,6 +140,64 @@ def _range_measure(text: str, end: int) -> str:
     return measure if measure in _RATIOS else ""
 
 
+def _scale(match: re.Match[str]) -> Decimal | None:
+    unit = match["unit"] or (match["letter"] or "").upper()
+    return _UNIT_SCALE.get(unit) if unit else Decimal(1)
+
+
+def _written_unit(text: str, match: re.Match[str]) -> str:
+    after = _UNIT_AFTER.match(text, match.end())
+    if match["percent"] or not after:
+        return match["percent"] or ""
+    return _SAME_UNIT.get(after[1], after[1])
+
+
+def _rises(lower: re.Match[str], upper: re.Match[str]) -> bool:
+    low, high = _scale(lower), _scale(upper)
+    if low is None or high is None:
+        return False
+    low *= Decimal(lower["digits"].replace(",", "") + (lower["fraction"] or ""))
+    high *= Decimal(upper["digits"].replace(",", "") + (upper["fraction"] or ""))
+    return low < high
+
+
+def range_ends(text: str) -> set[int]:
+    """#381: where the 8 of "5%-8%" starts; the "-" before it is no minus sign.
+
+    Both ends must name the same unit and rise. Anything else may be a figure and its
+    change (3月-5%, 35%-8%), so it keeps its sign.
+    """
+    ends: set[int] = set()
+    for lower, upper in pairwise(_NUMBER_PATTERN.finditer(text)):
+        start = upper.start("digits")
+        if (
+            text[start - 1] not in "-−－"
+            or lower["minus"]
+            or text.endswith(("负", "−", "－"), 0, lower.start())
+        ):
+            continue
+        between = text[lower.end() : start - 1]
+        first, last = _written_unit(text, lower), _written_unit(text, upper)
+        if between and not _UNIT_AFTER.fullmatch(between):
+            # 9点-18点: a unit that _UNIT does not list
+            same = between.isalpha() and text.startswith(between, upper.end())
+        elif {first, last} <= {"年", "月", "日"} and (
+            first != last
+            or first == "月"
+            or (first == "年" and len(upper["digits"]) == 4)
+        ):
+            # 11月-2月, 1月30日-2月3日: a date has no sign; 30日-3日 may count days
+            ends.add(start)
+            continue
+        elif first and last:
+            same = first == last
+        else:  # 10万-20万元, 5千-1万元
+            same = bool(lower["unit"] and upper["unit"])
+        if same and _rises(lower, upper):
+            ends.add(start)
+    return ends
+
+
 def _measure_fits(number: _Number, source: _Source) -> bool:
     """#287: "5月" does not vouch for "5成", nor "5成" for "5月"."""
     stated, given = number.measure, source.measure
@@ -158,9 +218,10 @@ def _measure_fits(number: _Number, source: _Source) -> bool:
 
 def _read_numbers(text: str) -> list[_Number]:
     numbers: list[_Number] = []
+    ends = range_ends(text)
     for match in _NUMBER_PATTERN.finditer(text):
         raw = (
-            (match["minus"] or "")
+            ("" if match.start("digits") in ends else match["minus"] or "")
             + match["digits"].replace(",", "")
             + (match["fraction"] or "")
         )
@@ -169,9 +230,10 @@ def _read_numbers(text: str) -> list[_Number]:
         except InvalidOperation:
             continue
         unit = match["unit"] or (match["letter"] or "").upper()
-        scale = _UNIT_SCALE.get(unit, None) if unit else Decimal(1)
         measure = _measure(text, match) or _range_measure(text, match.end())
-        numbers.append(_Number(shown, scale, bool(match["percent"]), unit, measure))
+        numbers.append(
+            _Number(shown, _scale(match), bool(match["percent"]), unit, measure)
+        )
     return numbers
 
 
