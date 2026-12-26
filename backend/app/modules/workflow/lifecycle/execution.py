@@ -898,6 +898,9 @@ def claim_execution(
     # The claim uses a bulk UPDATE with synchronize_session=False.  Refresh before
     # using attempt_count so the attempt records this delivery's real retry number.
     db.refresh(task)
+    # The fingerprints below read rows under RLS: without a scope they see none (#255).
+    if task.company_id is not None:
+        set_tenant_scope(db, task.company_id)
     attempt = TaskExecutionAttempt(
         task_id=task.id,
         execution_id=execution_id,
