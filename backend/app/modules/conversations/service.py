@@ -886,7 +886,12 @@ def build_complete_context(
     messages: list, *, question: str, summary: dict
 ) -> dict | None:
     """#302: the history cut by tokens alone, or None when a message it leaves out
-    is not in ``summary`` either."""
+    is not in ``summary`` either.
+
+    ``messages`` are the newest COMPLETE_WINDOW_FETCH ones: as many as that means
+    older ones may exist that nobody looked at.
+    """
+    all_fetched = len(messages) < COMPLETE_WINDOW_FETCH
     messages = _with_content(messages)
     room = _window_room(question, [item["text"] for item in summary.get("items", [])])
     window: list[dict] = []
@@ -896,6 +901,8 @@ def build_complete_context(
             break
     if messages and not window:
         return None  # even the latest message does not fit; the summary is no stand-in
+    if len(window) == len(messages) and not all_fetched:
+        return None  # nothing here shows whether the summary reaches the older ones
     summarized = complete_through(summary)
     if any(m.id > summarized for m in messages[: len(messages) - len(window)]):
         return None

@@ -145,6 +145,14 @@ def test_the_summary_waits_until_the_history_is_long_and_keeps_the_newest_out():
     assert summary_window_start(huge) == 41
 
 
+@pytest.mark.parametrize("fetched, promised", [(99, True), (100, False)])
+def test_older_messages_that_were_never_fetched_break_the_promise(fetched, promised):
+    # Blank messages cost nothing, so even a full fetch can fit in the window.
+    messages = [_message(i, " ") for i in range(1, fetched)] + [_message(fetched, "好")]
+    context = build_complete_context(messages, question=QUESTION, summary={})
+    assert (context is not None) is promised
+
+
 def test_no_window_can_hold_what_is_fetched():
     smallest = {"id": 1, "role": "user", "content": "x", "content_truncated": False}
     assert COMPLETE_WINDOW_FETCH * count_tokens(smallest) > PLANNER.available_tokens
