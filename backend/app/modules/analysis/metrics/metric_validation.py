@@ -1284,16 +1284,70 @@ def _computed_as(
     return found
 
 
-def _is_constant(node: exp.Expression, catalog: SnapshotCatalog | None) -> bool:
-    """No data in it: 1.1, SUM(10), (SELECT 1.1), or a CTE's column that is one."""
+_MAX_LAYERS = 3  # queries a ratio or a date is followed through
+_MAX_TRACED = 50  # columns looked up behind one value
 
-    def written(part: exp.Expression) -> bool:
-        return part.find(exp.Column, exp.Count) is None
+# What is behind a column of a query already looked at, by query and column name.
+_Traced = dict[tuple[int, str], set[bool | None]]
 
-    return node.find(exp.Count) is None and all(
-        (computed := _computed_as(column, catalog)) and all(map(written, computed))
-        for column in node.find_all(exp.Column)
-    )
+
+def _holds_data(
+    node: exp.Expression,
+    catalog: SnapshotCatalog | None,
+    traced: _Traced | None = None,
+) -> bool | None:
+    """True: a table's value or a row count is in it.  False: only numbers written in
+    the SQL, such as 1.1, SUM(10), (SELECT 1.1) or a CTE's column that is one.
+    None: it cannot be traced (UNION, VALUES, a CTE that reads its own name)."""
+    if node.find(exp.Count) is not None:
+        return True
+    traced = {} if traced is None else traced
+    unknown = False
+    for column in node.find_all(exp.Column):
+        reader, leaves = _column_source(column, catalog)
+        behind: set[bool | None] = set()
+        for leaf in leaves if reader is not None else []:
+            behind |= _source_data(leaf, reader, column.name.lower(), catalog, traced)
+        if behind == {True}:
+            return True
+        unknown = unknown or behind != {False}
+    return None if unknown else False
+
+
+def _source_data(
+    leaf: _SourceLeaf,
+    select: exp.Select | None,
+    name: str,
+    catalog: SnapshotCatalog | None,
+    traced: _Traced,
+) -> set[bool | None]:
+    """_holds_data for one column of a source; empty when it has no such column."""
+    if select is None:
+        return {None}
+    found: set[bool | None] = set()
+    for body in _source_bodies(leaf, select):
+        if not isinstance(body, exp.Select):
+            found.add(True if body is None and leaf.is_table else None)
+            continue
+        key = (id(body), name)
+        if key not in traced:
+            if len(traced) >= _MAX_TRACED:
+                return {None}
+            traced[key] = {None}  # met again below: the query reads its own name
+            shown = [
+                projection.unalias()
+                for projection in body.selects
+                if projection.alias_or_name.lower() == name
+            ]
+            behind = {_holds_data(value, catalog, traced) for value in shown}
+            if not shown and body.is_star:
+                for inner in _relation_leaves(_select_relation_tree(body)):
+                    known = catalog.tables.get(inner.name) if catalog else None
+                    if not known or name in known:
+                        behind |= _source_data(inner, body, name, catalog, traced)
+            traced[key] = behind
+        found |= traced[key]
+    return found
 
 
 def _is_one_number(node: exp.Expression) -> bool:
@@ -1317,7 +1371,9 @@ def _scaled_figure_reason(
     ):
         if not _is_reported(node) or node.find_ancestor(exp.Where, exp.Having):
             continue
-        fixed = [_is_constant(side, catalog) for side in (node.this, node.expression)]
+        fixed = [
+            _holds_data(side, catalog) is False for side in (node.this, node.expression)
+        ]
         if fixed[0] == fixed[1]:
             continue
         constant, value = node.this, node.expression
@@ -1348,7 +1404,16 @@ def _keeps_the_figure(
             _is_one_number(constant)
             or (
                 _is_hundred(constant)
-                and (scales_a_ratio(node) or _is_ratio(value, catalog))
+                and (
+                    _is_ratio(value, catalog)
+                    # value * 100.0 / total: the division comes after.
+                    or (
+                        scales_a_ratio(node)
+                        and (division := node.find_ancestor(exp.Div)) is not None
+                        and bool(_holds_data(value, catalog))
+                        and bool(_holds_data(division.expression, catalog))
+                    )
+                )
             )
             # SUM(hours * r.fee): a rate for each line that a CTE states by name.
             or (
@@ -1368,18 +1433,24 @@ def _keeps_the_figure(
             )
         )
     if isinstance(node, (exp.Add, exp.Sub)):
-        written = [constant]
-        for column in constant.find_all(exp.Column):
-            written += _computed_as(column, catalog)
-        return any(map(_is_date, written)) or (
+        return _is_date(constant, catalog) or (
             _is_one_number(constant)
             and (_is_ratio(value, catalog) or _is_line_factor(node))
         )
     return False
 
 
-def _is_date(node: exp.Expression) -> bool:
+def _is_date(
+    node: exp.Expression, catalog: SnapshotCatalog | None, depth: int = 0
+) -> bool:
     node = node.unnest()
+    if isinstance(node, (exp.Min, exp.Max)):
+        node = node.this
+    if isinstance(node, exp.Column) and depth < _MAX_LAYERS:
+        computed = _computed_as(node, catalog)
+        return bool(computed) and all(
+            _is_date(value, catalog, depth + 1) for value in computed
+        )
     return isinstance(node, (exp.Interval, exp.CurrentDate, exp.CurrentTimestamp)) or (
         isinstance(node, exp.Cast)
         and node.to.this
@@ -1423,8 +1494,7 @@ def _is_ratio(
 ) -> bool:
     """One figure divided by another, also as a subquery's column.
 
-    What cannot be traced to such a division is no ratio.  depth: a CTE that reads
-    the table of its own name would be traced for ever.
+    What cannot be traced to such a division is no ratio.
     """
     while (
         isinstance(node, exp.Paren)
@@ -1434,9 +1504,7 @@ def _is_ratio(
     ):
         node = node.this
     if isinstance(node, exp.Div):
-        return not any(
-            _is_constant(side, catalog) for side in (node.this, node.expression)
-        )
+        return all(_holds_data(side, catalog) for side in (node.this, node.expression))
     if isinstance(node, (exp.Add, exp.Sub)):
         sides = (node.this, node.expression)
         rest = [side for side in sides if not _is_one_number(side)]
@@ -1446,7 +1514,7 @@ def _is_ratio(
         values.append(node.args.get("default") or exp.Null())
         shown = [value for value in values if not isinstance(value, exp.Null)]
         return bool(shown) and all(_is_ratio(value, catalog, depth) for value in shown)
-    if isinstance(node, exp.Column) and depth < 8:
+    if isinstance(node, exp.Column) and depth < _MAX_LAYERS:
         computed = _computed_as(node, catalog)
         return bool(computed) and all(
             _is_ratio(value, catalog, depth + 1) for value in computed

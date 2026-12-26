@@ -389,6 +389,70 @@ def test_a_constant_named_in_a_cte_is_still_a_constant(gate, figure, status):
     assert assess_metric_query(sql, _contract(), catalog=CATALOG).status == status
 
 
+@pytest.mark.parametrize(
+    ("ctes", "status"),
+    [
+        ("r AS (SELECT 0.13 AS fee)", "insufficient"),
+        ("p AS (SELECT 0.13 AS fee), r AS (SELECT p.fee FROM p)", "insufficient"),
+        (
+            (
+                "p AS (SELECT 0.13 AS f), q AS (SELECT MAX(p.f) AS g FROM p), "
+                "r AS (SELECT x.g AS fee FROM (SELECT * FROM q) x)"
+            ),
+            "insufficient",
+        ),
+        ("p AS (SELECT 0.13 AS fee), r AS (SELECT * FROM p)", "insufficient"),
+        # Not traced, so not proven to be data.
+        ("r AS (SELECT 0.13 AS fee UNION ALL SELECT 0.2)", "insufficient"),
+        ("r AS (SELECT v.fee FROM (VALUES (0.13)) AS v(fee))", "insufficient"),
+        ("r AS (SELECT r.fee FROM r)", "insufficient"),
+        # A table's own value, however many layers it passes.
+        ("r AS (SELECT c.credit AS fee FROM customers c)", "supported"),
+        (
+            (
+                "p AS (SELECT c.* FROM customers c), "
+                "q AS (SELECT p.*, 1 AS one FROM p), r AS (SELECT * FROM q)"
+            ),
+            "supported",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "MAX(o.subtotal) / MAX(r.fee) * 100",
+        "MAX(o.subtotal) * 100 / MAX(r.fee)",
+        "ROUND((MAX(o.subtotal) / MAX(r.fee) - 1) * 100.0, 2)",
+    ],
+)
+def test_a_percentage_needs_data_on_both_sides(gate, figure, ctes, status):
+    sql = f"""
+        WITH {ctes}
+        SELECT (SELECT SUM(o.total_amount) FROM sales_orders o
+                WHERE o.status = 'delivered' AND {AUGUST}) AS revenue,
+            (SELECT {figure} FROM sales_orders o CROSS JOIN r) AS m
+    """
+    assert assess_metric_query(sql, _contract()).status == status
+
+
+def test_many_layers_of_constants_are_followed_once_each(gate):
+    # Ten columns that each add up ten columns, ten layers deep: 10**10 paths.
+    names = [f"c{index}" for index in range(10)]
+    layers = ["k0 AS (SELECT " + ", ".join(f"1 AS {name}" for name in names) + ")"]
+    for depth in range(1, 11):
+        total = " + ".join(names)
+        shown = ", ".join(f"{total} AS {name}" for name in names)
+        layers.append(f"k{depth} AS (SELECT {shown} FROM k{depth - 1})")
+    sql = f"""
+        WITH {", ".join(layers)}
+        SELECT (SELECT SUM(o.total_amount) FROM sales_orders o
+                WHERE o.status = 'delivered' AND {AUGUST}) AS revenue,
+            (SELECT MAX(o.subtotal) / MAX(k10.c0) * 100
+                FROM sales_orders o CROSS JOIN k10) AS m
+    """
+    assert not assess_metric_query(sql, _contract()).usable
+
+
 def test_a_cte_that_reads_its_own_name_is_not_traced_for_ever(gate):
     sql = f"""
         WITH m AS (SELECT m.share, m.id FROM m)
