@@ -31,8 +31,12 @@ def assess_query_result(
     rows: list[object] | None,
     contract: QueryContract | None,
     catalog: SnapshotCatalog | None = None,
+    non_finite: bool = False,
 ) -> QueryResultAssessment:
-    """Classify evidence quality; a database success alone is not an answer."""
+    """Classify evidence quality; a database success alone is not an answer.
+
+    ``non_finite``: the executor turned a NaN or infinity into NULL.
+    """
     normalized_columns = [str(column) for column in (columns or [])]
     normalized_rows = list(rows or [])
     if not normalized_columns:
@@ -53,29 +57,44 @@ def assess_query_result(
             status="invalid_result_shape",
             reason="查询结果的列数与记录内容不一致。",
         )
-    if contract is not None:
-        if missing := missing_columns(contract, columns):
-            return QueryResultAssessment(
-                status="invalid_result_shape",
-                reason=(
-                    f"查询未返回约定的业务结果列：{'、'.join(missing)}；"
-                    f"实际返回的列：{'、'.join(normalized_columns)}"
-                ),
-            )
-        first_row = normalized_rows[0]
-        assert isinstance(first_row, (list, tuple))
-        if (
-            contract.result_kind == "aggregate"
-            and len(normalized_rows) == 1
-            and all(value is None for value in first_row)
-        ):
-            return QueryResultAssessment(
-                status="no_matching_records",
-                reason="在当前筛选范围内未找到可聚合的匹配记录。",
-            )
-    return _empty_measures(
-        sql, normalized_columns, normalized_rows, catalog
-    ) or QueryResultAssessment(status="supported", reason="查询结果满足证据契约。")
+    if missing := missing_columns(contract, columns):
+        return QueryResultAssessment(
+            status="invalid_result_shape",
+            reason=(
+                f"查询未返回约定的业务结果列：{'、'.join(missing)}；"
+                f"实际返回的列：{'、'.join(normalized_columns)}"
+            ),
+        )
+    empty = _empty_measures(
+        sql, normalized_columns, normalized_rows, catalog, non_finite=non_finite
+    )
+    if empty is not None:
+        return empty
+    first_row = normalized_rows[0]
+    assert isinstance(first_row, (list, tuple))
+    if (
+        contract is not None
+        and contract.result_kind == "aggregate"
+        and len(normalized_rows) == 1
+        and all(value is None for value in first_row)
+    ):
+        # #270: no measure was found in the SQL, but a blank total is still no evidence.
+        return _unproven()
+    return QueryResultAssessment(status="supported", reason="查询结果满足证据契约。")
+
+
+def _unproven() -> QueryResultAssessment:
+    """Not "no records": DESC puts NULL first, so a top 5 may hide the real values;
+    a growth rate is NULL without a previous period; a nullable column may be blank.
+    """
+    return QueryResultAssessment(
+        status="invalid_result_shape",
+        reason=(
+            "查询结果的指标列全部为空，不能作为证据，也不能据此确认没有记录。"
+            "要确认有没有记录，请同时返回 COUNT(*)；取排名时请用 NULLS LAST；"
+            "要列出没有记录的对象，请改用 COUNT 或只列名称。"
+        ),
+    )
 
 
 def _empty_measures(
@@ -83,6 +102,8 @@ def _empty_measures(
     columns: list[str],
     rows: list,
     catalog: SnapshotCatalog | None,
+    *,
+    non_finite: bool,
 ) -> QueryResultAssessment | None:
     """W2-1: ('华东', None) names a group but measures nothing, so it is no evidence.
 
@@ -113,20 +134,16 @@ def _empty_measures(
         row[index] is not None for row in rows for index in measures
     ):
         return None
-    if len(rows) == 1 and _proves_no_records(statement, scope, catalog):
+    if (
+        len(rows) == 1
+        and not non_finite  # a stored NaN is a record
+        and _proves_no_records(statement, scope, catalog)
+    ):
         return QueryResultAssessment(
             status="no_matching_records",
             reason="在当前筛选范围内未找到可聚合的匹配记录。",
         )
-    # Not "no records": DESC puts NULL first, so a top 5 may hide the real values;
-    # a growth rate is NULL without a previous period; a nullable column may be blank.
-    return QueryResultAssessment(
-        status="invalid_result_shape",
-        reason=(
-            "查询结果的指标列全部为空，不能作为证据，也不能据此确认没有记录。"
-            "取排名时请用 NULLS LAST；要列出没有记录的对象，请改用 COUNT 或只列名称。"
-        ),
-    )
+    return _unproven()
 
 
 # These count or order the result's own rows: a value here measures no business data.
@@ -181,9 +198,6 @@ def _proves_no_records(
     """Only constants beside plain aggregates of one table's NOT NULL columns, without
     GROUP BY: such an aggregate is NULL only when no row was aggregated.  Totals of two
     joined tables are not: orders without invoices would leave both empty.
-
-    shortcut: NaN is masked to NULL before this (sql_executor), so a stored NaN also
-    ends here; pass a flag from the executor if real data can hold NaN.
     """
     if catalog is None or statement.args.get("group"):
         return False

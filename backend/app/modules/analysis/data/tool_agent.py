@@ -459,6 +459,7 @@ class _DataToolSession:
             rows=rows,
             contract=candidate.query_contract,
             catalog=self._catalog,
+            non_finite=bool((result.data or {}).get("non_finite")),
         )
         claim_assessment = assess_numeric_assertion(
             _contract(candidate).numeric_assertion,
