@@ -367,6 +367,9 @@ _fallback_models_tried: ContextVar[tuple[str, ...] | None] = ContextVar(
 _replaces_failed_tier: ContextVar[bool] = ContextVar(
     "replaces_failed_tier", default=False
 )
+_recorded_answer_only: ContextVar[bool] = ContextVar(
+    "recorded_answer_only", default=False
+)
 _context_manifest: ContextVar[ContextManifest | None] = ContextVar(
     "context_manifest", default=None
 )
@@ -394,6 +397,17 @@ def tier_fallback_scope() -> Iterator[None]:
         yield
     finally:
         _replaces_failed_tier.reset(token)
+
+
+@contextmanager
+def recorded_answer_scope() -> Iterator[None]:
+    """#331: a call inside gets the answer the interrupted run was given, or
+    ModelBudgetExceeded; it never makes a new one."""
+    token = _recorded_answer_only.set(True)
+    try:
+        yield
+    finally:
+        _recorded_answer_only.reset(token)
 
 
 @contextmanager
@@ -1066,6 +1080,8 @@ def reserve_model_call(
     """
     scope = _scope.get()
     if scope is None:
+        if _recorded_answer_only.get():
+            raise ModelBudgetExceeded("no recorded answer")
         return None
     if provider == "local" and charge_kind == "provider_model":
         charge_kind = "simulation"
@@ -1109,6 +1125,8 @@ def reserve_model_call(
         )
         scope.db.commit()  # and release the task row
         return replace(scope, reused_output=output)
+    if _recorded_answer_only.get():
+        raise ModelBudgetExceeded("no recorded answer")
     price_version, pricing_key, prompt_price, completion_price = _price_for_call(
         task.model_policy_snapshot or {},
         provider=provider,
