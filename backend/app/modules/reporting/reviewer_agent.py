@@ -27,6 +27,7 @@ from app.modules.reporting.composer import (
     UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
+    every_result_empty,
     keep_unverified_hypothesis,
     with_hypotheses,
 )
@@ -244,33 +245,28 @@ def _confirmed_no_records(data_result: dict, plan: dict) -> bool:
         return False
     if data_result.get("error_code") == "no_matching_records":
         return True
-    # The action loop hands over empty results as "ready" when documents came along.
-    evidence = data_result.get("evidence") or []
-    return bool(evidence) and all(
-        (item.get("result_assessment") or {}).get("status") == "no_matching_records"
-        for item in evidence
-    )
+    return every_result_empty(data_result)
 
 
-def _with_no_records(output: AgentOutput, data_result: dict) -> AgentOutput:
+def _with_no_records(output: AgentOutput) -> AgentOutput:
     """Issue #355: whatever became of the documents, say that no record matched.
 
     Added after the checks, which it cannot change: a fixed sentence without any
     number or citation.
     """
-    answer = output.answer or ""
-    if not output.success or answer.startswith(NO_MATCHING_RECORDS):
+    if not output.success:
         return output
+    answer = output.answer or ""
+    if not answer.startswith(NO_MATCHING_RECORDS):
+        answer = f"{NO_MATCHING_RECORDS}\n{answer}"
     metadata = output.evidence[0]
     report = metadata["report"]
     # As in compose_report, for a report whose documents the review dropped since.
-    if data_result.get("error_code") == "no_matching_records" and not (
-        report["confirmed_facts"] or report["document_findings"]
-    ):
+    if not (report["confirmed_facts"] or report["document_findings"]):
         report = {**report, "executive_summary": NO_MATCHING_RECORDS}
     return replace(
         output,
-        answer=f"{NO_MATCHING_RECORDS}\n{answer}",
+        answer=answer,
         evidence=[{**metadata, "report": report}],
     )
 
@@ -469,7 +465,7 @@ class ReviewerAgent(Agent):
         proposed = self._propose_inferences(input, report)
         output = self._review(input, report, proposed)
         if _confirmed_no_records(data_result, plan):
-            output = _with_no_records(output, data_result)
+            output = _with_no_records(output)
         if proposed is None or not output.success:
             return output
         return _with_inferences(output, proposed)
@@ -1180,7 +1176,10 @@ class ReviewerAgent(Agent):
                 ],
             )
 
-        if data_result.get("status") == "insufficient_evidence":
+        # #400: also the action loop's empty results once their documents are gone.
+        if data_result.get("status") == "insufficient_evidence" or (
+            _confirmed_no_records(data_result, plan)
+        ):
             if (
                 plan.get("route") == "hybrid"
                 and knowledge_result.get("status") == "insufficient_evidence"
@@ -1200,6 +1199,7 @@ class ReviewerAgent(Agent):
             answer = (
                 _no_records_answer(knowledge_result.get("status"), searched)
                 if data_result.get("error_code") == "no_matching_records"
+                or every_result_empty(data_result)
                 else "当前契约快照或可用数据不足以回答该问题。请补充所需指标或数据源后重试。"
             )
             valid, validation = _validate_final_answer(

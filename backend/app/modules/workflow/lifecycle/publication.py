@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Literal, assert_never, cast, get_args
 
+from app.modules.reporting.composer import every_result_empty
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reviews.service import human_review_reason
 
@@ -79,7 +80,13 @@ def _confirmed_none(
     data = data_result or {}
     if report.confirmed_facts or report.document_findings:
         return None
-    if data.get("error_code") == "no_matching_records":
+    # An action loop that was cut short may have failed queries too (#393).
+    cut_short = any(
+        item.code == "action_loop_incomplete" for item in report.limitations
+    )
+    if data.get("error_code") == "no_matching_records" or (
+        every_result_empty(data) and not cut_short
+    ):
         return "no_matching_records"
     # Silent documents answer only a question for documents alone: data that
     # failed or fell short may still hold the answer.
