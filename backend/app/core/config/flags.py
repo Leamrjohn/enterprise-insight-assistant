@@ -39,6 +39,9 @@ class FeatureFlags(ConfigDomain):
     # Whether a question that is only partly clear gets its clear part answered and one
     # question back about the rest (issue #305).
     partial_clarification_enabled: bool = False
+    # Whether code checks, before the user is asked back, that the condition is not
+    # already in the question; if all are there, it is planned once more (issue #305).
+    clarification_check_enabled: bool = False
     # Whether the plan's period also decides which document versions are valid, and an
     # assumed period survives a replan (W3-5).
     plan_period_enabled: bool = False
