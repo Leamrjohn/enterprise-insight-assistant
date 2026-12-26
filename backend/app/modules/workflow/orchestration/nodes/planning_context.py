@@ -12,9 +12,9 @@ from app.modules.analysis.planner.facts import mentions_time
 from app.modules.conversations.service import (
     MAX_CONTEXT_MESSAGES,
     STANDING_CONSTRAINT,
+    with_state,
 )
 from app.modules.conversations.state import DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY
-from app.modules.conversations.state_update import without_clock
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
 from app.modules.runtime.context.compressors import incomplete_history
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -27,28 +27,20 @@ def _conversation(state: WorkflowState) -> dict | None:
 
     enforce swaps the regex constraints for the extracted state, as the
     long-conversation evaluation does; shadow and off leave them as they were.
-    Regex constraints said before the state started tracking (history imported,
-    or older than the mode) are not in the state, so they stay beside it.
+    What the state does not hold stays beside it: said before it started tracking,
+    in a message no extraction read, or on no dimension of it (#266).
     """
     context = _checked_completeness(state.get("conversation_context"))
     if not context or not _FROZEN_KEYS.intersection(context):
         return context
-    # A snapshot frozen before this field existed: the state saw everything.
-    since = (context.get(STATE_SNAPSHOT_KEY) or {}).get("tracked_since_message_id", 0)
+    frozen = context.get(STATE_SNAPSHOT_KEY) or {}
     context = {k: v for k, v in context.items() if k not in _FROZEN_KEYS}
     extracted = state.get("conversation_state")
     if (
         runtime_settings().conversation_state_mode == "enforce"
         and extracted is not None
     ):
-        untracked = [
-            c
-            for c in context.pop("standing_constraints", None) or []
-            if c["id"] < since
-        ]
-        if untracked:
-            context["standing_constraints"] = untracked
-        context["conversation_state"] = without_clock(extracted)
+        context = with_state(context, frozen, extracted)
     return context
 
 
@@ -104,7 +96,11 @@ def remembers_a_period(state: WorkflowState) -> bool:
     conversation_state = (
         state.get("conversation_state") or context.get("conversation_state") or {}
     )
-    said = list(context.get("standing_constraints") or [])
+    frozen = context.get(STATE_SNAPSHOT_KEY) or {}
+    said = [
+        *(context.get("standing_constraints") or []),
+        *(frozen.get("standing_constraints") or []),
+    ]
     if context.get("history_complete"):
         # #302: requests that a window of the last few messages would have left
         # out, and so listed as standing constraints, still count.
