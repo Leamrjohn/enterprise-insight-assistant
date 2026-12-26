@@ -21,12 +21,12 @@ from app.modules.conversations.state import (
 )
 from app.modules.runtime.model_governance import (
     BUDGET_EXTENSION_KEY,
+    mark_interrupted_calls_unknown,
     segment_after_attempt,
     segment_attempts,
 )
 from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
-from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.checkpoint import (
     CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
@@ -1480,26 +1480,9 @@ def recover_expired_executions(
             .one_or_none()
         )
         if task is not None:
-            unsettled_calls = (
-                db.query(ModelCallRecord)
-                .filter(
-                    ModelCallRecord.execution_attempt_id == attempt.id,
-                    ModelCallRecord.billing_status == "reserved",
-                )
-                .with_for_update()
-                .all()
+            mark_interrupted_calls_unknown(
+                db, task=task, now=current, execution_attempt_id=attempt.id
             )
-            if unsettled_calls:
-                usage = dict(task.model_budget_usage or {})
-                usage["unknown_cost_calls"] = int(
-                    usage.get("unknown_cost_calls", 0)
-                ) + len(unsettled_calls)
-                task.model_budget_usage = usage
-                for call in unsettled_calls:
-                    call.billing_status = "unknown"
-                    call.result_category = "unknown"
-                    call.error_code = "execution_lease_expired_before_settlement"
-                    call.settled_at = current
             attempt.status = "expired"
             attempt.finished_at = current
             db.flush()
