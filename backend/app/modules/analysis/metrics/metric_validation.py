@@ -250,10 +250,12 @@ def _cte_pk_passthrough_sources(
     if not isinstance(with_, exp.With):
         return {}
     agg_table = definition.aggregate_source_column.split(".", 1)[0]
+    # A nested WITH may reuse a name; the lookup below goes by name alone.
+    defined = Counter(cte.alias_or_name for cte in statement.find_all(exp.CTE))
     result: dict[str, _CtePkPassthrough] = {}
     for cte in with_.expressions:
         cte_select = cte.this
-        if not isinstance(cte_select, exp.Select):
+        if not isinstance(cte_select, exp.Select) or defined[cte.alias_or_name] > 1:
             continue
         if select_joins(cte_select):
             continue
@@ -688,7 +690,9 @@ def _undeclared_aggregate_reason(
             )
         if _is_count_distinct(node):
             continue
-        tables = {column.split(".", 1)[0] for column in columns}
+        tables = _own_tables(node, scope_aliases, catalog) or {
+            column.split(".", 1)[0] for column in columns
+        }
         if not tables:
             # COUNT(*) or THEN 1 names no table: it must count the declared metric's rows, or
             # else some table's.  Whether its label fits those rows is not checked.
@@ -723,6 +727,25 @@ def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[st
     return {_canonical_column(column, aliases) for column in _value_nodes(aggregate)}
 
 
+def _own_tables(
+    aggregate: exp.Expression, aliases: dict[str, str], catalog: SnapshotCatalog | None
+) -> set[str]:
+    """Tables the aggregated value reads in the aggregate's own FROM.
+
+    That FROM repeats no row of an outer or a deeper query, so their columns must
+    not vouch for a formula they share with a repeated one.
+    """
+    scope = aggregate.find_ancestor(exp.Select)
+    tables: set[str] = set()
+    for column in _value_nodes(aggregate):
+        reader, leaves = _column_source(column, catalog)
+        if reader is scope and len(leaves) == 1 and leaves[0].alias:
+            tables.add(aliases[leaves[0].alias])
+        elif reader is None or reader is scope:
+            tables.add(_canonical_column(column, aliases).split(".", 1)[0])
+    return tables
+
+
 OUTER_ROWS_REASON = (
     "候选 SQL 在子查询里汇总外层查询的列，会按外层关联后的行或子查询的行数重复计算；"
     "请把聚合写在读取该表的那一层。"
@@ -732,29 +755,223 @@ OUTER_ROWS_REASON = (
 def aggregates_outer_rows(
     aggregate: exp.Expression, catalog: SnapshotCatalog | None = None
 ) -> bool:
-    """The aggregate reads outer columns and none of its own SELECT's.
+    """The aggregate adds a value of an outer row more than once.
 
-    SQL computes it in the outer query then, over that query's joined rows, or, with
-    a condition on the inner table, adds the outer value once per inner row.  Either
-    way the inner FROM says nothing about repeated rows.
+    If it reads outer columns alone, SQL computes it in the outer query, over that
+    query's joined rows, or, with a condition on the inner table, adds the outer value
+    once per inner row.  Either way the inner FROM says nothing about repeated rows.
+    A SUM over both is right only as outer value x inner sum.
     """
     scope = aggregate.find_ancestor(exp.Select)
+    if scope is None:
+        return False
     whole = aggregate.parent if isinstance(aggregate.parent, exp.Filter) else aggregate
+    outer = _enclosing_selects(scope)
     # A subquery inside the aggregate reads its own rows.
-    nested = {id(select) for select in whole.find_all(exp.Select)}
-    readers = [
-        reader
-        for column in _value_nodes(aggregate) or whole.find_all(exp.Column)
-        if (reader := _reading_select(column, catalog)) is not None
-        and id(reader) not in nested
+    readers: dict[int, exp.Select] = {}
+    outside: list[tuple[exp.Select, list[_SourceLeaf]]] = []
+    for column in _value_nodes(aggregate) or whole.find_all(exp.Column):
+        reader, leaves = _column_source(column, catalog)
+        if reader is not None and (reader is scope or id(reader) in outer):
+            readers[id(column)] = reader
+            if reader is not scope:
+                outside.append((reader, leaves))
+    if len(outside) == len(readers) or not isinstance(aggregate, exp.Sum):
+        return bool(readers) and len(outside) == len(readers)
+    if not outside or _picks_one_row(scope, outer, catalog):
+        return False
+    try:
+        terms = _sum_terms(aggregate.this, readers)
+    except RecursionError:  # hundreds of parts: too deep to read, so not proven
+        return True
+    if any(term and id(scope) not in term for term in terms):
+        return True
+    return not (
+        _is_tied_to(scope, outer, catalog)
+        or all(
+            _is_one_row(leaf, reader) for reader, leaves in outside for leaf in leaves
+        )
+    )
+
+
+def _enclosing_selects(select: exp.Select) -> set[int]:
+    found: set[int] = set()
+    outer = select.find_ancestor(exp.Select)
+    while outer is not None:
+        found.add(id(outer))
+        outer = outer.find_ancestor(exp.Select)
+    return found
+
+
+def _sum_terms(
+    node: exp.Expression, readers: dict[int, exp.Select]
+) -> set[frozenset[int]]:
+    """The SELECTs behind each part a SUM adds up, a product counting as one part.
+
+    p.fee * (1 + i.quantity) adds p.fee by itself too: products are multiplied out.
+    A constant part is an empty set; NULL and 0 add nothing.
+    """
+    if isinstance(node, (exp.Column, exp.Query)):
+        columns = node.find_all(exp.Column)
+        return {frozenset(id(readers[id(c)]) for c in columns if id(c) in readers)}
+    if isinstance(node, exp.Null) or (
+        isinstance(node, exp.Literal) and node.name == "0"
+    ):
+        return set()
+    if isinstance(node, exp.Mul):
+        right = _sum_terms(node.expression, readers)
+        return {one | two for one in _sum_terms(node.this, readers) for two in right}
+    if isinstance(node, exp.Div):
+        columns = node.expression.find_all(exp.Column)
+        below = frozenset(id(readers[id(c)]) for c in columns if id(c) in readers)
+        return {term | below for term in _sum_terms(node.this, readers)}
+    if isinstance(node, (exp.Add, exp.Sub)):
+        return _sum_terms(node.this, readers) | _sum_terms(node.expression, readers)
+    if isinstance(node, exp.Case):
+        values = [branch.args["true"] for branch in node.args["ifs"]]
+        values += [node.args["default"]] if node.args.get("default") else []
+        return set().union(*(_sum_terms(value, readers) for value in values))
+    parts = [_sum_terms(part, readers) for part in node.iter_expressions()]
+    if not parts:
+        return {frozenset()}
+    # Other arguments are options, such as the digits of ROUND(x, 2).
+    return parts[0].union(*({term for term in part if term} for part in parts[1:]))
+
+
+def _conditions(select: exp.Select) -> list[exp.Expression]:
+    """What every row passes: the AND parts of WHERE and of plain inner joins' ON."""
+    where = select.args.get("where")
+    pending = [where.this] if where is not None else []
+    if not {(join.side or "").upper() for join in select_joins(select)} & {
+        "RIGHT",
+        "FULL",
+    }:
+        pending += [
+            join.args["on"]
+            for join in select.args.get("joins") or []
+            if join.args.get("on") is not None and not join.side
+        ]
+    parts = []
+    while pending:
+        part = pending.pop().unnest()
+        if isinstance(part, exp.And):
+            pending += [part.this, part.expression]
+        else:
+            parts.append(part)
+    return parts
+
+
+def _reads_only(
+    side: exp.Expression, selects: set[int], catalog: SnapshotCatalog | None
+) -> bool:
+    readers = {
+        id(_reading_select(column, catalog)) for column in side.find_all(exp.Column)
+    }
+    return bool(readers) and readers <= selects
+
+
+def _tied_sides(
+    select: exp.Select, outer: set[int], catalog: SnapshotCatalog | None
+) -> list[exp.Expression]:
+    """This SELECT's side of every "own = outer" condition."""
+    return [
+        own
+        for part in _conditions(select)
+        if isinstance(part, exp.EQ)
+        for own, other in (
+            (part.this, part.expression),
+            (part.expression, part.this),
+        )
+        if _reads_only(own, {id(select)}, catalog)
+        and _reads_only(other, outer, catalog)
     ]
-    return bool(readers) and all(reader is not scope for reader in readers)
+
+
+def _picks_one_row(
+    select: exp.Select, outer: set[int], catalog: SnapshotCatalog | None
+) -> bool:
+    """At most one row for each outer row, such as the only invoice of an order."""
+    source = _select_relation_tree(select)
+    if not isinstance(source, _SourceLeaf) or not source.is_table:
+        return False
+    unique = _key_metadata(catalog)[1]
+    return any(
+        isinstance(own, exp.Column) and (source.name, own.name) in unique
+        for own in _tied_sides(select, outer, catalog)
+    )
+
+
+def _is_tied_to(
+    select: exp.Select, outer: set[int], catalog: SnapshotCatalog | None
+) -> bool:
+    """An equality picks the rows of this SELECT that belong to one outer row.
+
+    It may also sit in an IN, EXISTS or FROM subquery.
+    shortcut: a range (BETWEEN outer dates) is not read; add it if needed.
+    """
+    if _tied_sides(select, outer, catalog):
+        return True
+    for part in _conditions(select):
+        if isinstance(part, exp.In) and part.args.get("query") is not None:
+            inner = part.args["query"].unnest()
+            if (
+                _reads_only(part.this, {id(select)}, catalog)
+                and isinstance(inner, exp.Select)
+                and _is_tied_to(inner, outer, catalog)
+            ):
+                return True
+        elif (
+            isinstance(part, exp.Exists)
+            and isinstance(part.this, exp.Select)
+            and _is_tied_to(part.this, {id(select)}, catalog)
+            and _is_tied_to(part.this, outer, catalog)
+        ):
+            return True
+    return not any(join.side for join in select_joins(select)) and any(
+        all(
+            isinstance(body, exp.Select) and _is_tied_to(body, outer, catalog)
+            for body in _source_bodies(leaf, select)
+        )
+        for leaf in _relation_leaves(_select_relation_tree(select))
+    )
+
+
+def _source_bodies(
+    leaf: _SourceLeaf, select: exp.Select
+) -> list[exp.Expression | None]:
+    """The query behind a source; every CTE of its name, as a nested WITH may reuse it."""
+    ctes = select.root().find_all(exp.CTE) if leaf.is_table else ()
+    return [cte.this for cte in ctes if cte.alias_or_name == leaf.name] or [
+        leaf.subquery
+    ]
+
+
+def _is_one_row(leaf: _SourceLeaf, select: exp.Select) -> bool:
+    """A total or a list of parameters: its columns are constants, not rows."""
+    for body in _source_bodies(leaf, select):
+        if not isinstance(body, exp.Select) or _repeats_own_rows(body):
+            return False
+        limit = body.args.get("limit")
+        if not (
+            body.args.get("from_") is None
+            or _is_one_row_select(body)
+            or (limit is not None and limit.expression == exp.Literal.number(1))
+        ):
+            return False
+    return True
 
 
 def _reading_select(
     column: exp.Column, catalog: SnapshotCatalog | None
 ) -> exp.Select | None:
     """The nearest enclosing SELECT whose own FROM supplies the column."""
+    return _column_source(column, catalog)[0]
+
+
+def _column_source(
+    column: exp.Column, catalog: SnapshotCatalog | None
+) -> tuple[exp.Select | None, list[_SourceLeaf]]:
+    """That SELECT and its sources that may supply the column."""
     table, name = column.table.lower(), column.name.lower()
 
     def supplies(leaf: _SourceLeaf) -> bool:
@@ -771,10 +988,11 @@ def _reading_select(
 
     select = column.find_ancestor(exp.Select)
     while select is not None:
-        if any(map(supplies, _relation_leaves(_select_relation_tree(select)))):
-            return select
+        leaves = _relation_leaves(_select_relation_tree(select))
+        if found := [leaf for leaf in leaves if supplies(leaf)]:
+            return select, found
         select = select.find_ancestor(exp.Select)
-    return None
+    return None, []
 
 
 def _rewrites_metric_column(
@@ -2022,6 +2240,24 @@ def _repeats_own_rows(select: exp.Select) -> bool:
     return select.find(exp.Unnest, exp.Explode) is not None
 
 
+def _row_repeater(select: exp.Select) -> str | None:
+    """What turns one row this SELECT reads into several rows of its own.
+
+    Joins are judged apart.  A subquery that filters by unnest(...) repeats nothing.
+    """
+    if any(
+        call.find_ancestor(exp.Select) is select
+        for call in select.find_all(exp.Explode)
+    ):
+        return "unnest"
+    group = select.args.get("group")
+    if group is not None and any(
+        group.args.get(kind) for kind in ("grouping_sets", "cube", "rollup")
+    ):
+        return "GROUPING SETS"
+    return None
+
+
 def _is_one_row_select(select: exp.Select | None) -> bool:
     return (
         select is not None
@@ -2086,12 +2322,22 @@ def _fan_out_tables(
     scope = aggregate.find_ancestor(exp.Select)
     if scope is None:
         return []
+    # GROUP BY unnest(...) repeats rows before they are grouped; without GROUP BY it
+    # runs after the aggregate.
+    if scope.args.get("group") and _row_repeater(scope) == "unnest":
+        return ["unnest"]
+    cte_map = passthrough_ctes or {}
+    counted = _aggregate_passthrough_cte(aggregate, cte_map)
+    if counted is not None and (repeater := _row_repeater(counted.select)):
+        return [repeater]
+    cte_map = {
+        name: cte for name, cte in cte_map.items() if not _row_repeater(cte.select)
+    }
     tree = _select_relation_tree(scope)
     if tree is None or isinstance(tree, _SourceLeaf):
         return []
     leaves = _relation_leaves(tree)
     alias_counts = Counter(leaf.alias for leaf in leaves if leaf.alias)
-    cte_map = passthrough_ctes or {}
     cte_alias_info: dict[str, _CtePkPassthrough] = {}
     resolved_aliases: dict[str, str] = {}
     display_names: dict[str, str] = {}

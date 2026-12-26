@@ -309,6 +309,11 @@ def test_untraceable_queries_are_refused(relaxed, sql):
             "FROM inventory_movements a "
             "JOIN inventory_movements b ON b.product_id = a.product_id"
         ),
+        # The product's id comes back once per movement.
+        (
+            "SELECT p.id, (SELECT SUM(a.quantity + p.id) FROM inventory_movements a "
+            "WHERE a.product_id = p.id) AS q FROM products p"
+        ),
     ],
 )
 def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
