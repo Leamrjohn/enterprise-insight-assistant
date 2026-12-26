@@ -37,6 +37,18 @@
     "variables": [],
     "sha256": "cc28c937b11f876f6df897caa1d7f02e042d606a8481c42601ce5b3bf4adada1"
   },
+  "knowledge.answer_points_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/answer_points_rule.md",
+    "variables": [],
+    "sha256": "956720d34a9c6f2f64f95b4ef04e0c233ac764561929c2794161f5bd70b02f6b"
+  },
+  "knowledge.support_points_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/support_points_rule.md",
+    "variables": [],
+    "sha256": "e1d52de7f19fa9f3082b1ee538b96d5290fab9f93440e91e24f5021d82a518fd"
+  },
   "knowledge.number_rule": {
     "version": "1.0.0",
     "file": "knowledge/number_rule.md",

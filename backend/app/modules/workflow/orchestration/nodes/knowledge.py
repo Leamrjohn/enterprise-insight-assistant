@@ -16,8 +16,37 @@ from app.modules.workflow.orchestration.dispatch import (
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.nodes._common import _effective_question
+from app.modules.workflow.orchestration.router import MAX_EXTERNAL_RETRIES
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
+from app.modules.workflow.orchestration.watermark import CALLS_KEPT
+
+# The task's two retry rounds, one search of the whole question each.
+_SEARCHES_KEPT = MAX_EXTERNAL_RETRIES
+
+
+def _points_to_search(state: WorkflowState) -> dict[int, str]:
+    """#299: the points to look up one by one, by number; {} to search the whole
+    question: for a single point, or when that would cost a retry its searches."""
+    if (
+        not runtime_settings().knowledge_by_point_enabled
+        or state.get("document_ids") == []
+    ):
+        return {}
+    points = {
+        number: point["point"]
+        for number, point in enumerate(state.get("points") or [], start=1)
+        if "knowledge" in point["sources"]
+    }
+    if len(points) < 2:
+        return {}
+    runtime = state.get("tool_runtime")
+    if runtime is not None and (
+        runtime.calls_left("rag_search") - len(points) < _SEARCHES_KEPT
+        or runtime.calls_left() - len(points) < CALLS_KEPT
+    ):
+        return {}
+    return points
 
 
 def _knowledge_node(state: WorkflowState) -> NodeStep:
@@ -56,6 +85,7 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
         agent = ToolCallingKnowledgeAgent(tools=tools, support_check=support_check)
     else:
         agent = KnowledgeAgent(tools=tools, support_check=support_check)
+    points = _points_to_search(state) if executed == "fixed" else {}
     with model_node_scope("knowledge"):
         result = agent.run(
             AgentInput(
@@ -79,6 +109,7 @@ def _knowledge_node(state: WorkflowState) -> NodeStep:
                         if runtime_settings().plan_period_enabled
                         else {}
                     ),
+                    **({"points": points} if points else {}),
                     **(
                         {"retry_context": state["retry_context"]}
                         if state.get("retry_context") is not None

@@ -78,6 +78,21 @@ def _silent(text: str) -> bool | None:
     return None if silent and not named else silent
 
 
+def points_block(points: dict[int, str]) -> str:
+    """#299: the points of the question by number, as both prompts list them."""
+    listed = "\n".join(f"{number}. {text}" for number, text in points.items())
+    return f"\n<points>\n{inside_tag('points', listed)}\n</points>"
+
+
+def _known_points(answered: object, points: dict[int, str]) -> tuple[int, ...] | None:
+    """The points a verdict names; None when it does not say, or names another."""
+    if not isinstance(answered, list) or any(
+        type(number) is not int or number not in points for number in answered
+    ):
+        return None
+    return tuple(dict.fromkeys(answered))
+
+
 def _system_prompt(has_confirmed_facts: bool) -> str:
     # A document may have its own "数据事实" heading. Offering data_fact with no
     # confirmed facts lets the model pick it for a supported sentence, which code
@@ -98,6 +113,8 @@ class SentenceVerdict(BaseModel):
         "supported", "not_applicable", "unsupported", "boundary", "data_fact"
     ]
     chunk_ids: list[int] = []
+    # Asked for only with points; a malformed one must not cost the verdict.
+    points: object = None
 
 
 class SupportVerdicts(BaseModel):
@@ -113,6 +130,8 @@ class CheckedSentence:
     kept: bool
     # Why code overruled the model, when it did.
     overruled: str | None = None
+    # #299: the points this cited sentence answers; None when nobody said.
+    points: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +245,7 @@ def apply_code_checks(
     *,
     question: str,
     confirmed_facts: list[str],
+    points: dict[int, str] | None = None,
 ) -> SupportOutcome:
     by_chunk = {evidence["chunk_id"]: evidence for evidence in evidences}
     chunks = [evidence["content"] for evidence in evidences]
@@ -254,7 +274,14 @@ def apply_code_checks(
             elif not valid:
                 overruled = "cited document not valid in the period asked about"
             checked.append(
-                CheckedSentence(text, "supported", valid, bool(valid), overruled)
+                CheckedSentence(
+                    text,
+                    "supported",
+                    valid,
+                    bool(valid),
+                    overruled,
+                    _known_points(verdict.points, points) if points else None,
+                )
             )
     return SupportOutcome(tuple(checked))
 
@@ -298,16 +325,21 @@ def check_support(
     evidences: list[dict],
     window: ValidityWindow,
     confirmed_facts: list[str] | None = None,
+    points: dict[int, str] | None = None,
 ) -> SupportOutcome:
     sentences = split_sentences(answer)
     system_prompt = _system_prompt(bool(confirmed_facts))
+    listed = ""
+    if points:
+        system_prompt += get_prompt_registry().text("knowledge.support_points_rule")
+        listed = points_block(points)
     manifest = support_context_manifest(
-        question, sentences, evidences, confirmed_facts or [], system_prompt
+        question + listed, sentences, evidences, confirmed_facts or [], system_prompt
     )
     with model_context_scope(manifest):
         raw_output = gateway.chat(
             prompt=_render_prompt(
-                question, sentences, evidences, confirmed_facts or []
+                question + listed, sentences, evidences, confirmed_facts or []
             ),
             system_prompt=system_prompt,
             json_mode=True,
@@ -319,4 +351,5 @@ def check_support(
         window,
         question=question,
         confirmed_facts=confirmed_facts or [],
+        points=points,
     )

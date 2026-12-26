@@ -94,6 +94,7 @@ from app.modules.workflow.lifecycle.coverage import (
     coverage_points,
     with_coverage_limitations,
     with_coverage_opening,
+    with_unanswered_points,
 )
 from app.modules.workflow.lifecycle.execution import (
     ClaimedExecution,
@@ -999,6 +1000,8 @@ def _save_workflow_result(
             )
             report_rejected = True
             final_answer = REPORT_REJECTED_TEXT
+        else:
+            report = with_unanswered_points(report, workflow_result)
     if unclear and final_answer:
         # Only the asker reads the answer, so it may quote the question.
         final_answer = f"{final_answer}\n\n{unclear['ask']}"
