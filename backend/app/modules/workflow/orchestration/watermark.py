@@ -46,7 +46,8 @@ def dated_tables(data_result: Any) -> list[str]:
     """The dated tables behind the answer, also when it is "no such records"."""
     result = data_result if isinstance(data_result, dict) else {}
     if result.get("error_code") == "no_matching_records":
-        result = {"evidence": [result.get("candidate")]}
+        # The action loop may have run several such queries (#272).
+        result = {"evidence": result.get("candidates") or [result.get("candidate")]}
     used = tables_read(evidence_sql(result))
     return [table for table in TIME_COLUMNS if table in used]
 

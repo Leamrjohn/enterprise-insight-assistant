@@ -265,6 +265,9 @@ def test_only_the_tables_behind_the_answer_are_dated():
     # "No such records" needs the date most: the data may just not reach that far.
     empty = {"error_code": "no_matching_records", "candidate": SOLD["evidence"][0]}
     assert dated_tables(empty) == ["sales_orders"]
+    # The action loop may confirm it with several queries (#272).
+    both = [*SOLD["evidence"], {"sql": "SELECT 1 FROM payments"}]
+    assert dated_tables({**empty, "candidates": both}) == ["sales_orders", "payments"]
     # A failed query is not behind anything.
     assert dated_tables({**empty, "error_code": "sql_semantic_error"}) == []
     assert dated_tables({"error_code": "no_matching_records"}) == []
