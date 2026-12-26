@@ -421,8 +421,10 @@ def test_a_mark_cleared_before_a_resume_holds_the_report_on_the_old_data(
     )
     review = {key: state.pop(key) for key in ("final_answer", "review_result")}
 
-    def break_off(*, checkpoint_callback, **_kwargs):
+    def break_off(*, stage_callback, checkpoint_callback, **_kwargs):
         checkpoint_callback("data_node", "reviewer_node", state)
+        # As run_node does: a retry resumes at the node entered last.
+        stage_callback("composing_report", "reviewer_node")
         raise ConnectionError("down")
 
     resumed_at = []
@@ -441,8 +443,9 @@ def test_a_mark_cleared_before_a_resume_holds_the_report_on_the_old_data(
     with pytest.raises(Exception):  # noqa: B017 - Celery's retry, or the error itself
         process_analysis_task.run(task_id=company_task.id)
     assert _task(company_task).status == "retrying"
-    _assert_held_for_the_mark(_work(company_task))
+    task = _work(company_task)
     assert resumed_at == ["reviewer_node"]
+    _assert_held_for_the_mark(task)
 
 
 def test_a_hard_kill_keeps_the_data_of_a_mixed_question_too(monkeypatch, company_task):
