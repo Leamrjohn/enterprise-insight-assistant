@@ -48,6 +48,19 @@ NO_RECORDS = {
     "error_code": "no_matching_records",
     "evidence": [],
 }
+# #400: how the action loop hands over the same when documents came along.
+LOOP_NO_RECORDS = {
+    "status": "ready",
+    "evidence": [
+        {
+            "purpose": "查询销售额",
+            "sql": "SELECT total_amount FROM sales_orders WHERE false",
+            "columns": ["total_amount"],
+            "rows": [],
+            "result_assessment": {"status": "no_matching_records", "reason": "无记录"},
+        }
+    ],
+}
 BUDGET = {
     "max_calls": 10,
     "max_calls_per_node": 4,
@@ -309,12 +322,16 @@ def test_without_newer_data_the_empty_first_round_is_still_published(
     assert task.result_data["report"]["executive_summary"] == "数据不足。"
 
 
-def test_confirmed_no_records_is_published(outage, worker):
-    outage(REFUSED, data=NO_RECORDS)
+@pytest.mark.parametrize("data", [NO_RECORDS, LOOP_NO_RECORDS])
+def test_confirmed_no_records_is_published(outage, worker, data):
+    outage(REFUSED, data=data)
     task = worker.run()
     assert task.status == "completed"
     assert task.result_data["answer_result"]["kind"] == "confirmed_none"
+    assert task.result_data["publication"]["decision"] == "published_partial"
     assert "没有找到匹配的记录" in task.result_summary
+    report = task.result_data["report"]
+    assert "没有找到匹配的记录" in report["executive_summary"]
 
 
 def test_an_outage_in_the_support_check_keeps_the_answer(outage, worker):

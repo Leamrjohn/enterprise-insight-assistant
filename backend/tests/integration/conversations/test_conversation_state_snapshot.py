@@ -86,6 +86,8 @@ def test_shadow_freezes_the_state_its_version_and_the_message(
         "version": 0,
         "message_id": first_message,
         "tracked_since_message_id": first_message,
+        "reads_since_message_id": first_message,
+        "standing_constraints": [],
     }
 
     set_tenant_scope(db_session, conversation.company_id)

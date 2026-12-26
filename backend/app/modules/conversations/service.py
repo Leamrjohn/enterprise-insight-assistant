@@ -1,6 +1,7 @@
 """Transactional orchestration for conversation APIs."""
 
-import re
+import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.core.config.snapshot import runtime_settings
@@ -31,7 +32,11 @@ from app.modules.conversations.state import (
     freeze_state,
     refreeze_for_retry,
 )
-from app.modules.conversations.state_update import without_clock
+from app.modules.conversations.state_update import (
+    STANDING_CONSTRAINT,
+    still_standing,
+    without_clock,
+)
 from app.modules.conversations.summary import (
     SUMMARY_SNAPSHOT_KEY,
     LoadedSummary,
@@ -307,9 +312,9 @@ def create_conversation_task_service(
             frozen_state = freeze_state(
                 db, conversation_id=conversation.id, message_id=user_message.id
             )
-            frozen_state["tracked_since_message_id"] = (
-                _state_tracked_since(db, conversation.id) or user_message.id
-            )
+            tracked_since, reads_since = _state_history(db, conversation.id)
+            frozen_state["tracked_since_message_id"] = tracked_since or user_message.id
+            frozen_state["reads_since_message_id"] = reads_since or user_message.id
         summary = None
         if settings.conversation_summary_mode != "off" and messages:
             # conversation_summaries has forced RLS too.
@@ -336,6 +341,7 @@ def create_conversation_task_service(
                 db,
                 build_conversation_context(messages[-(MAX_CONTEXT_MESSAGES + 1) :]),
                 user_message=user_message,
+                state=frozen_state,
                 summary=summary,
             )
         if frozen_state is not None:
@@ -417,22 +423,31 @@ def _with_older_history(
     snapshot: dict,
     *,
     user_message: ConversationMessage,
+    state: dict | None,
     summary: LoadedSummary | None,
 ) -> dict:
-    """``snapshot`` plus what is kept of the messages before its history."""
+    """``snapshot`` plus what is kept of the messages before its history.
+
+    ``state``, the frozen one, gets the requests it does not hold itself (#266).
+    """
     # N-15: a message the length budget left out counts as outside the
     # window, so the standing-requirement scan and the summary still see it.
     # Nothing shown at all: every earlier message is outside the window.
     history_start = oldest_shown_message_id(snapshot) or user_message.id
-    standing_constraints = find_standing_constraints(
-        get_older_user_messages(
-            db,
-            conversation_id=user_message.conversation_id,
-            before_message_id=history_start,
-        )
+    older = get_older_user_messages(
+        db,
+        conversation_id=user_message.conversation_id,
+        before_message_id=history_start,
     )
+    standing_constraints = find_standing_constraints(older)
     if standing_constraints:
         snapshot["standing_constraints"] = standing_constraints
+    if state is not None:
+        state["standing_constraints"] = find_standing_constraints(
+            older,
+            max_chars=None,
+            keep=lambda item: bool(outside_state([item], state, state["state"])),
+        )
     if summary is not None:
         snapshot[SUMMARY_SNAPSHOT_KEY] = {
             "version": summary.version,
@@ -466,11 +481,11 @@ def _complete_history(
     if window is None:
         return None
     snapshot = _with_older_history(
-        db, window, user_message=user_message, summary=summary
+        db, window, user_message=user_message, state=state, summary=summary
     )
     history = {k: v for k, v in snapshot.items() if k != SUMMARY_SNAPSHOT_KEY}
     if state and runtime_settings().conversation_state_mode == "enforce":
-        history["conversation_state"] = without_clock(state["state"])
+        history = with_state(history, state, state["state"])
     items = snapshot.get(SUMMARY_SNAPSHOT_KEY, {}).get("items")
     try:
         sent, _manifest = planner_context(
@@ -797,10 +812,6 @@ COMPRESS_HISTORY_AT = 0.8
 COMPRESSED_ASSISTANT_CHARS = 400
 MAX_STANDING_CONSTRAINTS = 5
 MAX_STANDING_CONSTRAINT_CHARS = 200
-# Words people use when a request should keep applying to what follows.
-STANDING_CONSTRAINT = re.compile(
-    r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
-)
 
 
 def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | None:
@@ -822,24 +833,64 @@ def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | No
     return latest.clarification_missing_fields if latest else None
 
 
-def _state_tracked_since(db: Session, conversation_id: int) -> int | None:
-    """The question of the conversation's first task that froze a state (M7).
+def _state_history(db: Session, conversation_id: int) -> tuple[int | None, int | None]:
+    """The question of the conversation's first task that froze a state (M7), and
+    of the first one since the state also records what it has read (#266)."""
 
-    The extractor read every user question from that one on, so the regex
-    constraints older than it are the only ones the state may be missing.
-    """
-    first = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, "message_id")]
-    return (
-        db.query(func.min(first.as_integer()))
+    def first(key: str):
+        value = AnalysisTask.context_snapshot[(STATE_SNAPSHOT_KEY, key)]
+        return func.min(value.as_integer())
+
+    tracked_since, reads_since = (
+        db.query(first("message_id"), first("reads_since_message_id"))
         .filter(
             AnalysisTask.conversation_id == conversation_id,
             AnalysisTask.context_snapshot.has_key(STATE_SNAPSHOT_KEY),
         )
-        .scalar()
+        .one()
     )
+    return tracked_since, reads_since
 
 
-def find_standing_constraints(messages: list[ConversationMessage]) -> list[dict]:
+def outside_state(items: list[dict], frozen: dict, state: dict) -> list[dict]:
+    """#266: what of the regex-found requests ``state`` does not hold.
+
+    For a message it tracked before it recorded what it read, that is unknown:
+    nothing is shown, or a withdrawn request could come back.
+    """
+    tracked_since = frozen.get("tracked_since_message_id", 0)
+    # A snapshot frozen before #266 has recorded nothing yet.
+    reads_since = frozen.get("reads_since_message_id", math.inf)
+    kept = []
+    for item in items:
+        if tracked_since <= item["id"] < reads_since:
+            continue
+        content = still_standing(state, item["id"], item["content"])
+        if content:
+            content = content[:MAX_STANDING_CONSTRAINT_CHARS]
+            kept.append({"id": item["id"], "content": content})
+    return kept
+
+
+def with_state(context: dict, frozen: dict, state: dict) -> dict:
+    """The history the Planner reads in enforce: ``state``, and beside it only the
+    regex-found requests it does not hold."""
+    context = dict(context)
+    found = context.pop("standing_constraints", None) or []
+    # Snapshots frozen before #266 have no list of their own.
+    outside = outside_state(frozen.get("standing_constraints", found), frozen, state)
+    if outside:
+        context["standing_constraints"] = outside
+    context["conversation_state"] = without_clock(state)
+    return context
+
+
+def find_standing_constraints(
+    messages: list[ConversationMessage],
+    *,
+    max_chars: int | None = MAX_STANDING_CONSTRAINT_CHARS,
+    keep: Callable[[dict], bool] = lambda item: True,
+) -> list[dict]:
     """Requests from messages too old to fit the history, newest kept first.
 
     Worded by code, not summarized by a model, so the user's words stay exact.
@@ -848,9 +899,9 @@ def find_standing_constraints(messages: list[ConversationMessage]) -> list[dict]
     for message in reversed(messages):
         content = (message.content or "").strip()
         if message.role == "user" and STANDING_CONSTRAINT.search(content):
-            found.append(
-                {"id": message.id, "content": content[:MAX_STANDING_CONSTRAINT_CHARS]}
-            )
+            item = {"id": message.id, "content": content[:max_chars]}
+            if keep(item):
+                found.append(item)
         if len(found) == MAX_STANDING_CONSTRAINTS:
             break
     return list(reversed(found))
