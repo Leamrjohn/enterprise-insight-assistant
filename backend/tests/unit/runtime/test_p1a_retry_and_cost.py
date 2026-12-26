@@ -16,7 +16,7 @@ from app.core.gateway.base import ModelGateway
 from app.core.gateway.deepseek import DeepSeekGateway, classify_provider_error_code
 from app.core.gateway.fallback import FallbackModelGateway
 from app.core.gateway.minimax import MiniMaxGateway
-from app.core.settings import get_settings
+from app.core.settings import EXECUTION_LEASE_SECONDS, get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.planner.planning import PlanningService
@@ -465,10 +465,17 @@ def test_nodes_do_not_privately_retry_retryable_model_errors() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _crashed(started_at: datetime, *, last_beat: float):
+    """A crashed attempt, found 15 minutes late: the lease outlives the last beat."""
+    beat = started_at + timedelta(seconds=last_beat)
+    lease_end = beat + timedelta(seconds=EXECUTION_LEASE_SECONDS)
+    return (started_at, beat + timedelta(minutes=15), lease_end, beat, "expired")
+
+
 class _FakeAttemptsDb:
     def __init__(
         self,
-        rows: list[tuple[datetime, datetime | None, datetime | None, str]],
+        rows: list[tuple[datetime, datetime | None, datetime, datetime, str]],
     ) -> None:
         self._rows = rows
 
@@ -497,7 +504,15 @@ def test_approved_task_after_long_human_review_wait_is_not_killed_by_wall_limit(
         # Human approved 6 hours later (t0 + 6h).
         now = t0 + timedelta(hours=6)
         db = _FakeAttemptsDb(
-            [(t0, t0 + timedelta(seconds=25), t0 + timedelta(seconds=120), "completed")]
+            [
+                (
+                    t0,
+                    t0 + timedelta(seconds=25),
+                    t0 + timedelta(seconds=120),
+                    t0 + timedelta(seconds=25),
+                    "completed",
+                )
+            ]
         )
         assert execution_wall_seconds(db, task_id=1, now=now) == pytest.approx(25.0)  # type: ignore[arg-type]
 
@@ -537,22 +552,29 @@ def test_approved_task_after_long_human_review_wait_is_not_killed_by_wall_limit(
         get_settings.cache_clear()
 
 
-def test_expired_attempt_caps_wall_time_at_lease_expiry_not_late_recovery_now(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("last_beat", "counted", "stopped"),
+    [
+        (0, 40.0, False),
+        # Known gap: beats that failed to save leave no trace, so a Worker that
+        # in fact lived to 200 is charged 140 all the same.
+        (100, 140.0, False),
+        (180, 220.0, False),  # was 300: stopped without a single rerun (#320)
+        (259, 299.0, False),
+        (260, 300.0, True),  # it may have run this long, so the limit holds
+    ],
+)
+def test_crashed_attempt_is_charged_one_beat_past_its_last_sign_of_life(
+    monkeypatch: pytest.MonkeyPatch, last_beat: int, counted: float, stopped: bool
 ) -> None:
     monkeypatch.setenv("ANALYSIS_TASK_MAX_WALL_SECONDS", "300")
     monkeypatch.setenv("ANALYSIS_TASK_MAX_ATTEMPTS", "4")
     get_settings.cache_clear()
     try:
         t0 = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
-        lease_end = t0 + timedelta(seconds=120)
-        late_recovery_now = t0 + timedelta(minutes=15)
-        db = _FakeAttemptsDb([(t0, late_recovery_now, lease_end, "expired")])
-        assert execution_wall_seconds(
-            db,
-            task_id=1,
-            now=late_recovery_now,  # type: ignore[arg-type]
-        ) == pytest.approx(120.0)
+        now = t0 + timedelta(minutes=30)
+        db = _FakeAttemptsDb([_crashed(t0, last_beat=last_beat)])
+        assert execution_wall_seconds(db, task_id=1, now=now) == pytest.approx(counted)  # type: ignore[arg-type]
 
         task = SimpleNamespace(
             id=1,
@@ -561,16 +583,25 @@ def test_expired_attempt_caps_wall_time_at_lease_expiry_not_late_recovery_now(
             result_data={},
             model_budget_snapshot={},
         )
-        assert (
-            task_execution_exhaustion_reason(
-                db,
-                task=task,
-                now=late_recovery_now,  # type: ignore[arg-type]
-            )
-            is None
-        )
+        reason = task_execution_exhaustion_reason(db, task=task, now=now)  # type: ignore[arg-type]
+        assert (reason is not None and reason[0] == "TaskDeadlineExceeded") is stopped
     finally:
         get_settings.cache_clear()
+
+
+def test_wall_time_of_a_live_attempt_and_of_one_older_than_heartbeats() -> None:
+    t0 = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
+    lease_end = t0 + timedelta(seconds=120)
+
+    # Still running: a late beat does not hide time it is spending right now.
+    live = _FakeAttemptsDb([(t0, None, lease_end, t0, "running")])
+    now = t0 + timedelta(seconds=100)
+    assert execution_wall_seconds(live, task_id=1, now=now) == pytest.approx(100.0)  # type: ignore[arg-type]
+
+    # The migration gave old rows its own time as their heartbeat.
+    later = t0 + timedelta(days=30)
+    old = _FakeAttemptsDb([(t0, later, lease_end, later, "expired")])
+    assert execution_wall_seconds(old, task_id=1, now=later) == pytest.approx(120.0)  # type: ignore[arg-type]
 
 
 def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
@@ -583,7 +614,15 @@ def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
         t0 = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
         # 1. Attempt cap reached
         db_short = _FakeAttemptsDb(
-            [(t0, t0 + timedelta(seconds=10), t0 + timedelta(seconds=120), "failed")]
+            [
+                (
+                    t0,
+                    t0 + timedelta(seconds=10),
+                    t0 + timedelta(seconds=120),
+                    t0 + timedelta(seconds=10),
+                    "failed",
+                )
+            ]
         )
         task_max_attempts = SimpleNamespace(
             id=2,
@@ -599,27 +638,11 @@ def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
         )
         assert reason is not None and reason[0] == "TaskAttemptsExhausted"
 
-        # 2. Cumulative execution time across 3 expired leases exceeds 300s
+        # 2. Three crashed attempts of 100s each reach 300s together
         db_long = _FakeAttemptsDb(
             [
-                (
-                    t0,
-                    t0 + timedelta(seconds=120),
-                    t0 + timedelta(seconds=120),
-                    "expired",
-                ),
-                (
-                    t0 + timedelta(seconds=130),
-                    t0 + timedelta(seconds=250),
-                    t0 + timedelta(seconds=250),
-                    "expired",
-                ),
-                (
-                    t0 + timedelta(seconds=260),
-                    t0 + timedelta(seconds=380),
-                    t0 + timedelta(seconds=380),
-                    "expired",
-                ),
+                _crashed(t0 + timedelta(minutes=20 * number), last_beat=60)
+                for number in range(3)
             ]
         )
         task_wall_exceeded = SimpleNamespace(
@@ -632,7 +655,7 @@ def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
         reason2 = task_execution_exhaustion_reason(
             db_long,
             task=task_wall_exceeded,
-            now=t0 + timedelta(seconds=385),  # type: ignore[arg-type]
+            now=t0 + timedelta(hours=1),  # type: ignore[arg-type]
         )
         assert reason2 is not None and reason2[0] == "TaskDeadlineExceeded"
     finally:
