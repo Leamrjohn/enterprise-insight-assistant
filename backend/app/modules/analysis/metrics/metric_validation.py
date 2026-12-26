@@ -425,9 +425,9 @@ def _assess_one_metric(
         )
     statement = statements[0]
     cte_names = frozenset(cte.alias_or_name for cte in statement.find_all(exp.CTE))
-    single_table_query = len(list(statement.find_all(exp.Table))) == 1 and all(
-        len(_relation_leaves(_select_relation_tree(sel))) <= 1
-        for sel in statement.find_all(exp.Select)
+    # One table may be read twice, e.g. for two periods.
+    single_table_query = (
+        len({table.alias_or_name for table in statement.find_all(exp.Table)}) == 1
     )
     lineage_columns = tuple(
         sorted(

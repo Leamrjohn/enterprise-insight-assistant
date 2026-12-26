@@ -1772,3 +1772,74 @@ def test_correlated_subqueries_over_their_own_table_pass(select: str) -> None:
     )
 
     assert assessment.status == "supported", assessment.reason
+
+
+_AUG = (
+    "status = 'delivered' AND order_date >= DATE '2025-08-01'"
+    " AND order_date < DATE '2025-09-01'"
+)
+_JUL = (
+    "status = 'delivered' AND order_date >= DATE '2025-07-01'"
+    " AND order_date < DATE '2025-08-01'"
+)
+_TOTAL = "SELECT SUM(total_amount) FROM sales_orders WHERE"
+_TWO_PERIODS = f"SELECT ({_TOTAL} {_AUG}) AS cur, ({_TOTAL} {_JUL}) AS prev"
+_OLD_CUSTOMERS = (
+    "SELECT customer_id FROM sales_orders WHERE order_date < DATE '2025-08-01'"
+)
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql", "period"),
+    [
+        (_REV, _TWO_PERIODS, None),
+        (_REV, _TWO_PERIODS, "2025-08 compared_to 2025-07"),
+        (_REV, f"SELECT ({_TOTAL} {_AUG}) - ({_TOTAL} {_JUL}) AS diff", None),
+        (
+            _REV,
+            (
+                "SELECT customer_id,"
+                f" SUM(total_amount) / NULLIF(({_TOTAL} {_AUG}), 0) AS share"
+                f" FROM sales_orders WHERE {_AUG} GROUP BY customer_id"
+            ),
+            None,
+        ),
+        (
+            _REV,
+            (
+                f"{_TOTAL} {_AUG}"
+                " AND total_amount > (SELECT AVG(total_amount) FROM sales_orders)"
+            ),
+            None,
+        ),
+        (_REV, f"{_TOTAL} {_AUG} AND customer_id NOT IN ({_OLD_CUSTOMERS})", None),
+        (
+            _CNT,
+            (
+                f"SELECT COUNT(id) FROM sales_orders WHERE {_AUG}"
+                f" AND customer_id NOT IN ({_OLD_CUSTOMERS})"
+            ),
+            None,
+        ),
+    ],
+    ids=[
+        "two_periods",
+        "two_periods_in_scope",
+        "difference_of_two_periods",
+        "share_of_the_total",
+        "above_average_orders",
+        "new_customers",
+        "count_of_new_customers",
+    ],
+)
+def test_one_table_read_twice_without_aliases_passes(
+    metric: tuple[str, str], sql: str, period: str | None
+) -> None:
+    assessment = assess_metric_query(
+        sql,
+        _contract(*metric),
+        catalog=DEMO_CATALOG,
+        evaluation_scope={"period": period, "entities": []} if period else None,
+    )
+
+    assert assessment.status == "supported", assessment.reason
