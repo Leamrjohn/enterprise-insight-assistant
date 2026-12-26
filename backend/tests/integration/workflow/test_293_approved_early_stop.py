@@ -69,6 +69,7 @@ def _finished(db, user, name, *, policy, reason, review_status):
     return task, remembered
 
 
+@pytest.mark.parametrize("policy", ["off", "strict"])
 @pytest.mark.parametrize(
     ("reason", "review_status", "answer", "decision"),
     [
@@ -90,24 +91,20 @@ def _finished(db, user, name, *, policy, reason, review_status):
     ids=["budget", "deadline", "review_partial", "full"],
 )
 def test_approval_records_the_answer_it_would_have_had_without_review(
-    db_session, test_user, reason, review_status, answer, decision
+    db_session, test_user, policy, reason, review_status, answer, decision
 ) -> None:
-    for policy in ("off", "strict"):
-        task, remembered = _finished(
-            db_session,
-            test_user,
-            f"293-{policy}",
-            policy=policy,
-            reason=reason,
-            review_status=review_status,
-        )
-        assert task.status == "completed", policy
-        assert task.answer_result == {
-            "kind": answer[0],
-            "reason_code": answer[1],
-        }, policy
-        assert task.result_data["publication"]["decision"] == decision, policy
-        # A complete report cut short is not a settled conclusion to remember.
-        assert remembered is (answer[0] == "full_answer"), policy
-    # The publication record still says a person approved it.
-    assert task.result_data["publication"]["reason_code"] == "human_review_approved"
+    task, remembered = _finished(
+        db_session,
+        test_user,
+        "293",
+        policy=policy,
+        reason=reason,
+        review_status=review_status,
+    )
+    assert task.status == "completed"
+    assert task.answer_result == {"kind": answer[0], "reason_code": answer[1]}
+    assert task.result_data["publication"]["decision"] == decision
+    # A complete report cut short is not a settled conclusion to remember.
+    assert remembered is (answer[0] == "full_answer")
+    if policy == "strict":  # the record still says a person approved it
+        assert task.result_data["publication"]["reason_code"] == "human_review_approved"
