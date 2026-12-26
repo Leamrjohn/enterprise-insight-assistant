@@ -877,8 +877,17 @@ def test_approved_task_requeued_hours_after_first_attempt_claims_normally(
         get_settings.cache_clear()
 
 
-def test_crashed_attempt_recovered_ten_minutes_late_still_retries(
-    db_session, test_user, monkeypatch
+@pytest.mark.parametrize(
+    ("last_beat", "status", "error_type"),
+    [
+        (0, "retrying", "ExecutionLeaseExpired"),
+        # #320: waiting for the lease to end used to spend the rest of the 300s.
+        (180, "retrying", "ExecutionLeaseExpired"),
+        (270, "failed", "TaskDeadlineExceeded"),
+    ],
+)
+def test_crashed_attempt_recovered_late_is_charged_only_the_time_it_could_run(
+    db_session, test_user, monkeypatch, last_beat, status, error_type
 ) -> None:
     from app.core.settings import get_settings
 
@@ -891,17 +900,26 @@ def test_crashed_attempt_recovered_ten_minutes_late_still_retries(
             db_session, task_id=task.id, celery_task_id="c1", worker_id="w1"
         )
         assert first is not None
-        # Attempt 1 crashed 10 minutes ago (lease expired after 120s); delayed
-        # Beat recovery must cap its wall time at lease_expires_at (120s < 300s).
-        ten_min_ago = datetime.now(timezone.utc) - timedelta(minutes=10)
-        first.attempt.started_at = ten_min_ago
-        first.attempt.lease_expires_at = ten_min_ago + timedelta(seconds=120)
+        # It started 10 minutes ago and died soon after its last beat.
+        started_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        beat = started_at + timedelta(seconds=last_beat)
+        first.attempt.started_at = started_at
+        first.attempt.heartbeat_at = beat
+        first.attempt.lease_expires_at = beat + timedelta(seconds=120)
         db_session.commit()
 
-        assert recover_expired_executions(db_session) == [task.id]
+        recovered = recover_expired_executions(db_session)
         db_session.refresh(task)
-        assert task.status == "retrying"
-        assert task.error_type == "ExecutionLeaseExpired"
+        assert (task.status, task.error_type) == (status, error_type)
+        rerun = claim_execution(
+            db_session, task_id=task.id, celery_task_id="c2", worker_id="w2"
+        )
+        if status == "retrying":
+            assert recovered == [task.id]
+            assert rerun is not None and rerun.exhausted is None
+        else:
+            assert recovered == []
+            assert rerun is None
     finally:
         get_settings.cache_clear()
 

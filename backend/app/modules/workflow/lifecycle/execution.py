@@ -523,13 +523,20 @@ def execution_wall_seconds(
     between attempts, never inside a TaskExecutionAttempt row. Expired or
     unended attempts are capped at ``lease_expires_at`` so delayed Beat recovery
     cannot inflate a crashed attempt's execution time up to ``now``.
+
+    An expired attempt is also capped one beat after its last heartbeat, the latest
+    it can have lived while renewing: the wait for its lease is not work (#320).
+    shortcut: beats that failed to save leave no trace, so a Worker that outlived
+    them is undercounted; fixing that needs a record kept outside this database.
     """
     current = now or database_now(db)
+    one_beat = timedelta(seconds=execution_heartbeat_interval_seconds())
     rows = (
         db.query(
             TaskExecutionAttempt.started_at,
             TaskExecutionAttempt.finished_at,
             TaskExecutionAttempt.lease_expires_at,
+            TaskExecutionAttempt.heartbeat_at,
             TaskExecutionAttempt.status,
         )
         .filter(
@@ -539,7 +546,7 @@ def execution_wall_seconds(
         .all()
     )
     total = 0.0
-    for started_at, finished_at, lease_expires_at, status in rows:
+    for started_at, finished_at, lease_expires_at, heartbeat_at, status in rows:
         if started_at is None:
             continue
         end = finished_at or current
@@ -547,6 +554,8 @@ def execution_wall_seconds(
             finished_at is None or status == "expired"
         ):
             end = min(end, lease_expires_at)
+        if status == "expired":
+            end = min(end, heartbeat_at + one_beat)
         total += max(0.0, (end - started_at).total_seconds())
     return total
 
