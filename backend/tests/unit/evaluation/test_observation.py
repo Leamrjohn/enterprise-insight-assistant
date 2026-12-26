@@ -31,6 +31,7 @@ from app.modules.workflow.lifecycle.publication import (
     AnswerKind,
 )
 from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
+from scripts.evaluation.run_scoreboard import _approved_answer
 
 
 @pytest.mark.parametrize("value", [None, [], {}, 1, True, "unexpected"])
@@ -1036,3 +1037,65 @@ def test_observation_scores_the_recorded_answer(
     )
 
     assert observation.actual_outcome == outcome
+
+
+_ANSWERED = {
+    "confirmed_facts": [
+        {"fact_id": "f1", "statement": "华东销售额下降", "data_evidence_ids": ["e1"]}
+    ],
+    "data_evidence": [{"evidence_id": "e1", "purpose": "销售额"}],
+}
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason", "review_status", "gap", "expected"),
+    [
+        (_ANSWERED, None, "passed", False, "completed"),
+        (_ANSWERED, "model_budget_exhausted", "passed", False, "partial"),
+        (_ANSWERED, "task_deadline_exceeded", "passed", False, "partial"),
+        (_ANSWERED, None, "partial", False, "partial"),
+        (_ANSWERED, "retryable_data_failure", "partial", True, "partial"),
+        ({}, "model_budget_exhausted", "passed", False, "insufficient_evidence"),
+        ({}, None, "passed", False, "insufficient_evidence"),
+    ],
+)
+def test_held_draft_is_scored_as_approval_would_publish_it(
+    db_session, test_user, facts, reason, review_status, gap, expected
+) -> None:
+    gap_note = {"code": "data_failed", "message": "数据没查到", "next_step": "重试"}
+    draft = FinalAnalysisReport.model_validate(
+        {
+            "executive_summary": "摘要",
+            "limitations": [gap_note] if gap or not facts else [],
+            **facts,
+        }
+    ).model_dump(mode="json")
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="待审草稿",
+        status="awaiting_review",
+        stage="completed",
+        result_data={
+            "report_draft": draft,
+            "review_result": {"review_status": review_status},
+            "terminal_result": {
+                # #235 writes this for a blocked retry; approval still decides.
+                "outcome": "insufficient_evidence"
+                if reason == "retryable_data_failure"
+                else "completed",
+                "reason": reason,
+            },
+        },
+    )
+    db_session.add(task)
+    db_session.flush()
+
+    observation = observation_from_persisted_task(
+        db_session,
+        case_id="held-draft",
+        task_id=task.id,
+        approved_answer=_approved_answer,
+    )
+
+    assert observation.actual_outcome == expected
+    assert observation.report_persisted

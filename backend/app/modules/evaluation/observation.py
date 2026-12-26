@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from collections import Counter
+from collections.abc import Callable
 from decimal import Decimal
 
 from app.db.session import set_tenant_scope
@@ -389,23 +390,29 @@ def observation_from_persisted_task(
     *,
     case_id: str,
     task_id: int,
-    include_awaiting_review_draft: bool = False,
+    approved_answer: Callable[[FinalAnalysisReport, dict], object] | None = None,
 ) -> EvaluationObservation:
-    """Read one terminal task and its model-call ledger without inventing facts."""
+    """Read one terminal task and its model-call ledger without inventing facts.
+
+    With approved_answer, a task held for review is scored by the answer that
+    approving its draft would give (#386); the caller supplies it because the
+    publication rules live in the workflow layer above this one.
+    """
     task = db.get(AnalysisTask, task_id)
     if task is None:
         raise ValueError(f"analysis task {task_id} does not exist")
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
-    if include_awaiting_review_draft and task.status == "awaiting_review":
+    draft_answer = approved_answer if task.status == "awaiting_review" else None
+    scoring_draft = draft_answer is not None
+    outcome: Outcome
+    if draft_answer is not None:
         draft_data = task.report or result_data.get("report_draft")
-        draft_report = (
-            FinalAnalysisReport.model_validate(draft_data) if draft_data else None
+        answer = (
+            draft_answer(FinalAnalysisReport.model_validate(draft_data), result_data)
+            if draft_data
+            else None  # nothing to approve: counted as failed
         )
-        outcome: Outcome = (
-            "completed"
-            if draft_report is not None and draft_report.complete
-            else "partial"
-        )
+        outcome = _answer_outcome(answer, task_id=task.id)
     else:
         resolved_outcome = _TERMINAL_OUTCOMES.get(task.status)
         if resolved_outcome is None:
@@ -436,7 +443,8 @@ def observation_from_persisted_task(
         tool_calls = 0
     terminal_result = result_data.get("terminal_result")
     if (
-        result_data.get("answer_result") is None
+        not scoring_draft
+        and result_data.get("answer_result") is None
         and isinstance(terminal_result, dict)
         and terminal_result.get("outcome") == "insufficient_evidence"
     ):
@@ -444,9 +452,7 @@ def observation_from_persisted_task(
     evaluation_facts = result_data.get("evaluation_facts")
     evaluation_facts = evaluation_facts if isinstance(evaluation_facts, dict) else {}
     report_data = (
-        task.report or result_data.get("report_draft")
-        if include_awaiting_review_draft and task.status == "awaiting_review"
-        else task.report
+        task.report or result_data.get("report_draft") if scoring_draft else task.report
     )
     report = FinalAnalysisReport.model_validate(report_data) if report_data else None
     is_clarification = outcome == "needs_clarification"
