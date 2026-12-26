@@ -594,8 +594,9 @@ def test_only_empty_results_without_documents_answer_no_records(monkeypatch):
         "no_matching_records",
     )
     assert state["data_outcome"]["status"] == "no_matching_records"
-    assert data["candidate"] == data["candidates"][0]
-    assert ["2025-08-01" in item["sql"] for item in data["candidates"]] == [True, False]
+    assert "2025-08-01" in data["candidate"]["sql"]
+    # The fixed route's shape, key for key.
+    assert set(data) == {"status", "error_code", "error", "attempts", "candidate"}
 
     state, report, decision, answer = _published(state)
 

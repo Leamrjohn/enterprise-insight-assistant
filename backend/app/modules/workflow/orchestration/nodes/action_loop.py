@@ -177,7 +177,6 @@ def _loop_step(state: WorkflowState, tools: Toolset) -> NodeStep:
                     "error": first["result_assessment"]["reason"],
                     "attempts": {"action_loop": outcome.telemetry},
                     "candidate": first,
-                    "candidates": outcome.data_evidences,
                 },
                 {"stage": "querying_data"},
             )
