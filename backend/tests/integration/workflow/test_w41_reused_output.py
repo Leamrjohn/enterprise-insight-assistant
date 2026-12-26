@@ -10,11 +10,14 @@ import pytest
 from app.core.gateway import deepseek
 from app.core.gateway.base import ToolChatResponse
 from app.core.settings import get_settings
+from app.modules.runtime import model_tiers
 from app.modules.runtime.model_governance import model_node_scope
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution import recover_expired_executions
 from app.modules.workflow.tasks import process_analysis_task
+from httpx import Request
+from openai import APITimeoutError
 from pydantic import SecretStr
 from tests.integration.workflow.test_w01_w06_worker_stops import task_row  # noqa: F401
 from tests.integration.workflow.test_w04_timeout_recover import (
@@ -179,6 +182,51 @@ def test_a_node_with_its_own_allowance_reuses_its_answer(
     _run_to_the_end(company_task)
     assert answers == ["答1", "答1"]
     assert len(provider.asked) == 1
+
+
+def test_a_rerun_finds_the_answer_the_main_model_gave_for_a_failed_tier(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """Issue #331: the rerun asked the small model again, was refused and gave up."""
+    task = _task(company_task)
+    task.model_budget_snapshot = {
+        **task.model_budget_snapshot,
+        "state_extract_max_calls": 1,
+    }
+    company_task.db.commit()
+    small_asked, answers = [], []
+
+    def time_out(**request):
+        small_asked.append(request)
+        raise APITimeoutError(request=Request("POST", "https://example.invalid"))
+
+    small = deepseek.DeepSeekGateway("small-model", transient_max_retries=0)
+    small.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=time_out))
+    )
+
+    def attempt(then):
+        def run(*, stage_callback, **_kwargs):
+            # A new process knows of no pause.
+            monkeypatch.setattr(model_tiers, "_paused_until", {})
+            tiered = model_tiers.TieredGateway("small", small, provider.gateway)
+            stage_callback("planning", "state_extract_node")
+            with model_node_scope("state_extract"):
+                answers.append(tiered.chat("问"))
+            raise then
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(ValueError("stop")))
+    _crash(company_task)
+    spent = _task(company_task).model_budget_usage
+    _run_to_the_end(company_task)
+    assert answers == ["答1", "答1"]
+    assert len(small_asked) == len(provider.asked) == 1
+    usage = _task(company_task).model_budget_usage
+    assert usage["calls"] == spent["calls"] == 2
 
 
 def test_a_call_outside_a_step_keeps_no_output(
