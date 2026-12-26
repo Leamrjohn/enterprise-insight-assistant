@@ -19,7 +19,7 @@ from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import frozen_tier_model, reserve_model_call
 from app.modules.workflow import summary_tasks, tasks
 from app.modules.workflow.audit.model_call import ModelCallRecord
-from app.modules.workflow.delivery.outbox import MAX_SUMMARY_RUNS
+from app.modules.workflow.delivery.outbox import MAX_FOLLOW_UP_RUNS
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -368,7 +368,7 @@ def test_the_call_a_dead_summary_worker_left_is_settled_as_unknown(
     )
     db_session.add(other)
     if last_run:
-        event.payload = {**event.payload, "runs": MAX_SUMMARY_RUNS}
+        event.payload = {**event.payload, "runs": MAX_FOLLOW_UP_RUNS}
     db_session.commit()
     monkeypatch.setattr(summary_tasks, "get_model_gateway", lambda: FakeGateway([]))
     redeliver = summary_tasks.summarize_conversation.run

@@ -10,8 +10,11 @@ from app.db.clock import database_now
 from app.modules.memory import service as memory_service
 from app.modules.memory.models import AnalysisMemory
 from app.modules.organizations.models import Company
+from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.workflow import memory_tasks, outbox_tasks
+from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
+from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
 from tests.integration.workflow.test_w04_timeout_recover import (
     company_task,  # noqa: F401
@@ -139,6 +142,28 @@ def test_a_crash_between_the_vector_and_its_event_computes_nothing_twice(
     assert _run(ct) == "skipped"
     assert _event(ct).status == "worker_claimed"
     assert embedder.calls == 1
+
+
+def test_a_vector_leaves_the_call_of_a_running_summary_alone(ct, embedder):
+    task = _publish(ct)
+    attempt = ct.db.query(TaskExecutionAttempt).filter_by(task_id=ct.id).one()
+    call = ModelCallRecord(
+        task_id=ct.id,
+        execution_attempt_id=attempt.id,
+        node_name=SUMMARY.node,
+        provider="test",
+        model_name="test-model",
+        billing_status="reserved",
+        result_category="reserved",
+    )
+    ct.db.add(call)
+    ct.db.commit()
+    before = dict(task.model_budget_usage or {})
+
+    assert _run(ct) == "saved"
+    ct.db.expire_all()
+    assert call.billing_status == "reserved"
+    assert (ct.db.get(AnalysisTask, ct.id).model_budget_usage or {}) == before
 
 
 def test_a_vector_that_keeps_crashing_stops(ct, embedder):
