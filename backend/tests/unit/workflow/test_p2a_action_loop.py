@@ -36,6 +36,7 @@ from app.modules.workflow.lifecycle.publication import (
     answer_result,
     approved_decision,
     decide_completion,
+    report_has_answer,
 )
 from app.modules.workflow.orchestration import graph as graph_module
 from app.modules.workflow.orchestration import toolsets
@@ -744,6 +745,10 @@ def test_empty_results_whose_documents_were_dropped_confirm_none(monkeypatch):
         terminal_reason=done["terminal_result"]["reason"],
     )
     assert approved == decision
+
+    # A data result that failed confirms nothing, whatever evidence it carries.
+    failed_data = {**done["data_result"], "status": "failed"}
+    assert not report_has_answer(report, failed_data, done["knowledge_result"])
 
 
 @pytest.mark.parametrize(

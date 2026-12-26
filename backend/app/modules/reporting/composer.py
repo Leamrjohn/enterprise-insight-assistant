@@ -38,9 +38,13 @@ def every_result_empty(data_result: dict) -> bool:
     """Queries ran and every one of them matched nothing, without the error code: the
     action loop hands over such results as "ready" when documents came along."""
     evidence = data_result.get("evidence") or []
-    return bool(evidence) and all(
-        (item.get("result_assessment") or {}).get("status") == "no_matching_records"
-        for item in evidence
+    return (
+        data_result.get("status") == "ready"
+        and bool(evidence)
+        and all(
+            (item.get("result_assessment") or {}).get("status") == "no_matching_records"
+            for item in evidence
+        )
     )
 
 
