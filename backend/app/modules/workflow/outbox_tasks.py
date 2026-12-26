@@ -19,6 +19,7 @@ from app.modules.workflow.lifecycle.budget_approval import (
 )
 from app.modules.workflow.lifecycle.execution import (
     recover_expired_executions,
+    settle_cancelled_calls,
     settle_stranded_task,
     stranded_retrying_task_ids,
 )
@@ -72,9 +73,12 @@ def recover_expired_analysis_executions() -> dict[str, int]:
     db = SessionLocal()
     try:
         task_ids = recover_expired_executions(db)
+        delivered = _deliver(task_ids)
+        # Last: if it fails, the recovered tasks are already delivered.
+        settle_cancelled_calls(db)
     finally:
         db.close()
-    return {"recovered": len(task_ids), "delivered": _deliver(task_ids)}
+    return {"recovered": len(task_ids), "delivered": delivered}
 
 
 @celery_app.task(
