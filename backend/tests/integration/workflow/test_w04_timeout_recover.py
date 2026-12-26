@@ -320,38 +320,78 @@ def test_a_kept_report_that_cannot_be_published_still_ends_the_task(
     assert _stopped_early(task)
 
 
-@pytest.mark.parametrize("reviewed", [True, False], ids=["reviewed", "data-only"])
-def test_a_mark_made_since_the_checkpoint_holds_the_kept_report(
-    monkeypatch, company_task, reviewed
-):
-    asked_for = _give_it_a_data_source(company_task)
+MARK = {
+    "table": "orders",
+    "key_column": "id",
+    "key_value": "1",
+    "column": "amount",
+    "note": "多一个零",
+}
+# The second one: a fix corrected the value, but the kept result still has the old one.
+MARKS_THEN_AND_NOW = pytest.mark.parametrize(
+    ("then", "now"), [([], [MARK]), ([MARK], [])], ids=["made-since", "cleared-since"]
+)
+
+
+def _marked_report(monkeypatch, ct, *, reviewed, then, now) -> dict:
+    """A formal report read the marked table; ``then``: marks at its checkpoint."""
+    asked_for = _give_it_a_data_source(ct)
 
     def marks(_db, **scope):
         assert scope == asked_for
-        return [
-            {
-                "table": "orders",
-                "key_column": "id",
-                "key_value": "1",
-                "column": "amount",
-                "note": "多一个零",
-            }
-        ]
+        return now
 
+    monkeypatch.setattr(analysis_tasks, "open_suspicions", marks)
     evidence = {**DATA["data_result"]["evidence"][0], "sql": "SELECT 1 FROM orders"}
-    state = {
-        **(company_task.kept if reviewed else {}),
+    return {
+        **(ct.kept if reviewed else {}),
         "plan": {**ANALYZE, "requested_output_mode": "report"},
         "data_result": {"status": "ready", "evidence": [evidence]},
-        "suspected_data": [],  # none yet when the checkpoint was written
+        "suspected_data": then,
     }
-    monkeypatch.setattr(analysis_tasks, "open_suspicions", marks)
-    _graph(monkeypatch, _review_then(ModelBudgetExceeded("spent"), state))
-    task = _work(company_task)
+
+
+def _assert_held_for_the_mark(task) -> None:
     assert task.status == "awaiting_review"
     publication = task.result_data["publication"]
     assert publication["reason_code"] == "suspected_data_formal_report"
     assert "多一个零" in str(task.result_data["report_draft"]["limitations"])
+
+
+@MARKS_THEN_AND_NOW
+@pytest.mark.parametrize("reviewed", [True, False], ids=["reviewed", "data-only"])
+def test_a_mark_changed_since_the_checkpoint_holds_the_kept_report(
+    monkeypatch, company_task, reviewed, then, now
+):
+    state = _marked_report(
+        monkeypatch, company_task, reviewed=reviewed, then=then, now=now
+    )
+    _graph(monkeypatch, _review_then(ModelBudgetExceeded("spent"), state))
+    _assert_held_for_the_mark(_work(company_task))
+
+
+@MARKS_THEN_AND_NOW
+def test_a_mark_changed_since_a_failed_save_holds_the_report_saved_again(
+    monkeypatch, company_task, then, now
+):
+    # #259: the graph finished and only saving failed; the retry must not go by
+    # the marks of the first attempt alone.
+    state = _marked_report(monkeypatch, company_task, reviewed=True, then=then, now=now)
+
+    def finish(*, checkpoint_callback, **_kwargs):
+        checkpoint_callback("reviewer_node", None, state)
+        return state
+
+    runs = _graph(monkeypatch, finish)
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            analysis_tasks, "_save_workflow_result", _stop_any(ConnectionError("down"))
+        )
+        with pytest.raises(Exception):  # noqa: B017 - Celery's retry, or the error itself
+            process_analysis_task.run(task_id=company_task.id)
+    assert _task(company_task).status == "retrying"
+    _assert_held_for_the_mark(_work(company_task))
+    assert len(runs) == 1  # saved again, not analysed again
 
 
 def test_a_hard_kill_keeps_the_data_of_a_mixed_question_too(monkeypatch, company_task):

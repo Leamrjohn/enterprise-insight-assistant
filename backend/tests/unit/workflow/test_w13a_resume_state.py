@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
+from app.modules.workflow import tasks
 from app.modules.workflow.lifecycle import event_fold
 from app.modules.workflow.lifecycle.execution import (
     checkpoint_workflow_state,
@@ -90,6 +91,23 @@ def test_a_resume_never_replaces_the_freshly_loaded_suspected_data(monkeypatch):
         resume_state={"suspected_data": None},
     )
     assert seen["suspected_data"] == fresh
+
+
+def test_a_saved_state_adds_new_marks_and_drops_none(monkeypatch):
+    # #259: a mark is also cleared when its value gets corrected, and a saved
+    # state still holds the numbers of the old value.
+    cleared, standing, new = ({"table": name} for name in ("a", "b", "c"))
+    monkeypatch.setattr(tasks, "open_suspicions", lambda _db, **_: [new, standing])
+    record = AnalysisTask(company_id=1, data_source_id=2)
+    state = {"final_answer": "x", "suspected_data": [standing, cleared]}
+    assert tasks._with_open_suspicions(None, record, state) == {
+        "final_answer": "x",
+        "suspected_data": [new, standing, cleared],
+    }
+    assert tasks._with_open_suspicions(None, record, {})["suspected_data"] == [
+        new,
+        standing,
+    ]
 
 
 def test_a_stored_field_the_code_no_longer_keeps_is_ignored(monkeypatch):

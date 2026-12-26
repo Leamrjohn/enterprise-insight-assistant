@@ -581,16 +581,16 @@ def _is_interruption(exc: Exception) -> bool:
 
 
 def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
-    """Read again, as a resumed graph does: a mark made since the checkpoint must
-    still show in the report and hold it for review."""
+    """Read again: a mark made since the checkpoint must still show in the report
+    and hold it for review.  Marks the state has stay (#259): one is also cleared
+    when its value is corrected, but these results were read before that."""
     if record.company_id is None or record.data_source_id is None:
         return state
-    return {
-        **state,
-        "suspected_data": open_suspicions(
-            db, company_id=record.company_id, data_source_id=record.data_source_id
-        ),
-    }
+    marks = open_suspicions(
+        db, company_id=record.company_id, data_source_id=record.data_source_id
+    )
+    kept = [mark for mark in state.get("suspected_data") or [] if mark not in marks]
+    return {**state, "suspected_data": marks + kept}
 
 
 def _publish_kept_result(
@@ -1598,7 +1598,7 @@ def process_analysis_task(self, task_id: int):
         if finished is not None:
             # W1-3a: the graph finished in an earlier attempt and only saving
             # failed; save again without running the model nodes a second time.
-            workflow_result = finished
+            workflow_result = _with_open_suspicions(db, record, finished)
         else:
             with (
                 model_call_scope(
