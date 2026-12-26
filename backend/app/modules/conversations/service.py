@@ -584,6 +584,9 @@ def _stopped_early(task: AnalysisTask) -> bool:
     incomplete without one."""
     data = task.result_data or {}
     reason = (data.get("publication") or {}).get("reason_code") or data.get("type")
+    if reason == "human_review_approved":
+        # Approval overwrote it; the stop reason stays on the terminal result (#385).
+        reason = (data.get("terminal_result") or {}).get("reason")
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
         "member_monthly_budget_exhausted",

@@ -22,6 +22,7 @@ def _fake_recovery(monkeypatch, *, recovered_ids, failing_ids=()):
     monkeypatch.setattr(
         outbox_tasks, "recover_expired_executions", lambda db: list(recovered_ids)
     )
+    monkeypatch.setattr(outbox_tasks, "settle_cancelled_calls", lambda db: None)
     monkeypatch.setattr(tasks.process_analysis_task, "delay", delay)
     return delivered
 

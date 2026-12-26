@@ -27,6 +27,7 @@ from app.modules.reporting.numeric_validation import (
     _SAME_UNIT,
     _UNIT,
     _UNIT_SCALE,
+    range_ends,
 )
 from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX
 
@@ -165,6 +166,7 @@ def read_quantities(text: str) -> tuple[Quantity, ...]:
             )
         )
 
+    ends = range_ends(text)
     for match in _READER.finditer(text):
         start, end = match.span()
         before = text[:start].rstrip()[-1:]
@@ -206,6 +208,9 @@ def read_quantities(text: str) -> tuple[Quantity, ...]:
                 value = -value
             add(value, unit, start, match.end("cn"), end)
         else:
+            in_range = match.start("digits") in ends
+            if in_range:
+                start = match.start("digits")
             value = Decimal(
                 match["digits"].replace(",", "") + (match["fraction"] or "")
             )
@@ -215,7 +220,7 @@ def read_quantities(text: str) -> tuple[Quantity, ...]:
                 value = None
             else:
                 value *= scale
-                if match["minus"] or match["fu"]:
+                if (match["minus"] and not in_range) or match["fu"]:
                     value = -value
             number_end = max(
                 match.end(group) for group in ("digits", "fraction", "letter", "chain")

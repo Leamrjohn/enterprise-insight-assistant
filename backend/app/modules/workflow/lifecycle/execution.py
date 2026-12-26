@@ -26,6 +26,10 @@ from app.modules.runtime.model_governance import (
 )
 from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import (
+    CANCELLED_BEFORE_SETTLEMENT,
+    ModelCallRecord,
+)
 from app.modules.workflow.lifecycle.checkpoint import (
     CHECKPOINT_SCHEMA_VERSION,
     WorkflowCheckpoint,
@@ -518,13 +522,20 @@ def execution_wall_seconds(
     between attempts, never inside a TaskExecutionAttempt row. Expired or
     unended attempts are capped at ``lease_expires_at`` so delayed Beat recovery
     cannot inflate a crashed attempt's execution time up to ``now``.
+
+    An expired attempt is also capped one beat after its last heartbeat, the latest
+    it can have lived while renewing: the wait for its lease is not work (#320).
+    shortcut: beats that failed to save leave no trace, so a Worker that outlived
+    them is undercounted; fixing that needs a record kept outside this database.
     """
     current = now or database_now(db)
+    one_beat = timedelta(seconds=execution_heartbeat_interval_seconds())
     rows = (
         db.query(
             TaskExecutionAttempt.started_at,
             TaskExecutionAttempt.finished_at,
             TaskExecutionAttempt.lease_expires_at,
+            TaskExecutionAttempt.heartbeat_at,
             TaskExecutionAttempt.status,
         )
         .filter(
@@ -534,7 +545,7 @@ def execution_wall_seconds(
         .all()
     )
     total = 0.0
-    for started_at, finished_at, lease_expires_at, status in rows:
+    for started_at, finished_at, lease_expires_at, heartbeat_at, status in rows:
         if started_at is None:
             continue
         end = finished_at or current
@@ -542,6 +553,8 @@ def execution_wall_seconds(
             finished_at is None or status == "expired"
         ):
             end = min(end, lease_expires_at)
+        if status == "expired":
+            end = min(end, heartbeat_at + one_beat)
         total += max(0.0, (end - started_at).total_seconds())
     return total
 
@@ -1487,6 +1500,39 @@ def recover_expired_executions(
         db.commit()
     db.commit()
     return task_ids
+
+
+def settle_cancelled_calls(db: Session) -> None:
+    """Settle the call a cancelled task's Worker was in when it died.
+
+    Only calls ``cancel_task`` marked: older rows are not backfilled.
+    """
+    now = database_now(db)
+    left = (
+        db.query(ModelCallRecord.task_id, ModelCallRecord.execution_attempt_id)
+        .join(
+            TaskExecutionAttempt,
+            TaskExecutionAttempt.id == ModelCallRecord.execution_attempt_id,
+        )
+        .filter(
+            ModelCallRecord.billing_status == "reserved",
+            ModelCallRecord.error_code == CANCELLED_BEFORE_SETTLEMENT,
+            TaskExecutionAttempt.lease_expires_at <= now,
+        )
+        .distinct()
+        .all()
+    )
+    for task_id, attempt_id in left:
+        # Task before calls, as in every settlement.
+        task = db.get(
+            AnalysisTask, task_id, with_for_update=True, populate_existing=True
+        )
+        if task is not None:
+            mark_interrupted_calls_unknown(
+                db, task=task, now=now, execution_attempt_id=attempt_id
+            )
+        # One commit per task keeps each row lock short.
+        db.commit()
 
 
 def stranded_retrying_task_ids(
