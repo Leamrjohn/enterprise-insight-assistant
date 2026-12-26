@@ -520,10 +520,10 @@ def execution_wall_seconds(
     unended attempts are capped at ``lease_expires_at`` so delayed Beat recovery
     cannot inflate a crashed attempt's execution time up to ``now``.
 
-    An expired attempt ends one beat after its last heartbeat, the latest it can
-    have lived while renewing: the wait for its lease is not execution (#320).
+    An expired attempt is also capped one beat after its last heartbeat, the latest
+    it can have lived while renewing: the wait for its lease is not work (#320).
     shortcut: beats that failed to save leave no trace, so a Worker that outlived
-    them is undercounted; charge it in full once failed beats are recorded.
+    them is undercounted; fixing that needs a record kept outside this database.
     """
     current = now or database_now(db)
     one_beat = timedelta(seconds=execution_heartbeat_interval_seconds())
