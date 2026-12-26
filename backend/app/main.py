@@ -18,6 +18,7 @@ from app.core.middleware import request_context_middleware
 from app.core.settings import get_settings
 from app.core.tracing import setup_tracing
 from app.db.session import engine
+from app.modules.workflow.delivery.outbox import request_missing_memory_vector
 from app.tool_service.writes import register_platform_writes
 
 # T11c: approve and undo run in the API, so it needs the write handlers.
@@ -56,6 +57,8 @@ app = FastAPI(
     debug=settings.app_debug,
     lifespan=lifespan,
 )
+# The memory module may not import workflow (layers), so its API gets this here.
+app.state.request_missing_memory_vector = request_missing_memory_vector
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

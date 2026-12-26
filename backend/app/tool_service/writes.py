@@ -63,7 +63,10 @@ from app.modules.runtime.writes.platform_models import (
     ReportFeedback,
     SavedReport,
 )
-from app.modules.workflow.delivery.outbox import create_memory_embedding_event
+from app.modules.workflow.delivery.outbox import (
+    create_memory_embedding_event,
+    request_missing_memory_vector,
+)
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
 
@@ -572,12 +575,17 @@ def undo_write_memory(db: Session, operation: WriteOperation) -> None:
     if memory is not None and result.get("created"):
         if memory.status != "active":
             raise _changed_since()
+        superseded_ids = result.get("superseded_ids", [])
         undo_memory_write(
             db,
             memory,
-            superseded_ids=result.get("superseded_ids", []),
+            superseded_ids=superseded_ids,
             actor_user_id=operation.actor_id,
         )
+        for restored in db.query(AnalysisMemory).filter(
+            AnalysisMemory.id.in_(superseded_ids)
+        ):
+            request_missing_memory_vector(db, restored)
 
 
 def forget(db: Session, operation: WriteOperation) -> dict[str, Any]:
@@ -628,6 +636,7 @@ def undo_forget(db: Session, operation: WriteOperation) -> None:
             )
         except MemoryTransitionError as error:
             raise _changed_since() from error
+        request_missing_memory_vector(db, memory)
 
 
 # --- P3-2: user-scoped core memory blocks -----------------------------------
