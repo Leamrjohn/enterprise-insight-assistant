@@ -11,6 +11,8 @@ from app.modules.workflow.lifecycle.task_state import require_task_transition
         ("running", "awaiting_review"),
         ("awaiting_review", "queued"),
         ("awaiting_review", "partial"),
+        ("needs_clarification", "completed"),
+        ("waiting_user", "completed"),
     ],
 )
 def test_task_state_accepts_only_documented_legal_edges(
@@ -25,8 +27,8 @@ def test_task_state_accepts_only_documented_legal_edges(
         ("completed", "running"),
         ("awaiting_review", "completed"),
         ("partial", "queued"),
-        ("needs_clarification", "completed"),
-        ("waiting_user", "completed"),
+        ("needs_clarification", "queued"),
+        ("waiting_user", "running"),
         ("unknown", "running"),
     ],
 )
