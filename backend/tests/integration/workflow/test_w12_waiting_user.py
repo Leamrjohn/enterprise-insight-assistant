@@ -66,6 +66,9 @@ def test_a_question_back_waits_for_the_user_and_reaches_the_next_turn(
     # Nothing runs any more, and asking the same again only asks back again.
     assert client.post(f"{url}/tasks/{asked.id}/cancel").status_code == 409
     assert client.post(f"{url}/tasks/{asked.id}/retry").status_code == 409
+    # #341: it waits for an answer, not for budget.
+    assert client.post(f"{url}/tasks/{asked.id}/extend-budget").status_code == 409
+    assert client.post(f"{url}/tasks/{asked.id}/decline-budget").status_code == 409
 
     answer, _ = _send(client, db_session, conversation.id, "2025年6月")
     assert QUESTION in [m["content"] for m in answer.context_snapshot["messages"]]

@@ -129,6 +129,8 @@ export class ApiClient {
   sendMessage = (conversationId: number, content: string, document_ids?: number[], analysis_depth?: "diagnostic") => this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage; excluded_documents?: { id: number; name: string }[] }>(`/conversations/${conversationId}/messages`, { method: "POST", body: JSON.stringify({ content, document_ids, analysis_depth }) });
   task = (conversationId: number, taskId: number, signal?: AbortSignal) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}`, signal ? { signal } : {});
   cancelTask = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/cancel`, { method: "POST" });
+  extendTaskBudget = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/extend-budget`, { method: "POST" });
+  declineTaskBudget = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/decline-budget`, { method: "POST" });
   retryTask = (conversationId: number, taskId: number) => this.request<{ task_id: number }>(`/conversations/${conversationId}/tasks/${taskId}/retry`, { method: "POST" });
   reviewRequests = () => this.request<ReviewRequest[]>("/review-requests");
   approveReview = (requestId: number, note?: string) => this.request<{ task_id: number; status: string; review_status: string }>(`/review-requests/${requestId}/approve`, { method: "POST", body: JSON.stringify({ note: note || null }) });

@@ -84,6 +84,10 @@ from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.delivery.outbox import create_conversation_summary_event
+from app.modules.workflow.lifecycle.budget_extension import (
+    WAITING_MESSAGE,
+    wait_for_budget,
+)
 from app.modules.workflow.lifecycle.coverage import (
     TaskCoveragePoint,
     coverage_by_point,
@@ -107,6 +111,7 @@ from app.modules.workflow.lifecycle.execution import (
     retry_resume_node,
     task_execution_exhaustion_reason,
     transition_execution,
+    wrap_up_reason,
 )
 from app.modules.workflow.lifecycle.explanation import (
     UNFINISHED_STATUSES,
@@ -117,6 +122,7 @@ from app.modules.workflow.lifecycle.publication import (
     approved_decision,
     decide_completion,
 )
+from app.modules.workflow.lifecycle.recovery import RETRY_BUDGET_INSUFFICIENT
 from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
 from app.modules.workflow.models import (
     AnalysisTask,
@@ -553,6 +559,19 @@ def _is_interruption(exc: Exception) -> bool:
     return isinstance(exc, SoftTimeLimitExceeded) or is_transient_database_error(exc)
 
 
+def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
+    """Read again, as a resumed graph does: a mark made since the checkpoint must
+    still show in the report and hold it for review."""
+    if record.company_id is None or record.data_source_id is None:
+        return state
+    return {
+        **state,
+        "suspected_data": open_suspicions(
+            db, company_id=record.company_id, data_source_id=record.data_source_id
+        ),
+    }
+
+
 def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     """W0-4: on a budget, time or model service stop, publish the last reviewed
     result, or (W0-5) the data a mixed question already has.
@@ -596,13 +615,9 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     terminal = {**(state.get("terminal_result") or {}), "reason": reason}
     state = {**state, "terminal_result": terminal}
     try:
-        if record.company_id is not None and record.data_source_id is not None:
-            # Read again, as a resumed graph does: a mark made since the checkpoint
-            # must still show in the report and hold it for review.
-            state["suspected_data"] = open_suspicions(
-                db, company_id=record.company_id, data_source_id=record.data_source_id
-            )
-        _save_workflow_result(db, record, execution, state)
+        _save_workflow_result(
+            db, record, execution, _with_open_suspicions(db, record, state)
+        )
     except Exception as exc:
         if _is_interruption(exc):
             raise
@@ -610,6 +625,73 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
         db.rollback()
         return False
     return True
+
+
+def _wait_for_budget(db, execution: ClaimedExecution, reason: str) -> bool:
+    """W4-3 (#341): True when the task now waits for its user to add budget."""
+    record = wait_for_budget(db, execution=execution, reason=reason)
+    if record is None:
+        return False
+    record.duration_ms = _duration_ms(db, record)
+    # Not waiting_user: that is a question the user's next message answers, and
+    # this notice must not reach the Planner as one (history_messages).
+    _sync_assistant_message(db, record, status="incomplete", content=WAITING_MESSAGE)
+    db.commit()
+    return True
+
+
+def _finish_budget_exhausted(db, execution: ClaimedExecution) -> None:
+    """End a task without model budget: publish what it kept, or incomplete."""
+    if _publish_kept_result(db, execution, "model_budget_exhausted"):
+        return
+    exhausted_result_data: dict[str, Any] = {
+        "type": "model_budget_exhausted",
+        "error_code": ModelBudgetExceeded.code,
+        "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
+        "answer_result": {
+            "kind": "cannot_answer",
+            "reason_code": "model_budget_exhausted",
+        },
+    }
+    current_task = db.get(AnalysisTask, execution.attempt.task_id)
+    explanation, lease_lost = _explain_for_wrap_up(
+        db,
+        task=current_task,
+        attempt=execution.attempt,
+        status="incomplete",
+        error_type=ModelBudgetExceeded.code,
+        result_data=exhausted_result_data,
+    )
+    if lease_lost:
+        return
+    if explanation is not None:
+        exhausted_result_data["unfinished_explanation"] = explanation
+    record = transition_execution(
+        db,
+        attempt=execution.attempt,
+        # Decision 42 step 2a-1: nothing reviewed was kept, so incomplete.
+        task_status="incomplete",
+        stage="completed",
+        attempt_status="incomplete",
+        error_type=ModelBudgetExceeded.code,
+        error_message="模型调用预算已耗尽，未继续生成或修复内容。",
+        recovery_instruction="model_budget_exhausted_stop",
+        next_node=None,
+    )
+    if record is None:
+        return
+    keep_extracted_state(db, task=record)
+    record.duration_ms = _duration_ms(db, record)
+    # W0-4: nothing reviewed was kept, so do not say it was.
+    record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
+    record.result_data = exhausted_result_data
+    _sync_assistant_message(
+        db,
+        record,
+        status="incomplete",
+        content=record.result_summary,
+    )
+    db.commit()
 
 
 def _record_lease_lost(db, attempt, operation: str) -> None:
@@ -1313,6 +1395,24 @@ def process_analysis_task(self, task_id: int):
             logger.info("Task %s published approved report draft", task_id)
             return
 
+        if (stopped_by := wrap_up_reason(record)) is not None:
+            # W4-3 (#341): the user ended the wait.  No node runs again: the same
+            # endings as without the wait, also when a crash repeats this.
+            finished = (
+                finished_workflow_state(
+                    db, task_id=record.id, excluding_attempt_id=execution.attempt.id
+                )
+                if stopped_by == RETRY_BUDGET_INSUFFICIENT
+                else None
+            )
+            if finished is not None:
+                _save_workflow_result(
+                    db, record, execution, _with_open_suspicions(db, record, finished)
+                )
+            else:
+                _finish_budget_exhausted(db, execution)
+            return
+
         if execution.exhausted is not None:
             _finish_exhausted(
                 db, execution, (*execution.exhausted, "task_budget_exhausted")
@@ -1468,6 +1568,13 @@ def process_analysis_task(self, task_id: int):
         if _stop_if_cancelled(db, record):
             return
 
+        if workflow_result.get(
+            "loop_stop_reason"
+        ) == RETRY_BUDGET_INSUFFICIENT and _wait_for_budget(
+            db, execution, RETRY_BUDGET_INSUFFICIENT
+        ):
+            return
+
         _save_workflow_result(db, record, execution, workflow_result)
         db.refresh(record)
         logger.info("Task %s completed through LangGraph", task_id)
@@ -1524,56 +1631,10 @@ def process_analysis_task(self, task_id: int):
         db.expire_all()
         if execution is None:
             return
-        if _publish_kept_result(db, execution, "model_budget_exhausted"):
+        # Only its own budget: adding to that does not lift a monthly cap.
+        if exc.layer == "task" and _wait_for_budget(db, execution, exc.code):
             return
-        exhausted_result_data: dict[str, Any] = {
-            "type": "model_budget_exhausted",
-            "error_code": exc.code,
-            "limitation": "模型调用预算已耗尽，未继续生成或修复内容。",
-            "answer_result": {
-                "kind": "cannot_answer",
-                "reason_code": "model_budget_exhausted",
-            },
-        }
-        current_task = db.get(AnalysisTask, execution.attempt.task_id)
-        explanation, lease_lost = _explain_for_wrap_up(
-            db,
-            task=current_task,
-            attempt=execution.attempt,
-            status="incomplete",
-            error_type=exc.code,
-            result_data=exhausted_result_data,
-        )
-        if lease_lost:
-            return
-        if explanation is not None:
-            exhausted_result_data["unfinished_explanation"] = explanation
-        record = transition_execution(
-            db,
-            attempt=execution.attempt,
-            # Decision 42 step 2a-1: nothing reviewed was kept, so incomplete.
-            task_status="incomplete",
-            stage="completed",
-            attempt_status="incomplete",
-            error_type=exc.code,
-            error_message="模型调用预算已耗尽，未继续生成或修复内容。",
-            recovery_instruction="model_budget_exhausted_stop",
-            next_node=None,
-        )
-        if record is None:
-            return
-        keep_extracted_state(db, task=record)
-        record.duration_ms = _duration_ms(db, record)
-        # W0-4: nothing reviewed was kept, so do not say it was.
-        record.result_summary = "模型调用预算已耗尽，本次没有可发布的结果。"
-        record.result_data = exhausted_result_data
-        _sync_assistant_message(
-            db,
-            record,
-            status="incomplete",
-            content=record.result_summary,
-        )
-        db.commit()
+        _finish_budget_exhausted(db, execution)
         return
     except SoftTimeLimitExceeded:
         # Before `except Exception`: Celery's soft limit subclasses Exception.

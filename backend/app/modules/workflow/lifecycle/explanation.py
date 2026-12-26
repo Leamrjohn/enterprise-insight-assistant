@@ -38,6 +38,7 @@ from app.modules.runtime.model_governance import (
     ModelCallCancelled,
     model_call_scope,
     model_context_scope,
+    segment_after_attempt,
 )
 from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
@@ -466,7 +467,9 @@ def build_task_unfinished_explanation(
     if remaining_wall_seconds is None:
         try:
             spent = (
-                execution_wall_seconds(db, task_id=task.id)
+                execution_wall_seconds(
+                    db, task_id=task.id, after_attempt_id=segment_after_attempt(budget)
+                )
                 if hasattr(db, "query")
                 else 0.0
             )

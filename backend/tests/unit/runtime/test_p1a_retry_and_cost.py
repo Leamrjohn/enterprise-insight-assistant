@@ -503,7 +503,11 @@ def test_approved_task_after_long_human_review_wait_is_not_killed_by_wall_limit(
 
         # Even without review_publish_only flag, 6h review wait is NOT counted.
         task_requeued = SimpleNamespace(
-            id=1, attempt_count=1, started_at=t0, result_data={}
+            id=1,
+            attempt_count=1,
+            started_at=t0,
+            result_data={},
+            model_budget_snapshot={},
         )
         assert (
             task_execution_exhaustion_reason(
@@ -550,7 +554,13 @@ def test_expired_attempt_caps_wall_time_at_lease_expiry_not_late_recovery_now(
             now=late_recovery_now,  # type: ignore[arg-type]
         ) == pytest.approx(120.0)
 
-        task = SimpleNamespace(id=1, attempt_count=1, started_at=t0, result_data={})
+        task = SimpleNamespace(
+            id=1,
+            attempt_count=1,
+            started_at=t0,
+            result_data={},
+            model_budget_snapshot={},
+        )
         assert (
             task_execution_exhaustion_reason(
                 db,
@@ -576,7 +586,11 @@ def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
             [(t0, t0 + timedelta(seconds=10), t0 + timedelta(seconds=120), "failed")]
         )
         task_max_attempts = SimpleNamespace(
-            id=2, attempt_count=4, started_at=t0, result_data={}
+            id=2,
+            attempt_count=4,
+            started_at=t0,
+            result_data={},
+            model_budget_snapshot={},
         )
         reason = task_execution_exhaustion_reason(
             db_short,
@@ -609,7 +623,11 @@ def test_task_exhaustion_triggers_on_attempts_or_cumulative_wall_time(
             ]
         )
         task_wall_exceeded = SimpleNamespace(
-            id=3, attempt_count=3, started_at=t0, result_data={}
+            id=3,
+            attempt_count=3,
+            started_at=t0,
+            result_data={},
+            model_budget_snapshot={},
         )
         reason2 = task_execution_exhaustion_reason(
             db_long,

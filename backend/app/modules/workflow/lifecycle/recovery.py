@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 RecoveryMode = Literal["retry_node", "rerun_downstream"]
+# The router wanted another round, but the task's budget could not pay for one.
+RETRY_BUDGET_INSUFFICIENT = "retry_budget_insufficient"
 
 
 class RecoveryDecision(BaseModel):
