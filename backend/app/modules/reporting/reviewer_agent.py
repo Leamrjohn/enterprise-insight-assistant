@@ -38,6 +38,7 @@ from app.modules.reporting.inference import (
     inferences_for_review,
 )
 from app.modules.reporting.numeric_validation import validate_numbers
+from app.modules.reporting.object_check import misplaced_figures
 from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.qualification import resolve_references
 from app.modules.reporting.schema_validation import validate_schema
@@ -135,15 +136,26 @@ def _validate_final_answer(
     # W2-3: sentences code computed are taken out whole.  Their numbers never join
     # the values an answer may use, or a share of 5.8% would vouch for a made-up 6%.
     checked = answer.replace(searched, "") if searched else answer
-    for item in stated_rows(build_data_evidence(data_result)):
-        for sentence in item.derived:
-            checked = checked.replace(sentence, " ")
+    data_evidence = build_data_evidence(data_result)
+    stated = stated_rows(data_evidence)
+    derived = [sentence for item in stated for sentence in item.derived]
+    for sentence in derived:
+        checked = checked.replace(sentence, " ")
     numbers_valid, number_errors = validate_numbers(
         checked,
         data_result,
         knowledge_evidences=knowledge_evidences,
         asked=asked,
     )
+    # #340: not the rows as _format_data_result writes them; code copied those.
+    written = checked
+    for item in stated:
+        if item.rows:
+            written = written.replace(f"）：{'；'.join(item.rows)}", " ")
+    passages = [str(item.get("content") or "") for item in knowledge_evidences]
+    misplaced = misplaced_figures(written, data_evidence, [*derived, *passages])
+    numbers_valid = numbers_valid and not misplaced
+    number_errors = [*number_errors, *misplaced]
     if citation_required:
         citations_valid, invalid_citation_ids = (
             citation_validator(
