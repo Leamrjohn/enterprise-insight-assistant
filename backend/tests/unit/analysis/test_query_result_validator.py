@@ -610,6 +610,9 @@ def test_a_star_over_subqueries_and_ctes_keeps_the_order_of_the_text(sql, column
         (f"k k2, {TOTAL_BY_G} JOIN h USING (g)", "g g s d", (1, 2, None, "x")),
         # A real table's columns are unknown here: found by name.
         (f"{TOTAL}, regions r, w", "s code id d", (None, "a", 1, "x")),
+        # Even when it has a column of the same name, on either side.
+        (f"{TOTAL}, regions r", "s s", (None, 7)),
+        (f"regions r, {TOTAL}, w", "s s id d", (7, None, 1, "x")),
     ],
 )
 def test_a_blank_total_under_a_star_is_still_rejected(sql, columns, row):
