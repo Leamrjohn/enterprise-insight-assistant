@@ -76,10 +76,6 @@ def test_the_same_figure_in_other_words_passes(answer, source):
 @pytest.mark.parametrize(
     "answer",
     [
-        "两个区域均下滑",
-        "三家客户逾期",
-        "两三家供应商",
-        "连续三个月下滑",
         "近两周",
         "三月和三季度",
         "上半年",

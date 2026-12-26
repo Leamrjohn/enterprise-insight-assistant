@@ -366,17 +366,17 @@ def numbers_backed_by(text: str, sources: list[str]) -> bool:
     """Whether every number in the text appears in one of the source texts."""
     values = [value for source in sources for value in _source_values(source)]
     return digits_backed_by(text, sources) and not _unbacked_figures(
-        CITATION_PATTERN.sub("", text), values, sources
+        CITATION_PATTERN.sub("", text), values, sources, []
     )
 
 
 def _unbacked_figures(
-    text: str, values: list[_Source], source_texts: list[str]
+    text: str, values: list[_Source], documents: list[str], evidences: list[dict]
 ) -> list[str]:
     # chinese_figures builds on this module
     from app.modules.reporting.chinese_figures import unbacked_figures
 
-    return unbacked_figures(text, values, source_texts)
+    return unbacked_figures(text, values, documents, evidences)
 
 
 def validate_numbers(
@@ -436,9 +436,8 @@ def _check_numbers(
             document_values if number.unit == "千" else source_values,
         )
     ]
-    cells = [str(evidence.get("rows") or "") for evidence in evidences]
     mismatches += [
         f"答案提及 {figure}，但数据源中未找到相符的数值"
-        for figure in _unbacked_figures(text, source_values, [*documents, *cells])
+        for figure in _unbacked_figures(text, source_values, documents, evidences)
     ]
     return not mismatches, mismatches
