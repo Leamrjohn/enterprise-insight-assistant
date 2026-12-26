@@ -114,14 +114,14 @@ class _Generator:
         return self.candidate
 
 
-def _fixed(sql, tool, feedback=None):
+def _fixed(sql, tool, feedback=None, review=True):
     agent = DataAgent(
         sql_generator=_Generator(sql),
         tools=Toolset.of(tool),
         semantic_reviewer=_Reviewer(),
     )
     agent._snapshot_catalog = CATALOG
-    context = {"semantic_review_enabled": True}
+    context = {"semantic_review_enabled": review}
     if feedback:
         context["feedback"] = feedback
     return agent.run(AgentInput(question=QUESTION, user_id=1, context=context)).evidence
@@ -140,7 +140,7 @@ def _replayed(sql, tool):
     )
 
 
-def _model_chosen(sql, tool):
+def _model_chosen(sql, tool, review=True):
     agent = ToolCallingDataAgent(
         gateway=_Gateway(sql),
         # A refused loop falls back to the fixed route, never to a real model.
@@ -152,12 +152,12 @@ def _model_chosen(sql, tool):
     agent._snapshot_catalog = CATALOG
     return agent.run(
         AgentInput(
-            question=QUESTION, user_id=1, context={"semantic_review_enabled": True}
+            question=QUESTION, user_id=1, context={"semantic_review_enabled": review}
         )
     ).evidence
 
 
-def _loop(sql, tool, monkeypatch):
+def _loop(sql, tool, monkeypatch, review=True):
     one_round = get_settings().model_copy(update={"action_loop_max_rounds": 1})
     monkeypatch.setattr(
         "app.modules.analysis.action_loop.runtime_settings", lambda: one_round
@@ -176,7 +176,7 @@ def _loop(sql, tool, monkeypatch):
             company_id=3,
             document_ids=[],
             document_titles=[],
-            semantic_review_enabled=True,
+            semantic_review_enabled=review,
         )
         .data_evidences
     )
@@ -374,3 +374,18 @@ def test_the_sql_review_is_told_only_when_switched_on(monkeypatch):
     assert "口径未登记" not in prompts[0]
     assert prompts[1].startswith(prompts[0])
     assert "口径未登记" in prompts[1]
+
+
+@pytest.mark.parametrize("route", ["fixed", "model_chosen", "loop"])
+@pytest.mark.parametrize("review", [True, False])
+def test_sql_that_cannot_be_tokenized_never_runs(monkeypatch, route, review):
+    monkeypatch.setitem(CONTRACT, "metric_definition_ref", "revenue/v1")
+    run = {
+        "fixed": lambda sql, tool: _fixed(sql, tool, review=review),
+        "model_chosen": lambda sql, tool: _model_chosen(sql, tool, review=review),
+        "loop": lambda sql, tool: _loop(sql, tool, monkeypatch, review=review),
+    }[route]
+    tool = _Sql()
+    run("SELECT 'a", tool)
+
+    assert tool.seen == []

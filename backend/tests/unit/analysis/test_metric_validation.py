@@ -2084,3 +2084,4 @@ def test_unclosed_text_is_refused_not_raised(sql: str, reference: str) -> None:
     assert assessment.status == "irrelevant"
     assert not assessment.usable
     assert assessment.reason == "无法从候选 SQL 提取指标血缘。"
+    assert assessment.unreadable
