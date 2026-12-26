@@ -290,15 +290,8 @@ def _row_values(evidence: dict) -> list[_Source]:
     return values
 
 
-def _display_matches_source(
-    number: _Number,
-    source_values: list[_Source],
-) -> bool:
-    """Exact values or the rounding implied by the displayed digits and unit."""
-    exponent = number.shown.as_tuple().exponent
-    if number.scale is None or not isinstance(exponent, int):
-        return False
-    precision = Decimal(1).scaleb(exponent)
+def _candidates(number: _Number, source_values: list[_Source]) -> list[Decimal]:
+    """The source values of the same kind, in percent where the number is one."""
     candidates: list[Decimal] = []
     for source in source_values:
         value = source.value
@@ -314,7 +307,19 @@ def _display_matches_source(
             candidates.append(value)
         elif not source.measure and abs(value) <= 1:
             candidates.append(value * 100)
-    for candidate in candidates:
+    return candidates
+
+
+def _display_matches_source(
+    number: _Number,
+    source_values: list[_Source],
+) -> bool:
+    """Exact values or the rounding implied by the displayed digits and unit."""
+    exponent = number.shown.as_tuple().exponent
+    if number.scale is None or not isinstance(exponent, int):
+        return False
+    precision = Decimal(1).scaleb(exponent)
+    for candidate in _candidates(number, source_values):
         in_display_units = candidate / number.scale
         if in_display_units == number.shown:
             return True
@@ -348,13 +353,30 @@ def _without_trusted_evidence_labels(answer: str, data_result: dict | None) -> s
     return sanitized
 
 
-def numbers_backed_by(text: str, sources: list[str]) -> bool:
-    """Whether every number in the text appears in one of the source texts."""
+def digits_backed_by(text: str, sources: list[str]) -> bool:
+    """``numbers_backed_by`` for the numbers written in digits alone."""
     values = [value for source in sources for value in _source_values(source)]
     return all(
         _display_matches_source(number, values)
         for number in _read_numbers(CITATION_PATTERN.sub("", text))
     )
+
+
+def numbers_backed_by(text: str, sources: list[str]) -> bool:
+    """Whether every number in the text appears in one of the source texts."""
+    values = [value for source in sources for value in _source_values(source)]
+    return digits_backed_by(text, sources) and not _unbacked_figures(
+        CITATION_PATTERN.sub("", text), values, sources
+    )
+
+
+def _unbacked_figures(
+    text: str, values: list[_Source], source_texts: list[str]
+) -> list[str]:
+    # chinese_figures builds on this module
+    from app.modules.reporting.chinese_figures import unbacked_figures
+
+    return unbacked_figures(text, values, source_texts)
 
 
 def validate_numbers(
@@ -389,20 +411,17 @@ def _check_numbers(
     text: str, data_result: dict | None, documents: list[str]
 ) -> tuple[bool, list[str]]:
     answer_numbers = _read_numbers(text)
-    if not answer_numbers:
-        return True, []
-
-    source_values = [
-        value
+    evidences = [
+        evidence
         for evidence in (data_result or {}).get("evidence", [])
         if isinstance(evidence, dict)
-        for value in _row_values(evidence)
     ]
+    source_values = [value for evidence in evidences for value in _row_values(evidence)]
     document_values = [
         value for document in documents for value in _source_values(document)
     ]
     source_values.extend(document_values)
-    if not source_values:
+    if answer_numbers and not source_values:
         return False, ["数据源中没有数值，无法校验答案中的数字"]
 
     mismatches = [
@@ -416,5 +435,10 @@ def _check_numbers(
             # quoted from documents (提前-3).
             document_values if number.unit == "千" else source_values,
         )
+    ]
+    cells = [str(evidence.get("rows") or "") for evidence in evidences]
+    mismatches += [
+        f"答案提及 {figure}，但数据源中未找到相符的数值"
+        for figure in _unbacked_figures(text, source_values, [*documents, *cells])
     ]
     return not mismatches, mismatches

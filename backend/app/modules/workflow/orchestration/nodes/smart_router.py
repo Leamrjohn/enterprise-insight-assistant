@@ -166,7 +166,8 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
         existing_terminal = state.get("terminal_result") or {}
         if reason in BLOCKED_RETRY_REASONS:
             # This round was rejected; never let it publish as completed.
-            # Data that asked for a repair is insufficient evidence; a failed
+            # Data that asked for a repair, or a data or document side that could
+            # not be retried behind an answer, is insufficient evidence; a failed
             # validation keeps its outcome and decide_completion makes it partial.
             # Without any answer the outcome below is failed, as decide_completion says.
             existing_terminal = {
@@ -174,7 +175,15 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
                 "reason": reason,
                 "rejected_by": rejected_by,
             }
-            if rejected_by.startswith("data"):
+            if rejected_by.startswith("data") or (
+                state.get("final_answer")
+                and rejected_by
+                in {
+                    "retryable_data_failure",
+                    "retryable_knowledge_failure",
+                    "knowledge_repairable_error",
+                }
+            ):
                 existing_terminal["outcome"] = "insufficient_evidence"
         outcome = existing_terminal.get("outcome") or (
             "insufficient_evidence"
