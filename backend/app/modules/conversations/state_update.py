@@ -7,6 +7,7 @@ before it changes the state.  Pure functions, no database.
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Iterable
 from typing import Protocol
 
@@ -30,6 +31,18 @@ MAX_QUOTE_CHARS = 200
 # from, so that merge_states can tell what is newer.  A constraint names its own
 # source message.  Code reads this key, no prompt does.
 CLOCK_KEY = "clock"
+# #266: inside the clock, the messages the extractor has read.  A message without
+# an entry (its extraction failed, its task was cancelled) counts as unread.
+READ_KEY = "read"
+
+# Words people use when a request should keep applying to what follows.
+STANDING_CONSTRAINT = re.compile(
+    r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
+)
+# Those that say so by themselves; "只看" may be about one question only.
+_LASTING = re.compile(r"一律|默认|以后|后面都|接下来都|都按")
+# Before each such word and after punctuation: one message may hold several requests.
+_REQUESTS = re.compile(rf"(?={STANDING_CONSTRAINT.pattern})|(?<=[，。；！？,;!?\n])")
 
 # Why an item was dropped; kept with its index so shadow mode can report it.
 UNKNOWN_DIMENSION = "unknown_dimension"
@@ -136,6 +149,91 @@ def apply_update(
     return new_state, rejected
 
 
+def mark_read(
+    state: dict,
+    updates: list[dict],
+    rejected: list[dict],
+    current: Message,
+    *,
+    history: Iterable[Message] = (),
+) -> dict:
+    """#266: ``state`` with what the extractor took from each message it quoted.
+
+    ``updates`` and ``rejected`` are those of the ``apply_update`` that made
+    ``state``, after an extraction that did not fail.  ``texts`` are the values a
+    message gave; ``done`` says the whole message was read and nothing in it was
+    turned down.  Only messages the standing-constraint scan can find are kept.
+    """
+    # Turned down because a newer message decides the dimension: still dealt with.
+    refused = {r["index"] for r in rejected if r["reason"] != OLDER_THAN_CURRENT}
+    texts: dict[int, set[str]] = {current.id: set()}
+    for index, update in enumerate(updates):
+        if index not in refused and update["op"] != "clear":
+            texts.setdefault(update["source_message_id"], set()).add(update["value"])
+    scanned = {
+        m.id for m in (*history, current) if STANDING_CONSTRAINT.search(m.content or "")
+    }
+    read = {
+        str(message_id): {
+            "texts": sorted(found),
+            "done": message_id == current.id and not refused,
+        }
+        for message_id, found in texts.items()
+        if message_id in scanned
+    }
+    return _with_read(state, read)
+
+
+def _with_read(state: dict, read: dict) -> dict:
+    """``state`` with ``read`` added to what it already knows of each message."""
+    clock = state.get(CLOCK_KEY, {})
+    merged = dict(clock.get(READ_KEY, {}))
+    for message_id, entry in read.items():
+        known = merged.get(message_id, {"texts": [], "done": False})
+        merged[message_id] = {
+            "texts": sorted({*known["texts"], *entry["texts"]}),
+            "done": known["done"] or entry["done"],
+        }
+    if merged == clock.get(READ_KEY, {}):
+        return state
+    return {**state, CLOCK_KEY: {**clock, READ_KEY: merged}}
+
+
+def still_standing(state: dict, message_id: int, content: str) -> str:
+    """#266: what of a standing request ``state`` does not hold; "" if nothing.
+
+    In the user's own words, only left out: a request the state took is dropped
+    even if withdrawn since, so it cannot come back.
+    shortcut: two requests after one such word ("只看华东和已交付订单") go together
+    when the extractor took only one; let it report free-text requests if that
+    costs answers.
+    """
+    entry = state.get(CLOCK_KEY, {}).get(READ_KEY, {}).get(str(message_id))
+    if entry is None:
+        return content
+    if entry["done"] and not _LASTING.search(content):
+        return ""
+    if not entry["texts"]:
+        return content
+    taken = [
+        found.span()
+        for text in entry["texts"]
+        for found in re.finditer(re.escape(text), content)
+    ]
+    kept, end = [], 0
+    for part in _REQUESTS.split(content):
+        start, end = end, end + len(part)
+        if not any(a < end and start < b for a, b in taken):
+            kept.append(part)
+    return "".join(kept) if any(_asks_something(part) for part in kept) else ""
+
+
+def _asks_something(part: str) -> bool:
+    """Whether more than the word itself is there: not the "以后" of "以后只看华东"."""
+    rest, words = STANDING_CONSTRAINT.subn("", part)
+    return bool(words) and len(re.findall(r"\w", rest)) >= 2
+
+
 def _said_at(state: dict, dimension: str) -> tuple[int, bool]:
     """The message that last set or withdrew the dimension, and whether it withdrew."""
     held = state["constraints"].get(dimension)
@@ -184,7 +282,7 @@ def merge_states(current: dict, mine: dict) -> dict:
     Each dimension, and the subject, goes to the side whose message is newer, so
     the order in which the tasks finish does not matter.  Within one message a
     withdrawal wins; two values quoted from it are equally new, and the saved one
-    stays.
+    stays.  What either side has read counts as read (#266).
     """
     merged = copy.deepcopy(current)
     for dimension in DIMENSIONS:
@@ -200,4 +298,4 @@ def merge_states(current: dict, mine: dict) -> dict:
             merged.setdefault(CLOCK_KEY, {})[dimension] = mine[CLOCK_KEY][dimension]
     if _subject_from(mine) > _subject_from(current):
         merged = with_subject_of(merged, mine)
-    return merged
+    return _with_read(merged, mine.get(CLOCK_KEY, {}).get(READ_KEY, {}))
