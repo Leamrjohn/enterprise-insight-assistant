@@ -995,12 +995,13 @@ def test_reviewer_node_returns_retryable_outcome_without_revealing_error(
     ],
 )
 def test_each_reviewer_failure_has_its_own_code_and_still_fails(
-    state, error_code, stop_reason
+    state, error_code, stop_reason, caplog
 ) -> None:
     state = {"question": "销售额", "user_id": 1, **state}
     state |= workflow_nodes.reviewer_node(state)
 
     assert state["reviewer_outcome"]["error_code"] == error_code
+    assert error_code in [getattr(r, "error_code", None) for r in caplog.records]
     assert state["reviewer_outcome"]["status"] == "failed"
     assert state["reviewer_outcome"]["retry_hint"] == "stop"
     assert state["final_answer"] is None
