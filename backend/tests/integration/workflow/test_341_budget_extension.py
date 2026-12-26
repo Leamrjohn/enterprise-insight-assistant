@@ -146,6 +146,18 @@ def test_switched_off_a_spent_budget_ends_the_task_as_before(chat, switch) -> No
         assert ended.choose("extend") == 409
 
 
+def test_a_new_message_does_not_end_the_wait_for_budget(chat) -> None:
+    """#262 completes a task whose question was answered; this one asked none."""
+    asked = chat()
+    asked.work(ROUTER_STOP)
+
+    _send(asked.client, asked.db, asked.conversation_id, "回款是多少？")
+
+    asked.db.expire_all()
+    assert asked.task.status == "waiting_user"
+    assert asked.choose("extend") == 202
+
+
 def test_more_budget_goes_on_from_the_checkpoint_of_the_same_task(
     chat, monkeypatch
 ) -> None:

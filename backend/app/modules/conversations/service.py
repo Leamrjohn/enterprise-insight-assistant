@@ -12,11 +12,7 @@ from app.modules.analysis.planner.planning import (
     build_planning_system_prompt,
     planner_context,
 )
-from app.modules.conversations.models import (
-    WAITING_FOR_USER,
-    Conversation,
-    ConversationMessage,
-)
+from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.conversations.repository import (
     create_conversation,
     create_message,
@@ -67,6 +63,7 @@ from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.repository import (
     BudgetApproval,
     cancel_task,
+    close_answered_questions,
     create_task,
     extend_task_budget,
     get_task_by_id,
@@ -383,6 +380,12 @@ def create_conversation_task_service(
             input_artifact_version_ids=selected_artifact_version_ids,
             request_id=request_id,
         )
+        for answered in close_answered_questions(
+            db, conversation_id=conversation.id, answer_message_id=user_message.id
+        ):
+            question = get_assistant_message_by_task_id(db, task_id=answered.id)
+            if question is not None:
+                question.status = answered.status
         outbox_event = create_analysis_task_event(db, task_id=task.id)
         assistant_message = create_message(
             db,
@@ -795,13 +798,14 @@ STANDING_CONSTRAINT = re.compile(
 
 
 def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | None:
-    """What the system's question still lacks, when that question is unanswered.
+    """What the system's question still lacks, when no task used an answer to it.
 
     A failed or cancelled task did not use the user's answer, so it is skipped;
-    any other later task means the question was already dealt with.
+    any other later task means the question was already dealt with.  Only a
+    question back has missing fields, and it keeps them once answered (#262).
     """
     latest = (
-        db.query(AnalysisTask.status, AnalysisTask.clarification_missing_fields)
+        db.query(AnalysisTask.clarification_missing_fields)
         .filter(
             AnalysisTask.conversation_id == conversation_id,
             AnalysisTask.status.not_in(("failed", "cancelled")),
@@ -809,9 +813,7 @@ def _pending_missing_fields(db: Session, conversation_id: int) -> list[str] | No
         .order_by(AnalysisTask.id.desc())
         .first()
     )
-    if latest is None or latest.status not in WAITING_FOR_USER:
-        return None
-    return latest.clarification_missing_fields
+    return latest.clarification_missing_fields if latest else None
 
 
 def _state_tracked_since(db: Session, conversation_id: int) -> int | None:
