@@ -5,6 +5,12 @@
     "variables": [],
     "sha256": "21ef137caa20dce98a03e89e350c5233a1a27a33972a446a540512b08d97ca70"
   },
+  "planner.system_complete_history": {
+    "version": "1.0.0",
+    "file": "planner/system_complete_history.md",
+    "variables": [],
+    "sha256": "a77614859648de872318b4d5fc643d513c5a967077af34cd2dcdf4ad5d28d83c"
+  },
   "knowledge.answer_system": {
     "version": "1.0.0",
     "file": "knowledge/answer_system.md",

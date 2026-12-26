@@ -44,3 +44,6 @@ class FeatureFlags(ConfigDomain):
     metric_gate_relaxed_enabled: bool = False
     # Whether an unfinished task shows what was done, why it stopped and what to do (W4-4).
     unfinished_explanation_enabled: bool = False
+    # Whether history is cut by tokens alone and, when every message left out is in the
+    # summary, the Planner is told nothing is missing (issue #302).
+    complete_history_window_enabled: bool = False

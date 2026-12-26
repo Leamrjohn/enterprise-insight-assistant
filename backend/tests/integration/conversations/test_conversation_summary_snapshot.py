@@ -140,3 +140,60 @@ def test_the_systems_own_question_is_in_the_history(
 
     shown = [m["content"] for m in task.context_snapshot["messages"]]
     assert "请问要看哪个地区？" in shown
+
+
+@pytest.mark.parametrize(
+    "covered, mode, promised",
+    [(20, "enforce", True), (3, "enforce", False), (20, "shadow", False)],
+)
+def test_a_complete_history_is_promised_only_with_a_summary_that_reaches_it(
+    client: TestClient,
+    db_session: Session,
+    test_user: User,
+    monkeypatch,
+    covered: int,
+    mode: str,
+    promised: bool,
+) -> None:
+    """#302: otherwise the task gets exactly what it gets with the switch off."""
+    monkeypatch.setattr(get_settings(), "conversation_summary_mode", mode)
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    ids = _history(db_session, conversation.id, 24)
+    for message in db_session.query(ConversationMessage).filter(
+        ConversationMessage.id.in_(ids)
+    ):
+        message.content = f"{message.content}：" + "华东区销售额" * 15
+    summary = empty_summary()
+    summary["items"] = [{"text": "最早问过华东", "source_message_ids": [ids[0]]}]
+    summary["covered_through"] = summary["complete_through"] = ids[covered - 1]
+    set_tenant_scope(db_session, conversation.company_id)
+    assert save_summary(
+        db_session,
+        conversation_id=conversation.id,
+        company_id=conversation.company_id,
+        summary=summary,
+        expected_version=0,
+    )
+    monkeypatch.setattr(get_settings(), "complete_history_window_enabled", True)
+    task, _ = _send(client, db_session, conversation.id, "8月销售额是多少？")
+    context = task.context_snapshot
+
+    assert context[SUMMARY_SNAPSHOT_KEY]["items"] == ["最早问过华东"]
+    assert context.get("history_complete", False) is promised
+    assert ("history_truncated" in context) is not promised
+    shown = [m["id"] for m in context["messages"]]
+    if promised:
+        assert all(i in shown or i <= ids[covered - 1] for i in ids)
+    else:
+        assert context["version"] == "2.0"
+        assert set(shown) <= set(ids[-8:])
+
+
+def test_a_new_conversation_starts_with_a_complete_history(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "complete_history_window_enabled", True)
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    task, _ = _send(client, db_session, conversation.id, "8月销售额是多少？")
+    assert task.context_snapshot["history_complete"] is True
+    assert task.context_snapshot["messages"] == []

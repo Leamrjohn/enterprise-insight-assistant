@@ -9,8 +9,13 @@ from dataclasses import dataclass
 
 from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.planner.facts import mentions_time
+from app.modules.conversations.service import (
+    MAX_CONTEXT_MESSAGES,
+    STANDING_CONSTRAINT,
+)
 from app.modules.conversations.state import DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
+from app.modules.runtime.context.compressors import incomplete_history
 from app.modules.workflow.orchestration.state import WorkflowState
 
 _FROZEN_KEYS = frozenset({DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY, SUMMARY_SNAPSHOT_KEY})
@@ -24,7 +29,7 @@ def _conversation(state: WorkflowState) -> dict | None:
     Regex constraints said before the state started tracking (history imported,
     or older than the mode) are not in the state, so they stay beside it.
     """
-    context = state.get("conversation_context")
+    context = _checked_completeness(state.get("conversation_context"))
     if not context or not _FROZEN_KEYS.intersection(context):
         return context
     # A snapshot frozen before this field existed: the state saw everything.
@@ -44,6 +49,20 @@ def _conversation(state: WorkflowState) -> dict | None:
             context["standing_constraints"] = untracked
         context["conversation_state"] = extracted
     return context
+
+
+def _checked_completeness(context: dict | None) -> dict | None:
+    """#302: a retry keeps its history but not its switches; without the switch or
+    the summary the promise made at creation no longer holds."""
+    if not context or not context.get("history_complete"):
+        return context
+    settings = runtime_settings()
+    summarized = bool((context.get(SUMMARY_SNAPSHOT_KEY) or {}).get("items"))
+    if settings.complete_history_window_enabled and (
+        not summarized or settings.conversation_summary_mode == "enforce"
+    ):
+        return context
+    return incomplete_history(context, truncated=summarized)
 
 
 def _history_summary(state: WorkflowState) -> list[str] | None:
@@ -84,8 +103,17 @@ def remembers_a_period(state: WorkflowState) -> bool:
     conversation_state = (
         state.get("conversation_state") or context.get("conversation_state") or {}
     )
+    said = list(context.get("standing_constraints") or [])
+    if context.get("history_complete"):
+        # #302: requests that a window of the last few messages would have left
+        # out, and so listed as standing constraints, still count.
+        said += [
+            m
+            for m in context["messages"][:-MAX_CONTEXT_MESSAGES]
+            if m["role"] == "user" and STANDING_CONSTRAINT.search(m["content"])
+        ]
     return "period" in (conversation_state.get("constraints") or {}) or any(
         # "以后只看华东" says when the rule starts, not which data to read.
         mentions_time(item["content"].replace("以后", "").replace("今后", ""))
-        for item in context.get("standing_constraints") or []
+        for item in said
     )
