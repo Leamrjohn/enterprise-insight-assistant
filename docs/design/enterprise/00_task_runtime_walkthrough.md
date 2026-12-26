@@ -200,7 +200,7 @@ persist_report_memory 主题键(12|delivered_revenue|华北区|2025-08)，TTL 30
 | SQL 校验不过 | `validate_sql` | CALLER → 修复一次 | 无感知或失败 |
 | 权限被收回 | 流水线第 4 步 | DENIED，停止 | 无权限 |
 | 用户取消 | 流水线第 3 步或预占 | TASK_STOP，已有审计保留，不再写结果 | 已取消 |
-| Worker 崩溃 | 心跳停止 → 租约到期 | Beat 回收，新 Worker 从检查点继续；未结算调用标 `unknown` | 变慢，结果不变 |
+| Worker 崩溃 | 心跳停止 → 租约到期 | Beat 回收，新 Worker 从检查点继续；未结算调用标 `unknown`；崩溃的那次在总时长里只算到最后一次心跳后一个间隔（40 秒），等租约到期的时间不算 | 变慢，结果不变 |
 | 同一步让 Worker 中断两次 | 每步开始前先写 `stage_started`（带步骤身份，如 `data_node#1`），做完写 `node_observation`；回收时“有开始、没结果”记一条 `step_interrupted`，同一步满 2 条就停 | 不再重跑，走正常校验发布已保留的结果，原因 `step_interrupted_twice`；没有可发布的就失败，错误类型 `StepInterruptedTwice` | 部分回答或失败，可手动重试 |
 | 崩溃前模型已答过 | 同一步重跑时，按“任务 + 步骤 + 请求内容”算出的幂等键找上一次尝试的答案 | 直接用，不再调用、不占预算，记 `model_output_reused`；只在上一次是崩溃时用，上一次是失败就重新问 | 更快，不重复花钱 |
 | 旧 Worker 复活 | 条件更新 0 行 | 不写入任何内容 | 无感知 |
