@@ -1,6 +1,9 @@
 from app.core.exceptions import TaskCapacityAdmissionError
 from app.core.settings import get_settings
-from app.modules.workflow.lifecycle.capacity import require_task_capacity
+from app.modules.workflow.lifecycle.capacity import (
+    read_volume_available_bytes,
+    require_task_capacity,
+)
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from redis import Redis
@@ -71,3 +74,11 @@ def check_task_capacity() -> str:
     except TaskCapacityAdmissionError:
         return "unavailable"
     return "ok"
+
+
+def database_volume_available_bytes() -> int | None:
+    """Free bytes on the platform database volume, None when no signal is set up."""
+    settings = get_settings()
+    if not settings.analysis_task_capacity_admission_enabled:
+        return None
+    return read_volume_available_bytes(settings)

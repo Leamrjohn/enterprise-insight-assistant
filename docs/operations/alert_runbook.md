@@ -38,3 +38,33 @@
 - 影响：无法统计账单情况，以及影响项目优化
 - 第一步：查最近 1 小时的模型调用超时和租约过期。
 - 确认恢复：近 1 小时新增的 unknown 账单回到 5 条以内，告警自动消失。
+
+## database-disk-low
+- 现象：平台库数据卷剩余空间不到 2 GiB，持续 5 分钟。
+- 影响：写满后数据库停止写入；剩余低于准入下限（默认 512 MiB）时新任务会被拒绝。
+- 第一步：运行 `docker system df -v`（只读）看哪个卷在变大。不要用 `prune` 或删除卷。
+- 确认恢复：剩余空间回到 2 GiB 以上。
+
+## database-volume-signal-down
+- 现象：导出器读不到 `capacity-signal` 的剩余空间。
+- 影响：磁盘告警失效；任务准入读的是同一个信号，新任务可能被拒绝。
+- 第一步：看 `capacity-signal` 和 `agent-metrics-exporter-1` 日志的最后 40 行。
+- 确认恢复：`agent_db_volume_up` 回到 1。
+
+## transaction-id-age-high
+- 现象：最老的未冻结事务号年龄超过 5 亿。
+- 影响：接近约 21 亿时数据库会拒绝写入。
+- 第一步：用管理员账号查 `pg_stat_activity` 里开了很久的事务，以及 `pg_database` 各库的 `age(datfrozenxid)`。
+- 确认恢复：年龄回落到 2 亿左右以下。
+
+## autovacuum-overdue
+- 现象：平台库有表的死行数远超自动清理的触发线，持续 1 小时。
+- 影响：表变大、查询变慢。
+- 第一步：用管理员账号查 `pg_stat_user_tables` 的 `n_dead_tup`、`last_autovacuum`，再查有没有长事务挡着清理。
+- 确认恢复：超标表数回到 0。
+
+## checkpoint-overdue
+- 现象：超过 15 分钟没有完成 checkpoint（把内存数据落盘的动作），但数据库一直在写。
+- 影响：WAL 日志堆积占磁盘，崩溃后恢复变慢。
+- 第一步：查磁盘余量和 `agent-platform-postgres` 日志里 `checkpoint` 的行。
+- 确认恢复：`agent_db_checkpoint_age_seconds` 回到几分钟以内。

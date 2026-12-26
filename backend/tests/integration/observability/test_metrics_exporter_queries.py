@@ -28,6 +28,10 @@ def test_collector_reads_the_schema(engine, tmp_path):
         "agent_leases_expired",
         "agent_tasks_stranded",
         "agent_reserved_billing_stale",
+        "agent_db_xid_age",
+        "agent_db_autovacuum_overdue_tables",
+        "agent_db_checkpoint_age_seconds",
+        "agent_db_wal_since_checkpoint_bytes",
     } <= set(families)
 
 
