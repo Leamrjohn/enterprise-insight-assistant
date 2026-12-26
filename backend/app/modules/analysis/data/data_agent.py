@@ -27,7 +27,7 @@ from app.modules.analysis.data.template_matching import (
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
 from app.modules.analysis.planner.planner_decision import EvaluationScope
-from app.modules.analysis.tool_protocol import Tool, Toolset
+from app.modules.analysis.tool_protocol import Tool, ToolOutput, Toolset
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
@@ -47,6 +47,13 @@ class _ColumnRepair:
     reason: str
     attempts: dict[str, Any]
     first_attempt: int
+    previous_result: ToolOutput
+
+
+# Refusals that never read the data, so the same SQL gets them again: the validator with
+# the task's fixed catalog, and PostgreSQL's GROUP BY check.  Not sql_statement_rejected,
+# which includes errors a changed row can end, such as a division by zero.
+_SAME_SQL_SAME_REFUSAL = frozenset({"sql_validation_error", "sql_semantic_error"})
 
 
 def _max_data_attempts() -> int:
@@ -231,7 +238,10 @@ class DataAgent(Agent):
             "sql_attempts": 0,
         }
         first_attempt = 0
+        # #318: the last SQL whose result running it again cannot change.
+        settled: tuple[str, ToolOutput] | None = None
         if repair is not None:
+            settled = (repair.previous_sql, repair.previous_result)
             repair_reason = "result_columns_missing"
             repair_detail = repair.reason
             previous_sql = repair.previous_sql
@@ -463,8 +473,18 @@ class DataAgent(Agent):
                     ],
                 )
 
-            attempts["sql_attempts"] += 1
-            result = self._tools.call("sql_query", {"sql": candidate.sql})
+            # shortcut: identical text only, a re-spaced copy still runs; compare SQL
+            # tokens if that turns out to be common.
+            if settled is not None and candidate.sql == settled[0]:
+                result = settled[1]
+                _record_rejection(
+                    attempts, candidate, "sql_repeated", result.error or ""
+                )
+            else:
+                attempts["sql_attempts"] += 1
+                result = self._tools.call("sql_query", {"sql": candidate.sql})
+                if result.error_code in _SAME_SQL_SAME_REFUSAL:
+                    settled = (candidate.sql, result)
 
             if result.success:
                 columns = result.data.get("columns") if result.data else []
@@ -523,6 +543,7 @@ class DataAgent(Agent):
                                 reason=assessment.reason,
                                 attempts=attempts,
                                 first_attempt=attempt_index + 1,
+                                previous_result=result,
                             ),
                         )
                     return failed
