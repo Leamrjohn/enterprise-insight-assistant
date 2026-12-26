@@ -5,7 +5,6 @@ plan.requested_output_mode / analysis_depth alignment, and static fallback."""
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -49,6 +48,8 @@ CATALOG = SnapshotCatalog(
         "customers": frozenset({"id", "region_code", "tier"}),
     },
     joins=frozenset({("sales_orders", "customer_id", "customers", "id")}),
+    # As in the business database; #270: a blank total proves "no records" only then.
+    not_null_columns=frozenset({("sales_orders", "total_amount")}),
 )
 
 
@@ -462,9 +463,7 @@ def test_the_loop_does_not_keep_a_stored_nan_as_no_records():
         tools=Toolset.of(
             _FakeTool("sql_query", lambda _p: ToolOutput(success=True, data=blank))
         ),
-        snapshot_catalog=replace(
-            CATALOG, not_null_columns=frozenset({("sales_orders", "total_amount")})
-        ),
+        snapshot_catalog=CATALOG,
         gateway=gateway,
         sleep=lambda _s: None,
     ).run(
@@ -494,9 +493,7 @@ def test_a_confirmed_empty_result_the_loop_hands_over_is_not_a_fact(monkeypatch)
     )
     outcome = ActionLoopAgent(
         tools=Toolset.of(sql_tool),
-        snapshot_catalog=replace(
-            CATALOG, not_null_columns=frozenset({("sales_orders", "total_amount")})
-        ),
+        snapshot_catalog=CATALOG,
         gateway=_ScriptedGateway(
             [ToolChatResponse(None, (ToolCall("c1", "run_sql", json.dumps(args)),))]
         ),
