@@ -159,6 +159,18 @@ describe("ReportView render mode (P0.5)", () => {
     );
     expect(screen.getByText(note.stopped)).toBeTruthy();
     expect(screen.queryByText(/后端尚未返回|请检查数据源快照/)).toBeNull();
+    // Inside a live region a screen reader would read all five parts in one go (#325).
+    expect(screen.getByText(note.stopped).closest('[role="alert"], [role="status"], [aria-live]')).toBeNull();
+  });
+
+  it("still announces that a task failed, with the hint when there is no explanation (#325)", () => {
+    const failed = task({ status: "failed", report: null, error_message: "分析超时。", assistant_content: null });
+    const { rerender } = render(<ReportView report={null} task={failed} />);
+    expect(screen.getByRole("alert").textContent).toContain("分析超时。");
+    expect(screen.getByRole("alert").textContent).toContain("请检查数据源快照");
+
+    rerender(<ReportView report={null} task={{ ...failed, unfinished_explanation: note }} />);
+    expect(screen.getByRole("alert").textContent).toContain("分析超时。");
   });
 
   it("keeps the old hint when there is no explanation", () => {
@@ -175,6 +187,6 @@ describe("ReportView render mode (P0.5)", () => {
     })} />);
 
     expect(screen.getByRole("heading", { name: "报告未发布" })).toBeTruthy();
-    expect(screen.getByText(/驳回理由：证据不足。/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("驳回理由：证据不足。");
   });
 });
