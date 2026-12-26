@@ -326,8 +326,12 @@ def run_tool_loop(
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     cancel_check: Callable[[], bool] | None = None,
+    on_text: Callable[[str], str | None] | None = None,
 ) -> LoopResult:
-    """Run until a handler finishes, the model stops, or a code-held limit is hit."""
+    """Run until a handler finishes, the model stops, or a code-held limit is hit.
+
+    ``on_text`` may answer a reply without tool calls with a request to go on.
+    """
     chosen_specs = policy.specs if policy is not None else tuple(specs)
     limits = (policy.limits if policy is not None else limits) or LoopLimits()
     by_name = {spec.name: spec for spec in chosen_specs}
@@ -349,6 +353,14 @@ def run_tool_loop(
     store = ToolResultStore()
     compacted: set[str] = set()
     tool_names: dict[str, str] = {}
+    draft: str | None = None  # a text reply whose follow-up has no answer yet
+
+    def stop_with(reason: StopReason, detail: str | None = None) -> LoopResult:
+        # A follow-up nobody answered changes nothing: the text was the end.
+        result.stop_reason = reason if draft is None else "answered_in_text"
+        result.limit_detail = detail if draft is None else None
+        result.text = draft
+        return result
 
     def read_result(args: BaseModel) -> ToolReply:
         # The loop parsed the call with READ_RESULT's own input model.
@@ -367,8 +379,7 @@ def run_tool_loop(
             result.stop_reason = "cancelled"
             return result
         if clock() > deadline:
-            result.limit_detail = "wall_time"
-            return result
+            return stop_with("limit_reached", "wall_time")
         condensed = condense_messages(
             messages,
             policy=limits.context,
@@ -386,8 +397,7 @@ def run_tool_loop(
                 "Tool loop context over budget",
                 extra={"policy": limits.context.version, "tokens": condensed.tokens},
             )
-            result.stop_reason = "context_budget"
-            return result
+            return stop_with("context_budget")
         if (
             limits.max_total_tokens is not None
             and result.total_tokens + condensed.tokens > limits.max_total_tokens
@@ -400,30 +410,40 @@ def run_tool_loop(
                     "max_total_tokens": limits.max_total_tokens,
                 },
             )
-            result.stop_reason = "token_budget_exceeded"
-            result.limit_detail = "max_total_tokens"
-            return result
+            return stop_with("token_budget_exceeded", "max_total_tokens")
         result.rounds += 1
         try:
             with model_context_scope(condensed.manifest):
                 response = _call_model(gateway, messages, tools, limits, sleep)
         except ToolCallingUnsupportedError:
             logger.info("Gateway does not support tool calling; stopping loop")
-            result.stop_reason = "tool_calling_unsupported"
-            return result
+            return stop_with("tool_calling_unsupported")
+        except ModelBudgetExceeded:
+            if draft is None:
+                raise
+            return stop_with("answered_in_text")
         except (RetryableModelError, PermanentModelError) as error:
             logger.warning(
                 "Tool loop model call failed", extra={"error": type(error).__name__}
             )
-            result.stop_reason = (
+            return stop_with(
                 "model_retryable_error"
                 if isinstance(error, RetryableModelError)
                 else "model_error"
             )
-            return result
+        draft = None
         assistant_message = response.assistant_message()
         result.total_tokens += condensed.tokens + count_tokens(assistant_message)
         if not response.tool_calls:
+            if on_text and response.text and result.rounds < limits.max_rounds:
+                request = on_text(response.text)
+                if request is not None:
+                    draft = response.text
+                    messages += [
+                        assistant_message,
+                        {"role": "user", "content": request},
+                    ]
+                    continue
             result.stop_reason = "answered_in_text"
             result.text = response.text
             return result
