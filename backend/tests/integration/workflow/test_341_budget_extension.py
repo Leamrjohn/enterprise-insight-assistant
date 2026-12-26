@@ -170,7 +170,11 @@ def test_more_budget_goes_on_from_the_checkpoint_of_the_same_task(
     assert (task.status, task.active_execution_id) == ("waiting_user", None)
     assert task.execution_attempts[0].finished_at is not None  # the Worker is free
     shown = asked.client.get(asked.url).json()
-    assert shown["budget_wait"] == {"can_extend": True, "remaining": 2}
+    assert shown["budget_wait"] == {
+        "can_extend": True,
+        "remaining": 2,
+        "approval_expires_at": None,
+    }
     assert (shown["report"], shown["can_retry"]) == (None, False)
     # The notice is no question back: the next question's history leaves it out.
     other, _ = _send(asked.client, asked.db, asked.conversation_id, "回款是多少？")

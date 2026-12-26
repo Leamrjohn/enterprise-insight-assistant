@@ -61,6 +61,7 @@ from app.modules.runtime.context.policies.planner import PLANNER
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.repository import (
+    BudgetApproval,
     cancel_task,
     close_answered_questions,
     create_task,
@@ -524,10 +525,12 @@ def resume_waiting_task_service(
     task_id: int,
     context: CurrentCompanyContext,
     extend: bool,
-) -> tuple[AnalysisTask, int] | None:
+    approval: BudgetApproval | None = None,
+) -> tuple[AnalysisTask, int | None] | None:
     """W4-3 (#341): the user's answer to a task that spent its budget: go on with
     one more budget segment, or end with what it has.  The same task is queued
-    again; returns it and its outbox event."""
+    again; returns it and its outbox event, or no event while the segment waits
+    for an admin.  With their ``approval``, ``context`` is still the user's."""
     task = get_conversation_task_service(
         db,
         conversation_id=conversation_id,
@@ -551,10 +554,15 @@ def resume_waiting_task_service(
             ),
         )
     try:
-        if extend:
-            extend_task_budget(db, task, company_id=context.company.id)
-        else:
+        if not extend:
             wrap_up_task(db, task)
+        elif not extend_task_budget(
+            db, task, company_id=context.company.id, approval=approval
+        ):
+            touch_conversation(db, conversation_id=conversation_id)
+            db.commit()
+            db.refresh(task)
+            return task, None
         assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
         if assistant_message is not None:
             assistant_message.status = "queued"

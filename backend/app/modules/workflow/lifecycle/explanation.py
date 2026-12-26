@@ -119,6 +119,11 @@ STOPS: dict[str, tuple[str, str]] = {
         _MORE_EVIDENCE,
     ),
     "model_budget_exhausted": ("本次分析的模型用量已用完，所以停止。", _NARROWER),
+    "budget_approval_rejected": ("追加预算的申请没有获批，所以停止。", _NARROWER),
+    "budget_approval_expired": (
+        "追加预算的申请到期没有人处理，所以停止。",
+        "请联系公司管理员后重新提问，或缩小问题范围。",
+    ),
     "task_deadline_exceeded": _OUT_OF_TIME,
     "TaskDeadlineExceeded": _OUT_OF_TIME,
     "task_attempts_exhausted": _NO_ATTEMPTS,

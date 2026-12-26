@@ -68,6 +68,9 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "task_attempts_exhausted": "incomplete",
     "step_interrupted_twice": "incomplete",
     "model_service_unavailable": "incomplete",
+    # The endings of workflow.lifecycle.budget_approval (#341).
+    "budget_approval_rejected": "incomplete",
+    "budget_approval_expired": "incomplete",
 }
 
 logger = logging.getLogger(__name__)

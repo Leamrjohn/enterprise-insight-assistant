@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import dataclass
 
 from app.core.config.snapshot import build_config_snapshot, config_snapshot_hash
 from app.core.exceptions import TaskAdmissionLimitError
@@ -9,9 +10,18 @@ from app.modules.conversations.models import WAITING_FOR_USER, ConversationMessa
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.runtime.model_governance import (
     BUDGET_EXTENSION_KEY,
+    ModelBudgetExceeded,
     add_budget_segment,
+    budget_extensions_left,
 )
 from app.modules.workflow.delivery.outbox import cancel_unclaimed_analysis_task_event
+from app.modules.workflow.lifecycle.budget_approval import (
+    ApprovalClosed,
+    has_expired,
+    open_approval,
+    record_step,
+    request_approval,
+)
 from app.modules.workflow.lifecycle.capacity import require_task_capacity
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.lifecycle.model_budget import configured_model_budget
@@ -216,15 +226,65 @@ def _requeue_waiting(db: Session, task: AnalysisTask, result_data: dict | None) 
     task.result_data = result_data
 
 
-def extend_task_budget(db: Session, task: AnalysisTask, *, company_id: int) -> None:
+@dataclass(frozen=True)
+class BudgetApproval:
+    """An admin's yes; ``approver_id`` is only for the audit trail."""
+
+    request_id: int
+    approver_id: int
+
+
+def extend_task_budget(
+    db: Session,
+    task: AnalysisTask,
+    *,
+    company_id: int,
+    approval: BudgetApproval | None = None,
+) -> bool:
     """W4-3 (#341): one more budget segment for a waiting task, which goes on from
-    its checkpoint.  Room in the monthly caps now is no promise for later calls."""
-    _admit_task(db, company_id=company_id, settings=get_settings())
+    its checkpoint.  Room in the monthly caps now is no promise for later calls.
+
+    False when the member's cap has no room and the task now waits for an admin,
+    whose ``approval`` lifts that cap for this segment only.
+    """
+    settings = get_settings()
+    _admit_task(db, company_id=company_id, settings=settings)
     db.refresh(task, with_for_update=True)
-    if not (task.budget_wait or {}).get("can_extend"):
-        raise ValueError("当前任务不能继续尝试，请刷新页面查看最新状态。")
-    add_budget_segment(db, task=task)
+    if approval is None:
+        if not (task.budget_wait or {}).get("can_extend"):
+            raise ValueError("当前任务不能继续尝试，请刷新页面查看最新状态。")
+        try:
+            add_budget_segment(db, task=task)
+        except ModelBudgetExceeded as exc:
+            if exc.layer != "member" or not settings.task_budget_approval_enabled:
+                raise
+            request_approval(db, task)
+            return False
+    else:
+        asked = open_approval(task)
+        if (
+            asked is None
+            or asked["id"] != approval.request_id
+            or has_expired(db, asked)
+        ):
+            raise ApprovalClosed
+        if (
+            not settings.task_budget_extension_enabled
+            or not settings.task_budget_approval_enabled
+            or budget_extensions_left(task) <= 0
+        ):
+            raise ValueError("追加预算的审批已关闭，不能批准；可以拒绝。")
+        add_budget_segment(db, task=task, approval_id=approval.request_id)
+        record_step(
+            db,
+            task,
+            "approved",
+            actor_id=approval.approver_id,
+            amount=asked["amount"],
+            request_id=approval.request_id,
+        )
     _requeue_waiting(db, task, None)
+    return True
 
 
 def wrap_up_task(db: Session, task: AnalysisTask) -> None:
@@ -233,7 +293,16 @@ def wrap_up_task(db: Session, task: AnalysisTask) -> None:
     if task.budget_wait is None:
         raise ValueError("当前任务没有在等待选择，请刷新页面查看最新状态。")
     result = task.result_data or {}
-    waiting = result[BUDGET_EXTENSION_KEY]
+    waiting = dict(result[BUDGET_EXTENSION_KEY])
+    if (asked := waiting.pop("approval", None)) is not None:
+        record_step(
+            db,
+            task,
+            "withdrawn",
+            actor_id=task.user_id,
+            amount=asked["amount"],
+            request_id=asked["id"],
+        )
     _requeue_waiting(
         db,
         task,

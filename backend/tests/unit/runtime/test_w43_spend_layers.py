@@ -311,6 +311,49 @@ def test_the_member_cap_holds_back_an_added_segment(db_session, layers) -> None:
     assert task.model_budget_snapshot == before
 
 
+def test_an_approval_lifts_the_member_cap_for_its_own_segment_only(
+    db_session, layers
+) -> None:
+    company = _company(db_session)
+    user = _member(db_session, company, cap="0.20")
+    task, attempt = _task(db_session, company, user)
+    task.model_budget_snapshot = {**task.model_budget_snapshot, "max_cost": "0.15"}
+    _spent(db_session, task, attempt, "0.15")
+    with pytest.raises(ModelBudgetExceeded, match="member monthly"):
+        add_budget_segment(db_session, task=task)
+
+    add_budget_segment(db_session, task=task, approval_id=7)
+    approved = _attempt(db_session, task)
+    _spent(db_session, task, approved, "0.10")
+    _call(db_session, task, approved)
+    # The member pays for it, and nothing else of theirs passes the cap.
+    _, by_user = company_month_spend(db_session, company_id=company.id)
+    assert by_user[user.id] > Decimal("0.25")
+    with pytest.raises(ModelBudgetExceeded, match="member monthly"):
+        _call(db_session, *_task(db_session, company, user))
+
+    # The company's cap still holds, for its calls and for another approval.
+    layers(company="0.25")
+    with pytest.raises(ModelBudgetExceeded, match="company monthly"):
+        _call(db_session, task, approved)
+    before = task.model_budget_snapshot
+    with pytest.raises(ModelBudgetExceeded, match="company monthly"):
+        add_budget_segment(db_session, task=task, approval_id=8)
+    assert task.model_budget_snapshot == before
+
+    # The next segment does not inherit the approval.
+    layers()
+    with pytest.raises(ModelBudgetExceeded, match="member monthly"):
+        add_budget_segment(db_session, task=task)
+    company_member = db_session.query(CompanyMember).filter_by(user_id=user.id).one()
+    company_member.monthly_model_max_cost = Decimal(1)
+    add_budget_segment(db_session, task=task)
+    company_member.monthly_model_max_cost = Decimal("0.20")
+    db_session.commit()
+    with pytest.raises(ModelBudgetExceeded, match="member monthly"):
+        _call(db_session, task, _attempt(db_session, task))
+
+
 def test_the_platform_cap_holds_back_an_added_segment(db_session, layers) -> None:
     layers(platform="0.000001")
     company = _company(db_session)

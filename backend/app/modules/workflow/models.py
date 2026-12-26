@@ -259,9 +259,14 @@ class AnalysisTask(Base):
         ):
             return None
         left = budget_extensions_left(self)
+        approval = (self.result_data or {})[BUDGET_EXTENSION_KEY].get("approval")
         return {
-            "can_extend": get_settings().task_budget_extension_enabled and left > 0,
+            "can_extend": get_settings().task_budget_extension_enabled
+            and left > 0
+            and approval is None,
             "remaining": left,
+            # An admin's answer to a segment over the member's cap, until then.
+            "approval_expires_at": approval["expires_at"] if approval else None,
         }
 
     @property

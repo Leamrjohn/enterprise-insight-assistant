@@ -780,10 +780,12 @@ def _enforce_company_layers(
     company_id: int,
     pending: Decimal,
     attempt_id: int | None,
+    approval_id: int | None,
 ) -> None:
     """W4-3: the company's cap, then the member's inside it (same lock).
 
     ``attempt_id`` is None for a budget segment that no execution has started.
+    ``approval_id`` is set when an admin let this segment pass the member's cap.
     """
     own_limit, default_limit, member_limit = (
         db.query(
@@ -808,7 +810,7 @@ def _enforce_company_layers(
         own_limit=own_limit,
     )
     limit = default_limit if member_limit is None else member_limit
-    if limit is None:
+    if limit is None or approval_id is not None:
         return
     if attempt_id is not None and limit > 0:
         start = segment_after_attempt(task.model_budget_snapshot)
@@ -854,6 +856,17 @@ def segment_after_attempt(budget: Mapping[str, Any] | None) -> int:
     return added["after_attempts"][-1] if added else 0
 
 
+def segment_approval(budget: Mapping[str, Any] | None) -> int | None:
+    """W4-3 (#341): the request that let the current segment pass its member's cap."""
+    return ((budget or {}).get(BUDGET_EXTENSION_KEY) or {}).get("approval_id")
+
+
+def segment_cost(budget: Mapping[str, Any]) -> Decimal:
+    """What one more budget segment may cost at most: the task's original budget."""
+    added = budget.get(BUDGET_EXTENSION_KEY)
+    return Decimal(str((added["model"] if added else budget)["max_cost"]))
+
+
 def segment_attempts(task: AnalysisTask) -> int:
     """How many attempts the current budget segment has had."""
     added = (task.model_budget_snapshot or {}).get(BUDGET_EXTENSION_KEY)
@@ -865,9 +878,14 @@ def budget_extensions_left(task: AnalysisTask) -> int:
     return MAX_BUDGET_EXTENSIONS - (len(added["after_attempts"]) if added else 0)
 
 
-def add_budget_segment(db: Session, *, task: AnalysisTask) -> None:
+def add_budget_segment(
+    db: Session, *, task: AnalysisTask, approval_id: int | None = None
+) -> None:
     """W4-3 (#341): add one more of the task's original budget, or refuse with
     ModelBudgetExceeded when a monthly cap has no room for all of it.
+
+    ``approval_id``: the approved request that lifts the member's cap, and no
+    other, for this segment only.
 
     The caller holds the task's row lock.  Nothing is set aside: every call is
     still checked against the monthly caps, so parallel segments cannot overspend,
@@ -881,12 +899,17 @@ def add_budget_segment(db: Session, *, task: AnalysisTask) -> None:
         "tools": tools,
         "after_attempts": [],
     }
-    cost = Decimal(str(added["model"]["max_cost"]))
+    cost = segment_cost(budget)
     company_id = task.company_id
     # Before any change to the task: a platform refusal commits.
     if company_id is not None and get_settings().model_spend_layers_enabled:
         _enforce_company_layers(
-            db, task=task, company_id=company_id, pending=cost, attempt_id=None
+            db,
+            task=task,
+            company_id=company_id,
+            pending=cost,
+            attempt_id=None,
+            approval_id=approval_id,
         )
         _enforce_platform_monthly_budget(db, company_id=company_id, pending=cost)
     elif company_id is not None:
@@ -910,6 +933,8 @@ def add_budget_segment(db: Session, *, task: AnalysisTask) -> None:
             **added,
             "after_attempts": [*added["after_attempts"], last_attempt],
             "attempts_before": task.attempt_count,
+            # Written each time, so no segment inherits the one before's.
+            "approval_id": approval_id,
         },
     }
     task.tool_budget_snapshot = {
@@ -1150,6 +1175,7 @@ def reserve_model_call(
             company_id=company_id,
             pending=reserved_cost or Decimal(0),
             attempt_id=scope.attempt.id,
+            approval_id=segment_approval(budget),
         )
     elif charge_kind == "provider_model" and isinstance(company_id, int):
         _enforce_company_monthly_budget(
