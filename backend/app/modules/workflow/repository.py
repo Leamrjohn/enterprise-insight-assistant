@@ -5,6 +5,7 @@ from app.core.exceptions import TaskAdmissionLimitError
 from app.core.settings import get_settings
 from app.core.tracing import current_traceparent
 from app.db.clock import database_now
+from app.modules.conversations.models import WAITING_FOR_USER, ConversationMessage
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
 from app.modules.runtime.model_governance import (
     BUDGET_EXTENSION_KEY,
@@ -21,7 +22,7 @@ from app.modules.workflow.models import (
     AnalysisTaskDocument,
     AnalysisTaskInputArtifactVersion,
 )
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 _INFLIGHT_TASK_STATUSES = ("queued", "running", "retrying")
@@ -238,6 +239,43 @@ def wrap_up_task(db: Session, task: AnalysisTask) -> None:
         task,
         {**result, BUDGET_EXTENSION_KEY: {**waiting, "wrap_up": True}},
     )
+
+
+def close_answered_questions(
+    db: Session, *, conversation_id: int, answer_message_id: int
+) -> list[AnalysisTask]:
+    """#262: complete the tasks whose question back this user message answers.
+
+    Those are the ones asked since the user's previous message.  Older ones were
+    already answered before this existed, and their rows are left as they are.
+    """
+    previous_message_at = (
+        select(func.max(ConversationMessage.created_at))
+        .where(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.role == "user",
+            ConversationMessage.id < answer_message_id,
+        )
+        .scalar_subquery()
+    )
+    tasks = (
+        db.query(AnalysisTask)
+        .filter(
+            AnalysisTask.conversation_id == conversation_id,
+            AnalysisTask.status.in_(WAITING_FOR_USER),
+            # Never set on a task that waits for budget (#341).
+            AnalysisTask.clarification_status == "waiting",
+            AnalysisTask.completed_at >= previous_message_at,
+        )
+        .order_by(AnalysisTask.id)
+        .with_for_update()
+        .all()
+    )
+    for task in tasks:
+        require_task_transition(task.status, "completed")
+        task.status = "completed"
+        task.clarification_status = "answered"
+    return tasks
 
 
 def cancel_task(db: Session, task: AnalysisTask):

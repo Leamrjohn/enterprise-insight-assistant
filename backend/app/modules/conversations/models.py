@@ -10,7 +10,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 # The task asked the user something and waits for the answer, which starts a new
-# task.  needs_clarification is the same state in rows from before waiting_user.
+# task and completes this one (#262).  needs_clarification is the same state in
+# rows from before waiting_user.
 WAITING_FOR_USER = ("waiting_user", "needs_clarification")
 
 

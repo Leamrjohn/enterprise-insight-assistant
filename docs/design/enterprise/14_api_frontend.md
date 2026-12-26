@@ -157,7 +157,7 @@ frontend/src/
 | `queued` | 排队中 | 取消 |
 | `running` | 当前阶段 | 取消 |
 | `retrying` | 系统正在恢复（不是错误） | 取消 |
-| `needs_clarification` | 具体问题 | 直接回答 |
+| `waiting_user`（旧任务是 `needs_clarification`）且 `budget_wait` 为空 | 具体问题 | 直接回答；回答会新开任务，本任务随即变为 `completed` |
 | `waiting_user` 且 `budget_wait` 有值 | 本次预算已用完 | 继续尝试、先看已有结果 |
 | `awaiting_review` | 等待审核 | 管理员可审核 |
 | `partial` | 报告 + **醒目的限制说明** | 重试、反馈 |
