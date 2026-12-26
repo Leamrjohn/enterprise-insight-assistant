@@ -39,8 +39,10 @@ _WINDOW = re.compile(r"(?:[近前后每这]|过去|未来)$")
 # 前三家客户 names a selection; 目前三家客户 counts
 _TOP = re.compile(r"(?<![目此之以先提当日天月年])前$")
 _CLAUSE = re.compile(r"[，。；：！？;:!?\n]|,(?!\d)")
-# not 与去年相比
-_AND = re.compile(r"(?<=.)[和与及].{1,16}$")
+# not 与去年相比, 华东和去年同期比
+_AND = re.compile(r"(?<=.)[和与及](?!.*(?:比|同期)).{1,16}$")
+# Lists and names are looked for this far from a count, so a long text stays fast.
+_NEAR = 2000
 # 三个区域（A、B、C）, 两个区域均下滑，分别是 A 和 B
 _NAMELY = re.compile(r"[：:（(]|分别|依次|包括|即|是|为")
 _ITEM_LINE = re.compile(r" ?(?:[-*•]|[（(]?\d{1,2}[.．、）)])")
@@ -204,13 +206,12 @@ def _cells_by_column(evidence: dict) -> dict[str, list[str]]:
     return found
 
 
-def _counts_in_results(evidences: list[dict], paragraph: str) -> set[int]:
+def _counts_in_results(results: list[dict[str, list[str]]], paragraph: str) -> set[int]:
     """How many rows, names or changes of one sign the query results hold."""
-    counts = {len(evidences)}
+    counts: set[int] = set()
     names_by_column: dict[str, set[str]] = defaultdict(set)
-    for evidence in evidences:
-        counts.add(len(evidence.get("rows") or []))
-        for column, cells in _cells_by_column(evidence).items():
+    for result in results:
+        for column, cells in result.items():
             names = [cell for cell in cells if not _PLAIN_NUMBER.fullmatch(cell)]
             names_by_column[column].update(names)
             counts.update(Counter(names).values())
@@ -266,21 +267,26 @@ def unbacked_figures(
         # 五个部门 is read below: here it would vouch for 五天.
         if item.value is not None and not item.counted
     ]
+    results = [_cells_by_column(evidence) for evidence in evidences]
+    rows = {len(evidences), *(len(item.get("rows") or []) for item in evidences)}
     cells = [
         cell
-        for evidence in evidences
-        for column, column_cells in _cells_by_column(evidence).items()
+        for result in results
+        for column, column_cells in result.items()
         if not _RATE_COLUMN.search(column)
         for cell in column_cells
     ]
     stated = _stated_counts([*documents, *cells])
 
     def counted(figure: _Figure, start: int, end: int) -> bool:
-        paragraph = text[text.rfind("\n", 0, start) + 1 :].partition("\n")[0]
+        before, after = text[max(0, start - _NEAR) : start], text[end : end + _NEAR]
+        near = before + text[start:end] + after
+        paragraph = before.rpartition("\n")[2] + after.partition("\n")[0]
         found = {
             *(n for n, kind in stated if kind in ("", _kind(figure.measure))),
-            *_counts_in_text(text, start, end),
-            *_counts_in_results(evidences, paragraph),
+            *rows,
+            *_counts_in_text(near, len(before), len(before) + end - start),
+            *_counts_in_results(results, paragraph),
         }
         return any(figure.low <= n <= figure.high for n in found)
 
