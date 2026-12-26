@@ -46,6 +46,9 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "assumptions",
     "suspected_data",
     "points",
+    # #305: not cleared for a new plan either: a replan looks elsewhere, but what the
+    # user left unsaid is still missing.  planner_node writes it on every pass.
+    "unclear",
     # W3-8: never invalidated: its attempt_id says whether it is this attempt's own.
     "data_watermark",
 )

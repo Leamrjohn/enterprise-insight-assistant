@@ -866,6 +866,9 @@ def _save_workflow_result(
     terminal_result = workflow_result.get("terminal_result")
     review_result = workflow_result.get("review_result") or {}
     raw_report = review_result.get("report")
+    analysed = (workflow_result.get("plan") or {}).get("action") == "analyze"
+    # #305: the part of the question the plan left out.
+    unclear = workflow_result.get("unclear") if analysed else None
     if isinstance(raw_report, dict):
         # T14: code, not the model, says which labelled data the report used.
         raw_report["limitations"] = [
@@ -873,6 +876,17 @@ def _save_workflow_result(
             *assumption_limitations(workflow_result.get("assumptions")),
             *all_time_limitations(workflow_result.get("data_result")),
             *_watermark_notes(db, record, execution, workflow_result),
+            *(
+                [
+                    {
+                        "code": "part_not_answered",
+                        "message": unclear["message"],
+                        "next_step": unclear["next_step"],
+                    }
+                ]
+                if unclear
+                else []
+            ),
             *(raw_report.get("limitations") or []),
             *suspected_limitations(
                 workflow_result.get("suspected_data") or [],
@@ -898,6 +912,9 @@ def _save_workflow_result(
             )
             report_rejected = True
             final_answer = REPORT_REJECTED_TEXT
+    if unclear and final_answer:
+        # Only the asker reads the answer, so it may quote the question.
+        final_answer = f"{final_answer}\n\n{unclear['ask']}"
     deterministic_validation = (
         _deterministic_validation_result(
             review_result, False if report_rejected else report is not None

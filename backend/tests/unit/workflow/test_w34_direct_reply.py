@@ -12,15 +12,20 @@ from app.modules.analysis.action_loop import ActionLoopAgent, FinishDirectArgs
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.planner import planning
-from app.modules.analysis.planner.capability import what_i_can_do
+from app.modules.analysis.planner.capability import (
+    NO_SOURCES,
+    asks_what_it_can_do,
+    what_i_can_do,
+)
 from app.modules.analysis.planner.direct_reply import (
     NOT_LOOKED_UP,
     PLAIN_REPLIES,
     states_a_figure,
+    states_a_finding,
 )
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
-from app.modules.runtime.model_governance import ModelBudgetExceeded
+from app.modules.runtime.model_governance import ModelBudgetExceeded, ModelCallCancelled
 from app.modules.workflow.lifecycle import publication
 from app.modules.workflow.orchestration import graph
 from app.modules.workflow.orchestration.nodes import planner
@@ -103,6 +108,45 @@ def test_a_figure_is_found(reply) -> None:
 )
 def test_dates_codes_and_fixed_phrases_are_no_figures(reply) -> None:
     assert not states_a_figure(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        FIGURE,
+        "华东在下降",
+        "是的，华东的销售额持续增长。",
+        "华南销售额上个月下降了",
+        "前3名是甲、乙、丙",
+        "前三大客户分别为甲、乙、丙",
+        "销售额前5名：甲、乙、丙、丁、戊",
+        "销售额最高的是华东",
+        "和华南相比，华东更高。",
+        "可以看到华东在下降",
+        "两个区域下滑",
+        "有3个客户流失",
+    ],
+)
+def test_a_conclusion_is_found_without_a_figure(reply) -> None:
+    assert states_a_finding(reply)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        PLAIN,
+        "我可以对比两个区域，或比较3个客户的销售额",
+        "您可以问：华东销售额为什么下降",
+        "可以查哪些客户的采购在减少",
+        "我可以帮您看销售额是否持续增长",
+        "比如“前3名是谁”“销售额最高的是哪个区域”",
+        "我可以查销售额下降的原因",
+        "您可以问近30天销售额前10名的客户",
+        "你好，请问想了解什么？",
+    ],
+)
+def test_questions_and_offers_are_no_conclusions(reply) -> None:
+    assert not states_a_finding(reply)
 
 
 def _direct(reply: str | None, action: str = "direct_response") -> dict:
@@ -391,3 +435,111 @@ def test_a_technical_failure_keeps_its_own_code(switch) -> None:
     outcome, _ = _loop(_reply(FIGURE), PermanentModelError("模型不可用"))
     assert (outcome.kind, outcome.terminal_outcome) == ("terminal", "failed")
     assert outcome.loop_stop_reason == "model_error"
+
+
+# --- "你能做什么" (#305) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "你能做什么",
+        "你能做什么？",
+        "你好，你能帮我做什么呢？",
+        "您可以回答哪些问题",
+        "你会什么",
+        "这个系统能查什么数据？",
+        "能帮我做些什么",
+        "你有什么功能？",
+        "介绍一下你自己",
+        "请问你可以帮我们分析什么",
+    ],
+)
+def test_a_question_about_the_assistant_is_recognised(question) -> None:
+    assert asks_what_it_can_do(question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        QUESTION,
+        "可以做什么？",  # after an analysis: what the company can do
+        "我们能做什么来减少流失",
+        "你能做什么来提升华东销售额",
+        "你能查华东8月销售额吗",
+        "你能分析什么原因导致华东下降",
+        "你好",
+        "客户有什么问题",
+    ],
+)
+def test_a_business_question_is_not(question) -> None:
+    assert not asks_what_it_can_do(question)
+
+
+def _run_graph(monkeypatch, question: str, **changes) -> tuple[dict, list[str]]:
+    """The whole graph; every node that may call a model only leaves its name."""
+    visited: list[str] = []
+    for name in ("state_extract_node", "action_loop_node", "planner_node"):
+        monkeypatch.setattr(
+            graph, name, lambda _state, name=name: visited.append(name) or {}
+        )
+    monkeypatch.setattr(graph, "workflow", graph.build_workflow().compile())
+    options = {
+        "company_id": 3,
+        "business_data_source": object(),
+        "schema_catalog": _snapshot("revenue/v1"),
+        "document_ids": [1],
+        **changes,
+    }
+    return graph.run_analysis(question, user_id=7, **options), visited
+
+
+def test_code_answers_it_without_a_model(monkeypatch, switch) -> None:
+    switch(True)
+    result, visited = _run_graph(monkeypatch, "你能做什么？")
+    assert visited == []
+    assert result["final_answer"].startswith("我能帮你：查询经营数字（如销售额")
+    assert result["terminal_result"]["outcome"] == "direct_response"
+    PlannerDecision.model_validate(result["plan"])
+    decision = publication.decide_completion(
+        final_answer=result["final_answer"],
+        terminal_outcome="direct_response",
+        review_status=None,
+        report=None,
+        company_id=3,
+    )
+    assert decision.task_status == "completed"
+
+
+def test_it_names_only_what_the_task_may_read(monkeypatch, switch) -> None:
+    switch(True)
+    only_documents, _ = _run_graph(monkeypatch, "你能做什么", business_data_source=None)
+    assert "经营数字" not in only_documents["final_answer"]
+    assert "公司资料" in only_documents["final_answer"]
+    nothing, _ = _run_graph(
+        monkeypatch, "你能做什么", business_data_source=None, document_ids=[]
+    )
+    assert nothing["final_answer"] == NO_SOURCES
+
+
+@pytest.mark.parametrize(
+    ("on", "question"), [(False, "你能做什么？"), (True, QUESTION)]
+)
+def test_everything_else_starts_where_it_did(monkeypatch, switch, on, question) -> None:
+    switch(on)
+    _result, visited = _run_graph(monkeypatch, question)
+    assert visited[0] == "state_extract_node"
+
+
+def test_a_resumed_task_goes_on_where_it_stopped(monkeypatch, switch) -> None:
+    switch(True)
+    _result, visited = _run_graph(
+        monkeypatch, "你能做什么？", resume_next_node="planner_node"
+    )
+    assert visited == ["planner_node"]
+
+
+def test_a_cancelled_task_gets_no_answer(monkeypatch, switch) -> None:
+    switch(True)
+    with pytest.raises(ModelCallCancelled):
+        _run_graph(monkeypatch, "你能做什么？", cancel_check=lambda: True)
