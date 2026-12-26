@@ -50,10 +50,12 @@ from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.repository import (
     cancel_task,
     create_task,
+    extend_task_budget,
     get_task_by_id,
     get_task_document_ids,
     get_task_input_artifact_version_ids,
     lock_for_cancel,
+    wrap_up_task,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -414,6 +416,58 @@ def cancel_conversation_task_service(
         db.commit()
         db.refresh(task)
         return task
+    except Exception:
+        db.rollback()
+        raise
+
+
+def resume_waiting_task_service(
+    db: Session,
+    *,
+    conversation_id: int,
+    task_id: int,
+    context: CurrentCompanyContext,
+    extend: bool,
+) -> tuple[AnalysisTask, int] | None:
+    """W4-3 (#341): the user's answer to a task that spent its budget: go on with
+    one more budget segment, or end with what it has.  The same task is queued
+    again; returns it and its outbox event."""
+    task = get_conversation_task_service(
+        db,
+        conversation_id=conversation_id,
+        task_id=task_id,
+        context=context,
+    )
+    if task is None:
+        return None
+    if extend:
+        # As for a retry: new model calls may read them again.
+        _require_documents_still_usable(
+            db,
+            context=context,
+            document_ids=get_task_document_ids(db, task_id=task.id),
+        )
+        _resolve_ready_owned_artifact_version_ids(
+            db,
+            context=context,
+            artifact_version_ids=get_task_input_artifact_version_ids(
+                db, task_id=task.id
+            ),
+        )
+    try:
+        if extend:
+            extend_task_budget(db, task, company_id=context.company.id)
+        else:
+            wrap_up_task(db, task)
+        assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
+        if assistant_message is not None:
+            assistant_message.status = "queued"
+            assistant_message.content = None
+        outbox_event = create_analysis_task_event(db, task_id=task.id)
+        touch_conversation(db, conversation_id=conversation_id)
+        db.commit()
+        db.refresh(task)
+        return task, outbox_event.id
     except Exception:
         db.rollback()
         raise

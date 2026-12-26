@@ -52,7 +52,16 @@ export function isWaitingForUser(status?: TaskStatus): boolean {
   return status === "waiting_user" || status === "needs_clarification";
 }
 
-export function TaskStatusBadge({ status }: { status: TaskStatus }) {
+/** The task waits for its user to add budget or end it, not for an answer (#341). */
+export const BUDGET_WAIT_LABEL = "等你决定";
+
+export function TaskStatusBadge({
+  status,
+  label,
+}: {
+  status: TaskStatus;
+  label?: string;
+}) {
   const meta = TASK_STATUS_META[status] ?? {
     icon: "•",
     label: status,
@@ -61,7 +70,7 @@ export function TaskStatusBadge({ status }: { status: TaskStatus }) {
   return (
     <span className={`v3-status-badge v3-tone-${meta.tone}`}>
       <span aria-hidden="true">{meta.icon}</span>
-      <span>{meta.label}</span>
+      <span>{label ?? meta.label}</span>
     </span>
   );
 }
@@ -162,13 +171,14 @@ export function ReportView({
   }
 
   if (isWaitingForUser(task.status)) {
+    const waitLabel = task.budget_wait ? BUDGET_WAIT_LABEL : meta.label;
     return (
       <section className="v3-report-card v3-report-clarify" role="status">
         <div className="v3-report-head">
-          <p className="v3-eyebrow-dark">{meta.label}</p>
-          <TaskStatusBadge status={task.status} />
+          <p className="v3-eyebrow-dark">{waitLabel}</p>
+          <TaskStatusBadge status={task.status} label={waitLabel} />
         </div>
-        <h3>需要补充信息后继续分析</h3>
+        <h3>{task.budget_wait ? "本次分析的预算已用完" : "需要补充信息后继续分析"}</h3>
         <p>{task.assistant_content || task.result_summary || "请根据对话区提示补充条件后继续提问。"}</p>
       </section>
     );

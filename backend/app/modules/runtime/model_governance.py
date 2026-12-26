@@ -36,7 +36,7 @@ from app.modules.workflow.audit.events import (
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
-from sqlalchemy import and_, case, func, select, text
+from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 logger = logging.getLogger(__name__)
@@ -110,11 +110,29 @@ ACTION_LOOP_NODE_NAME = "action_loop"
 ACTION_LOOP_RESERVED_DOWNSTREAM_CALLS = 3
 ACTION_LOOP_RESERVED_DOWNSTREAM_TOKENS = 4000
 
+# W4-3 (#341): how often a user may add a task's own budget once more, where the
+# frozen budget keeps it, and which limits grow.
+MAX_BUDGET_EXTENSIONS = 2
+BUDGET_EXTENSION_KEY = "budget_extension"
+_SEGMENT_KEYS = (
+    "max_calls",
+    "max_calls_per_node",
+    "max_repairs",
+    "max_total_tokens",
+    "max_cost",
+    "semantic_review_max_calls",
+)
+
 
 class ModelBudgetExceeded(RuntimeError):
     """Stable, non-retryable signal: a task has exhausted its model allowance."""
 
     code = "model_budget_exhausted"
+
+    def __init__(self, message: str, *, layer: str = "task") -> None:
+        """``layer`` is whose limit refused: task, member, company or platform."""
+        super().__init__(message)
+        self.layer = layer
 
 
 class ModelCallCancelled(RuntimeError):
@@ -667,7 +685,9 @@ def _enforce_monthly_cap(
     logger.warning(
         "model call refused by the %s monthly cost cap (company %s)", layer, company_id
     )
-    raise ModelBudgetExceeded(f"{layer} monthly model cost budget exhausted")
+    raise ModelBudgetExceeded(
+        f"{layer} monthly model cost budget exhausted", layer=layer
+    )
 
 
 def _enforce_company_monthly_budget(
@@ -693,8 +713,9 @@ def _enforce_company_monthly_budget(
     )
 
 
-def _first_paid_attempt(task_id: Any) -> Any:
-    """W4-3: the execution of a task that its member pays for.
+def _first_paid_attempt(task_id: Any, after: Any = 0, until: Any = None) -> Any:
+    """W4-3: the execution of a task that its member pays for, in the budget
+    segment of the attempts after ``after`` up to ``until``.
 
     Any later one is the system's own rerun: not counted, not held back.
     """
@@ -705,16 +726,36 @@ def _first_paid_attempt(task_id: Any) -> Any:
             paid.task_id == task_id,
             paid.charge_kind == "provider_model",
             _effective_cost(paid) > 0,
+            paid.execution_attempt_id > after,
+            *(
+                []
+                if until is None
+                else [or_(until.is_(None), paid.execution_attempt_id <= until)]
+            ),
         )
         .scalar_subquery()
     )
 
 
 def _member_calls(company_id: int) -> tuple[Any, ...]:
-    """The calls of a company that count for the member who asked."""
+    """The calls of a company that count for the member who asked: one execution
+    per budget segment, for each added segment was the member's own request."""
+    # NULL where the task has no such segment, so its comparison matches no call.
+    starts = [
+        AnalysisTask.model_budget_snapshot[
+            (BUDGET_EXTENSION_KEY, "after_attempts", index)
+        ].as_integer()
+        for index in range(MAX_BUDGET_EXTENSIONS)
+    ]
     return (
         AnalysisTask.company_id == company_id,
-        ModelCallRecord.execution_attempt_id == _first_paid_attempt(AnalysisTask.id),
+        or_(
+            *(
+                ModelCallRecord.execution_attempt_id
+                == _first_paid_attempt(AnalysisTask.id, after, until)
+                for after, until in zip([0, *starts], [*starts, None], strict=True)
+            )
+        ),
     )
 
 
@@ -733,10 +774,17 @@ def company_month_spend(
 
 
 def _enforce_company_layers(
-    scope: ModelCallScope, *, task: AnalysisTask, company_id: int, pending: Decimal
+    db: Session,
+    *,
+    task: AnalysisTask,
+    company_id: int,
+    pending: Decimal,
+    attempt_id: int | None,
 ) -> None:
-    """W4-3: the company's cap, then the member's inside it (same lock)."""
-    db = scope.db
+    """W4-3: the company's cap, then the member's inside it (same lock).
+
+    ``attempt_id`` is None for a budget segment that no execution has started.
+    """
     own_limit, default_limit, member_limit = (
         db.query(
             Company.monthly_model_max_cost,
@@ -762,9 +810,11 @@ def _enforce_company_layers(
     limit = default_limit if member_limit is None else member_limit
     if limit is None:
         return
-    paid_by = db.scalar(select(_first_paid_attempt(task.id)))
-    if limit > 0 and paid_by is not None and paid_by != scope.attempt.id:
-        return
+    if attempt_id is not None and limit > 0:
+        start = segment_after_attempt(task.model_budget_snapshot)
+        paid_by = db.scalar(select(_first_paid_attempt(task.id, start)))
+        if paid_by is not None and paid_by != attempt_id:
+            return
     _enforce_monthly_cap(
         db,
         layer="member",
@@ -793,7 +843,78 @@ def _enforce_platform_monthly_budget(
         # Some nodes carry on without this call: do not hold the lock meanwhile.
         db.commit()
         # A company may get to read this text; only the log names the platform.
-        raise ModelBudgetExceeded("monthly model cost budget exhausted") from None
+        raise ModelBudgetExceeded(
+            "monthly model cost budget exhausted", layer="platform"
+        ) from None
+
+
+def segment_after_attempt(budget: Mapping[str, Any] | None) -> int:
+    """W4-3 (#341): the last attempt before the current budget segment; 0 in the first."""
+    added = (budget or {}).get(BUDGET_EXTENSION_KEY)
+    return added["after_attempts"][-1] if added else 0
+
+
+def segment_attempts(task: AnalysisTask) -> int:
+    """How many attempts the current budget segment has had."""
+    added = (task.model_budget_snapshot or {}).get(BUDGET_EXTENSION_KEY)
+    return (task.attempt_count or 0) - (added["attempts_before"] if added else 0)
+
+
+def budget_extensions_left(task: AnalysisTask) -> int:
+    added = (task.model_budget_snapshot or {}).get(BUDGET_EXTENSION_KEY)
+    return MAX_BUDGET_EXTENSIONS - (len(added["after_attempts"]) if added else 0)
+
+
+def add_budget_segment(db: Session, *, task: AnalysisTask) -> None:
+    """W4-3 (#341): add one more of the task's original budget, or refuse with
+    ModelBudgetExceeded when a monthly cap has no room for all of it.
+
+    The caller holds the task's row lock.  Nothing is set aside: every call is
+    still checked against the monthly caps, so parallel segments cannot overspend,
+    only stop early.
+    """
+    budget = dict(task.model_budget_snapshot)
+    tools = dict(task.tool_budget_snapshot)
+    added = budget.get(BUDGET_EXTENSION_KEY) or {
+        # Not the calls a task makes once: state extraction, summary, explanation.
+        "model": {key: budget[key] for key in _SEGMENT_KEYS if key in budget},
+        "tools": tools,
+        "after_attempts": [],
+    }
+    cost = Decimal(str(added["model"]["max_cost"]))
+    company_id = task.company_id
+    # Before any change to the task: a platform refusal commits.
+    if company_id is not None and get_settings().model_spend_layers_enabled:
+        _enforce_company_layers(
+            db, task=task, company_id=company_id, pending=cost, attempt_id=None
+        )
+        _enforce_platform_monthly_budget(db, company_id=company_id, pending=cost)
+    elif company_id is not None:
+        _enforce_company_monthly_budget(
+            db, company_id=company_id, pending_reserved_cost=cost
+        )
+    last_attempt = (
+        db.query(func.max(TaskExecutionAttempt.id))
+        .filter(TaskExecutionAttempt.task_id == task.id)
+        .scalar()
+    )
+    for key, amount in added["model"].items():
+        budget[key] = (
+            format(Decimal(str(budget[key])) + cost, "f")
+            if key == "max_cost"
+            else budget[key] + amount
+        )
+    task.model_budget_snapshot = {
+        **budget,
+        BUDGET_EXTENSION_KEY: {
+            **added,
+            "after_attempts": [*added["after_attempts"], last_attempt],
+            "attempts_before": task.attempt_count,
+        },
+    }
+    task.tool_budget_snapshot = {
+        key: tools[key] + amount for key, amount in added["tools"].items()
+    }
 
 
 def _priced_cost(
@@ -1024,7 +1145,11 @@ def reserve_model_call(
     company_id = getattr(task, "company_id", None)
     if layered and isinstance(company_id, int):
         _enforce_company_layers(
-            scope, task=task, company_id=company_id, pending=reserved_cost or Decimal(0)
+            scope.db,
+            task=task,
+            company_id=company_id,
+            pending=reserved_cost or Decimal(0),
+            attempt_id=scope.attempt.id,
         )
     elif charge_kind == "provider_model" and isinstance(company_id, int):
         _enforce_company_monthly_budget(

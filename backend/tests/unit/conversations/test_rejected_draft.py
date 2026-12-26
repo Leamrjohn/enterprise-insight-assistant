@@ -34,6 +34,7 @@ def test_the_asker_sees_the_reason_but_not_an_unreviewed_draft(
         "result_summary",
         "report",
         "unfinished_explanation",
+        "budget_wait",
         "created_at",
         "updated_at",
     ]

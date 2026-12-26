@@ -57,6 +57,10 @@ COMMENTS = {
     "PLATFORM_MONTHLY_MODEL_MAX_COST": [
         "全部公司加起来的每月模型花费上限（美元）；上面的开关打开后才起作用",
     ],
+    "TASK_BUDGET_EXTENSION_ENABLED": [
+        "单任务预算用完且有进展时，是否停下来让用户选择“继续尝试”（W4-3，#341）；默认关",
+        "每次多给一份单任务预算，最多两次，所以单任务最多花到上限的 3 倍；仍受月度上限约束",
+    ],
     "RAG_RETRIEVAL_POLICY": [
         (
             "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"

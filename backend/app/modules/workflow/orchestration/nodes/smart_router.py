@@ -10,7 +10,10 @@ from app.modules.runtime.model_governance import (
     retry_round_fits,
     task_call_sizes,
 )
-from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
+from app.modules.workflow.lifecycle.recovery import (
+    RETRY_BUDGET_INSUFFICIENT,
+    recovery_decision_for_node,
+)
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
 from app.modules.workflow.orchestration.router import (
     MAX_EXTERNAL_RETRIES,
@@ -20,7 +23,6 @@ from app.modules.workflow.orchestration.router import (
 )
 from app.modules.workflow.orchestration.state import WorkflowState
 
-RETRY_BUDGET_INSUFFICIENT = "retry_budget_insufficient"
 RETRY_COUNT_EXHAUSTED = "external_retry_budget_exhausted"
 REPEATED_FAILURE = "repeated_failure"
 # A round the router wanted to retry but could not: it was rejected, so it
