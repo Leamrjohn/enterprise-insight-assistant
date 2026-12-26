@@ -19,6 +19,7 @@ from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import frozen_tier_model, reserve_model_call
 from app.modules.workflow import summary_tasks, tasks
 from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.delivery.outbox import MAX_SUMMARY_RUNS
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -306,9 +307,9 @@ def test_a_publish_requests_the_summary_only_when_it_may_run(
     )
 
 
-def test_a_crash_after_the_model_call_is_reserved_does_not_pay_twice(
-    db_session, monkeypatch
-) -> None:
+@pytest.fixture
+def dead_worker(db_session, monkeypatch):
+    """A task whose summary worker died after it reserved the model call."""
     monkeypatch.setattr(get_settings(), "conversation_summary_mode", "shadow")
     monkeypatch.setattr(summary_tasks, "SessionLocal", lambda: db_session)
     monkeypatch.setattr(db_session, "close", db_session.rollback)
@@ -325,6 +326,15 @@ def test_a_crash_after_the_model_call_is_reserved_does_not_pay_twice(
     with pytest.raises(RuntimeError):
         summary_tasks.summarize_conversation.run(task_id=task.id)
     event = db_session.query(AnalysisTaskOutboxEvent).filter_by(task_id=task.id).one()
+    call = db_session.query(ModelCallRecord).filter_by(task_id=task.id).one()
+    assert call.billing_status == "reserved"
+    return task, event, call
+
+
+def test_a_crash_after_the_model_call_is_reserved_does_not_pay_twice(
+    db_session, monkeypatch, dead_worker
+) -> None:
+    task, event, _call = dead_worker
     assert event.status == "broker_accepted"  # still open, so it is redelivered
     event.publish_lease_expires_at = database_now(db_session)
     db_session.commit()
@@ -340,6 +350,52 @@ def test_a_crash_after_the_model_call_is_reserved_does_not_pay_twice(
     assert load_summary(db_session, task.conversation_id).version == 0
     db_session.refresh(event)
     assert event.status == "worker_claimed"
+
+
+@pytest.mark.parametrize("last_run", [False, True])
+def test_the_call_a_dead_summary_worker_left_is_settled_as_unknown(
+    db_session, monkeypatch, dead_worker, last_run
+) -> None:
+    task, event, call = dead_worker
+    other = ModelCallRecord(
+        task_id=task.id,
+        execution_attempt_id=call.execution_attempt_id,
+        node_name="planner",
+        provider="test",
+        model_name="test-model",
+        billing_status="reserved",
+        result_category="reserved",
+    )
+    db_session.add(other)
+    if last_run:
+        event.payload = {**event.payload, "runs": MAX_SUMMARY_RUNS}
+    db_session.commit()
+    monkeypatch.setattr(summary_tasks, "get_model_gateway", lambda: FakeGateway([]))
+    redeliver = summary_tasks.summarize_conversation.run
+
+    # While its lease runs, the worker may still be waiting for the answer.
+    assert redeliver(task_id=task.id) == "no_event"
+    db_session.refresh(call)
+    assert call.billing_status == "reserved"
+
+    event.publish_lease_expires_at = database_now(db_session)
+    db_session.commit()
+    before = dict(task.model_budget_usage)
+    assert redeliver(task_id=task.id) == (
+        "no_event" if last_run else "model_budget_exhausted"
+    )
+    for row in (call, other, task, event):
+        db_session.refresh(row)
+    assert (call.billing_status, call.result_category, call.error_code) == (
+        "unknown",
+        "unknown",
+        "execution_lease_expired_before_settlement",
+    )
+    assert call.settled_at is not None
+    # Nothing is given back: the call may have been billed.
+    assert task.model_budget_usage == {**before, "unknown_cost_calls": 1}
+    assert other.billing_status == "reserved"  # not the summary's call
+    assert event.status == ("cancelled" if last_run else "worker_claimed")
 
 
 def test_an_empty_answer_keeps_the_old_summary_and_its_progress(db_session) -> None:

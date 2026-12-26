@@ -373,8 +373,15 @@ def claim_follow_up_event(db: Session, *, task_id: int, event_type: str) -> str 
     """Lease the task's open event of this type to this worker; None if it may not run.
 
     The event stays open until it is settled, so the publisher delivers it again
-    once the lease of a worker that died has ended.
+    once the lease of a worker that died has ended.  The model call that worker
+    was in is settled here: the task's own recovery ended with its publication.
     """
+    from app.modules.runtime.context.policies.summary import SUMMARY
+    from app.modules.runtime.model_governance import mark_interrupted_calls_unknown
+    from app.modules.workflow.models import AnalysisTask
+
+    # Task before event, as in every other claim.
+    task = db.get(AnalysisTask, task_id, with_for_update=True, populate_existing=True)
     event = db.scalar(
         select(AnalysisTaskOutboxEvent)
         .where(
@@ -387,13 +394,18 @@ def claim_follow_up_event(db: Session, *, task_id: int, event_type: str) -> str 
         .with_for_update()
     )
     now = database_now(db)
-    if event is None or (
-        event.worker_execution_id is not None
-        and event.publish_lease_expires_at is not None
-        and event.publish_lease_expires_at > now
+    if (
+        task is None
+        or event is None
+        or (
+            event.worker_execution_id is not None
+            and event.publish_lease_expires_at is not None
+            and event.publish_lease_expires_at > now
+        )
     ):
         db.rollback()
         return None
+    mark_interrupted_calls_unknown(db, task=task, now=now, node_name=SUMMARY.node)
     runs = event.payload.get("runs", 0)
     event.publish_execution_id = None
     if runs >= MAX_FOLLOW_UP_RUNS:
