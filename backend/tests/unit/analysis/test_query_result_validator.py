@@ -529,6 +529,8 @@ def test_a_blank_field_beside_an_unnamed_or_starred_total_stays_evidence(source)
     [
         ("c.sum, g.*, l.*", ("sum", "id", "sum"), (7, 3, None)),
         ("g.*, l.*, c.sum", ("id", "sum", "sum"), (3, None, 7)),
+        ("l.*, g.*", ("sum", "id", "sum"), (None, 3, 7)),
+        ("g.*, l.*", ("id", "sum", "sum"), (3, 7, None)),
     ],
 )
 def test_a_column_beside_a_star_keeps_its_place(outputs, columns, row):

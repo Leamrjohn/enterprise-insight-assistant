@@ -153,26 +153,34 @@ def _read_measures(
             return None
         if open_laterals and not _open_laterals(parsed) and not spell_out:
             return None
-        stars = [i for i, output in enumerate(parsed.selects) if output.is_star]
-        starred = spell_out and bool(stars)
-        after = len(parsed.selects) - stars[-1] - 1 if stars else 0
+        # qualify() rewrites USING, so look for it first.
+        merges = any(
+            join.args.get("using") or join.method == "NATURAL"
+            for join in parsed.find_all(exp.Join)
+        )
         if spell_out:
             _name_outputs(parsed)
         statement = qualify(
             parsed,
             dialect="postgres",
+            expand_stars=not spell_out,  # it lists tables before subqueries
             validate_qualify_columns=False,
             quote_identifiers=False,
         )
         scope = build_scope(statement)
         if not isinstance(statement, exp.Query) or scope is None:
             return None
-        if len(statement.selects) != len(columns) and not starred:
-            return None
-        if spell_out and not _spell_out_stars(scope):
+        order: dict[int, int] = {}
+        stars: list[int] = []
+        if spell_out:
+            order = {id(node): i for i, node in enumerate(statement.walk(bfs=False))}
+            if not _spell_out_stars(scope, order, merges=merges):
+                return None
+            stars = [i for i, node in enumerate(statement.selects) if node.is_star]
+        if len(statement.selects) != len(columns) and not stars:
             return None
         if open_laterals:
-            _show_outer_sources(scope, in_text_order=spell_out)
+            _show_outer_sources(scope, order)
         if spell_out:
             _find_bare_names(scope)
     except SqlglotError:
@@ -182,10 +190,11 @@ def _read_measures(
         for index, output in enumerate(statement.selects)
         if _is_measure(output, scope)
     ]
-    if starred:
-        # How many columns * returns is unknown here, but the result names them all.
-        # Outputs before the first * and after the last one keep their place.
-        end, shift = len(columns) - after, len(columns) - len(statement.selects)
+    if stars:
+        # Outputs before the first * left and after the last one keep their place.  How
+        # many columns those between return is unknown here, but the result names them.
+        shift = len(columns) - len(statement.selects)
+        end = stars[-1] + 1 + shift
         names = {
             statement.selects[index].output_name
             for index in measures
@@ -227,31 +236,39 @@ def _default_name(node: exp.Expression) -> str:
     return name if called and name.isidentifier() else "?column?"
 
 
-def _spell_out_stars(scope: Scope) -> bool:
-    """Add behind each * the columns of the subqueries it covers; it goes on standing for
-    those of real tables, which measure nothing.  False if it is in a UNION: branches
-    are matched by position, and * hides the positions.
+def _spell_out_stars(scope: Scope, order: dict[int, int], *, merges: bool) -> bool:
+    """Replace each * by the columns it covers, in the order of the text as PostgreSQL
+    does.  Those of a real table are unknown here: t.* stands for them, and they measure
+    nothing.  ``merges``: USING moves columns to the front, so no place is certain.
+    False if a UNION keeps a *: its branches are matched by position.
     """
     for inner in scope.traverse():  # inner queries first
-        if inner.union_scopes:
+        if not isinstance(inner.expression, exp.Select):
             continue
+        sources = sorted(
+            inner.selected_sources.items(), key=lambda item: order[id(item[1][0])]
+        )
         outputs: list[exp.Expression] = []
         for output in inner.expression.selects:
-            outputs.append(output)
             if not output.is_star:
+                outputs.append(output)
                 continue
-            if inner.is_union:
-                return False
-            one = output.table if isinstance(output, exp.Column) else None
-            for name, (_, source) in inner.selected_sources.items():
-                if isinstance(source, Scope) and one in (None, name):
-                    outputs += [
-                        exp.column(column, table=name)
-                        for column in source.expression.named_selects
-                        if column != "*"
-                    ]
-        if isinstance(inner.expression, exp.Select):
-            inner.expression.set("expressions", outputs)
+            covered: list[exp.Expression] = []
+            for name, (_, source) in sources:
+                if isinstance(output, exp.Column) and output.table != name:
+                    continue
+                known = isinstance(source, Scope) and isinstance(
+                    source.expression, exp.Query
+                )
+                covered += [
+                    exp.column(exp.Star() if column == "*" else column, table=name)
+                    for column in (source.expression.named_selects if known else "*")
+                ]
+            unplaced = [exp.Star()] if merges else []
+            outputs += [*unplaced, *covered, *unplaced]
+        if inner.is_union and any(output.is_star for output in outputs):
+            return False
+        inner.expression.set("expressions", outputs)
     return True
 
 
@@ -289,22 +306,24 @@ def _open_laterals(statement: exp.Expression) -> bool:
     return bool(laterals)
 
 
-def _show_outer_sources(scope: Scope, *, in_text_order: bool) -> None:
+def _show_outer_sources(scope: Scope, order: dict[int, int]) -> None:
     """Let each inner query read the FROM items to its left and those further out.
 
     Only to its left: two items that read each other would never end.
-    ``in_text_order``: sqlglot lists a parenthesised JOIN last, wherever it stands.
+    ``order``: where each node stands in the text; sqlglot lists a parenthesised JOIN
+    last, wherever it stands.  Empty: keep that.
     """
-    order = {id(node): i for i, node in enumerate(scope.expression.walk(bfs=False))}
     for inner in reversed(list(scope.traverse())):  # outer queries first
         if inner.parent is None:
             continue
-        sources = list(inner.parent.sources.items())
-        if in_text_order:
-            place = {name: order[id(node)] for name, node in inner.parent.references}
-            sources.sort(key=lambda item: place.get(item[0], -1))  # further out: first
+        place = {
+            name: order.get(id(node), -1) for name, node in inner.parent.references
+        }
         outer: dict = {}
-        for name, source in sources:
+        for name, source in sorted(
+            inner.parent.sources.items(),
+            key=lambda item: place.get(item[0], -1),  # those further out come first
+        ):
             if source is inner:
                 break
             if name not in inner.sources:
