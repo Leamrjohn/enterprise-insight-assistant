@@ -111,7 +111,10 @@ def execute_registered_readonly_query(
         return columns, _mask_sensitive_rows(rows, columns)
     except Exception as e:
         drop_values(e)
-        logger.exception("Registered business query execution failed")
+        logger.exception(
+            "Registered business query execution failed",
+            extra={"sqlstate": getattr(e, "sqlstate", None)},
+        )
         raise
     finally:
         cur.close()
@@ -167,6 +170,7 @@ def execute_readonly_sql(
             extra={
                 "sql": sql,
                 "error": str(e),
+                "sqlstate": getattr(e, "sqlstate", None),
             },
         )
         raise
