@@ -43,8 +43,8 @@ from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
+    extra_calls_fit,
     model_node_scope,
-    retry_round_fits,
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
@@ -218,8 +218,8 @@ def _replan_figure_reply(
         or "feedback" in context
         or not runtime_settings().direct_reply_check_enabled
         or not states_a_finding(plan.get("response_message"))
-        # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
-        or not retry_round_fits({"planner": 2}, 5_600)
+        # One plan and one repair; tokens as TOKENS_PER_CALL in model_governance.
+        or not extra_calls_fit({"planner": 2}, 5_600)
     ):
         return first
     try:
