@@ -400,7 +400,8 @@ def test_an_unanswered_point_makes_the_report_partial_without_its_words(both):
     assert not partial.complete
     (gap,) = partial.limitations
     assert gap.code == "point_not_answered" and "1 个要点" in gap.message
-    assert not {RETURNS, TRAVEL} & {gap.message, gap.next_step}
+    said = gap.message + gap.next_step
+    assert RETURNS not in said and TRAVEL not in said
 
 
 @pytest.mark.parametrize("answered", [True, False])
