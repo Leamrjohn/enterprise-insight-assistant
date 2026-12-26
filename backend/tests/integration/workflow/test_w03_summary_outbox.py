@@ -14,7 +14,7 @@ from app.modules.workflow import outbox_tasks, summary_tasks
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.lifecycle.execution import claim_execution
 from app.modules.workflow.models import AnalysisTask
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import text
 from tests.integration.workflow.test_summary_task import BUDGET
 from tests.integration.workflow.test_w01_w06_worker_stops import task_row  # noqa: F401
 from tests.integration.workflow.test_w04_stop_keeps_result import KEPT, REPORT
@@ -137,17 +137,27 @@ def test_a_summary_event_that_cannot_be_written_leaves_the_publication(
     assert _event(db, task) is None
 
 
-def test_a_lost_connection_while_requesting_the_summary_is_retried(
+@pytest.mark.parametrize(
+    "write",
+    [
+        "create_conversation_summary_event",
+        "persist_report_memory",  # #242
+        "append_workflow_event",  # #242: the plan rule shadow
+    ],
+)
+def test_a_lost_connection_in_an_optional_step_is_retried(
     published,
     task_row,  # noqa: F811
     monkeypatch,
+    write,
 ):
     db, run = published
 
-    def lost(*_args, **_kwargs):
-        raise OperationalError("INSERT", {}, Exception("server closed"))
+    def lost(db, *, event_type="plan_rule_shadow", **_kwargs):
+        if event_type == "plan_rule_shadow":
+            db.execute(text("select pg_terminate_backend(pg_backend_pid())"))
 
-    monkeypatch.setattr(analysis_tasks, "create_conversation_summary_event", lost)
+    monkeypatch.setattr(analysis_tasks, write, lost)
     with pytest.raises(analysis_tasks.RetryableAnalysisTaskError):
         run()
     db.expire_all()
