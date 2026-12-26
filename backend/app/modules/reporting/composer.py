@@ -29,6 +29,9 @@ from app.modules.reporting.semantic_review import EvidenceSemanticReview
 # Never a document's name: a report that cites nothing is readable by colleagues
 # who may not read that document.  The names are only in the asker's answer.
 NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
+# Issue #253: the query ran and matched nothing.  It speaks of this query only: one
+# query may serve several points, so it does not prove each of them has no records.
+NO_MATCHING_RECORDS = "经营数据已查询，本次查询范围内没有找到匹配的记录。"
 
 
 def render_evidence_purpose(purpose: object) -> str:
@@ -103,6 +106,10 @@ def compose_report(
     summary = summary_text(facts, document_findings, hypotheses, limitations)
     if data_failed and not (facts or document_findings or citations):
         summary = "本次未能取得可确认的经营数据，无法形成经营结论。"
+    if data_result.get("error_code") == "no_matching_records" and not (
+        facts or document_findings
+    ):
+        summary = NO_MATCHING_RECORDS
     if confirmed_none and route == "knowledge_only":
         summary = f"{NOT_IN_DOCUMENTS}。"
     return FinalAnalysisReport(
