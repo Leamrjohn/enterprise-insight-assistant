@@ -1,6 +1,7 @@
 """Audit A②: SQL shapes that report a different number under a registered metric."""
 
 import pytest
+from app.core.settings import get_settings
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
@@ -226,3 +227,280 @@ def test_filter_on_any_other_column_is_still_a_rewrite(condition):
         WHERE o.status = 'delivered' AND {AUGUST}
     """
     assert assess_metric_query(sql, _contract()).status != "supported"
+
+
+# Issue 311: whatever METRIC_GATE_RELAXED_ENABLED says.
+@pytest.fixture(params=[False, True], ids=["strict", "relaxed"])
+def gate(request, monkeypatch):
+    monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", request.param)
+
+
+def _beside_revenue(figure: str, scope=None, when: str = AUGUST):
+    sql = f"""
+        SELECT SUM(o.total_amount) AS revenue, {figure} AS m
+        FROM sales_orders AS o
+        WHERE o.status = 'delivered' AND {when}
+    """
+    return assess_metric_query(sql, _contract(), evaluation_scope=scope)
+
+
+@pytest.mark.parametrize(
+    "join",
+    [
+        "JOIN sales_orders p ON p.customer_id = o.customer_id",
+        "JOIN (SELECT i.order_id FROM sales_order_items i) i ON i.order_id = o.id",
+    ],
+)
+def test_a_join_that_repeats_the_orders_is_refused(gate, join):
+    sql = f"""
+        SELECT SUM(o.total_amount) AS revenue FROM sales_orders o {join}
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+    assert not assess_metric_query(sql, _contract(), catalog=CATALOG).usable
+
+
+@pytest.mark.parametrize(
+    "ratio",
+    [
+        "SUM(CASE WHEN o.subtotal > 9 THEN 1 ELSE 0 END) / COUNT(*)",
+        "ROUND(COUNT(DISTINCT o.customer_id) / COUNT(*), 4)",
+        "COUNT(DISTINCT o.customer_id) / COUNT(*) * 100",
+    ],
+)
+def test_integers_divided_beside_a_metric_are_refused(gate, ratio):
+    assessment = _beside_revenue(ratio)
+    assert not assessment.usable
+    assert "整数相除" in assessment.reason
+
+
+def test_a_conditional_count_over_a_count_is_refused(gate):
+    figure = "COUNT(o.id) FILTER (WHERE o.subtotal > 9) / COUNT(o.id) * 100"
+    assert not _beside_revenue(figure).usable
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "MAX(o.total_amount) * 1.1",
+        "MAX(o.total_amount * 1.1)",
+        "SUM(o.subtotal) * 1.1",
+        "SUM(o.subtotal) * 100",
+        "SUM(o.subtotal) / 7",
+        "AVG(o.subtotal) + 100",
+        "MAX(o.subtotal) * (1 + 0.1)",
+        "MAX(o.subtotal) * '1.1'::numeric",
+        "MAX(o.subtotal) * (SELECT 1.1)",
+        "POWER(MAX(o.subtotal), 2)",
+        "MAX(o.subtotal) % 7",
+        # A division by a constant is no ratio that x 100 may turn into a percentage.
+        "SUM(o.subtotal) / 10 * 100",
+        "SUM(o.subtotal) * 100 / 10",
+        "SUM(o.subtotal) / SUM(10) * 100",
+        # Not a rate of the same line, and a rate that is scaled itself.
+        "(MAX(o.subtotal) + 1) * 1",
+        "SUM(o.subtotal * (1 - o.discount_rate) * 1.1)",
+    ],
+)
+def test_a_figure_scaled_by_a_written_number_is_refused(gate, figure):
+    assessment = _beside_revenue(figure)
+    assert not assessment.usable
+    assert "写死的数字" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "COUNT(*) * 1.0 / NULLIF(COUNT(DISTINCT o.customer_id), 0)",
+        "SUM(o.subtotal) * 100.0 / NULLIF(SUM(o.cost), 0)",
+        "ROUND((SUM(o.subtotal) / NULLIF(SUM(o.cost), 0) - 1) * 100, 2)",
+        "1 - SUM(o.cost) / NULLIF(SUM(o.subtotal), 0)",
+        "CASE WHEN SUM(o.cost) > 0 THEN SUM(o.subtotal) / SUM(o.cost) END * 100",
+        "SUM(o.subtotal * (1 - o.discount_rate))",
+        "SUM(o.subtotal * (1 - o.discount_rate / 100.0))",
+        "MAX(o.order_date) - DATE '2025-08-01'",
+        "MIN(o.order_date) + INTERVAL '1 month'",
+        "COUNT(CASE WHEN o.subtotal > o.cost * 1.5 THEN 1 END)",
+        "MAX(o.subtotal) - MIN(o.subtotal)",
+    ],
+)
+def test_ratios_rates_and_dates_beside_a_metric_still_pass(gate, figure):
+    assessment = _beside_revenue(figure)
+    assert assessment.status == "supported", assessment.reason
+
+
+MONTHLY = f"""
+    SELECT o.customer_id, SUM(o.total_amount) AS revenue,
+        SUM(o.total_amount) / NULLIF(SUM(o.subtotal), 0) AS share
+    FROM sales_orders o WHERE o.status = 'delivered' AND {AUGUST}
+    GROUP BY o.customer_id
+"""
+
+
+@pytest.mark.parametrize(
+    ("query", "status"),
+    [
+        ("SELECT m.revenue, m.revenue * 1.1 AS x FROM m", "insufficient"),
+        ("SELECT m.revenue, m.revenue * 100 AS x FROM m", "insufficient"),
+        ("SELECT m.revenue, ROUND(m.share * 100, 2) AS x FROM m", "supported"),
+        # A threshold only picks rows.
+        ("SELECT m.revenue FROM m WHERE m.revenue > m.share * 0.1", "supported"),
+        (
+            (
+                "SELECT m.revenue FROM m WHERE m.revenue > "
+                "(SELECT AVG(m.revenue) * 1.5 FROM m)"
+            ),
+            "supported",
+        ),
+        # Which of two columns, or what lies behind *, is not proven: no ratio.
+        (
+            (
+                "SELECT m.revenue, x.share * 100 AS x FROM m JOIN "
+                "(SELECT * FROM m) x ON x.customer_id = m.customer_id"
+            ),
+            "insufficient",
+        ),
+    ],
+)
+def test_a_figure_scaled_above_the_subquery_that_computes_it(gate, query, status):
+    sql = f"WITH m AS ({MONTHLY}) {query}"
+    assert assess_metric_query(sql, _contract()).status == status
+
+
+@pytest.mark.parametrize(
+    ("figure", "status"),
+    [
+        ("SUM(o.subtotal) / MAX(r.fee) * 100", "insufficient"),
+        ("SUM(o.subtotal) * 100 / MAX(r.fee)", "insufficient"),
+        ("SUM(o.subtotal) * MAX(r.fee)", "insufficient"),
+        ("SUM(o.subtotal) + MAX(r.fee)", "insufficient"),
+        # A rate applied to every line, and a date to count from.
+        ("SUM(o.subtotal * r.fee)", "supported"),
+        ("SUM(o.subtotal * (1 - r.fee))", "supported"),
+        ("MAX(o.order_date) - MIN(r.start)", "supported"),
+    ],
+)
+def test_a_constant_named_in_a_cte_is_still_a_constant(gate, figure, status):
+    sql = f"""
+        WITH r AS (SELECT 0.13 AS fee, DATE '2025-08-01' AS start)
+        SELECT (SELECT SUM(o.total_amount) FROM sales_orders o
+                WHERE o.status = 'delivered' AND {AUGUST}) AS revenue,
+            (SELECT {figure} FROM sales_orders o CROSS JOIN r) AS m
+    """
+    assert assess_metric_query(sql, _contract(), catalog=CATALOG).status == status
+
+
+@pytest.mark.parametrize(
+    ("ctes", "status"),
+    [
+        ("r AS (SELECT 0.13 AS fee)", "insufficient"),
+        ("p AS (SELECT 0.13 AS fee), r AS (SELECT p.fee FROM p)", "insufficient"),
+        (
+            (
+                "p AS (SELECT 0.13 AS f), q AS (SELECT MAX(p.f) AS g FROM p), "
+                "r AS (SELECT x.g AS fee FROM (SELECT * FROM q) x)"
+            ),
+            "insufficient",
+        ),
+        ("p AS (SELECT 0.13 AS fee), r AS (SELECT * FROM p)", "insufficient"),
+        # Not traced, so not proven to be data.
+        ("r AS (SELECT 0.13 AS fee UNION ALL SELECT 0.2)", "insufficient"),
+        ("r AS (SELECT v.fee FROM (VALUES (0.13)) AS v(fee))", "insufficient"),
+        ("r AS (SELECT r.fee FROM r)", "insufficient"),
+        # A table's own value, however many layers it passes.
+        ("r AS (SELECT c.credit AS fee FROM customers c)", "supported"),
+        (
+            (
+                "p AS (SELECT c.* FROM customers c), "
+                "q AS (SELECT p.*, 1 AS one FROM p), r AS (SELECT * FROM q)"
+            ),
+            "supported",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "figure",
+    [
+        "MAX(o.subtotal) / MAX(r.fee) * 100",
+        "MAX(o.subtotal) * 100 / MAX(r.fee)",
+        "ROUND((MAX(o.subtotal) / MAX(r.fee) - 1) * 100.0, 2)",
+    ],
+)
+def test_a_percentage_needs_data_on_both_sides(gate, figure, ctes, status):
+    sql = f"""
+        WITH {ctes}
+        SELECT (SELECT SUM(o.total_amount) FROM sales_orders o
+                WHERE o.status = 'delivered' AND {AUGUST}) AS revenue,
+            (SELECT {figure} FROM sales_orders o CROSS JOIN r) AS m
+    """
+    assert assess_metric_query(sql, _contract()).status == status
+
+
+def test_many_layers_of_constants_are_followed_once_each(gate):
+    # Ten columns that each add up ten columns, ten layers deep: 10**10 paths.
+    names = [f"c{index}" for index in range(10)]
+    layers = ["k0 AS (SELECT " + ", ".join(f"1 AS {name}" for name in names) + ")"]
+    for depth in range(1, 11):
+        total = " + ".join(names)
+        shown = ", ".join(f"{total} AS {name}" for name in names)
+        layers.append(f"k{depth} AS (SELECT {shown} FROM k{depth - 1})")
+    sql = f"""
+        WITH {", ".join(layers)}
+        SELECT (SELECT SUM(o.total_amount) FROM sales_orders o
+                WHERE o.status = 'delivered' AND {AUGUST}) AS revenue,
+            (SELECT MAX(o.subtotal) / MAX(k10.c0) * 100
+                FROM sales_orders o CROSS JOIN k10) AS m
+    """
+    assert not assess_metric_query(sql, _contract()).usable
+
+
+def test_a_cte_that_reads_its_own_name_is_not_traced_for_ever(gate):
+    sql = f"""
+        WITH m AS (SELECT m.share, m.id FROM m)
+        SELECT SUM(o.total_amount) AS revenue, MAX(m.share * 100) AS x
+        FROM sales_orders o JOIN m ON m.id = o.customer_id
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+    assert not assess_metric_query(sql, _contract()).usable
+
+
+@pytest.mark.parametrize(
+    "scope", [{"period": "2025-08"}, {"period": "2025-08 compared_to 2025-07"}]
+)
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        "o.order_date >= DATE '{0}' AND o.order_date <= CURRENT_DATE",
+        "o.order_date >= DATE '{0}' AND o.order_date < NOW()",
+        (
+            "o.order_date >= DATE '{0}'"
+            " AND o.order_date <= DATE '2025-08-31' + INTERVAL '1 year'"
+        ),
+        "o.order_date BETWEEN DATE '{0}' AND CURRENT_DATE",
+        "o.order_date >= DATE '{0}' AND o.order_date <= o.due_date",
+        (
+            "o.order_date - INTERVAL '1 year' >= DATE '{0}'"
+            " AND o.order_date < DATE '2025-09-01'"
+        ),
+    ],
+)
+def test_an_end_that_is_not_a_written_date_is_no_end(gate, scope, bounds):
+    first = "2025-07-01" if "compared_to" in scope["period"] else "2025-08-01"
+    when = bounds.format(first)
+    assessment = _beside_revenue("COUNT(*)", scope, when)
+    assert not assessment.usable
+    assert "起止日期请直接写明" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        AUGUST,
+        "o.order_date BETWEEN '2025-08-01' AND '2025-08-31'::date",
+        "DATE_TRUNC('month', o.order_date) = DATE '2025-08-01'",
+        "TO_CHAR(o.order_date, 'YYYY-MM') = '2025-08'",
+        "o.order_date::date >= '2025-08-01' AND DATE '2025-08-31' >= o.order_date",
+    ],
+)
+def test_written_dates_still_bound_the_period(gate, when):
+    assessment = _beside_revenue("COUNT(*)", {"period": "2025-08"}, when)
+    assert assessment.status == "supported", assessment.reason
