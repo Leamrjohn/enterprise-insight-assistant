@@ -29,6 +29,9 @@ class FeatureFlags(ConfigDomain):
     report_coverage_opening_enabled: bool = True
     # Whether the Planner sees what each source can answer and splits the question.
     planner_points_enabled: bool = False
+    # Whether documents are searched once per point of a split question and the support
+    # check says which point each sentence answers (issue #299).
+    knowledge_by_point_enabled: bool = False
     # Whether a direct reply that states a figure or conclusion is planned again or
     # replaced, a declined question is told what can be asked (W3-4), and code answers
     # "你能做什么" from the sources the task may use (issue #305).

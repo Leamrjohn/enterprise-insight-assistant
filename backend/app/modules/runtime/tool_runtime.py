@@ -199,11 +199,18 @@ class ToolRuntime:
     def attempt_id(self) -> int:
         return self._attempt.id
 
-    def calls_left(self) -> int:
-        """How many more tool calls the task may make, for a call it can do without."""
+    def calls_left(self, tool_name: str | None = None) -> int:
+        """How many more tool calls the task may make, for a call it can do without.
+
+        With a name: of that tool's own allowance.
+        """
         task = self._task()
         budget = ToolBudget.model_validate(task.tool_budget_snapshot)
-        return budget.max_calls - int((task.tool_budget_usage or {}).get("calls", 0))
+        usage = task.tool_budget_usage or {}
+        if tool_name is not None:
+            used = (usage.get("calls_by_tool") or {}).get(tool_name, 0)
+            return budget.max_calls_per_tool - int(used)
+        return budget.max_calls - int(usage.get("calls", 0))
 
     def wrap(self, tool: Tool) -> RuntimeTool:
         self.gateway.register(tool)
