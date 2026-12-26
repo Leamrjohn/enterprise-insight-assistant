@@ -34,6 +34,7 @@ CLOCK_KEY = "clock"
 # #266: inside the clock, the messages the extractor has read.  A message without
 # an entry (its extraction failed, its task was cancelled) counts as unread.
 READ_KEY = "read"
+UNPLACED = -1
 
 # Words people use when a request should keep applying to what follows.
 STANDING_CONSTRAINT = re.compile(
@@ -161,8 +162,8 @@ def mark_read(
 
     ``updates`` and ``rejected`` are those of the ``apply_update`` that made
     ``state``, after an extraction that did not fail.  ``taken`` holds each value a
-    message gave and where it starts; ``done`` says the whole message was read and
-    nothing in it was turned down.  Only messages the standing-constraint scan can
+    message gave and where it starts, or UNPLACED if its quote fits several places;
+    ``done`` says the whole message was read and nothing in it was turned down.  Only messages the standing-constraint scan can
     find are kept.
     """
     # Turned down because a newer message decides the dimension: still dealt with.
@@ -176,9 +177,11 @@ def mark_read(
             update[key] for key in ("source_message_id", "quote", "value")
         )
         content = said[source_id]
-        # The scan reads the message without the blanks around it.
-        blanks = len(content) - len(content.lstrip())
-        start = content.index(quote) + quote.index(value) - blanks
+        start = UNPLACED
+        if _once(quote, content) and _once(value, quote):
+            # The scan reads the message without the blanks around it.
+            blanks = len(content) - len(content.lstrip())
+            start = content.index(quote) + quote.index(value) - blanks
         entry = read.setdefault(source_id, {"taken": [], "done": False})
         entry["taken"].append([start, value])
     return _with_read(
@@ -189,6 +192,10 @@ def mark_read(
             if STANDING_CONSTRAINT.search(said[message_id])
         },
     )
+
+
+def _once(text: str, content: str) -> bool:
+    return content.find(text) == content.rfind(text)
 
 
 def _with_read(state: dict, read: dict) -> dict:
@@ -226,9 +233,12 @@ def still_standing(state: dict, message_id: int, content: str) -> str:
     kept, end = [], 0
     for part in _REQUESTS.split(content):
         start, end = end, end + len(part)
-        if any(at < end and start < at + len(value) for at, value in entry["taken"]):
+        if any(
+            at != UNPLACED and at < end and start < at + len(value)
+            for at, value in entry["taken"]
+        ):
             continue
-        # The same value again: dropped too, unless it comes with another request.
+        # The value elsewhere, or unplaced: dropped unless another request is with it.
         rest = part
         for _, value in entry["taken"]:
             rest = rest.replace(value, "")

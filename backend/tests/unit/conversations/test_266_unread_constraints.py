@@ -59,6 +59,22 @@ def test_only_what_the_state_took_is_left_out(content, value, left):
     assert still_standing(_read(content, *updates), 1, content.strip()) == left
 
 
+@pytest.mark.parametrize(
+    ("content", "quote"),
+    [
+        # The quote, or the value in it, fits two places: which one is unknown.
+        ("只看华东的投诉；以后只看华东", "只看华东"),
+        ("以后只看华东；只看华东的投诉", "只看华东"),
+        ("以后只看华东；只看华东的投诉", "以后只看华东；只看华东的投诉"),
+        ("以后只看华东；只看华东的投诉", "华东"),
+    ],
+)
+def test_a_request_is_not_dropped_for_a_quote_that_fits_two_places(content, quote):
+    left = still_standing(_read(content, _item("华东", quote=quote)), 1, content)
+    assert "只看华东的投诉" in left
+    assert left.count("华东") == 1
+
+
 def test_a_message_without_a_successful_extraction_stays_whole():
     content = "8月只看华东是多少？"
     assert still_standing(empty_state(), 1, content) == content
