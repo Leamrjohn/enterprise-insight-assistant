@@ -160,28 +160,35 @@ def mark_read(
     """#266: ``state`` with what the extractor took from each message it quoted.
 
     ``updates`` and ``rejected`` are those of the ``apply_update`` that made
-    ``state``, after an extraction that did not fail.  ``texts`` are the values a
-    message gave; ``done`` says the whole message was read and nothing in it was
-    turned down.  Only messages the standing-constraint scan can find are kept.
+    ``state``, after an extraction that did not fail.  ``taken`` holds each value a
+    message gave and where it starts; ``done`` says the whole message was read and
+    nothing in it was turned down.  Only messages the standing-constraint scan can
+    find are kept.
     """
     # Turned down because a newer message decides the dimension: still dealt with.
     refused = {r["index"] for r in rejected if r["reason"] != OLDER_THAN_CURRENT}
-    texts: dict[int, set[str]] = {current.id: set()}
+    said = {m.id: m.content or "" for m in (*history, current)}
+    read = {current.id: {"taken": [], "done": not refused}}
     for index, update in enumerate(updates):
-        if index not in refused and update["op"] != "clear":
-            texts.setdefault(update["source_message_id"], set()).add(update["value"])
-    scanned = {
-        m.id for m in (*history, current) if STANDING_CONSTRAINT.search(m.content or "")
-    }
-    read = {
-        str(message_id): {
-            "texts": sorted(found),
-            "done": message_id == current.id and not refused,
-        }
-        for message_id, found in texts.items()
-        if message_id in scanned
-    }
-    return _with_read(state, read)
+        if index in refused or update["op"] == "clear":
+            continue
+        source_id, quote, value = (
+            update[key] for key in ("source_message_id", "quote", "value")
+        )
+        content = said[source_id]
+        # The scan reads the message without the blanks around it.
+        blanks = len(content) - len(content.lstrip())
+        start = content.index(quote) + quote.index(value) - blanks
+        entry = read.setdefault(source_id, {"taken": [], "done": False})
+        entry["taken"].append([start, value])
+    return _with_read(
+        state,
+        {
+            str(message_id): entry
+            for message_id, entry in read.items()
+            if STANDING_CONSTRAINT.search(said[message_id])
+        },
+    )
 
 
 def _with_read(state: dict, read: dict) -> dict:
@@ -189,9 +196,10 @@ def _with_read(state: dict, read: dict) -> dict:
     clock = state.get(CLOCK_KEY, {})
     merged = dict(clock.get(READ_KEY, {}))
     for message_id, entry in read.items():
-        known = merged.get(message_id, {"texts": [], "done": False})
+        known = merged.get(message_id, {"taken": [], "done": False})
+        new = [taken for taken in entry["taken"] if taken not in known["taken"]]
         merged[message_id] = {
-            "texts": sorted({*known["texts"], *entry["texts"]}),
+            "taken": sorted(known["taken"] + new),
             "done": known["done"] or entry["done"],
         }
     if merged == clock.get(READ_KEY, {}):
@@ -213,17 +221,18 @@ def still_standing(state: dict, message_id: int, content: str) -> str:
         return content
     if entry["done"] and not _LASTING.search(content):
         return ""
-    if not entry["texts"]:
+    if not entry["taken"]:
         return content
-    taken = [
-        found.span()
-        for text in entry["texts"]
-        for found in re.finditer(re.escape(text), content)
-    ]
     kept, end = [], 0
     for part in _REQUESTS.split(content):
         start, end = end, end + len(part)
-        if not any(a < end and start < b for a, b in taken):
+        if any(at < end and start < at + len(value) for at, value in entry["taken"]):
+            continue
+        # The same value again: dropped too, unless it comes with another request.
+        rest = part
+        for _, value in entry["taken"]:
+            rest = rest.replace(value, "")
+        if rest == part or _asks_something(rest):
             kept.append(part)
     return "".join(kept) if any(_asks_something(part) for part in kept) else ""
 

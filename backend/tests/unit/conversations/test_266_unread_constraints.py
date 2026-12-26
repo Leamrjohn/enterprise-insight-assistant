@@ -44,6 +44,10 @@ def _read(content: str, *updates: dict, state: dict | None = None, message_id: i
         ("以后只看华东，都按含税金额", "华东", "以后都按含税金额"),
         ("以后只看华东并且都按含税金额", "华东", "以后都按含税金额"),
         ("以后只看华东，同时排除取消订单", "华东", "以后同时排除取消订单"),
+        # The value again: with another request it stays, by itself it does not.
+        ("以后只看华东；只分析华东客户投诉", "华东", "以后只分析华东客户投诉"),
+        ("以后只看华东，记住都只看华东区。华东8月销售额？", "华东", ""),
+        ("  以后只看华东，都按含税金额", "华东", "以后都按含税金额"),
         # Nothing taken: no dimension of the state holds it.
         ("以后都按含税金额", None, "以后都按含税金额"),
         # The extractor judged the scope to be about this question only.
@@ -52,7 +56,7 @@ def _read(content: str, *updates: dict, state: dict | None = None, message_id: i
 )
 def test_only_what_the_state_took_is_left_out(content, value, left):
     updates = [_item(value, quote=value)] if value else []
-    assert still_standing(_read(content, *updates), 1, content) == left
+    assert still_standing(_read(content, *updates), 1, content.strip()) == left
 
 
 def test_a_message_without_a_successful_extraction_stays_whole():
@@ -89,7 +93,7 @@ def test_a_value_taken_from_an_earlier_message_is_not_a_full_reading_of_it():
     updates = [_item("华东", quote="只看华东")]
     state, rejected = apply_update(empty_state(), updates, [earlier, current])
     state = mark_read(state, updates, rejected, current, history=[earlier])
-    assert state["clock"]["read"] == {"1": {"texts": ["华东"], "done": False}}
+    assert state["clock"]["read"] == {"1": {"taken": [[2, "华东"]], "done": False}}
     assert still_standing(state, 1, earlier.content) == "只看含税金额"
 
 
@@ -194,7 +198,7 @@ def test_the_node_records_a_reading_only_when_the_extraction_worked(monkeypatch,
         }  # type: ignore[typeddict-item]
     )
     read = update["conversation_state"].get("clock", {}).get("read")
-    assert read == (None if error else {"1": {"texts": [], "done": True}})
+    assert read == (None if error else {"1": {"taken": [], "done": True}})
 
 
 def test_a_period_only_the_unread_list_names_still_limits_the_time():
