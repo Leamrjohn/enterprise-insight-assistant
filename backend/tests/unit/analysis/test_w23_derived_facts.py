@@ -185,6 +185,7 @@ def _check(answer, data, content="无关内容。"):
     return _validate_final_answer(
         answer=answer,
         question="各区域销售额？",
+        asked="",
         user_id=7,
         data_result=data,
         knowledge_evidences=[{"chunk_id": 1, "content": content}],

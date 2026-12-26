@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ApiClient } from "../api";
 import { ModuleBanner } from "../components/AppShell";
+import { MySpendCard } from "../components/ModelSpendCards";
 import type { CurrentUser, OutputMode } from "../types";
 
 const ROLE_LABELS: Record<CurrentUser["role"], string> = {
@@ -198,6 +199,7 @@ export function AccountProfilePage({
               </button>
             </form>
           </article>
+          <MySpendCard api={api} />
         </div>
       </section>
     </main>

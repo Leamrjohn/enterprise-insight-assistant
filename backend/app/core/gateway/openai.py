@@ -80,17 +80,38 @@ class OpenAIGateway(ModelGateway):
         system_prompt: str | None = None,
         *,
         json_mode: bool = False,
+        timeout_override: int | None = None,
+        max_retries: int | None = None,
     ) -> str:
         with fallback_chain_scope(self.model_name):
             # shortcut: 读超时重试可能重复计费，等 unknown 费用率上升时改为只重试 429 和发送前连接失败。
             started_at = time.monotonic()
             per_call_timeout = frozen_timeout_seconds(self.timeout_seconds)
-            total_budget = min(MAX_LLM_TIMEOUT_SECONDS, per_call_timeout * 2)
-            for attempt in range(self.transient_max_retries + 1):
+            total_budget = min(
+                MAX_LLM_TIMEOUT_SECONDS,
+                int(timeout_override)
+                if timeout_override is not None
+                else per_call_timeout * 2,
+            )
+            retries = (
+                self.transient_max_retries
+                if max_retries is None
+                else max(0, int(max_retries))
+            )
+            for attempt in range(retries + 1):
+                remaining = total_budget - (time.monotonic() - started_at)
+                effective_override = (
+                    timeout_override if attempt == 0 else max(1, int(remaining))
+                )
                 try:
-                    return self._chat_once(prompt, system_prompt, json_mode=json_mode)
+                    return self._chat_once(
+                        prompt,
+                        system_prompt,
+                        json_mode=json_mode,
+                        timeout_override=effective_override,
+                    )
                 except RetryableModelError:
-                    if attempt >= self.transient_max_retries:
+                    if attempt >= retries:
                         raise
                     backoff = min(
                         self.retry_backoff_seconds, max(0.0, per_call_timeout / 2.0)
@@ -103,11 +124,18 @@ class OpenAIGateway(ModelGateway):
 
     @traced_model_call("openai")
     def _chat_once(
-        self, prompt: str, system_prompt: str | None = None, *, json_mode: bool = False
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        *,
+        json_mode: bool = False,
+        timeout_override: int | None = None,
     ) -> str:
         create_at = time.perf_counter()
         max_output_tokens = frozen_max_output_tokens(self.max_output_tokens)
         timeout_seconds = frozen_timeout_seconds(self.timeout_seconds)
+        if timeout_override is not None:
+            timeout_seconds = max(1, min(timeout_seconds, int(timeout_override)))
         provenance = prompt_provenance(
             prompt,
             system_prompt,
@@ -216,7 +244,12 @@ class OpenAIGateway(ModelGateway):
                 failed_model = self.model_name
                 self.model_name = fallback_model
                 try:
-                    return self._chat_once(prompt, system_prompt, json_mode=json_mode)
+                    return self._chat_once(
+                        prompt,
+                        system_prompt,
+                        json_mode=json_mode,
+                        timeout_override=timeout_override,
+                    )
                 finally:
                     self.model_name = failed_model
             raise RetryableModelError(

@@ -14,6 +14,7 @@ os.environ["TOOL_SERVICE_ENABLED"] = "false"
 # model keys it commonly sets (an unset variable would fall back to that file).
 os.environ["CONVERSATION_SUMMARY_MODE"] = "off"
 os.environ["CONVERSATION_STATE_MODE"] = "off"
+os.environ["UNFINISHED_EXPLANATION_ENABLED"] = "false"
 os.environ["MINIMAX_API_KEY"] = ""
 os.environ["LITELLM_API_KEY"] = ""
 

@@ -10,6 +10,7 @@ def _validate(answer: str):
     return _validate_final_answer(
         answer=answer,
         question="销售额是多少？",
+        asked="",
         user_id=1,
         data_result=DATA,
         knowledge_evidences=[],

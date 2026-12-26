@@ -19,6 +19,9 @@ from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.context.policies.summary import SUMMARY
+from app.modules.runtime.context.policies.unfinished_explanation import (
+    UNFINISHED_EXPLANATION,
+)
 from app.modules.runtime.context_measurement import (
     context_usage,
     gateway_sections,
@@ -42,12 +45,26 @@ logger = logging.getLogger(__name__)
 _MONTHLY_BUDGET_LOCK_NAMESPACE = 0x4D42  # "MB"
 _PLATFORM_LOCK_KEY = 0  # no company has this id
 
-# Nodes with an allowance of their own, outside max_calls (M7c, C9): the budget
-# key holding it (0 on tasks without one) and the error once it is spent.
+# Nodes with an allowance of their own, outside max_calls (M7c, C9, W4-4): the
+# budget key holding it (0 on tasks without one) and the error once it is spent.
 OWN_ALLOWANCES = {
     STATE_EXTRACT.node: ("state_extract_max_calls", "state extraction budget"),
     SUMMARY.node: ("summary_max_calls", "summary budget"),
     SEMANTIC_REVIEW_NODE: ("semantic_review_max_calls", "semantic review budget"),
+    UNFINISHED_EXPLANATION.node: (
+        "unfinished_explanation_max_calls",
+        "unfinished explanation budget",
+    ),
+}
+
+# W4-4 (#325): nodes whose tokens also come from a dedicated pool outside
+# max_total_tokens, so work nodes cannot consume them and a task stopped by
+# max_total_tokens can still write its unfinished explanation.
+OWN_TOKEN_ALLOWANCES = {
+    UNFINISHED_EXPLANATION.node: (
+        "unfinished_explanation_max_tokens",
+        "unfinished explanation token budget",
+    ),
 }
 
 
@@ -65,10 +82,24 @@ def own_allowance_nodes(budget: Mapping[str, Any]) -> set[str]:
     return {node for node in OWN_ALLOWANCES if _own_allowance(budget, node)}
 
 
+def own_token_allowance_nodes() -> set[str]:
+    """Nodes whose tokens are tracked outside max_total_tokens."""
+    return set(OWN_TOKEN_ALLOWANCES)
+
+
 def _answer_calls(budget: Mapping[str, Any], usage: Mapping[str, Any]) -> int:
     calls_by_node = usage.get("calls_by_node") or {}
     return int(usage.get("calls", 0)) - sum(
         int(calls_by_node.get(node, 0)) for node in own_allowance_nodes(budget)
+    )
+
+
+def _shared_tokens(usage: Mapping[str, Any]) -> int:
+    tokens_by_node = usage.get("tokens_by_node") or {}
+    return max(
+        0,
+        int(usage.get("tokens", 0))
+        - sum(int(tokens_by_node.get(node, 0)) for node in own_token_allowance_nodes()),
     )
 
 
@@ -128,7 +159,7 @@ def remaining_model_budget() -> tuple[int, int] | None:
     budget = task.model_budget_snapshot or {}
     usage = task.model_budget_usage or {}
     answer_calls = _answer_calls(budget, usage)
-    tokens = int(usage.get("tokens", 0))
+    tokens = _shared_tokens(usage)
     return (
         int(budget.get("max_calls", 0)) - answer_calls,
         int(budget.get("max_total_tokens", 0)) - tokens,
@@ -154,7 +185,7 @@ def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
         budget.get("max_calls", 0)
     ):
         return False
-    if int(usage.get("tokens", 0)) + tokens > int(budget.get("max_total_tokens", 0)):
+    if _shared_tokens(usage) + tokens > int(budget.get("max_total_tokens", 0)):
         return False
     node_cap = int(budget.get("max_calls_per_node", 0))
     return all(
@@ -600,6 +631,19 @@ def _lock_monthly_budget(db: Session, key: int) -> None:
         )
 
 
+def _month_spend(db: Session, *columns: Any) -> Any:
+    """This month's calls, summed after ``columns``; the caller filters by task."""
+    month_start = database_now(db).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    return (
+        db.query(*columns, func.coalesce(func.sum(_effective_cost()), Decimal(0)))
+        .select_from(ModelCallRecord)
+        .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
+        .filter(ModelCallRecord.created_at >= month_start)
+    )
+
+
 def _enforce_monthly_cap(
     db: Session,
     *,
@@ -617,15 +661,7 @@ def _enforce_monthly_cap(
     """
     # A cap of 0 also refuses a call without a price, which would add up to 0.
     if limit > 0:
-        month_start = database_now(db).replace(
-            day=1, hour=0, minute=0, second=0, microsecond=0
-        )
-        spent = (
-            db.query(func.coalesce(func.sum(_effective_cost()), Decimal(0)))
-            .join(AnalysisTask, ModelCallRecord.task_id == AnalysisTask.id)
-            .filter(ModelCallRecord.created_at >= month_start, *counted)
-            .scalar()
-        )
+        spent = _month_spend(db).filter(*counted).scalar()
         if Decimal(str(spent or 0)) + pending <= limit:
             return
     logger.warning(
@@ -674,6 +710,28 @@ def _first_paid_attempt(task_id: Any) -> Any:
     )
 
 
+def _member_calls(company_id: int) -> tuple[Any, ...]:
+    """The calls of a company that count for the member who asked."""
+    return (
+        AnalysisTask.company_id == company_id,
+        ModelCallRecord.execution_attempt_id == _first_paid_attempt(AnalysisTask.id),
+    )
+
+
+def company_month_spend(
+    db: Session, *, company_id: int
+) -> tuple[Decimal, dict[int, Decimal]]:
+    """This month's spend as the caps count it: the company's, and per user."""
+    total = _month_spend(db).filter(AnalysisTask.company_id == company_id).scalar()
+    members = (
+        _month_spend(db, AnalysisTask.user_id)
+        .filter(*_member_calls(company_id))
+        .group_by(AnalysisTask.user_id)
+        .all()
+    )
+    return Decimal(total), {user_id: Decimal(spent) for user_id, spent in members}
+
+
 def _enforce_company_layers(
     scope: ModelCallScope, *, task: AnalysisTask, company_id: int, pending: Decimal
 ) -> None:
@@ -713,12 +771,7 @@ def _enforce_company_layers(
         limit=limit,
         pending=pending,
         company_id=company_id,
-        counted=(
-            AnalysisTask.company_id == company_id,
-            AnalysisTask.user_id == task.user_id,
-            ModelCallRecord.execution_attempt_id
-            == _first_paid_attempt(AnalysisTask.id),
-        ),
+        counted=(*_member_calls(company_id), AnalysisTask.user_id == task.user_id),
     )
 
 
@@ -923,13 +976,17 @@ def reserve_model_call(
     budget = task.model_budget_snapshot or {}
     usage = dict(task.model_budget_usage or {})
     calls_by_node = dict(usage.get("calls_by_node") or {})
+    tokens_by_node = dict(usage.get("tokens_by_node") or {})
     calls = int(usage.get("calls", 0))
     node_calls = int(calls_by_node.get(scope.node_name, 0))
     tokens = int(usage.get("tokens", 0))
+    node_tokens = int(tokens_by_node.get(scope.node_name, 0))
+    shared_tokens = _shared_tokens(usage)
     repairs = int(usage.get("repairs", 0))
     current_cost = Decimal(str(usage.get("cost", "0")))
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))
     own_allowance = _own_allowance(budget, scope.node_name)
+    own_token_allowance = OWN_TOKEN_ALLOWANCES.get(scope.node_name)
     answer_calls = _answer_calls(budget, usage)
     if own_allowance is not None:
         allowance_key, name = own_allowance
@@ -950,7 +1007,11 @@ def reserve_model_call(
         prompt_price=prompt_price,
         completion_price=completion_price,
     )
-    if tokens + reserved_tokens > int(budget.get("max_total_tokens", 0)):
+    if own_token_allowance is not None:
+        token_key, token_name = own_token_allowance
+        if node_tokens + reserved_tokens > int(budget.get(token_key, 0)):
+            raise ModelBudgetExceeded(f"{token_name} exhausted")
+    elif shared_tokens + reserved_tokens > int(budget.get("max_total_tokens", 0)):
         raise ModelBudgetExceeded("model token budget exhausted")
     maximum_cost = Decimal(str(budget.get("max_cost", "0")))
     if (
@@ -972,12 +1033,15 @@ def reserve_model_call(
             pending_reserved_cost=reserved_cost or Decimal(0),
         )
     calls_by_node[scope.node_name] = node_calls + 1
+    if own_token_allowance is not None or "tokens_by_node" in usage:
+        tokens_by_node[scope.node_name] = node_tokens + reserved_tokens
     usage.update(
         {
             "calls": calls + 1,
             "tokens": tokens + reserved_tokens,
             "repairs": repairs + int(scope.is_repair),
             "calls_by_node": calls_by_node,
+            **({"tokens_by_node": tokens_by_node} if tokens_by_node else {}),
             "reserved_cost": str(current_reserved_cost + (reserved_cost or Decimal(0))),
         }
     )
@@ -1209,12 +1273,20 @@ def record_model_call(
     )
     current_reserved_cost = Decimal(str(usage.get("reserved_cost", "0")))
     if billing_status == "settled":
-        usage["tokens"] = max(
-            0,
-            int(usage.get("tokens", 0))
-            + (prompt_tokens - scope.reserved_prompt_tokens)
-            + (completion_tokens - scope.reserved_completion_tokens),
+        token_delta = (prompt_tokens - scope.reserved_prompt_tokens) + (
+            completion_tokens - scope.reserved_completion_tokens
         )
+        usage["tokens"] = max(0, int(usage.get("tokens", 0)) + token_delta)
+        if scope.node_name in OWN_TOKEN_ALLOWANCES or "tokens_by_node" in usage:
+            tokens_by_node = dict(usage.get("tokens_by_node") or {})
+            if (
+                scope.node_name in tokens_by_node
+                or scope.node_name in OWN_TOKEN_ALLOWANCES
+            ):
+                tokens_by_node[scope.node_name] = max(
+                    0, int(tokens_by_node.get(scope.node_name, 0)) + token_delta
+                )
+                usage["tokens_by_node"] = tokens_by_node
         usage["reserved_cost"] = str(
             max(Decimal(0), current_reserved_cost - (scope.reserved_cost or Decimal(0)))
         )
