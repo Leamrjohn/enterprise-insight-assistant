@@ -9,7 +9,10 @@ from itertools import count
 
 import sqlglot
 from app.core.config.snapshot import runtime_settings
-from app.modules.analysis.catalog.semantic_catalog import BUSINESS_JOINS
+from app.modules.analysis.catalog.semantic_catalog import (
+    BUSINESS_JOINS,
+    BUSINESS_TABLES,
+)
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.query_contract import QueryContract
 from app.modules.analysis.metrics.metric_catalog import (
@@ -446,7 +449,9 @@ def _assess_one_metric(
             }
         )
     )
-    limit_reason = _current_only_reason(statement, definition)
+    limit_reason = _cte_named_as_table_reason(
+        cte_names, definition, catalog
+    ) or _current_only_reason(statement, definition)
     if limit_reason is not None:
         return MetricQueryAssessment(
             status="insufficient",
@@ -597,6 +602,23 @@ def _undeclared_figures(
         and id(node.this) not in declared_ids
         and _is_reported(node)
     )
+
+
+def _cte_named_as_table_reason(
+    cte_names: frozenset[str],
+    definition: MetricDefinition,
+    catalog: SnapshotCatalog | None,
+) -> str | None:
+    """A CTE hides the table of its name, but the checks here look keys up by name:
+    the CTE's rows would pass for the table's (one per key)."""
+    tables = set(BUSINESS_TABLES if catalog is None else catalog.tables)
+    tables |= {column.split(".", 1)[0] for column in definition.source_columns}
+    # PostgreSQL folds an unquoted name to lower case.
+    folded = {table.lower() for table in tables}
+    clashes = sorted(name for name in cte_names if name.lower() in folded)
+    if not clashes:
+        return None
+    return f"临时结果名 {'、'.join(clashes)} 与数据表同名，请换一个名字。"
 
 
 def _current_only_reason(
