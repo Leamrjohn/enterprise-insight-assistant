@@ -3,9 +3,8 @@
 import hashlib
 import logging
 from collections.abc import Iterable
-from dataclasses import fields, replace
+from dataclasses import fields
 
-from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import (
     PermanentModelError,
     RetryableModelError,
@@ -26,6 +25,7 @@ from app.modules.knowledge.rag.result_parser import parse_analysis_result
 from app.modules.knowledge.rag.support import (
     CheckedSentence,
     check_support,
+    knowledge_manifest,
     points_block,
     split_sentences,
 )
@@ -36,11 +36,7 @@ from app.modules.knowledge.rag.validity import (
 )
 from app.modules.knowledge.schemas import RetrievalBrief
 from app.modules.reporting.citation_patterns import document_title
-from app.modules.runtime.context.engine import (
-    ContextBudgetExceeded,
-    build_context,
-    require_fit,
-)
+from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.knowledge import KNOWLEDGE_ANSWER
 from app.modules.runtime.context.policies.support import SUPPORT
@@ -163,10 +159,7 @@ def answer_context_manifest(
     The engine shrinks nothing here: build_prompt already fitted the chunks
     (C7 excerpts included), so an answer that fits is sent exactly as built.
     """
-    mode = runtime_settings().context_knowledge_mode
-    if mode == "off":
-        return None
-    build = build_context(
+    return knowledge_manifest(
         KNOWLEDGE_ANSWER,
         {
             "system": system_prompt,
@@ -175,10 +168,6 @@ def answer_context_manifest(
             "confirmed_facts": confirmed_facts,
         },
     )
-    if mode == "shadow":
-        return replace(build.manifest, policy=f"{KNOWLEDGE_ANSWER.version}:shadow")
-    require_fit(build)
-    return build.manifest
 
 
 class KnowledgeAgent(Agent):
