@@ -254,9 +254,11 @@ def _with_no_records(output: AgentOutput) -> AgentOutput:
     Added after the checks, which it cannot change: a fixed sentence without any
     number or citation.
     """
-    answer = output.answer or ""
-    if not output.success or answer.startswith(NO_MATCHING_RECORDS):
+    if not output.success:
         return output
+    answer = output.answer or ""
+    if not answer.startswith(NO_MATCHING_RECORDS):
+        answer = f"{NO_MATCHING_RECORDS}\n{answer}"
     metadata = output.evidence[0]
     report = metadata["report"]
     # As in compose_report, for a report whose documents the review dropped since.
@@ -264,7 +266,7 @@ def _with_no_records(output: AgentOutput) -> AgentOutput:
         report = {**report, "executive_summary": NO_MATCHING_RECORDS}
     return replace(
         output,
-        answer=f"{NO_MATCHING_RECORDS}\n{answer}",
+        answer=answer,
         evidence=[{**metadata, "report": report}],
     )
 
@@ -1174,7 +1176,10 @@ class ReviewerAgent(Agent):
                 ],
             )
 
-        if data_result.get("status") == "insufficient_evidence":
+        # #400: also the action loop's empty results once their documents are gone.
+        if data_result.get("status") == "insufficient_evidence" or (
+            _confirmed_no_records(data_result, plan)
+        ):
             if (
                 plan.get("route") == "hybrid"
                 and knowledge_result.get("status") == "insufficient_evidence"
@@ -1194,6 +1199,7 @@ class ReviewerAgent(Agent):
             answer = (
                 _no_records_answer(knowledge_result.get("status"), searched)
                 if data_result.get("error_code") == "no_matching_records"
+                or every_result_empty(data_result)
                 else "当前契约快照或可用数据不足以回答该问题。请补充所需指标或数据源后重试。"
             )
             valid, validation = _validate_final_answer(
