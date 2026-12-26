@@ -122,7 +122,7 @@ def test_a_worker_that_lives_still_settles_the_real_cost(
     call = _call(db_session, task)
     assert (call.billing_status, call.error_code) == ("settled", None)
     assert str(call.cost) == "0.000200"
-    assert "unknown_cost_calls" not in task.model_budget_usage
+    assert task.model_budget_usage["unknown_cost_calls"] == 0
 
 
 def test_a_call_left_before_this_fix_is_not_rewritten(
