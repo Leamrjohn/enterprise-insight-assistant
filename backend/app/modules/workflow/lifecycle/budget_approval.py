@@ -71,7 +71,7 @@ def record_step(
     request_id: int | None = None,
 ) -> WorkflowEvent:
     """The audit trail.  ``actor_id`` is None when nobody answered in time;
-    ``request_id`` is None on the request itself, whose own id it is."""
+    the request itself passes no ``request_id``, for the event's own id is it."""
     attempt = (
         db.query(TaskExecutionAttempt)
         .filter(TaskExecutionAttempt.task_id == task.id)
@@ -79,14 +79,16 @@ def record_step(
         .first()
     )
     assert attempt is not None, "a task that waits for budget has run"
-    return append_workflow_event(
+    event = append_workflow_event(
         db,
         attempt=attempt,
         company_id=task.company_id,
         event_type=f"budget_approval_{step}",
         status=step,
-        details={"request_id": request_id, "actor_id": actor_id, "amount": amount},
+        details={"actor_id": actor_id, "amount": amount},
     )
+    event.details = {**event.details, "request_id": request_id or event.id}
+    return event
 
 
 def request_approval(db: Session, task: AnalysisTask) -> None:

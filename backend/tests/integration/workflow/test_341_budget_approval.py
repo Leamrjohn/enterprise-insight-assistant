@@ -17,6 +17,7 @@ from app.modules.runtime.model_governance import BUDGET_EXTENSION_KEY
 from app.modules.workflow import outbox_tasks
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
+from sqlalchemy import event
 from tests.integration.conversations.test_conversation_state_snapshot import (
     _conversation,
 )
@@ -99,16 +100,21 @@ class Capped(Chat):
         }
         self.db.commit()
 
-    def audit(self) -> list[tuple]:
-        events = (
+    def audit_events(self) -> list[WorkflowEvent]:
+        return (
             self.db.query(WorkflowEvent)
             .filter(
                 WorkflowEvent.task_id == self.task_id,
                 WorkflowEvent.event_type.like("budget_approval_%"),
             )
             .order_by(WorkflowEvent.id)
+            .all()
         )
-        return [(e.status, e.details["actor_id"], e.company_id) for e in events]
+
+    def audit(self) -> list[tuple]:
+        return [
+            (e.status, e.details["actor_id"], e.company_id) for e in self.audit_events()
+        ]
 
     def deliveries(self) -> int:
         return (
@@ -231,6 +237,7 @@ def test_an_approved_segment_goes_on_and_the_next_one_asks_again(capped) -> None
         ("requested", asker_id, company_id),
         ("approved", admin.id, company_id),
     ]
+    assert [e.details["request_id"] for e in capped.audit_events()] == [first, first]
 
     capped.work(BROKEN_OFF)
     assert capped.resumed[-1][0] == "smart_router_node"  # from the checkpoint
@@ -282,6 +289,26 @@ def test_no_approval_passes_the_companys_cap_or_the_askers_lost_rights(
     capped.member.status = "approved"
     capped.db.commit()
     assert capped.as_user(admin, "POST", path).status_code == 202
+
+
+def test_the_askers_rights_are_read_under_a_lock(capped) -> None:
+    # So a change of their role either waits for the approval or is seen by it.
+    admin = capped.someone("admin")
+    path = f"/{capped.ask()}/approve"
+    locks: list[str] = []
+
+    def note(_c, _cur, statement, *_rest) -> None:
+        if "FOR SHARE" in statement or "FOR UPDATE" in statement:
+            locks.append(statement)
+
+    connection = capped.db.connection()
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        assert capped.as_user(admin, "POST", path).status_code == 202
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+    assert "company_members" in locks[0] and "FOR SHARE" in locks[0]
+    assert any("analysis_tasks" in statement for statement in locks[1:])
 
 
 def _ended_unfinished(capped, reason: str) -> None:

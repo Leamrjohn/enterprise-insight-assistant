@@ -17,7 +17,7 @@ from app.modules.conversations.service import (
 )
 from app.modules.identity.models import User
 from app.modules.organizations.access import CurrentCompanyContext, require_admin
-from app.modules.organizations.repository import get_membership
+from app.modules.organizations.models import CompanyMember
 from app.modules.organizations.roles import may_analyze
 from app.modules.runtime.model_governance import (
     BUDGET_EXTENSION_KEY,
@@ -86,9 +86,19 @@ def _requested(
 def _asker(
     db: Session, context: CurrentCompanyContext, task: AnalysisTask
 ) -> CurrentCompanyContext:
-    """The task goes on under its asker's rights, as they are now."""
-    user = db.get(User, task.user_id)
-    membership = get_membership(db, company_id=context.company.id, user_id=task.user_id)
+    """The task goes on under its asker's rights, as they are now.
+
+    Locked until the approval commits: update_member, which also deactivates the
+    account, waits for it, or this waits and reads what it changed.
+    """
+    membership = (
+        db.query(CompanyMember)
+        .filter_by(company_id=context.company.id, user_id=task.user_id)
+        .populate_existing()
+        .with_for_update(read=True)
+        .one_or_none()
+    )
+    user = db.get(User, task.user_id, populate_existing=True)
     if (
         user is None
         or not user.is_active
