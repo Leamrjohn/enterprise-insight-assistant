@@ -347,7 +347,9 @@ def _record_plan_rules(db, record: AnalysisTask, execution, plan) -> None:
         )
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
-    except Exception as exc:  # noqa: BLE001 - recording is optional
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # the publish cannot commit either; the task retry saves it again
         logger.warning(
             "Plan rules shadow failed",
             extra={"error_type": type(exc).__name__},
@@ -810,6 +812,8 @@ def _save_conversation_state(
         return
     # W0-3: optional, like the report memory: a state that cannot be saved
     # must not undo the publication it is committed with.
+    # The publication's own writes must not be flushed, and fail, inside the try.
+    db.flush()
     try:
         with db.begin_nested():
             saved = save_state(
@@ -822,7 +826,9 @@ def _save_conversation_state(
             )
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
-    except Exception:
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # the publish cannot commit either; the task retry saves it again
         logger.exception("Task %s published without its conversation state", record.id)
         return
     if not saved:
@@ -833,12 +839,16 @@ def _save_conversation_state(
 
 def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> None:
     """Optional: a memory that cannot be saved must not undo the publication."""
+    # The publication's own writes must not be flushed, and fail, inside the try.
+    db.flush()
     try:
         with db.begin_nested():
             persist_report_memory(db, task=record, report=report)
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
-    except Exception:
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise  # the publish cannot commit either; the task retry saves it again
         logger.exception("Task %s published without its report memory", record.id)
 
 
