@@ -24,6 +24,7 @@ from app.modules.reporting.composer import NO_MATCHING_RECORDS, compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.reporting.schemas import FinalAnalysisReport, has_gaps
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
+from app.modules.reporting.suspicions import evidence_sql
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ACTION_LOOP_NODE_NAME,
@@ -32,6 +33,7 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     compute_action_loop_budget,
 )
+from app.modules.workflow import tasks
 from app.modules.workflow.lifecycle.publication import (
     answer_result,
     approved_decision,
@@ -784,6 +786,91 @@ def test_dropped_documents_alone_do_not_confirm_none(
     assert report.executive_summary != NO_MATCHING_RECORDS
     assert decision.publication == "published_partial"
     assert answer["kind"] == kind
+
+
+def _stopped_before_review(monkeypatch, responses, results, **settings):
+    """What the task keeps when it stops after the loop and before any review."""
+    state = _loop_state(monkeypatch, responses, results, **settings)
+    assert state["knowledge_result"]["evidences"]
+    monkeypatch.setattr(tasks, "latest_workflow_state", lambda _db, task_id: state)
+    monkeypatch.setattr(tasks, "nodes_interrupted_twice", lambda _db, task_id: set())
+    monkeypatch.setattr(tasks, "_update_stage", lambda *_a: None)
+    record = SimpleNamespace(id=1, question=state["question"], user_id=7, company_id=3)
+    return tasks._data_only_state(None, record, SimpleNamespace())  # type: ignore[arg-type]
+
+
+def test_a_stop_before_the_review_keeps_the_loops_no_records(monkeypatch):
+    """Issue #400: as on the fixed route."""
+    state = _stopped_before_review(
+        monkeypatch,
+        [_query("c1"), _query("c2", month=7), _SEARCH, _finish(["E1", "E2"], [101])],
+        [_EMPTY, _EMPTY],
+    )
+    assert state is not None
+    review = state["review_result"]
+    report = FinalAnalysisReport.model_validate(review["report"])
+
+    assert state["final_answer"].startswith(NO_MATCHING_RECORDS)
+    assert state["final_answer"].count(NO_MATCHING_RECORDS) == 1
+    assert report.executive_summary == NO_MATCHING_RECORDS
+    assert not report.document_findings and not report.document_citations
+    assert "渠道" not in state["final_answer"] + report.model_dump_json()
+    assert not report.complete
+    assert evidence_sql(state["data_result"])  # still marks suspected data
+
+    inputs = {
+        "report": report,
+        "data_result": state["data_result"],
+        "knowledge_result": state["knowledge_result"],
+    }
+
+    def decide(**policy):
+        return decide_completion(
+            final_answer=state["final_answer"],
+            terminal_outcome=None,
+            terminal_reason="model_budget_exhausted",
+            review_status=review["review_status"],
+            company_id=3,
+            **inputs,
+            **policy,
+        )
+
+    decision = decide()
+    assert decision.task_status == "completed"
+    assert decision.publication == "published_partial"
+    assert decision.reason_code == "model_budget_exhausted"
+    assert answer_result(decision=decision, outcome=None, **inputs) == {
+        "kind": "confirmed_none",
+        "reason_code": "no_matching_records",
+    }
+    # The gates before it are untouched.
+    assert (
+        decide(deterministic_validation={"status": "failed"}).publication
+        == "not_published"
+    )
+    for policy in (
+        {"review_policy": "strict", "render_mode": "report"},
+        {"suspected_data_present": True, "render_mode": "report"},
+    ):
+        assert decide(**policy).publication == "awaiting_human_review"
+
+
+def test_a_stop_after_a_loop_that_was_cut_short_keeps_nothing(monkeypatch):
+    kept = _stopped_before_review(
+        monkeypatch, [_query("c1"), _SEARCH], [_EMPTY], action_loop_max_rounds=2
+    )
+    assert kept is None
+
+
+def test_a_stop_with_one_result_found_does_not_claim_no_records(monkeypatch):
+    kept = _stopped_before_review(
+        monkeypatch,
+        [_query("c1"), _query("c2", month=7), _SEARCH, _finish(["E1", "E2"], [101])],
+        [_EMPTY, _FOUND],
+    )
+    assert kept is not None
+    assert kept["review_result"]["report"]["confirmed_facts"]
+    assert NO_MATCHING_RECORDS not in kept["final_answer"]
 
 
 def test_a_loop_out_of_rounds_says_no_records_but_never_in_full(monkeypatch):
