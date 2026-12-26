@@ -106,3 +106,84 @@ def test_a_documents_only_answer_of_another_intent_is_partial_when_review_is_off
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
     assert not report.complete
     assert "semantic_review_disabled" in {item.code for item in report.limitations}
+
+
+_NO_RECORDS = {
+    "status": "insufficient_evidence",
+    "error_code": "no_matching_records",
+}
+
+
+@pytest.mark.parametrize(
+    ("route", "knowledge", "documents"),
+    [
+        (
+            "hybrid",
+            {"status": "failed", "error_code": "knowledge_retrieval_failed"},
+            "公司资料这次没有查成",
+        ),
+        (
+            "hybrid",
+            {
+                "status": "insufficient_evidence",
+                "error_code": "knowledge_confirmed_none",
+                "attempts": {
+                    "searched": {
+                        "statement": "在已检索的《2024年纪要》中未找到能回答该问题的内容。"
+                    }
+                },
+            },
+            "在已检索的《2024年纪要》中未找到",
+        ),
+        (
+            "hybrid",
+            {"status": "insufficient_evidence", "evidences": []},
+            "公司资料方面没有取得可引用的依据",
+        ),
+        ("data_only", {}, None),
+        ("data_only", {"status": "not_run"}, None),
+    ],
+    ids=["failed", "confirmed-none", "insufficient", "data-only", "not-run"],
+)
+def test_no_records_is_said_as_such(route, knowledge, documents):
+    # Issue #253: the query ran and found nothing; no metric or source is missing.
+    result = ReviewerAgent().run(
+        AgentInput(
+            question="华南区退货为什么增加？",
+            user_id=7,
+            context={
+                "plan": {"route": route},
+                "data_result": _NO_RECORDS,
+                "knowledge_result": knowledge,
+            },
+        )
+    )
+    answer = result.answer or ""
+    assert "没有找到匹配的记录" in answer
+    assert "请补充" not in answer
+    assert documents in answer if documents else "公司资料" not in answer
+    metadata = result.evidence[0]
+    assert metadata["review_status"] == "partial"
+    assert metadata["answer_validation"]["numbers_valid"]
+    report = metadata["report"]
+    assert "没有找到匹配的记录" in report["executive_summary"]
+    assert "2024年纪要" not in report["executive_summary"]
+
+
+def test_a_missing_metric_still_asks_for_one():
+    result = ReviewerAgent().run(
+        AgentInput(
+            question="本月广告点击率是多少？",
+            user_id=7,
+            context={
+                "plan": {"route": "hybrid"},
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_schema",
+                },
+                "knowledge_result": {"status": "failed"},
+            },
+        )
+    )
+    assert "请补充所需指标或数据源" in (result.answer or "")
+    assert "没有找到匹配的记录" not in (result.answer or "")

@@ -23,6 +23,7 @@ from app.modules.reporting.citation_patterns import (
 )
 from app.modules.reporting.composer import (
     CAUSE_PREFIX,
+    NO_MATCHING_RECORDS,
     UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
@@ -222,6 +223,18 @@ def _unsupported_claim_reason(data_result: dict) -> str | None:
         if status == "irrelevant":
             return "查询结果无法支撑该数值断言，未将其发布为确认事实。"
     return None
+
+
+def _no_records_answer(knowledge_status: object, searched: str) -> str:
+    """Issue #253: finding no records is an answer, not a missing metric or source."""
+    if knowledge_status in (None, "not_run"):
+        return NO_MATCHING_RECORDS
+    documents = (
+        "公司资料这次没有查成，无法判断其中有没有相关内容，请稍后重试。"
+        if knowledge_status == "failed"
+        else searched or "公司资料方面没有取得可引用的依据。"
+    )
+    return f"{NO_MATCHING_RECORDS}\n{documents}"
 
 
 def _semantic_limitations(review: object) -> list[Limitation]:
@@ -1141,7 +1154,9 @@ class ReviewerAgent(Agent):
                     }
                 )
             answer = (
-                "当前契约快照或可用数据不足以回答该问题。请补充所需指标或数据源后重试。"
+                _no_records_answer(knowledge_result.get("status"), searched)
+                if data_result.get("error_code") == "no_matching_records"
+                else "当前契约快照或可用数据不足以回答该问题。请补充所需指标或数据源后重试。"
             )
             valid, validation = _validate_final_answer(
                 answer=answer,
@@ -1151,6 +1166,7 @@ class ReviewerAgent(Agent):
                 data_result=data_result,
                 knowledge_evidences=[],
                 citation_validator=self._citation_validator,
+                searched=searched,
             )
             return AgentOutput(
                 success=True,

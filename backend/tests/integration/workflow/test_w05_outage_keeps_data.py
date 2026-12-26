@@ -280,6 +280,7 @@ def test_confirmed_no_records_is_published(outage, worker):
     task = worker.run()
     assert task.status == "completed"
     assert task.result_data["answer_result"]["kind"] == "confirmed_none"
+    assert "没有找到匹配的记录" in task.result_summary
 
 
 def test_an_outage_in_the_support_check_keeps_the_answer(outage, worker):
