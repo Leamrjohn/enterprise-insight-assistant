@@ -21,6 +21,7 @@ from app.modules.runtime.model_governance import (
     model_node_scope,
     remaining_model_budget,
     retry_round_fits,
+    task_call_sizes,
 )
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -472,6 +473,32 @@ def test_the_action_loop_enters_its_rerun_with_the_rounds_it_had(
     _run_to_the_end(company_task)
     assert rounds == [(7, 16_000)] * 2
     assert len(provider.asked) == 7
+
+
+def test_a_rerun_sizes_its_calls_as_the_interrupted_run_did(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """#313: a later, larger answer must not refuse the work that got it."""
+    seen = []
+
+    def attempt(then):
+        def run(*, stage_callback, **_kwargs):
+            stage_callback("querying_data", "data_node")
+            with model_node_scope("data"):
+                for question in ("问", "改写"):
+                    provider.gateway.chat(question)
+                    seen.append(task_call_sizes()["data"].calls)
+            raise then
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(ValueError("stop")))
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert seen == [1, 2] * 2
+    assert len(provider.asked) == 2
 
 
 def _sql(column: str) -> str:

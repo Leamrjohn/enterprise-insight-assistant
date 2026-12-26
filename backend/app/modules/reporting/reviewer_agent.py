@@ -54,7 +54,7 @@ from app.modules.reporting.semantic_review import (
 )
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
-from app.modules.runtime.model_governance import ModelBudgetExceeded, retry_round_fits
+from app.modules.runtime.model_governance import ModelBudgetExceeded, extra_calls_fit
 from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -495,8 +495,8 @@ class ReviewerAgent(Agent):
             or not report.confirmed_facts
             or _unsupported_claim_reason(input.context.get("data_result") or {})
             # This call, the review and its one repair; tokens at the p90 per call
-            # (_TOKENS_PER_CALL in smart_router).  The review matters more.
-            or not retry_round_fits({"reviewer": 3}, 9_600)
+            # (TOKENS_PER_CALL in model_governance).  The review matters more.
+            or not extra_calls_fit({"reviewer": 3}, 9_600)
         ):
             return None
         if self._semantic_reviewer is None:

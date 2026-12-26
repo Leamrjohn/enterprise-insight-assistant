@@ -312,7 +312,7 @@ def test_a_spent_budget_still_stops_a_task_with_the_flag_off():
 
 
 def test_the_writer_waits_when_the_budget_only_covers_the_review(monkeypatch):
-    monkeypatch.setattr(reviewer_agent, "retry_round_fits", lambda *_a: False)
+    monkeypatch.setattr(reviewer_agent, "extra_calls_fit", lambda *_a: False)
     run = _run(_review())
     assert len(run.calls) == 1 and run.report.hypotheses == []
 
