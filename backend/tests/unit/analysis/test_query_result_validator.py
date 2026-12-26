@@ -291,3 +291,107 @@ def test_empty_totals_of_two_joined_tables_do_not_prove_there_are_no_records():
     columns = ("区域", "订单额", "开票额")
     status = _status(sql, [("华东", None, None)], columns=columns, catalog=catalog)
     assert status == "invalid_result_shape"
+
+
+# --- #273: a total inside LATERAL is a measure too ---
+
+OF_CUSTOMER = "SELECT {} FROM sales_orders o WHERE o.customer_id = c.id"
+BLANK_TOTAL = f"LATERAL ({OF_CUSTOMER.format('SUM(o.total_amount) AS s')}) l"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT c.name AS 区域, l.s AS 销售额 FROM customers c LEFT JOIN {BLANK_TOTAL} ON true",
+        f"SELECT c.name AS 区域, ROUND(l.s, 2) AS 销售额 FROM customers c, {BLANK_TOTAL}",
+        f"SELECT c.name AS 区域, s AS 销售额 FROM customers c CROSS JOIN {BLANK_TOTAL}",
+        f"SELECT c.name AS 区域, l.* FROM customers c CROSS JOIN {BLANK_TOTAL}",
+        f"SELECT c.name AS 区域, l.t AS 销售额 FROM customers c, {BLANK_TOTAL}(t)",
+        f"SELECT c.name AS 区域, (SELECT l.s) AS 销售额 FROM customers c, {BLANK_TOTAL}",
+        (
+            "SELECT q.n AS 区域, q.s AS 销售额 FROM (SELECT c.name AS n, l.s "
+            f"FROM (customers c LEFT JOIN {BLANK_TOTAL} ON true)) q"
+        ),
+        (
+            "SELECT c.name AS 区域, l.b AS 销售额 FROM customers c, LATERAL (SELECT 1 AS a, "
+            f"NULL AS b UNION ALL {OF_CUSTOMER.format('2, AVG(o.total_amount)')}) l"
+        ),
+        (
+            "SELECT c.name AS 区域, l.s AS 销售额 FROM customers c, LATERAL (WITH w AS "
+            f"({OF_CUSTOMER.format('SUM(o.total_amount) AS s')}) SELECT w.s FROM w) l"
+        ),
+        # One LATERAL reads the total of the one to its left.
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, {BLANK_TOTAL}, "
+            "LATERAL (SELECT ROUND(l.s / 2, 2) AS r) m"
+        ),
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, {BLANK_TOTAL}, "
+            "LATERAL (SELECT x.r FROM (SELECT l.s AS r) x) m"
+        ),
+        # Other sources before, between and around them, and a CTE of the same query.
+        (
+            "WITH c AS (SELECT * FROM customers) SELECT c.name AS 区域, m.r AS 销售额 "
+            f"FROM c JOIN regions g ON g.id = c.id JOIN {BLANK_TOTAL} ON true "
+            "JOIN regions z ON true JOIN LATERAL (SELECT l.s AS r) m ON true"
+        ),
+        (
+            f"SELECT c.name AS 区域, m.r AS 销售额 FROM regions g, (customers c JOIN {BLANK_TOTAL} "
+            "ON true JOIN LATERAL (SELECT 1 AS r UNION ALL SELECT l.s) m ON true)"
+        ),
+        (
+            "SELECT c.name AS 区域, m.r AS 销售额 FROM customers c, LATERAL (SELECT k.r FROM "
+            f"regions g, {BLANK_TOTAL}, LATERAL (WITH w AS (SELECT l.s AS r) SELECT w.r FROM w) k) m"
+        ),
+    ],
+)
+def test_a_blank_total_read_through_lateral_is_no_evidence(sql):
+    assert _status(sql, [("新区", None)]) == "invalid_result_shape"
+    assert _status(sql, [("新区", None), ("华东", 100)]) == "supported"
+    assert _status(sql, [("新区", 0)]) == "supported"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        # A plain field of the latest order, not a total.
+        f"LATERAL ({OF_CUSTOMER.format('o.contract_end_date AS s')} LIMIT 1) l",
+        "LATERAL unnest(ARRAY[c.contract_end_date]) AS l(s)",
+        "LATERAL (VALUES (c.contract_end_date)) AS l(s)",
+        # The total is there, but another column is read.
+        "LATERAL (SELECT c.contract_end_date AS s, SUM(o.id) AS t FROM sales_orders o) l",
+        # The inner l is the plain field; the total to its right shares only the name.
+        (
+            "LATERAL (SELECT x.s FROM (SELECT c.contract_end_date AS s) x) l, "
+            "LATERAL (SELECT SUM(o.id) AS s FROM sales_orders o) x"
+        ),
+        # Its own table t hides the total named t outside.
+        (
+            f"{BLANK_TOTAL.removesuffix('l')} t, "
+            "LATERAL (SELECT t.contract_end_date AS s FROM customers t) l"
+        ),
+    ],
+)
+def test_a_blank_plain_field_read_through_lateral_stays_evidence(source):
+    sql = f"SELECT c.name AS 区域, l.s AS 销售额 FROM customers c, {source}"
+    assert _status(sql, [("甲", None)]) == "supported"
+
+
+@pytest.mark.parametrize("read", ["l.n", "l.sum"])
+def test_reading_lateral_never_lifts_an_earlier_rejection(read):
+    """A blank total found without looking into LATERAL is still rejected."""
+    sql = (
+        f"SELECT c.name AS 区域, {read} AS 数量, SUM(o.total_amount) AS 销售额 "
+        "FROM customers c JOIN sales_orders o ON o.customer_id = c.id, "
+        "LATERAL (SELECT COUNT(*) AS n, SUM(t.id) FROM service_tickets t) l GROUP BY 1, 2"
+    )
+    columns = ("区域", "数量", "销售额")
+    assert _status(sql, [("新区", 0, None)], columns=columns) == "invalid_result_shape"
+
+
+def test_queries_that_reuse_an_outer_name_do_not_loop():
+    sql = (
+        "SELECT c.name AS 区域, (SELECT a.s FROM (SELECT b.s) a, (SELECT a.s) b) AS 销售额 "
+        f"FROM customers c, {BLANK_TOTAL}, LATERAL (SELECT l.s) a, LATERAL (SELECT l.s) b"
+    )
+    assert _status(sql, [("新区", None)]) == "invalid_result_shape"
