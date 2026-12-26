@@ -1045,6 +1045,12 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
     The corpus intentionally excludes ``evaluation.scenario_truth``.  It can
     support retrieval tests, but cannot leak the answer key into retrieval.
     """
+    manifest_path = CORPUS_DIR / "manifest.json"
+    previous = (
+        json.loads(manifest_path.read_bytes())["artifacts"]
+        if manifest_path.exists()
+        else []
+    )
     artifacts: list[dict[str, object]] = []
     documents: dict[str, tuple[str, list[str], str]] = {}
     for month in month_starts():
@@ -1084,6 +1090,12 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
             }
         )
 
+    # 清单里其他种类的文档（版本号里的 +llm）本脚本生成不出来，原样保留。
+    kept = [
+        a for a in previous if a["kind"] not in {"monthly", "reference", "scenario"}
+    ]
+    artifacts.extend(kept)
+
     profiles = {
         "unit_minimal": ["reference/metric_dictionary.md"],
         "sales_decline": [
@@ -1109,7 +1121,7 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
         "full_regression": [artifact["path"] for artifact in artifacts],
     }
     manifest = {
-        "version": CORPUS_VERSION,
+        "version": f"{CORPUS_VERSION}+llm" if kept else CORPUS_VERSION,
         "seed": SEED,
         "artifact_count": len(artifacts),
         "artifacts": artifacts,
@@ -1123,6 +1135,10 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
         """# 经营知识库生成语料
 
 本目录由 `backend/scripts/data/generate_business_data.py` 从固定 seed 的业务数据库生成。不要手工修改 Markdown 或 `manifest.json`；数据库重建后重新运行生成器即可同步刷新。
+
+清单版本带 `+llm` 表示除 `monthly/`、`reference/`、`events/` 外还有其他文档：仓库里没有能生成它们的脚本，生成器只按原清单保留它们，内容和数字不会随数据库刷新，删掉后只能从 Git 找回。
+
+只想刷新文档时运行 `generate_business_knowledge_base.py`；`generate_business_data.py` 会先清空并重建经营库。
 
 本目录是个人学习项目的合成经营语料。公司、客户、员工姓名、交易金额、欠款、信用风险与沟通记录均作为虚构业务场景使用，不代表真实企业或个人的经营情况。`confidential` 等密级是权限测试标签，不是这些样例来自真实企业机密的声明。授信、催收等建议仅用于评测，不应作为真实业务决策依据。
 
