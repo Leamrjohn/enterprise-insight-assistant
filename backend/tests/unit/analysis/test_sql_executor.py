@@ -346,6 +346,27 @@ def test_schema_name_is_quoted_as_one_identifier(monkeypatch):
     )
 
 
+def test_the_sql_tool_says_when_a_blank_was_a_stored_nan(monkeypatch):
+    """#270: the blank must not later pass for "no records"."""
+    from app.modules.analysis.data.sql_tool import SQLTool
+    from app.modules.analysis.tool_protocol import ToolInput
+
+    _record_session(monkeypatch, "tenant_b")
+    monkeypatch.setattr(_RecordingCursor, "fetchall", lambda _self: [(float("nan"),)])
+
+    result = SQLTool(data_source=_source(), snapshot_catalog=ORDERS).execute(
+        ToolInput(
+            parameters={"sql": "SELECT SUM(o.a) AS amount FROM sales_orders AS o"}
+        )
+    )
+
+    assert result.data == {
+        "columns": ["amount"],
+        "rows": [(None,)],
+        "non_finite": True,
+    }
+
+
 def test_mobile_numbers_in_results_are_masked():
     from app.modules.analysis.data.sql_executor import _mask_sensitive_rows
 

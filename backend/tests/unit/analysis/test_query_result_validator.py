@@ -52,19 +52,50 @@ def test_aggregate_zero_is_a_supported_observation_not_an_empty_result() -> None
     assert assessment.status == "supported"
 
 
-def test_null_aggregate_is_not_promoted_to_supported_evidence() -> None:
-    assessment = assess_query_result(
-        sql=SUM_SQL,
-        columns=["销售额"],
-        rows=[(None,)],
-        contract=QueryContract(
-            required_concepts=["销售额"],
-            expected_columns=["销售额"],
-            result_kind="aggregate",
-        ),
-    )
+def test_null_total_of_a_not_null_column_is_no_records() -> None:
+    assert _status(SUM_SQL, [(None,)], columns=["销售额"]) == "no_matching_records"
 
-    assert assessment.status == "no_matching_records"
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # Tickets exist, only their days are blank; an old snapshot recorded nothing.
+        'SELECT AVG(t.resolution_days) AS "销售额" FROM service_tickets t',
+        'SELECT SUM(o.discount_amount) AS "销售额" FROM sales_orders o',
+        # A growth rate without a previous period.
+        (
+            'SELECT SUM(o.total_amount) / NULLIF(SUM(o.total_amount), 0) AS "销售额" '
+            "FROM sales_orders o"
+        ),
+        # No measure in the SQL, whatever the contract claims.
+        'SELECT o.total_amount AS "销售额" FROM sales_orders o',
+        "not SQL (",
+    ],
+)
+def test_a_blank_aggregate_that_proves_nothing_is_not_called_no_records(sql) -> None:
+    """#270: one all-NULL row used to be "confirmed none" without reading the SQL."""
+    assert _status(sql, [(None,)], columns=["销售额"]) == "invalid_result_shape"
+
+
+def test_without_a_catalog_a_blank_aggregate_is_not_called_no_records() -> None:
+    status = _status(SUM_SQL, [(None,)], columns=["销售额"], catalog=None)
+    assert status == "invalid_result_shape"
+
+
+@pytest.mark.parametrize(
+    ("sql", "row", "columns"),
+    [
+        (SUM_SQL, (None,), ("销售额",)),
+        (
+            "SELECT '华东' AS 区域, SUM(o.total_amount) AS 销售额 FROM sales_orders o",
+            ("华东", None),
+            ("区域", "销售额"),
+        ),
+    ],
+)
+def test_a_stored_nan_shown_as_blank_is_not_called_no_records(sql, row, columns):
+    status = _status(sql, [row], columns=columns, non_finite=True)
+    assert status == "invalid_result_shape"
 
 
 def test_null_record_field_is_not_treated_as_an_empty_aggregate() -> None:
@@ -120,7 +151,13 @@ SALES = "(SELECT region_code, SUM(total_amount) AS s FROM sales_orders GROUP BY 
 
 
 def _status(
-    sql, rows, *, kind="aggregate", catalog=CATALOG, columns=("区域", "销售额")
+    sql,
+    rows,
+    *,
+    kind="aggregate",
+    catalog=CATALOG,
+    columns=("区域", "销售额"),
+    non_finite=False,
 ):
     return assess_query_result(
         sql=sql,
@@ -132,6 +169,7 @@ def _status(
             result_kind=kind,
         ),
         catalog=catalog,
+        non_finite=non_finite,
     ).status
 
 

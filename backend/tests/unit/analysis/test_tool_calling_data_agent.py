@@ -1,6 +1,7 @@
 """The model chooses tools, but every gate of the fixed route still decides."""
 
 import json
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -239,6 +240,31 @@ def test_the_contract_must_cover_what_the_plan_requires():
     agent.run(_input(semantic_review_enabled=True, plan=plan))
     assert tool.seen == []
     assert _tool_replies(gateway)[0]["missing"] == ["销售额"]
+
+
+def test_a_stored_nan_is_not_offered_as_an_empty_result():
+    sql = 'SELECT SUM(o.total_amount) AS "订单数" FROM sales_orders o'
+    blank = {"columns": ["订单数"], "rows": [(None,)]}
+    outputs = [
+        ToolOutput(success=True, data={**blank, "non_finite": True}),
+        ToolOutput(success=True, data=blank),
+    ]
+    gateway = _Scripted(
+        [
+            _run_sql(sql=sql),
+            _run_sql("c2", sql=sql + " WHERE o.id > 0"),
+            _tool_call("submit_result", {"evidence_id": "E1"}),
+        ]
+    )
+    agent = _agent(gateway, _SqlTool(outputs))
+    agent._snapshot_catalog = replace(
+        CATALOG, not_null_columns=frozenset({("sales_orders", "total_amount")})
+    )
+    output = agent.run(_input())
+    nan, empty = _tool_replies(gateway)
+    assert "不能据此确认没有记录" in nan["error"]
+    assert empty["evidence_id"] == "E1"
+    assert output.error_code == "no_matching_records"
 
 
 def test_an_empty_result_is_shown_and_needs_the_model_to_confirm():
