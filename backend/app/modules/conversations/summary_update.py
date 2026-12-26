@@ -8,7 +8,7 @@ real messages that have left the context window, the same way
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from app.modules.conversations.state_update import Message
 from app.modules.conversations.summary import MAX_SUMMARY_ITEMS
@@ -130,6 +130,20 @@ def messages_to_summarize(
         if covered_through < m.id < window_start_id and (m.content or "").strip()
     ]
     return partil_messages[:limit]
+
+
+def without_gone_sources(items: list[dict], known_ids: Collection[int]) -> list[dict]:
+    """#302: ``items`` without the sources that no longer count as history.
+
+    Older items may cite a failure notice; the model would cite it again and lose
+    the whole item to UNKNOWN_MESSAGE.  An item left with no source is dropped.
+    """
+    kept = []
+    for item in items:
+        sources = [i for i in item["source_message_ids"] if i in known_ids]
+        if sources:
+            kept.append({**item, "source_message_ids": sources})
+    return kept
 
 
 def planner_summary(
