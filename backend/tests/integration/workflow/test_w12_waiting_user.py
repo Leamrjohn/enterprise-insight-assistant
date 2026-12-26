@@ -140,6 +140,24 @@ def test_the_answer_completes_the_task_that_asked(
     assert QUESTION in [m["content"] for m in again.context_snapshot["messages"]]
 
 
+def test_one_answer_completes_every_question_asked_since_the_last_message(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    """Two messages sent before either task ran: both then ask back."""
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    first, _ = _send(client, db_session, conversation.id, "销售额是多少？")
+    second, _ = _send(client, db_session, conversation.id, "回款是多少？")
+    for task in (first, second):
+        _ask_back(db_session, task)
+
+    _send(client, db_session, conversation.id, "2025年6月")
+
+    for task in (first, second):
+        db_session.refresh(task)
+        assert (task.status, task.clarification_status) == ("completed", "answered")
+        assert _message_status(db_session, task) == "completed"
+
+
 def test_an_answer_leaves_other_waiting_tasks_alone(
     client: TestClient, db_session: Session, test_user: User, monkeypatch
 ) -> None:
