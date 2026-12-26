@@ -1046,11 +1046,15 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
     support retrieval tests, but cannot leak the answer key into retrieval.
     """
     manifest_path = CORPUS_DIR / "manifest.json"
-    previous = (
-        json.loads(manifest_path.read_bytes())["artifacts"]
-        if manifest_path.exists()
-        else []
-    )
+    previous: list[tuple[str, dict[str, object]]] = []
+    if manifest_path.exists():
+        try:
+            entries = json.loads(manifest_path.read_bytes())["artifacts"]
+            previous = [(entry["path"], entry) for entry in entries]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError(
+                f"{manifest_path.name} 读不出文档清单，先从版本控制恢复它"
+            ) from exc
     artifacts: list[dict[str, object]] = []
     documents: dict[str, tuple[str, list[str], str]] = {}
     for month in month_starts():
@@ -1091,7 +1095,7 @@ def generate_business_knowledge_base(cur: psycopg.Cursor) -> None:
         )
 
     # 清单里其他种类的文档（版本号里的 +llm）本脚本生成不出来，原样保留。
-    kept = [a for a in previous if a["path"] not in documents]
+    kept = [entry for path, entry in previous if path not in documents]
     artifacts.extend(kept)
 
     profiles = {

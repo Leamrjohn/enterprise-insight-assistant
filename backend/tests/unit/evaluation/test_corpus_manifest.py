@@ -79,6 +79,20 @@ def test_regenerating_keeps_the_documents_the_generator_cannot_write(
     if extra_kind:
         written = json.loads((corpus / "manifest.json").read_bytes())
         assert written["artifacts"] == manifest["artifacts"]
+        assert written["version"] == "1.0+llm"
         return
     for name in ("manifest.json", "README.md"):
         assert (corpus / name).read_bytes() == (CORPUS / name).read_bytes(), name
+
+
+@pytest.mark.parametrize("broken", ["{", "{}", '{"artifacts": [{}]}'])
+def test_unreadable_manifest_stops_before_anything_is_written(
+    tmp_path, monkeypatch, broken
+):
+    (tmp_path / "manifest.json").write_text(broken, encoding="utf-8")
+    monkeypatch.setattr(generator, "CORPUS_DIR", tmp_path)
+
+    with pytest.raises(RuntimeError, match="manifest.json"):
+        generator.generate_business_knowledge_base(cur=None)
+
+    assert [p.name for p in tmp_path.iterdir()] == ["manifest.json"]
