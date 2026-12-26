@@ -7,7 +7,9 @@ documents, and cross-verify across sources before submitting evidence IDs.
 Every security boundary stays in code:
 - SQL passes QueryContract, metric contract, optional semantic review, ToolRuntime
   (8-stage pipeline + read-only DB + Schema/AST), and result assessment;
-- document search locks company_id, frozen document_ids and validity_window in code;
+- document search locks company_id and frozen document_ids in code; code also works
+  out validity_window, from the question or, with PLAN_PERIOD_ENABLED, from the period
+  the model states with the search (the question's dates then only widen it);
 - finish_analysis accepts only server-recorded evidence_ids and chunk_ids;
 - loop rounds and cumulative tokens are carved from remaining task budget while
   preserving downstream reserves for semantic review and Reviewer.
@@ -18,7 +20,8 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Literal, cast
 
 from app.core.config.snapshot import runtime_settings
@@ -57,6 +60,12 @@ from app.modules.analysis.data.tool_agent import (
 from app.modules.analysis.metrics.claim_validation import assess_numeric_assertion
 from app.modules.analysis.metrics.metric_validation import assess_metric_query
 from app.modules.analysis.planner.direct_reply import states_a_finding
+from app.modules.analysis.planner.period import (
+    NO_PERIOD_RULE,
+    PERIOD_FORMAT,
+    RELATIVE_PERIOD_RULE,
+    plan_validity_window,
+)
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.knowledge.agent import KnowledgeAgent
 from app.modules.knowledge.rag.validity import business_today, resolve_validity_window
@@ -163,6 +172,32 @@ ACTION_LOOP_TOOLS: tuple[ToolDefinition, ...] = (
 )
 
 _KNOWLEDGE_BY_NAME = {d.name: ToolSpec.from_definition(d) for d in KNOWLEDGE_TOOLS}
+
+
+class SearchPeriodArgs(SearchDocumentsArgs):
+    period: str | None = Field(
+        default=None, max_length=60, description="文档要在哪段时间有效；写法见系统说明"
+    )
+
+
+# W3-5: with PLAN_PERIOD_ENABLED each search states its period, as a plan would.
+_SEARCH_WITH_PERIOD = ToolSpec.from_definition(
+    replace(
+        KNOWLEDGE_TOOLS[0],
+        contract_version="search_documents/v2",
+        input_model=SearchPeriodArgs,
+        model_text=ModelText(
+            purpose="用一组关键词检索公司文档。范围由系统决定，有效期按 period 计算。",
+            when_to_use="需要制度、原因或说明，或换一种说法、换一个期间可能找到时。",
+            when_not_to_use="已有资料够回答时；不要用相同的关键词和期间重复检索。",
+            example={"query": "退货 审批 流程", "period": "2025-08"},
+            common_errors=(
+                "把整段问题原样再搜一次",
+                "问题或历史里有期间却没写 period",
+            ),
+        ),
+    )
+)
 _ACTION_CONTROL_SPECS = tuple(ToolSpec.from_definition(d) for d in ACTION_LOOP_TOOLS)
 
 
@@ -189,6 +224,7 @@ def _build_system_prompt(
     seeded_tables: set[str],
     has_documents: bool,
     question: str | None = None,
+    today: date | None = None,
 ) -> str:
     lines = [
         "你是企业经营洞察分析助手，通过受限工具收集证据后提交结论。",
@@ -233,6 +269,13 @@ def _build_system_prompt(
 
     if not has_documents:
         lines.append("\n当前任务没有可用公司文档，请勿调用文档检索或读取工具。")
+    elif today is not None:
+        lines.append(
+            f"\nbusiness_today（今天，北京时间）是 {today}。"
+            "search_documents 的 period 决定用哪个时期有效的文档：和经营数据一起问时写"
+            "所分析数据的期间，只问文档规定时写所问规定的时期。"
+            f"{PERIOD_FORMAT}{RELATIVE_PERIOD_RULE}{NO_PERIOD_RULE}"
+        )
     return "\n".join(lines)
 
 
@@ -329,12 +372,12 @@ class _ActionLoopSession:
         self._semantic_review_enabled = semantic_review_enabled
         self._semantic_reviewer = semantic_reviewer
         self._data_helper = data_helper
-        self._validity_window = resolve_validity_window(question, business_today())
+        self.today = business_today()
         self.evidence: dict[str, dict[str, Any]] = {}
         self.retrieved: dict[int, dict[str, Any]] = {}
         self.unindexed: set[int] = set()
         self.searches = 0
-        self.seen_queries: set[str] = set()
+        self.seen_queries: set[tuple[str, ...]] = set()
         self.sql_attempts = 0
         self.semantic_review_attempts = 0
         self.finished_analysis: FinishAnalysisArgs | None = None
@@ -508,18 +551,24 @@ class _ActionLoopSession:
                 "repairable",
                 "search_limit_reached",
             )
-        if args.query in self.seen_queries:
+        if isinstance(args, SearchPeriodArgs):
+            stated = {"evaluation_scope": {"period": args.period}}
+            window = plan_validity_window(self._question, stated, self.today)
+        else:
+            window = resolve_validity_window(self._question, self.today)
+        search = (args.query, *window.to_parameter())
+        if search in self.seen_queries:
             return ToolReply(
                 {"error": "这组关键词已经查过，请换一种说法或基于已有资料提交。"},
                 "repairable",
                 "search_repeated",
             )
         self.searches += 1
-        self.seen_queries.add(args.query)
+        self.seen_queries.add(search)
         params: dict[str, Any] = {
             "question": args.query,
             "user_id": self._user_id,
-            "validity_window": self._validity_window.to_parameter(),
+            "validity_window": window.to_parameter(),
         }
         if self._company_id is not None:
             params["company_id"] = self._company_id
@@ -710,7 +759,11 @@ class ActionLoopAgent:
                 Callable[[BaseModel], ToolReply], session.run_sql
             )
         if has_documents:
-            specs.append(_KNOWLEDGE_BY_NAME["search_documents"])
+            specs.append(
+                _SEARCH_WITH_PERIOD
+                if settings.plan_period_enabled
+                else _KNOWLEDGE_BY_NAME["search_documents"]
+            )
             handlers["search_documents"] = cast(
                 Callable[[BaseModel], ToolReply], session.search_documents
             )
@@ -758,6 +811,7 @@ class ActionLoopAgent:
                 seeded_tables=seeded,
                 has_documents=has_documents,
                 question=question,
+                today=session.today if settings.plan_period_enabled else None,
             ),
             user_prompt=_build_user_prompt(
                 question=question,
