@@ -2,10 +2,15 @@
 declined question is told what can be asked.  Behind DIRECT_REPLY_CHECK_ENABLED."""
 
 import json
+from dataclasses import replace
 
 import pytest
-from app.core.exceptions import PermanentModelError
-from app.core.gateway.base import ToolCall, ToolChatResponse
+from app.core.exceptions import PermanentModelError, RetryableModelError
+from app.core.gateway.base import (
+    ToolCall,
+    ToolCallingUnsupportedError,
+    ToolChatResponse,
+)
 from app.core.settings import get_settings
 from app.modules.analysis import action_loop
 from app.modules.analysis.action_loop import ActionLoopAgent, FinishDirectArgs
@@ -25,6 +30,7 @@ from app.modules.analysis.planner.direct_reply import (
 )
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
+from app.modules.runtime import tool_loop
 from app.modules.runtime.model_governance import ModelBudgetExceeded, ModelCallCancelled
 from app.modules.workflow.lifecycle import publication
 from app.modules.workflow.orchestration import graph
@@ -432,13 +438,14 @@ def _reply(message: str | None) -> ToolChatResponse:
     )
 
 
-def _loop(*responses, tools: Toolset | None = None):
+def _loop(*responses, tools: Toolset | None = None, cancel_check=None, **options):
     gateway = _ScriptedGateway(list(responses))
     agent = ActionLoopAgent(
         tools=tools or Toolset.of(),
         snapshot_catalog=CATALOG,
         gateway=gateway,
         sleep=lambda _s: None,
+        **options,
     )
     outcome = agent.run(
         question=QUESTION,
@@ -447,6 +454,7 @@ def _loop(*responses, tools: Toolset | None = None):
         document_ids=[],
         document_titles=[],
         semantic_review_enabled=False,
+        cancel_check=cancel_check,
     )
     return outcome, gateway
 
@@ -514,6 +522,151 @@ def test_a_technical_failure_keeps_its_own_code(switch) -> None:
     outcome, _ = _loop(_reply(FIGURE), PermanentModelError("模型不可用"))
     assert (outcome.kind, outcome.terminal_outcome) == ("terminal", "failed")
     assert outcome.loop_stop_reason == "model_error"
+
+
+# --- a reply written as text (#305) ------------------------------------------
+
+
+def _text(message: str = FIGURE) -> ToolChatResponse:
+    return ToolChatResponse(message, ())
+
+
+def _ending(outcome) -> tuple:
+    assert outcome.plan is None
+    return (
+        outcome.kind,
+        outcome.loop_stop_reason,
+        outcome.terminal_outcome,
+        outcome.terminal_message,
+        outcome.error_code,
+    )
+
+
+def test_a_text_reply_ends_the_loop_with_the_switch_off(switch) -> None:
+    switch(False)
+    outcome, gateway = _loop(_text(PLAIN))
+    assert len(gateway.requests) == 1
+    assert outcome.terminal_outcome == "insufficient_evidence"
+    assert "text_sent_back" not in outcome.telemetry
+
+
+def test_a_greeting_written_as_text_is_submitted_and_shown(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_text(PLAIN), _reply(PLAIN))
+    draft, request = gateway.requests[1][-2:]
+    assert draft == {"role": "assistant", "content": PLAIN}
+    assert request["role"] == "user" and "finish_direct" in request["content"]
+    assert outcome.telemetry["text_sent_back"]
+    update = planner._planner_terminal_node(_state(plan=outcome.plan))
+    assert update["final_answer"] == PLAIN
+
+
+def test_a_figure_written_as_text_still_meets_every_check(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_text(), _reply(FIGURE), _reply(FIGURE))
+    assert "不能写数字" in gateway.requests[2][-1]["content"]
+    update = planner._planner_terminal_node(_state(plan=outcome.plan))
+    assert update["terminal_result"]["direct_reply_replaced"]
+
+
+def test_a_text_reply_may_turn_into_a_lookup(switch) -> None:
+    switch(True)
+    outcome, _ = _loop(
+        _text(),
+        _call("run_sql", **json.loads(_sql_args())),
+        _call(
+            "finish_analysis",
+            resolved_question="8月销售额",
+            selected_evidence_ids=["E1"],
+            reason="查到了",
+        ),
+        tools=_sql_tool(success=True, data={"columns": ["销售额"], "rows": [[1200]]}),
+    )
+    assert outcome.kind == "analysis" and len(outcome.data_evidences) == 1
+    assert outcome.incomplete_reason is None
+
+
+@pytest.mark.parametrize(
+    "follow_up",
+    [
+        _text(PLAIN),
+        PermanentModelError("模型不可用"),
+        RetryableModelError("稍后再试"),
+        ToolCallingUnsupportedError("不支持"),
+        ModelBudgetExceeded("用完"),
+    ],
+)
+def test_a_follow_up_without_an_answer_ends_as_before(switch, follow_up) -> None:
+    switch(False)
+    before, _ = _loop(_text())
+    switch(True)
+    after, gateway = _loop(_text(), follow_up)
+    assert len(gateway.requests) == 2
+    assert _ending(after) == _ending(before)
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        {"action_loop_max_total_tokens": 1},
+        {"action_loop_max_seconds": 5.0},
+        {"action_loop_max_rounds": 1},
+        "context",
+    ],
+)
+def test_a_follow_up_that_does_not_fit_ends_as_before(
+    monkeypatch, switch, limit
+) -> None:
+    switch(False)
+    before, _ = _loop(_text())
+    switch(True)
+    if limit == "context":
+        # Only the follow-up is over: the first round measures as it is.
+        real = tool_loop.condense_messages
+        monkeypatch.setattr(
+            tool_loop,
+            "condense_messages",
+            lambda messages, **kw: replace(
+                real(messages, **kw), fits=len(messages) == 2
+            ),
+        )
+    else:
+        if "action_loop_max_total_tokens" in limit:
+            first = before.telemetry["max_context_tokens"]
+            limit = {"action_loop_max_total_tokens": first + 1}
+        settings = action_loop.runtime_settings().model_copy(update=limit)
+        monkeypatch.setattr(action_loop, "runtime_settings", lambda: settings)
+    ticks = iter(range(0, 1000, 4))
+    after, gateway = _loop(_text(), clock=lambda: next(ticks))
+    assert len(gateway.requests) == 1
+    assert _ending(after) == _ending(before)
+
+
+def test_a_stop_during_the_follow_up_is_not_swallowed(switch) -> None:
+    switch(True)
+    for stop in (SoftTimeLimitExceeded(), ModelCallCancelled("取消")):
+        with pytest.raises(type(stop)):
+            _loop(_text(), stop)
+    asked = iter([False, True])
+    outcome, _ = _loop(_text(), cancel_check=lambda: next(asked))
+    assert outcome.terminal_outcome == "cancelled"
+
+
+def test_after_a_lookup_or_without_words_a_text_reply_is_the_end(switch) -> None:
+    switch(True)
+    query = _call("run_sql", **json.loads(_sql_args()))
+    rows = _sql_tool(success=True, data={"columns": ["销售额"], "rows": [[1200]]})
+    found, gateway = _loop(query, _text(), tools=rows)
+    assert found.kind == "analysis" and found.incomplete_reason == "answered_in_text"
+    assert len(gateway.requests) == 2
+
+    failed = _sql_tool(success=False, error="列不存在", model_feedback="列不存在")
+    nothing, gateway = _loop(query, _text("没有查到。"), tools=failed)
+    assert nothing.terminal_outcome == "insufficient_evidence"
+    assert len(gateway.requests) == 2
+
+    _blank, gateway = _loop(_text(" \n"))
+    assert len(gateway.requests) == 1
 
 
 # --- "你能做什么" (#305) -------------------------------------------------------
