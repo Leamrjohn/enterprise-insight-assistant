@@ -5,6 +5,7 @@ to the values that digits may match, so it can only refuse more.
 """
 
 import re
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
 from typing import NamedTuple
@@ -12,25 +13,44 @@ from typing import NamedTuple
 from app.modules.reporting.numeric_validation import (
     _COUNTS,
     _MAX_ROUNDING_ERROR,
+    _RATE_COLUMN,
     _RATIOS,
     _SAME_MEASURE,
     _candidates,
     _Number,
     _Source,
 )
-from app.modules.reporting.placeholders import _chinese_value, read_quantities
+from app.modules.reporting.placeholders import (
+    _PLAIN_NUMBER,
+    LIST_MARK,
+    _chinese_value,
+    read_quantities,
+)
 
-# What an answer counts off by itself (两个区域, 连续三个月) and the names of months and
-# quarters (三月, 三季度) are no figures to look up; 三成, 两百家 and 三十天 are.
-# shortcut: an invented "三家客户" still passes; check it once code can count what the
-# answer lists.
+# #408: an answer may count these off by itself (两个区域, 连续三个月). When no source
+# gives the number, code must find as many things in the answer or the query results.
 _SELF_COUNTED = {_SAME_MEASURE.get(unit, unit) for unit in _COUNTS} | {
     *("年", "季", "月", "个月")
 }
 _SELF_COUNTED_MAX = 12
 _LENGTHS = {"年", "季", "月", "个月", "周", "天", "工作日", "小时", "分钟", "秒"}
 # 近两周, 未来三十天: the period looked at
-_WINDOW = re.compile(r"(?:[近前后每这]|过去|未来|连续)$")
+_WINDOW = re.compile(r"(?:[近前后每这]|过去|未来)$")
+# 前三家客户 names a selection; 目前三家客户 counts
+_TOP = re.compile(r"(?<![目此之以先提当日天月年])前$")
+_CLAUSE = re.compile(r"[，。；：！？;:!?\n]|,(?!\d)")
+# not 与去年相比, 华东和去年同期比
+_AND = re.compile(r"(?<=.)[和与及](?!.*(?:比|同期)).{1,16}$")
+# Lists and names are looked for this far from a count, so a long text stays fast.
+_NEAR = 2000
+# 三个区域（A、B、C）, 两个区域均下滑，分别是 A 和 B
+_NAMELY = re.compile(r"[：:（(]|分别|依次|包括|即|是|为")
+_ITEM_LINE = re.compile(r" ?(?:[-*•]|[（(]?\d{1,2}[.．、）)])")
+_ITEM_WORD = re.compile(
+    r"[一二三四五六七八九十]是|[第其][一二三四五六七八九十](?=[，,、：:是])"
+    r"|[（(]\d{1,2}[）)]|[①-⑫]"
+)
+_MONTHS = re.compile(r"(\d{1,2})\s*月?份?\s*[-~～–—至到]\s*(\d{1,2})\s*月")
 _ROUGHLY = re.compile(r"(?:约|近|接近|大概|平均)$")
 _AT_MOST = re.compile(r"(?:不到|不足|不超过|低于|少于|小于|至多|最多)$")
 _AT_LEAST = re.compile(r"(?:超过?|逾|高于|多于|大于|突破|至少)$")
@@ -44,6 +64,8 @@ class _Figure(NamedTuple):
     value: Decimal | None  # None: 几十万 has none, so it must be copied as written
     low: Decimal
     high: Decimal
+    # Where a count the answer may have made itself stands in the text.
+    counted: tuple[int, int] | None = None
 
 
 def _amount(words: str) -> tuple[Decimal, str] | None:
@@ -89,12 +111,22 @@ def _figures(text: str) -> list[_Figure]:
             value == 1
             or (value == 2 and words[0] == "二")  # 二次确认, 二元结构
             or words == "三元"  # 三元材料
-            or (measure in _SELF_COUNTED and value <= _SELF_COUNTED_MAX)
             or (measure in _LENGTHS and _WINDOW.search(before))
         ):
             continue
+        small = measure in _SELF_COUNTED and value <= _SELF_COUNTED_MAX
+        if small and (
+            # 三月 and 三季度 are names, 连续三月 counts
+            (measure in ("月", "季") and "个" not in words and before[-2:] != "连续")
+            or (measure not in _LENGTHS and _TOP.search(before))
+            or after.startswith(("小数", "一体"))  # 两位小数, 三位一体
+        ):
+            continue
+        counted = None
+        if small or (measure in _LENGTHS and before.endswith("连续")):
+            counted = (item.start, item.end)
         if pair:
-            figures.append(_Figure(words, "", None, value, value))
+            figures.append(_Figure(words, "", None, value, value, counted))
             continue
         low = high = value
         exponent = value.normalize().as_tuple().exponent
@@ -111,8 +143,83 @@ def _figures(text: str) -> list[_Figure]:
             if "成" not in words and not re.match("[^百千]+分之", words):
                 error = min(error, step / 2)
             low, high = value - error, value + error
-        figures.append(_Figure(words, measure, value, low, high))
+        figures.append(_Figure(words, measure, value, low, high, counted))
     return figures
+
+
+def _listed(clause: str) -> int:
+    """How many things "A、B和C" names; a 和 before the first 、 joins something else."""
+    last = clause.strip().rpartition("、")[2]
+    return clause.count("、") + 1 + bool(_AND.search(last))
+
+
+def _item_lines(lines: Iterable[str]) -> int:
+    """The list items that follow at once; indented lines belong to an item."""
+    count = 0
+    for line in lines:
+        if _ITEM_LINE.match(line):
+            count += 1
+        elif line[:1].strip():
+            break
+    return count
+
+
+def _counts_in_text(text: str, start: int, end: int) -> set[int]:
+    """How many things the answer lists right beside the count at start:end."""
+    # 华东（-5%）、华北（-3%）两个区域
+    before = re.sub(r"（[^（）]*）|\([^()]*\)", "", text[:start])
+    after = text[end:]
+    line = after.partition("\n")[0]
+    clauses = _CLAUSE.split(before)
+    # 这两个区域 may refer to anything said before in the paragraph.
+    refers = re.search(r"(?:这|上述|以上)$", clauses[-1])
+    if refers:
+        clauses = _CLAUSE.split(before.rpartition("\n")[2])
+    counts = {_listed(clause) for clause in clauses[None if refers else -1 :]}
+    for mark in _NAMELY.finditer(line[:30]):
+        if "因" not in line[: mark.start()]:  # 三家客户流失的原因是 A、B 和 C
+            counts.add(_listed(re.split(r"[，。；）);\n]", line[mark.end() :])[0]))
+    counts.add(len(_ITEM_WORD.findall(line)))
+    counts.add(_item_lines(after.split("\n")[1:]))
+    if refers:
+        counts.add(_item_lines(reversed(before.split("\n")[:-1])))
+    sentence = re.split(r"[。；\n]", before)[-1] + re.split(r"[。；\n]", after)[0]
+    if re.match(r"[^，。；\n]{0,8}?月", text[end - 1 :]):  # 三个月, 三个完整月份
+        counts |= {
+            (int(last) - int(first)) % 12 + 1
+            for first, last in _MONTHS.findall(sentence)
+        }
+    return counts
+
+
+def _cells_by_column(evidence: dict) -> dict[str, list[str]]:
+    columns = evidence.get("columns") or []
+    found: dict[str, list[str]] = defaultdict(list)
+    for row in evidence.get("rows") or []:
+        if not isinstance(row, (dict, list, tuple)):
+            row = [row]
+        for key, cell in row.items() if isinstance(row, dict) else enumerate(row):
+            if isinstance(key, int) and key < len(columns):
+                key = columns[key]
+            if cell is not None and str(cell).strip():
+                found[str(key)].append(str(cell))
+    return found
+
+
+def _counts_in_results(results: list[dict[str, list[str]]], paragraph: str) -> set[int]:
+    """How many rows, names or changes of one sign the query results hold."""
+    counts: set[int] = set()
+    names_by_column: dict[str, set[str]] = defaultdict(set)
+    for result in results:
+        for column, cells in result.items():
+            names = [cell for cell in cells if not _PLAIN_NUMBER.fullmatch(cell)]
+            names_by_column[column].update(names)
+            counts.update(Counter(names).values())
+            falls = sum(cell.startswith("-") for cell in cells)
+            counts |= {falls, len(cells) - falls}
+    for names in names_by_column.values():
+        counts |= {len(names), sum(name in paragraph for name in names)}
+    return counts
 
 
 def _in_percent(source: _Source) -> _Source:
@@ -122,24 +229,72 @@ def _in_percent(source: _Source) -> _Source:
     return source._replace(value=source.value * scale, percent=True, measure="%")
 
 
+def _kind(measure: str) -> str:
+    return "件" if measure in ("个", "类") else measure
+
+
+def _stated_counts(texts: Iterable[str]) -> list[tuple[Decimal, str]]:
+    """The amounts these texts give; "3." before a list item, 2025-03 and SUP-003
+    count nothing, though the check for digits reads a 3 in each."""
+    return [
+        (abs(item.value), "" if unit[:1] == "?" else _kind(unit))
+        for given in texts
+        for line in given.split("\n")
+        for item in read_quantities(LIST_MARK.sub("", line))
+        if item.value is not None
+        for unit in [
+            "年" if item.unit == "年数" else _SAME_MEASURE.get(item.unit, item.unit)
+        ]
+    ]
+
+
 def unbacked_figures(
-    text: str, sources: Iterable[_Source], source_texts: list[str]
+    text: str,
+    sources: Iterable[_Source],
+    documents: list[str],
+    evidences: list[dict],
 ) -> list[str]:
     """The amounts in Chinese numerals that no source gives, as they are written."""
     figures = _figures(text)
     if not figures:
         return []
+    source_texts = [*documents, *(str(item.get("rows") or "") for item in evidences)]
     copied = {item.text for given in source_texts for item in read_quantities(given)}
     values = [_in_percent(source) for source in sources] + [
         _Source(item.value, item.measure == "%", item.measure, "")
         for given in source_texts
         for item in _figures(given)
-        if item.value is not None
+        # 五个部门 is read below: here it would vouch for 五天.
+        if item.value is not None and not item.counted
     ]
+    results = [_cells_by_column(evidence) for evidence in evidences]
+    rows = {len(evidences), *(len(item.get("rows") or []) for item in evidences)}
+    cells = [
+        cell
+        for result in results
+        for column, column_cells in result.items()
+        if not _RATE_COLUMN.search(column)
+        for cell in column_cells
+    ]
+    stated = _stated_counts([*documents, *cells])
+
+    def counted(figure: _Figure, start: int, end: int) -> bool:
+        before, after = text[max(0, start - _NEAR) : start], text[end : end + _NEAR]
+        near = before + text[start:end] + after
+        paragraph = before.rpartition("\n")[2] + after.partition("\n")[0]
+        found = {
+            *(n for n, kind in stated if kind in ("", _kind(figure.measure))),
+            *rows,
+            *_counts_in_text(near, len(before), len(before) + end - start),
+            *_counts_in_results(results, paragraph),
+        }
+        return any(figure.low <= n <= figure.high for n in found)
 
     def backed(figure: _Figure) -> bool:
         if figure.value is None or figure.text in copied:
             return figure.text in copied
+        if figure.counted:
+            return counted(figure, *figure.counted)
         percent = figure.measure == "%"
         number = _Number(figure.value, Decimal(1), percent, "", figure.measure)
         candidates = _candidates(number, values)
@@ -148,4 +303,15 @@ def unbacked_figures(
         # 下降三成 may stand for -31%
         return any(figure.low <= abs(value) <= figure.high for value in candidates)
 
-    return [figure.text for figure in figures if not backed(figure)]
+    def name(figure: _Figure) -> str:
+        """三家客户: said again, it need not list the three again."""
+        end = figure.counted[1] if figure.counted else len(text)
+        return figure.text + text[end:].lstrip()[:2]
+
+    missing = [figure for figure in figures if not backed(figure)]
+    known = {name(item) for item in figures if item.counted and item not in missing}
+    return [
+        figure.text
+        for figure in missing
+        if not (figure.counted and name(figure) in known)
+    ]
