@@ -2,12 +2,17 @@
 
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
+from app.modules.observability import metrics_exporter
 from app.modules.observability.metrics_exporter import (
+    QUERIES,
+    PlatformCollector,
     build_metrics,
     heartbeat_age_seconds,
 )
+from app.modules.observability.platform_service import get_platform_overview
 
 RESULTS = {
     "tasks_inflight": [("running", 2), ("retrying", 1)],
@@ -17,7 +22,7 @@ RESULTS = {
     "billing": [("settled", 10), ("unknown", 2)],
     "reserved_billing_stale": [(0,)],
     "xid_age": [(1234,)],
-    "autovacuum_overdue": [(0,)],
+    "autovacuum_overdue": [(3,)],
     "checkpoint": [(42.0, 8192)],
 }
 
@@ -44,6 +49,10 @@ def test_metrics_report_every_status_and_the_oldest_event():
     assert samples[("agent_leases_expired", ())] == 1
     assert samples[("agent_model_call_records", (("billing_status", "unknown"),))] == 2
     assert samples[("agent_heartbeat_age_seconds", (("process", "worker"),))] == 12.0
+    assert samples[("agent_db_xid_age", ())] == 1234
+    assert samples[("agent_db_autovacuum_overdue_tables", ())] == 3
+    assert samples[("agent_db_checkpoint_age_seconds", ())] == 42.0
+    assert samples[("agent_db_wal_since_checkpoint_bytes", ())] == 8192
     # A missing heartbeat is absent, so an alert can use absent() on it.
     assert ("agent_heartbeat_age_seconds", (("process", "beat"),)) not in samples
 
@@ -96,3 +105,33 @@ def test_volume_signal_is_reported_even_when_the_database_is_down():
     assert ("agent_db_volume_available_bytes", ()) not in failed
 
     assert ("agent_db_volume_up", ()) not in samples({})
+
+
+def test_a_volume_signal_that_raises_is_reported_as_down(monkeypatch, tmp_path):
+    def broken():
+        raise OSError("signal unavailable")
+
+    class NoDatabase:
+        def connect(self):
+            raise OSError("database unavailable")
+
+    monkeypatch.setattr(metrics_exporter, "database_volume_available_bytes", broken)
+
+    samples = _samples(PlatformCollector(NoDatabase(), tmp_path).collect())
+
+    assert samples[("agent_db_volume_up", ())] == 0
+    assert ("agent_db_volume_available_bytes", ()) not in samples
+
+
+def test_platform_overview_runs_only_the_queries_it_shows(tmp_path):
+    ran = []
+
+    class Connection:
+        def execute(self, query):
+            name = next(n for n, q in QUERIES.items() if q is query)
+            ran.append(name)
+            return SimpleNamespace(all=lambda: RESULTS[name])
+
+    get_platform_overview(Connection(), heartbeat_dir=tmp_path)
+
+    assert set(ran) == set(QUERIES) - {"xid_age", "autovacuum_overdue", "checkpoint"}

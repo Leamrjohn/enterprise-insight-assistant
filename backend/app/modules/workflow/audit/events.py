@@ -1,5 +1,6 @@
 """Safe append-only audit event helpers."""
 
+from datetime import datetime
 from typing import Any
 
 from app.modules.workflow.audit.events_models import WorkflowEvent
@@ -40,6 +41,27 @@ def reused_outputs(db: Session, *, attempt_id: int, idempotency_key: str) -> int
             WorkflowEvent.execution_attempt_id == attempt_id,
             WorkflowEvent.event_type == EVENT_TYPE_OUTPUT_REUSED,
             WorkflowEvent.details["idempotency_key"].astext == idempotency_key,
+        )
+        .scalar()
+    )
+
+
+def reused_call_ids(db: Session, *, attempt_id: int) -> set[str]:
+    """The recorded calls whose answers the attempt has reused so far."""
+    rows = db.query(WorkflowEvent.details["model_call_id"].astext).filter(
+        WorkflowEvent.execution_attempt_id == attempt_id,
+        WorkflowEvent.event_type == EVENT_TYPE_OUTPUT_REUSED,
+    )
+    return {call_id for (call_id,) in rows}
+
+
+def last_step_started_at(db: Session, *, attempt_id: int) -> datetime | None:
+    """Committed before the step runs: what its calls wrote is strictly later."""
+    return (
+        db.query(func.max(WorkflowEvent.created_at))
+        .filter(
+            WorkflowEvent.execution_attempt_id == attempt_id,
+            WorkflowEvent.event_type == EVENT_TYPE_STAGE_STARTED,
         )
         .scalar()
     )
