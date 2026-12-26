@@ -21,6 +21,11 @@ from app.modules.analysis.metrics.facts import (
 from app.modules.analysis.metrics.metric_catalog import named_unit
 from app.modules.reporting.citation_patterns import has_citation
 from app.modules.reporting.numeric_validation import (
+    _COUNT_UNITS,
+    _COUNTS,
+    _RATIOS,
+    _SAME_UNIT,
+    _UNIT,
     _UNIT_SCALE,
 )
 from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX
@@ -37,35 +42,7 @@ LIST_MARK = re.compile(
 # "百分点" is no percentage: 3 of them are not 3%.
 _PERCENT_NAME = re.compile(r"^(?!.*百分点).*(?:%|百分比|百分率|百分数)", re.DOTALL)
 
-_RATIOS = {"%", "‰", "百分点", "成", "倍", "折"}
 _CALENDAR = {"年", "月", "日", "季度"}
-_SAME_UNIT = {
-    "％": "%",
-    "个百分点": "百分点",
-    "月份": "月",
-    "号": "日",
-    "名": "人",
-    "位": "人",
-    "块钱": "元",
-    "人民币": "元",
-    "个工作日": "工作日",
-    "个小时": "小时",
-    "个星期": "周",
-    "星期": "周",
-    "个季度": "季",
-}
-_COUNTS = {"人次", *"人名位家户个件台套单笔次项条款种份批张辆箱只间所场轮"}
-_COUNT_UNITS = {_SAME_UNIT.get(unit, unit) for unit in _COUNTS}
-# Longest first; the guards keep 两成本, 三元素 and 一成不变 from reading as amounts.
-_UNIT = (
-    r"%|％|‰|个?百分点|成(?!本|不变|为|立|功|员|交|果|长|熟|品)|倍|折(?!扣|旧|中)"
-    r"|个工作日|工作日|个月|月份|个?季度|个?小时|个?星期|分钟|周|天|秒"
-    r"|年(?!级|轻)|月|日(?!常|益)|号"
-    r"|元(?!素|旦)|块钱|人民币|美元|欧元|港元|日元"
-    r"|平方米|立方米|公里|千米|千克|公斤|斤|吨|米|克|升"
-    r"|人次|单(?!位|价|元|独)|个(?!性|别|体)|次(?!要)|位(?!置|于)|条(?!件)"
-    r"|人(?!员|民)|家(?!庭|具|电)|名(?!称|义)|[户件台套笔项款种份批张辆箱只间所场轮]"
-)
 # Names of a rank or an edition rather than an amount, so only digits need them.
 _DIGIT_UNIT = rf"{_UNIT}|[级类期版层档页章节岁]"
 # What may follow a number that has no unit at all.

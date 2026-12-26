@@ -43,6 +43,58 @@ _UNIT_SCALE = {
     "M": Decimal(10) ** 6,
     "B": Decimal(10) ** 9,
 }
+_RATIOS = {"%", "‰", "百分点", "成", "倍", "折", "分之"}
+_SAME_UNIT = {
+    "％": "%",
+    "个百分点": "百分点",
+    "月份": "月",
+    "号": "日",
+    "名": "人",
+    "位": "人",
+    "块钱": "元",
+    "人民币": "元",
+    "个工作日": "工作日",
+    "个小时": "小时",
+    "个星期": "周",
+    "星期": "周",
+    "个季度": "季",
+}
+_COUNTS = {"人次", *"人名位家户个件台套单笔次项条款种份批张辆箱只间所场轮"}
+_COUNT_UNITS = {_SAME_UNIT.get(unit, unit) for unit in _COUNTS}
+# Longest first; the guards keep 两成本, 三元素 and 一成不变 from reading as amounts.
+_UNIT = (
+    r"%|％|‰|个?百分点|成(?!本|不变|为|立|功|员|交|果|长|熟|品)|倍|折(?!扣|旧|中)"
+    r"|个工作日|工作日|个月|月份|个?季度|个?小时|个?星期|分钟|周|天|秒"
+    r"|年(?!级|轻)|月|日(?!常|益)|号"
+    r"|元(?!素|旦)|块钱|人民币|美元|欧元|港元|日元"
+    r"|平方米|立方米|公里|千米|千克|公斤|斤|吨|米|克|升"
+    r"|人次|单(?!位|价|元|独)|个(?!性|别|体)|次(?!要)|位(?!置|于)|条(?!件)"
+    r"|人(?!员|民)|家(?!庭|具|电)|名(?!称|义)|[户件台套笔项款种份批张辆箱只间所场轮]"
+)
+_UNIT_AFTER = re.compile(rf"[^\S\n]*(周年|个点(?![位检])|{_UNIT})")
+# Only here: the wording of an answer may differ from its source, a quote's may not.
+# shortcut: 日 is a date in "3月5日" and a length in "5日内", 3季度 the third quarter
+# or three of them; told apart by code only once such a mix-up shows up.
+_SAME_MEASURE = (
+    _SAME_UNIT
+    | dict.fromkeys(_COUNTS - {"个"}, "件")
+    | {"日": "天", "号": "天", "季度": "季", "周年": "年", "个点": "百分点"}
+    | {"公里": "千米", "公斤": "千克"}
+)
+# "5-8%" and "3至5倍" write the unit of both numbers once.
+_RANGE = re.compile(r"[^\S\n]*[-~～–—至到][^\S\n]*(?=\d)")
+# A cell has no unit of its own, so its column must name the ratio, by its last word:
+# neither 对比组订单数 nor a 占比 of 5 (5%) backs "5成".  No column is known to hold 成.
+_RATIO_CELLS = {
+    unit: re.compile(rf"(?:{names})[）)]?$", re.IGNORECASE)
+    for unit, names in {
+        "‰": r"‰|千分[比率点]",
+        "倍": r"倍数?|比率|(?:^|[\s_])(?:ratio|multiple)",
+        "折": r"折扣?|(?:^|[\s_])discount",
+        "百分点": r"百分点|率|占比|比例|提升|下降|变化|增长|[增降涨跌]幅"
+        r"|(?:^|[\s_])(?:rate|growth|change)",
+    }.items()
+}
 # N-14 (user chose 5%, #2029): rounding to the shown digits may hide at most
 # this much, so 5000万 is not "1亿" and 0.5 is not "1次"; 1.23亿 is "1.2亿".
 _MAX_ROUNDING_ERROR = Decimal("0.05")
@@ -58,6 +110,50 @@ class _Number(NamedTuple):
     scale: Decimal | None  # None: a unit we cannot vouch for
     percent: bool
     unit: str
+    measure: str  # what is counted: "成", "月", "元"; "" when none is written
+
+
+class _Source(NamedTuple):
+    value: Decimal
+    percent: bool
+    measure: str
+    column: str  # "" for document text
+
+
+def _measure(text: str, match: re.Match[str]) -> str:
+    """The unit written with a number; words for the same thing share one name."""
+    if match["percent"]:
+        return "%"
+    before = text[max(0, match.start() - 3) : match.start()]
+    if before.endswith("分之"):
+        return {"百分之": "%", "千分之": "‰"}.get(before, "分之")
+    after = _UNIT_AFTER.match(text, match.end())
+    return _SAME_MEASURE.get(after[1], after[1]) if after else ""
+
+
+def _range_measure(text: str, end: int) -> str:
+    mark = _RANGE.match(text, end)
+    upper = _NUMBER_PATTERN.match(text, mark.end()) if mark else None
+    measure = _measure(text, upper) if upper else ""
+    return measure if measure in _RATIOS else ""
+
+
+def _measure_fits(number: _Number, source: _Source) -> bool:
+    """#287: "5月" does not vouch for "5成", nor "5成" for "5月"."""
+    stated, given = number.measure, source.measure
+    if stated == given:
+        return True
+    if stated in _RATIOS:
+        if given:
+            return False
+        if stated == "%":  # written 50％ or 百分之50
+            return source.percent
+        cells = _RATIO_CELLS.get(stated)
+        return cells is not None and cells.search(source.column) is not None
+    if given in _RATIOS:
+        return False
+    # "30个自然日" may be told as 30天, and a number without a unit as anything.
+    return not (stated and given) or "个" in (stated, given)
 
 
 def _read_numbers(text: str) -> list[_Number]:
@@ -74,7 +170,8 @@ def _read_numbers(text: str) -> list[_Number]:
             continue
         unit = match["unit"] or (match["letter"] or "").upper()
         scale = _UNIT_SCALE.get(unit, None) if unit else Decimal(1)
-        numbers.append(_Number(shown, scale, bool(match["percent"]), unit))
+        measure = _measure(text, match) or _range_measure(text, match.end())
+        numbers.append(_Number(shown, scale, bool(match["percent"]), unit, measure))
     return numbers
 
 
@@ -86,8 +183,8 @@ def _in_percent_units(value: Decimal, column: str) -> bool:
     )
 
 
-def _source_values(value: object, *, column: str = "") -> list[tuple[Decimal, bool]]:
-    """(value, is_percent) for every number in a cell, row or document text."""
+def _source_values(value: object, *, column: str = "") -> list[_Source]:
+    """Every number in a cell, row or document text, with what it measures."""
     if isinstance(value, dict):
         return [
             item
@@ -103,19 +200,24 @@ def _source_values(value: object, *, column: str = "") -> list[tuple[Decimal, bo
             number = Decimal(str(value))
         except InvalidOperation:
             return []
-        return [(number, _in_percent_units(number, column))]
+        return [_Source(number, _in_percent_units(number, column), "", column)]
     return [
-        (amount, number.percent or _in_percent_units(amount, column))
+        _Source(
+            amount,
+            number.percent or _in_percent_units(amount, column),
+            number.measure,
+            column,
+        )
         for number in _read_numbers(str(value))
         if number.scale is not None
         for amount in [number.shown * number.scale]
     ]
 
 
-def _row_values(evidence: dict) -> list[tuple[Decimal, bool]]:
+def _row_values(evidence: dict) -> list[_Source]:
     """Align list rows with column names, so a % column marks its cells as percents."""
     columns = evidence.get("columns") or []
-    values: list[tuple[Decimal, bool]] = []
+    values: list[_Source] = []
     for row in evidence.get("rows", []) or []:
         if isinstance(row, (list, tuple)) and columns:
             for index, cell in enumerate(row):
@@ -128,7 +230,7 @@ def _row_values(evidence: dict) -> list[tuple[Decimal, bool]]:
 
 def _display_matches_source(
     number: _Number,
-    source_values: list[tuple[Decimal, bool]],
+    source_values: list[_Source],
 ) -> bool:
     """Exact values or the rounding implied by the displayed digits and unit."""
     exponent = number.shown.as_tuple().exponent
@@ -136,15 +238,19 @@ def _display_matches_source(
         return False
     precision = Decimal(1).scaleb(exponent)
     candidates: list[Decimal] = []
-    for value, is_percent in source_values:
+    for source in source_values:
+        value = source.value
         if not number.percent:
-            candidates.append(value)
+            if _measure_fits(number, source):
+                candidates.append(value)
             continue
+        if source.measure not in ("", "%"):
+            continue  # 0.5小时 is no 50%, and 1月 no 100%
         # A value in percent units is shown as it is and a ratio (0.5) as 50%, never
         # as 0.5%. Anything else is a count or an amount: 50 orders are not 50%.
-        if is_percent:
+        if source.percent:
             candidates.append(value)
-        elif abs(value) <= 1:
+        elif not source.measure and abs(value) <= 1:
             candidates.append(value * 100)
     for candidate in candidates:
         in_display_units = candidate / number.scale
