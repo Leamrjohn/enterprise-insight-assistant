@@ -30,7 +30,7 @@ from app.modules.conversations.state_extractor import (
     Extraction,
     extract_state_update,
 )
-from app.modules.conversations.state_update import apply_update
+from app.modules.conversations.state_update import apply_update, without_clock
 from app.modules.conversations.summarizer import Summarization, summarize
 from app.modules.conversations.summary import empty_summary
 from app.modules.conversations.summary_update import (
@@ -199,7 +199,7 @@ def state_context(history: list[SimpleNamespace], state: dict) -> dict:
     """What the Planner sees with a conversation state (C6): recent history as
     the conversation service selects it, and the state, read-only."""
     context = build_conversation_context(history)
-    context["conversation_state"] = state
+    context["conversation_state"] = without_clock(state)
     return context
 
 
