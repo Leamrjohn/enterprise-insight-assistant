@@ -426,21 +426,43 @@ def test_p3b_new_metrics_enforce_no_coalesce_and_mandatory_filters(
     assert assessment.status == "insufficient", assessment.reason
 
 
-def test_avg_metric_empty_set_returns_no_matching_records_not_zero() -> None:
-    """Empty AVG in Postgres returns [[None]]; assess_query_result reports no data, never 0."""
+def test_blank_avg_metric_is_no_records_only_when_its_column_cannot_be_blank() -> None:
+    """Never 0; #270: open tickets have no resolution days, so a blank AVG proves nothing."""
+    from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
     from app.modules.analysis.data.query_validation import assess_query_result
 
-    for ref, col in (
-        ("avg_ticket_resolution_days/v1", "service_tickets.opened_date"),
-        ("avg_order_amount/v1", "sales_orders.order_date"),
+    catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {
+                "sales_orders": [{"name": "total_amount", "nullable": False}],
+                "service_tickets": [{"name": "resolution_days", "nullable": True}],
+            }
+        }
+    )
+    for ref, time_column, measured, table, status in (
+        (
+            "avg_ticket_resolution_days/v1",
+            "service_tickets.opened_date",
+            "resolution_days",
+            "service_tickets",
+            "invalid_result_shape",
+        ),
+        (
+            "avg_order_amount/v1",
+            "sales_orders.order_date",
+            "total_amount",
+            "sales_orders",
+            "no_matching_records",
+        ),
     ):
         assessment = assess_query_result(
-            sql='SELECT AVG(o.total_amount) AS "指标" FROM sales_orders o',
+            sql=f'SELECT AVG(o.{measured}) AS "指标" FROM {table} o',
             columns=["指标"],
             rows=[[None]],
-            contract=_contract(ref, col),
+            contract=_contract(ref, time_column),
+            catalog=catalog,
         )
-        assert assessment.status == "no_matching_records"
+        assert assessment.status == status
 
 
 def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:

@@ -91,6 +91,8 @@ class SQLTool(Tool):
             if len(rows) > MAX_ROWS:
                 data["truncated"] = True
                 data["row_limit"] = MAX_ROWS
+            if getattr(rows, "non_finite", False):
+                data["non_finite"] = True
             return ToolOutput(success=True, data=data)
         except (ConnectionNotAllowed, DataSourcePolicyError):
             # Not the statement's mistake, and the reason names other companies.

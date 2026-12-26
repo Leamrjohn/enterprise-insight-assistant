@@ -32,7 +32,13 @@ def _mask_mobile(match: re.Match[str]) -> str:
     return match[0][:3] + "****" + match[0][7:]
 
 
-def _mask_sensitive_rows(rows, columns=()):
+class QueryRows(list):
+    """Masked rows; ``non_finite`` says a NaN or infinity became None in them."""
+
+    non_finite = False
+
+
+def _mask_sensitive_rows(rows, columns=()) -> QueryRows:
     """对两个只读执行路径使用同一套展示脱敏规则。
 
     W0-16: NaN and infinity become None; a database JSON column rejects them.
@@ -40,7 +46,7 @@ def _mask_sensitive_rows(rows, columns=()):
     phone_columns = {
         index for index, name in enumerate(columns) if _PHONE_COLUMN.search(str(name))
     }
-    masked_rows = []
+    masked_rows = QueryRows()
     non_finite = 0
     for row in rows:
         masked = list(row)
@@ -61,6 +67,7 @@ def _mask_sensitive_rows(rows, columns=()):
                 masked[index] = _MOBILE.sub(_mask_mobile, str(value))
         masked_rows.append(tuple(masked))
     if non_finite:
+        masked_rows.non_finite = True
         logger.warning(
             "Non-finite query values set to null", extra={"count": non_finite}
         )
