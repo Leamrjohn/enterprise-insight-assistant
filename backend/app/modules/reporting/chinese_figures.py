@@ -43,6 +43,7 @@ _CLAUSE = re.compile(r"[，。；：！？;:!?\n]|,(?!\d)")
 _AND = re.compile(r"(?<=.)[和与及](?!.*(?:比|同期)).{1,16}$")
 # Lists and names are looked for this far from a count, so a long text stays fast.
 _NEAR = 2000
+_NEAR_WORDS = 40  # 增长 and what governs it stand right before a figure
 # 三个区域（A、B、C）, 两个区域均下滑，分别是 A 和 B
 _NAMELY = re.compile(r"[：:（(]|分别|依次|包括|即|是|为")
 _ITEM_LINE = re.compile(r" ?(?:[-*•]|[（(]?\d{1,2}[.．、）)])")
@@ -54,6 +55,18 @@ _MONTHS = re.compile(r"(\d{1,2})\s*月?份?\s*[-~～–—至到]\s*(\d{1,2})\s*
 _ROUGHLY = re.compile(r"(?:约|近|接近|大概|平均)$")
 _AT_MOST = re.compile(r"(?:不到|不足|不超过|低于|少于|小于|至多|最多)$")
 _AT_LEAST = re.compile(r"(?:超过?|逾|高于|多于|大于|突破|至少)$")
+# #412: 增长约三成, 增幅达三成 say which way it went
+_RISES = re.compile(
+    r"(?:增[长加]?|上升|上涨|提[升高]|[涨升])"
+    r"(?:[*\s率了为逾]|幅度?|达到?|大?约|将?近|接近|超过?|不到|不足|至少)*$"
+)
+# 亏损增加三成 may stand for -31%, and 并未增长三成 denies it; the word must govern
+# the rise itself: 成本下降但收入增长三成 is a rise.
+_NO_RISE = re.compile(
+    r"(?:亏损额?|[降跌减]幅|缺口|逆差|[不未非]|没有?)"
+    r"(?:[*\s能有是曾再]|实现|出现|同比|环比|进一步|继续"
+    r"|[较比][上去前同年月季周期度一个]{1,6})*$"
+)
 _DIGITS = "一二三四五六七八九"
 _LEEWAY = Decimal("1.5")
 
@@ -66,6 +79,7 @@ class _Figure(NamedTuple):
     high: Decimal
     # Where a count the answer may have made itself stands in the text.
     counted: tuple[int, int] | None = None
+    rises: bool = False  # a fall in the source is no source for it
 
 
 def _amount(words: str) -> tuple[Decimal, str] | None:
@@ -143,7 +157,10 @@ def _figures(text: str) -> list[_Figure]:
             if "成" not in words and not re.match("[^百千]+分之", words):
                 error = min(error, step / 2)
             low, high = value - error, value + error
-        figures.append(_Figure(words, measure, value, low, high, counted))
+        near = before[-_NEAR_WORDS:]
+        rise = None if words[0] in "负-−－" else _RISES.search(near)
+        rises = rise is not None and not _NO_RISE.search(near[: rise.start()])
+        figures.append(_Figure(words, measure, value, low, high, counted, rises))
     return figures
 
 
@@ -300,8 +317,11 @@ def unbacked_figures(
         candidates = _candidates(number, values)
         if figure.measure == "倍":  # 增长两倍 is 200%
             candidates += [item.value / 100 for item in values if item.percent]
-        # 下降三成 may stand for -31%
-        return any(figure.low <= abs(value) <= figure.high for value in candidates)
+        # 下降三成 may stand for -31%, 增长三成 may not
+        return any(
+            figure.low <= (value if figure.rises else abs(value)) <= figure.high
+            for value in candidates
+        )
 
     def name(figure: _Figure) -> str:
         """三家客户: said again, it need not list the three again."""
