@@ -10,6 +10,7 @@ model as before.
 
 import json
 import time
+from contextlib import suppress
 from functools import lru_cache
 from logging import getLogger
 
@@ -23,7 +24,9 @@ from app.core.gateway.minimax import MiniMaxGateway
 from app.core.settings import get_settings
 from app.modules.runtime.context.engine import ContextPolicy
 from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
     frozen_tier_model,
+    recorded_answer_scope,
     tier_fallback_scope,
 )
 from openai import APIError
@@ -85,6 +88,11 @@ class TieredGateway(ModelGateway):
             if json_mode:
                 json.loads(answer)
             return answer
+        except ModelBudgetExceeded:
+            # #331: the run that crashed may have paid the main model for this answer.
+            with suppress(ModelBudgetExceeded), recorded_answer_scope():
+                return self.main.chat(prompt, system_prompt, json_mode=json_mode)
+            raise
         # APIError: a status the gateway does not classify, such as 402.  ValueError:
         # an answer that is not JSON, or a key that cannot be sent.  Never wider: a
         # time limit, a cancellation or a spent budget must end the call.
