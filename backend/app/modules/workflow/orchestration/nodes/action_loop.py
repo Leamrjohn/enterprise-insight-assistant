@@ -171,12 +171,14 @@ def _loop_step(state: WorkflowState, tools: Toolset) -> NodeStep:
         if not outcome.knowledge_evidences and only_empty_results(
             outcome.data_evidences
         ):
-            first = outcome.data_evidences[0]
+            first, *others = outcome.data_evidences
             update |= _no_records_update(
                 {
                     "error": first["result_assessment"]["reason"],
                     "attempts": {"action_loop": outcome.telemetry},
                     "candidate": first,
+                    # Their SQL marks suspected data for review too (#361).
+                    **({"other_candidates": others} if others else {}),
                 },
                 {"stage": "querying_data"},
             )

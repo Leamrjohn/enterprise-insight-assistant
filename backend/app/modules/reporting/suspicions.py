@@ -8,12 +8,14 @@ from sqlglot.errors import ParseError
 
 
 def evidence_sql(data_result: Any) -> list[str]:
-    evidence = (
-        (data_result or {}).get("evidence") if isinstance(data_result, dict) else None
-    )
+    """The SQL behind the answer, also when it is "no such records" (#361)."""
+    result = data_result if isinstance(data_result, dict) else {}
+    items = list(result.get("evidence") or [])
+    if result.get("error_code") == "no_matching_records":
+        items += [result.get("candidate"), *(result.get("other_candidates") or [])]
     return [
         item["sql"]
-        for item in evidence or []
+        for item in items
         if isinstance(item, dict) and isinstance(item.get("sql"), str)
     ]
 

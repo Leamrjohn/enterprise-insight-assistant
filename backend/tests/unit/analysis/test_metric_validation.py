@@ -749,6 +749,75 @@ def test_narrow_single_table_cte_pk_passthrough_and_anti_spoofing() -> None:
     )
 
 
+def _counted_cte(select: str, tail: str = "", count: str = "COUNT(t.id)") -> str:
+    return (
+        f"WITH t AS (SELECT {select} FROM sales_orders o WHERE {_W}{tail})"
+        f" SELECT {count} FROM t"
+    )
+
+
+# PostgreSQL runs unnest() in the SELECT list, GROUP BY or ORDER BY once per row, and
+# several grouping sets give one order several rows.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        _counted_cte("o.id, unnest(ARRAY[1, 2]) AS u"),
+        _counted_cte("o.id, unnest(ARRAY[1, 2]) + 1 AS u"),
+        _counted_cte("o.id", " GROUP BY o.id, unnest(ARRAY[1, 2])"),
+        _counted_cte("o.id", " ORDER BY unnest(ARRAY[1, 2])"),
+        _counted_cte("o.id", " GROUP BY GROUPING SETS ((o.id), (o.id, o.customer_id))"),
+        _counted_cte("o.id", " GROUP BY o.id, CUBE (o.customer_id)"),
+        _counted_cte("o.id", " GROUP BY o.id, ROLLUP (o.customer_id)"),
+        (
+            "WITH t AS (SELECT o.id, unnest(ARRAY[1, 2]) AS u FROM sales_orders o"
+            f" WHERE {_W}) SELECT COUNT(o.id) FROM sales_orders o"
+            " JOIN invoices iv ON iv.order_id = o.id JOIN t ON t.id = iv.order_id"
+            f" WHERE {_W}"
+        ),
+        (
+            f"WITH t AS (SELECT o.id FROM sales_orders o WHERE {_W}) SELECT"
+            f" (WITH t AS (SELECT o.id, unnest(ARRAY[1, 2]) AS u FROM sales_orders o"
+            f" WHERE {_W}) SELECT COUNT(t.id) FROM t)"
+        ),
+        f"{_K} WHERE {_W} GROUP BY unnest(ARRAY[1, 1])",
+    ],
+    ids=[
+        "select_list",
+        "inside_an_expression",
+        "group_by",
+        "order_by",
+        "grouping_sets",
+        "cube",
+        "rollup",
+        "joined_beside_the_orders",
+        "nested_with_reuses_the_name",
+        "grouped_beside_the_count",
+    ],
+)
+def test_counting_rows_that_unnest_or_grouping_sets_repeat_is_rejected(sql) -> None:
+    assessment = assess_metric_query(sql, _contract(*_CNT), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        _counted_cte("o.id", " GROUP BY o.id"),
+        _counted_cte("o.id", " AND o.customer_id IN (SELECT unnest(ARRAY[1, 2]))"),
+        _counted_cte(
+            "o.id, unnest(ARRAY[1, 2]) AS u", count="COUNT(DISTINCT t.id) AS n"
+        ),
+        f"SELECT o.status, COUNT(o.id) FROM sales_orders o WHERE {_W} GROUP BY ROLLUP (o.status)",
+    ],
+    ids=["grouped_by_key", "unnest_only_filters", "count_distinct", "subtotals"],
+)
+def test_counting_each_order_once_beside_unnest_or_groups_passes(sql) -> None:
+    assessment = assess_metric_query(sql, _contract(*_CNT), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
 @pytest.mark.parametrize(
     "sql",
     [
@@ -1770,6 +1839,155 @@ def test_correlated_subqueries_over_their_own_table_pass(select: str) -> None:
     assessment = assess_metric_query(
         f"SELECT c.id, {select} FROM customers c", _contract(*_REV), catalog=_PO_CATALOG
     )
+
+    assert assessment.status == "supported", assessment.reason
+
+
+def _beside_revenue(figure: str, source: str = "customers c") -> str:
+    revenue = f"(SELECT SUM(o.total_amount) FROM sales_orders o WHERE {_W})"
+    return f"SELECT {revenue}, {figure} FROM {source}"
+
+
+def _per_customer(value: str, where: str = "t.customer_id = c.id") -> str:
+    return _beside_revenue(
+        f"(SELECT SUM({value}) FROM service_tickets t WHERE {where})"
+    )
+
+
+# Outer value x inner sum is right for each outer row; an outer value added by itself
+# comes back once per inner row.
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The inner join repeats items, whatever outer column the formula also reads.
+        _beside_revenue(
+            "(SELECT SUM(m.quantity * p.id) FROM sales_order_items m"
+            " JOIN returns r ON r.order_item_id = m.id WHERE m.product_id = p.id)",
+            "customers p",
+        ),
+        _beside_revenue(
+            "(SELECT AVG(m.quantity - p.id) FROM sales_order_items m"
+            " JOIN returns r ON r.order_item_id = m.id WHERE m.product_id = p.id)",
+            "customers p",
+        ),
+        _beside_revenue(
+            "SUM(o2.id - (SELECT MAX(n.id) FROM crm_notes n))",
+            "sales_orders o2 JOIN sales_order_items i ON i.order_id = o2.id",
+        ),
+        _per_customer("t.hours + c.fee"),
+        _per_customer("(t.hours + c.fee) * 2"),
+        _per_customer("c.fee * (1 + t.hours)"),
+        _per_customer("COALESCE(t.hours, c.fee)"),
+        _per_customer("CASE WHEN t.id > 1 THEN c.fee ELSE t.hours END"),
+        _per_customer("ROUND(c.fee * 1.5, 2) + t.hours / 2"),
+        _per_customer("+".join(["t.hours"] * 1200) + " + c.fee"),
+        _per_customer("t.hours * c.fee", "t.id > 1"),
+        _per_customer("t.hours * c.fee", "t.customer_id = c.id OR t.id > 1"),
+        _per_customer(
+            "t.hours * c.fee",
+            "t.order_id NOT IN (SELECT o.id FROM sales_orders o WHERE o.customer_id = c.id)",
+        ),
+        _beside_revenue(
+            "(SELECT SUM(t.hours * c.fee) FROM service_tickets t LEFT JOIN sales_orders o"
+            " ON o.id = t.order_id AND o.customer_id = c.id)"
+        ),
+    ],
+    ids=[
+        "inner_join_repeats",
+        "inner_join_repeats_in_an_average",
+        "deeper_column_beside_a_repeated_one",
+        "added",
+        "added_then_scaled",
+        "multiplied_out",
+        "fallback_value",
+        "case_branch",
+        "rounded_and_scaled",
+        "very_long",
+        "not_tied",
+        "tied_inside_or",
+        "tied_by_not_in",
+        "tied_in_a_left_join",
+    ],
+)
+def test_adding_an_outer_value_per_inner_row_is_rejected(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=_PO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+    assert "重复计算" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        _per_customer("t.hours * c.fee", "(t.id > 1 AND (t.customer_id = c.id))"),
+        _per_customer("(t.hours + c.fee) * t.id"),
+        _per_customer("t.hours * (1 - c.fee / 100.0)"),
+        _per_customer("ROUND(t.hours / NULLIF(c.fee, 0), 2)"),
+        _per_customer("CASE WHEN t.id > 1 THEN t.hours * c.fee ELSE 0 END"),
+        _per_customer(
+            "t.hours * c.fee",
+            "t.order_id IN (SELECT o.id FROM sales_orders o WHERE o.customer_id = c.id)",
+        ),
+        _per_customer(
+            "t.hours * c.fee",
+            (
+                "EXISTS (SELECT 1 FROM sales_orders o"
+                " WHERE o.id = t.order_id AND o.customer_id = c.id)"
+            ),
+        ),
+        _beside_revenue(
+            "(SELECT SUM(t.hours * c.fee) FROM service_tickets t JOIN sales_orders o"
+            " ON o.id = t.order_id AND o.customer_id = c.id)"
+        ),
+        _beside_revenue(
+            "(SELECT SUM(z.hours * c.fee) FROM (SELECT t.hours FROM service_tickets t"
+            " WHERE t.customer_id = c.id) z)"
+        ),
+        _beside_revenue(
+            "(SELECT AVG(t.hours - c.fee) FROM service_tickets t WHERE t.customer_id = c.id)"
+        ),
+        # At most one row each: an order's only invoice, a ticket's own order.
+        _beside_revenue(
+            "(SELECT SUM(iv.invoice_amount - o2.fee) FROM invoices iv WHERE iv.order_id = o2.id)",
+            "sales_orders o2",
+        ),
+        _beside_revenue(
+            "(SELECT SUM(o2.fee - t.hours) FROM sales_orders o2 WHERE o2.id = t.order_id)",
+            "service_tickets t",
+        ),
+        # A total or a parameter is one value, not a row to belong to.
+        _beside_revenue(
+            "(SELECT SUM(t.hours * r.fee) FROM service_tickets t)",
+            "customers c CROSS JOIN (SELECT MAX(p.fee) AS fee FROM customers p) r",
+        ),
+        (
+            "WITH r AS (SELECT 0.13 AS fee) "
+            + _beside_revenue(
+                "(SELECT SUM(t.hours * r.fee) FROM service_tickets t)", "r"
+            )
+        ),
+        _beside_revenue("(SELECT SUM(t.hours) FROM service_tickets t) * c.fee"),
+    ],
+    ids=[
+        "condition_in_parentheses",
+        "every_part_has_an_inner_factor",
+        "discount",
+        "ratio",
+        "conditional_product",
+        "tied_by_in",
+        "tied_by_exists",
+        "tied_in_an_inner_join",
+        "tied_in_a_derived_table",
+        "average_difference",
+        "one_to_one_difference",
+        "difference_from_the_parent",
+        "one_row_total",
+        "one_row_parameter",
+        "scaled_outside_the_sum",
+    ],
+)
+def test_scaling_an_inner_sum_by_an_outer_value_passes(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=_PO_CATALOG)
 
     assert assessment.status == "supported", assessment.reason
 
