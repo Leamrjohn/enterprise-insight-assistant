@@ -237,6 +237,46 @@ def _no_records_answer(knowledge_status: object, searched: str) -> str:
     return f"{NO_MATCHING_RECORDS}\n{documents}"
 
 
+def _confirmed_no_records(data_result: dict, plan: dict) -> bool:
+    """The queries ran and every one of them matched nothing."""
+    if data_result.get("error_code") == "no_matching_records":
+        return True
+    # The action loop hands over empty results as "ready" when documents came along.
+    # A loop that was cut short may have failed queries too, so it confirms nothing.
+    evidence = data_result.get("evidence") or []
+    return (
+        bool(evidence)
+        and not plan.get("action_loop_incomplete_reason")
+        and all(
+            (item.get("result_assessment") or {}).get("status") == "no_matching_records"
+            for item in evidence
+        )
+    )
+
+
+def _with_no_records(output: AgentOutput, data_result: dict) -> AgentOutput:
+    """Issue #355: whatever became of the documents, say that no record matched.
+
+    Added after the checks, which it cannot change: a fixed sentence without any
+    number or citation.
+    """
+    answer = output.answer or ""
+    if not output.success or answer.startswith(NO_MATCHING_RECORDS):
+        return output
+    metadata = output.evidence[0]
+    report = metadata["report"]
+    # As in compose_report, for a report whose documents the review dropped since.
+    if data_result.get("error_code") == "no_matching_records" and not (
+        report["confirmed_facts"] or report["document_findings"]
+    ):
+        report = {**report, "executive_summary": NO_MATCHING_RECORDS}
+    return replace(
+        output,
+        answer=f"{NO_MATCHING_RECORDS}\n{answer}",
+        evidence=[{**metadata, "report": report}],
+    )
+
+
 def _semantic_limitations(review: object) -> list[Limitation]:
     semantic_limitation_messages = getattr(review, "limitations", [])
     reason = getattr(review, "reason", "证据语义复核未通过。")
@@ -430,6 +470,8 @@ class ReviewerAgent(Agent):
         )
         proposed = self._propose_inferences(input, report)
         output = self._review(input, report, proposed)
+        if _confirmed_no_records(data_result, plan):
+            output = _with_no_records(output, data_result)
         if proposed is None or not output.success:
             return output
         return _with_inferences(output, proposed)
@@ -890,7 +932,11 @@ class ReviewerAgent(Agent):
             )
             return AgentOutput(
                 success=True,
-                answer="现有数据和资料不足以支持回答该问题，请补充相关指标、筛选范围或可引用资料后重试。",
+                answer=(
+                    "现有资料不足以支持回答该问题，请补充可引用资料后重试。"
+                    if _confirmed_no_records(data_result, plan)
+                    else "现有数据和资料不足以支持回答该问题，请补充相关指标、筛选范围或可引用资料后重试。"
+                ),
                 evidence=[
                     _review_metadata(
                         report,

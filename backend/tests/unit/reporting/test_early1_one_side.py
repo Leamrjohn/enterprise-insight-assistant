@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from app.core.exceptions import RetryableModelError
 from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.reporting.composer import NO_MATCHING_RECORDS
 from app.modules.reporting.reviewer_agent import ReviewerAgent
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
@@ -187,3 +188,127 @@ def test_a_missing_metric_still_asks_for_one():
     )
     assert "请补充所需指标或数据源" in (result.answer or "")
     assert "没有找到匹配的记录" not in (result.answer or "")
+
+
+def _unsupported():
+    return _FixedEvidenceReviewer(
+        EvidenceSemanticReview(
+            verdict="unsupported",
+            reason="资料没有回答该问题。",
+            supported_document_chunk_ids=[42],
+        )
+    )
+
+
+def _supported():
+    return _FixedEvidenceReviewer(
+        EvidenceSemanticReview(
+            verdict="supported",
+            reason="资料支持。",
+            supported_document_chunk_ids=[42],
+        )
+    )
+
+
+def _review_no_records(reviewer, *, data=_NO_RECORDS, citations_ok=True, **plan):
+    result = ReviewerAgent(
+        semantic_reviewer=reviewer() if reviewer else None,
+        citation_validator=lambda *a, **k: (citations_ok, [] if citations_ok else [42]),
+    ).run(
+        AgentInput(
+            question="华南区退货为什么增加？",
+            user_id=7,
+            context={
+                "semantic_review_enabled": reviewer is not None,
+                "plan": {"route": "hybrid", **plan},
+                "data_result": data,
+                "knowledge_result": _hybrid_knowledge_result(),
+            },
+        )
+    )
+    report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
+    return result.answer or "", report, result.evidence[0]
+
+
+_DOCUMENT_QUESTION = {"intent": {"kind": "document_question"}}
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "options", "documents"),
+    [
+        (_DownReviewer, {}, "现有资料未通过问题相关性复核"),
+        (_unsupported, {}, "现有资料未通过问题相关性复核"),
+        (_unsupported, _DOCUMENT_QUESTION, "现有资料不足以支持回答该问题"),
+        (_supported, {"citations_ok": False}, "现有资料未通过证据校验"),
+    ],
+    ids=["review-failed", "unsupported", "unsupported-document", "bad-citation"],
+)
+def test_no_records_is_said_when_the_documents_are_dropped(
+    reviewer, options, documents
+):
+    # Issue #355: the report is then a "confirmed none", so its summary says so too.
+    answer, report, metadata = _review_no_records(reviewer, **options)
+    assert answer.startswith(f"{NO_MATCHING_RECORDS}\n{documents}")
+    assert "指标" not in answer
+    assert "尚未续约" not in answer
+    assert report.executive_summary == NO_MATCHING_RECORDS
+    assert not report.document_findings and not report.complete
+    assert metadata["review_status"] == "partial"
+    if not options.get("citations_ok", True):
+        # The added sentence never hides a failed check.
+        assert metadata["answer_validation"]["citations_valid"] is False
+
+
+@pytest.mark.parametrize(
+    "reviewer", [None, _supported, _partial], ids=["off", "supported", "partial"]
+)
+def test_no_records_is_said_before_the_documents(reviewer):
+    answer, report, metadata = _review_no_records(reviewer)
+    assert answer.startswith(
+        f"{NO_MATCHING_RECORDS}\n文档线索（尚未由当前经营数据验证）"
+    )
+    assert "尚未续约" in answer and "[引用:42]" in answer
+    assert report.executive_summary != NO_MATCHING_RECORDS
+    assert report.document_findings and not report.complete
+    assert metadata["answer_validation"]["citations_valid"]
+
+
+@pytest.mark.parametrize(
+    ("statuses", "plan", "said"),
+    [
+        (["no_matching_records"], {}, True),
+        (["no_matching_records", "supported"], {}, False),
+        (
+            ["no_matching_records"],
+            {"action_loop_incomplete_reason": "exhausted"},
+            False,
+        ),
+    ],
+    ids=["all-empty", "one-has-rows", "cut-short"],
+)
+def test_the_loops_empty_results_beside_documents(statuses, plan, said):
+    # The action loop keeps "ready" when documents came along (#272).
+    evidence = [
+        {
+            "purpose": "退货",
+            "sql": "SELECT 1",
+            "columns": ["退货数"],
+            "rows": [[None if status == "no_matching_records" else 5]],
+            "result_assessment": {"status": status},
+        }
+        for status in statuses
+    ]
+    answer, _, _ = _review_no_records(
+        None, data={"status": "ready", "evidence": evidence}, **plan
+    )
+    assert "尚未续约" in answer
+    assert answer.startswith(NO_MATCHING_RECORDS) is said
+    assert answer.count(NO_MATCHING_RECORDS) == said
+
+
+def test_failed_data_is_never_called_no_records():
+    answer, _, _ = _review_no_records(
+        None, data={"status": "failed", "error_code": "business_db_execution_failed"}
+    )
+    assert "尚未续约" in answer
+    assert NO_MATCHING_RECORDS not in answer
