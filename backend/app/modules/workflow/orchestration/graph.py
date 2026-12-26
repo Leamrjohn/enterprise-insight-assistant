@@ -6,6 +6,7 @@ from typing import Literal
 
 from app.core import tracing
 from app.modules.organizations.models import BusinessDataSource
+from app.modules.reporting.suspicions import merged_marks
 from app.modules.runtime.tool_runtime import ToolRuntime
 from app.modules.workflow.lifecycle.recovery import RESUME_STATE_KEYS
 from app.modules.workflow.orchestration.nodes import (
@@ -312,4 +313,9 @@ def run_analysis(
             continue  # the worker just loaded it fresh; never replace it
         if isinstance(resume_state, dict) and key in resume_state:
             initial_state[key] = resume_state[key]
+    if resume_state and initial_state["data_result"]:
+        # Only with data that is reused: data read again has the current values.
+        initial_state["suspected_data"] = merged_marks(
+            initial_state["suspected_data"], resume_state.get("suspected_data")
+        )
     return workflow.invoke(initial_state, {"recursion_limit": MAX_GRAPH_STEPS})
