@@ -620,8 +620,11 @@ def test_only_empty_results_without_documents_answer_no_records(monkeypatch):
     )
     assert state["data_outcome"]["status"] == "no_matching_records"
     assert "2025-08-01" in data["candidate"]["sql"]
-    # The fixed route's shape, key for key.
-    assert set(data) == {"status", "error_code", "error", "attempts", "candidate"}
+    # The fixed route's shape, key for key, and the SQL of the other query (#361).
+    fixed_route = {"status", "error_code", "error", "attempts", "candidate"}
+    assert set(data) == fixed_route | {"other_candidates"}
+    (other,) = data["other_candidates"]
+    assert "2025-07-01" in other["sql"]
 
     state, report, decision, answer = _published(state)
 
