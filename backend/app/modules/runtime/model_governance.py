@@ -1067,7 +1067,7 @@ def _interrupted_attempt(scope: ModelCallScope) -> TaskExecutionAttempt | None:
     previous = (
         scope.db.query(TaskExecutionAttempt)
         .filter(
-            TaskExecutionAttempt.task_id == scope.attempt.task_id,
+            TaskExecutionAttempt.task_id == scope.task.id,
             TaskExecutionAttempt.id < scope.attempt.id,
         )
         .order_by(TaskExecutionAttempt.id.desc())
