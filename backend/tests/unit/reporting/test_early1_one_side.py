@@ -306,9 +306,15 @@ def test_the_loops_empty_results_beside_documents(statuses, plan, said):
     assert answer.count(NO_MATCHING_RECORDS) == said
 
 
-def test_failed_data_is_never_called_no_records():
-    answer, _, _ = _review_no_records(
-        None, data={"status": "failed", "error_code": "business_db_execution_failed"}
-    )
+@pytest.mark.parametrize(
+    ("data", "plan"),
+    [
+        ({"status": "failed", "error_code": "business_db_execution_failed"}, {}),
+        (_NO_RECORDS, {"action_loop_incomplete_reason": "exhausted"}),
+    ],
+    ids=["failed", "cut-short"],
+)
+def test_unfinished_data_is_never_called_no_records(data, plan):
+    answer, _, _ = _review_no_records(None, data=data, **plan)
     assert "尚未续约" in answer
     assert NO_MATCHING_RECORDS not in answer

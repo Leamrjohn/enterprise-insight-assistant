@@ -239,18 +239,16 @@ def _no_records_answer(knowledge_status: object, searched: str) -> str:
 
 def _confirmed_no_records(data_result: dict, plan: dict) -> bool:
     """The queries ran and every one of them matched nothing."""
+    # An action loop that was cut short may have failed queries too.
+    if plan.get("action_loop_incomplete_reason"):
+        return False
     if data_result.get("error_code") == "no_matching_records":
         return True
     # The action loop hands over empty results as "ready" when documents came along.
-    # A loop that was cut short may have failed queries too, so it confirms nothing.
     evidence = data_result.get("evidence") or []
-    return (
-        bool(evidence)
-        and not plan.get("action_loop_incomplete_reason")
-        and all(
-            (item.get("result_assessment") or {}).get("status") == "no_matching_records"
-            for item in evidence
-        )
+    return bool(evidence) and all(
+        (item.get("result_assessment") or {}).get("status") == "no_matching_records"
+        for item in evidence
     )
 
 
