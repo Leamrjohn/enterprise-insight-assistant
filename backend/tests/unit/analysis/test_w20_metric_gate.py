@@ -278,6 +278,37 @@ def test_untraceable_queries_are_refused(relaxed, sql):
             "SELECT SUM(x.q) AS q FROM (SELECT a.quantity AS q FROM inventory_movements a "
             "JOIN inventory_movements b ON b.product_id = a.product_id) x"
         ),
+        (
+            "SELECT SUM(a.quantity) AS q FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)"
+        ),
+        (
+            "SELECT SUM(a.quantity) AS q FROM ((inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id))"
+        ),
+        (
+            "SELECT SUM(x.q) AS q FROM (SELECT a.quantity AS q FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)) x"
+        ),
+        (
+            "SELECT COUNT(x.id) AS n FROM (SELECT a.id FROM (inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id)) x"
+        ),
+        # SQL adds these up in the outer query, after its join.
+        (
+            "SELECT (SELECT SUM(a.quantity)) AS q FROM inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id"
+        ),
+        (
+            "SELECT (SELECT SUM(a.quantity) FROM products p) AS q "
+            "FROM inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id"
+        ),
+        (
+            "SELECT (SELECT COUNT(*) FILTER (WHERE a.quantity > 0)) AS n "
+            "FROM inventory_movements a "
+            "JOIN inventory_movements b ON b.product_id = a.product_id"
+        ),
     ],
 )
 def test_possibly_repeated_rows_are_not_added_up(relaxed, sql):
@@ -543,6 +574,10 @@ def test_a_declared_time_column_also_means_one_layer(relaxed):
         (
             "SELECT m.product_id, m.quantity FROM inventory_movements m WHERE m.quantity > "
             "(SELECT AVG(n.quantity) FROM inventory_movements n)"
+        ),
+        (
+            "SELECT p.id, (SELECT SUM(m.quantity) FROM inventory_movements m "
+            "WHERE m.product_id = p.id) AS q FROM products p"
         ),
     ],
 )

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from itertools import combinations
 from types import SimpleNamespace
 
@@ -1164,5 +1165,681 @@ def test_sql_written_as_the_join_rule_advises_passes(sql) -> None:
     metric = _GROSS[0] if "line_amount" in sql else _REV
 
     assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"SELECT SUM(o.total_amount) FROM (sales_orders o JOIN sales_order_items i ON i.order_id = o.id) WHERE {_W}",
+        f"SELECT SUM(o.total_amount) FROM (((sales_orders o JOIN sales_order_items i ON i.order_id = o.id))) WHERE {_W}",
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN (customers c JOIN crm_notes n ON n.customer_id = c.id)"
+            f" ON c.id = o.customer_id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            f" JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (customers c JOIN crm_notes n ON n.customer_id = c.id)"
+            f" JOIN sales_orders o ON o.customer_id = c.id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM ("
+            "(sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN (sales_order_items i JOIN products p ON p.id = i.product_id)"
+            f" ON i.order_id = o.id) WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN (SELECT order_id FROM sales_order_items) i ON i.order_id = o.id"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            f" JOIN unnest(ARRAY[1, 2]) AS u(x) ON TRUE WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            f" JOIN sales_orders o2 ON o2.customer_id = o.customer_id WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM sales_orders o"
+            " JOIN customers c ON TRUE"
+            " LEFT JOIN invoices iv ON iv.order_id = o.id AND c.id = o.customer_id"
+            f" WHERE {_W}"
+        ),
+    ],
+    ids=[
+        "single_parens",
+        "nested_parens",
+        "mixed_right_parens",
+        "mixed_left_parens_target_inside",
+        "mixed_left_parens_fanout_inside",
+        "both_sides_nested_parens",
+        "derived_table_join",
+        "unnest_join",
+        "self_join_fanout",
+        "outer_join_on_cannot_rescue_preserved_side",
+    ],
+)
+def test_nested_and_non_table_joins_cannot_bypass_fan_out_check(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+    assert "重复计算" in assessment.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount) FROM ("
+            "(sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN shipments s ON s.order_id = o.id)"
+            f" WHERE {_W}"
+        ),
+        (
+            "SELECT SUM(o.total_amount)"
+            " FROM (sales_orders o JOIN customers c ON c.id = o.customer_id)"
+            " JOIN shipments s ON s.order_id = o.id"
+            f" WHERE {_W}"
+        ),
+    ],
+    ids=[
+        "single_parens_many_to_one",
+        "nested_parens_many_to_one_and_one_to_one",
+        "mixed_parens_safe_joins",
+    ],
+)
+def test_safe_key_joins_inside_parentheses_still_pass(sql: str) -> None:
+    assessment = assess_metric_query(sql, _contract(*_REV), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+def test_undeclared_aggregate_checks_see_tables_inside_parenthesized_joins() -> None:
+    rewritten_in_parens = (
+        "SELECT SUM(o.total_amount) AS a,"
+        " (SELECT SUM(iv.invoice_amount * 2)"
+        "  FROM (invoices iv JOIN sales_orders o2 ON o2.id = iv.order_id)"
+        "  JOIN customers c ON c.id = o2.customer_id) AS b"
+        f" FROM sales_orders o WHERE {_W}"
+    )
+    assessment = assess_metric_query(
+        rewritten_in_parens, _contract(*_REV), catalog=DEMO_CATALOG
+    )
+    assert assessment.status == "insufficient", assessment.reason
+    assert "未声明" in assessment.reason
+
+    repeated_in_parens = (
+        "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) AS a,"
+        " SUM(o.total_amount) AS b"
+        f" FROM (sales_orders o JOIN sales_order_items i ON i.order_id = o.id) WHERE {_W}"
+    )
+    repeated_assessment = assess_metric_query(
+        repeated_in_parens, _contract(*_GROSS[0]), catalog=DEMO_CATALOG
+    )
+    assert repeated_assessment.status == "insufficient", repeated_assessment.reason
+    assert "未声明" in repeated_assessment.reason
+
+
+def test_cte_passthrough_rejects_parenthesized_outer_and_inner_fanout() -> None:
+    outer_paren = (
+        "WITH top_orders AS ("
+        "  SELECT o.id, o.customer_id FROM sales_orders o"
+        f"  WHERE {_W} LIMIT 20"
+        ") SELECT COUNT(t.id) FROM (top_orders t"
+        " JOIN sales_order_items i ON i.order_id = t.id)"
+    )
+    inner_paren = (
+        "WITH bad_orders AS ("
+        "  SELECT o.id FROM (sales_orders o"
+        "  JOIN sales_order_items i ON i.order_id = o.id)"
+        f"  WHERE {_W}"
+        ") SELECT COUNT(t.id) FROM bad_orders t"
+    )
+    outer_assessment = assess_metric_query(
+        outer_paren, _contract(*_CNT), catalog=DEMO_CATALOG
+    )
+    assert outer_assessment.status == "insufficient", outer_assessment.reason
+    assert "sales_order_items" in outer_assessment.reason
+    assert "重复计算" in outer_assessment.reason
+
+    inner_assessment = assess_metric_query(
+        inner_paren, _contract(*_CNT), catalog=DEMO_CATALOG
+    )
+    assert inner_assessment.status == "insufficient", inner_assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (
+            _GROSS[0],
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity)"
+                " FROM sales_orders o"
+                " JOIN employees e ON TRUE"
+                " LEFT JOIN customers c ON c.id = o.customer_id AND c.account_manager_id = e.id"
+                f" JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}"
+            ),
+        ),
+        (
+            _GROSS[0],
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity)"
+                " FROM sales_order_items i"
+                " JOIN ((sales_orders o JOIN employees e ON TRUE)"
+                " LEFT JOIN customers c ON c.id = o.customer_id AND c.account_manager_id = e.id)"
+                f" ON o.id = i.order_id WHERE {_W}"
+            ),
+        ),
+        (
+            _GROSS[0],
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity)"
+                " FROM ((sales_orders o JOIN employees e ON TRUE)"
+                " LEFT JOIN customers c1 ON c1.id = o.customer_id AND c1.account_manager_id = e.id"
+                " LEFT JOIN customers c2 ON c2.id = o.customer_id AND c2.account_manager_id = e.id)"
+                f" JOIN sales_order_items i ON i.order_id = o.id WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount)"
+                " FROM (SELECT o.total_amount, o.status, o.order_date"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id) o"
+                f" WHERE {_W}"
+            ),
+        ),
+        (
+            _CNT,
+            (
+                "SELECT COUNT(o.id)"
+                " FROM (SELECT o.id, o.status, o.order_date"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id) o"
+                f" WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(sales_orders.total_amount)"
+                " FROM (SELECT o.total_amount, o.status, o.order_date"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id) sales_orders"
+                " WHERE sales_orders.status = 'delivered'"
+                " AND sales_orders.order_date >= DATE '2025-01-01'"
+                " AND sales_orders.order_date < DATE '2026-01-01'"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(total_amount)"
+                " FROM (SELECT o.total_amount, o.status, o.order_date"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id) sales_orders"
+                " WHERE status = 'delivered'"
+                " AND order_date >= DATE '2025-01-01'"
+                " AND order_date < DATE '2026-01-01'"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount), SUM(i.q)"
+                " FROM sales_orders o"
+                " JOIN (SELECT customer_id, COUNT(*) q FROM service_tickets GROUP BY customer_id) i"
+                f" ON i.customer_id = o.customer_id WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount), SUM(t.total)"
+                " FROM sales_orders o"
+                f" CROSS JOIN (SELECT SUM(o.total_amount) AS total FROM sales_orders o WHERE {_W}) t"
+                f" WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount) FROM (sales_order_items o"
+                f" JOIN sales_orders o ON o.id = o.order_id) WHERE {_W}"
+            ),
+        ),
+        (
+            ("payment_amount/v1", "payments.payment_date"),
+            (
+                "SELECT SUM(p.amount) FROM payments p"
+                " LEFT JOIN ((invoices iv LEFT JOIN shipments s ON TRUE)"
+                " FULL JOIN sales_orders o ON s.order_id = o.id AND iv.order_id = o.id)"
+                " ON p.invoice_id = iv.id"
+                " WHERE p.payment_date >= DATE '2025-01-01'"
+            ),
+        ),
+    ],
+    ids=[
+        "outer_join_preserved_side_flat_later_target",
+        "outer_join_preserved_side_nested_later_target",
+        "two_outer_joins_cannot_cross_validate_preserved_side",
+        "derived_table_reusing_inner_alias_sum",
+        "derived_table_reusing_inner_alias_count",
+        "derived_table_named_after_table_qualified",
+        "derived_table_named_after_table_unqualified",
+        "grouped_derived_table_summed_across_many_orders",
+        "one_row_derived_table_summed_across_many_orders",
+        "duplicate_alias_shadowing",
+        "full_join_inside_nullable_side_of_left_join",
+    ],
+)
+def test_outer_join_and_derived_alias_shadowing_are_rejected(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (
+            ("payment_amount/v1", "payments.payment_date"),
+            (
+                "SELECT SUM(p.amount)"
+                " FROM (sales_orders o LEFT JOIN invoices iv ON iv.order_id = o.id)"
+                " JOIN payments p ON p.invoice_id = iv.id"
+                " WHERE p.payment_date >= DATE '2025-01-01'"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT AVG(t.a)"
+                " FROM (SELECT o.customer_id, SUM(o.total_amount) a"
+                f" FROM sales_orders o WHERE {_W} GROUP BY o.customer_id) t"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT COUNT(t.customer_id), SUM(t.a)"
+                " FROM (SELECT o.customer_id, SUM(o.total_amount) a"
+                f" FROM sales_orders o WHERE {_W} GROUP BY o.customer_id) t"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount), SUM(i.q)"
+                " FROM sales_orders o"
+                " JOIN (SELECT order_id, SUM(quantity) q FROM sales_order_items GROUP BY order_id) i"
+                f" ON i.order_id = o.id WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT c.region_code,"
+                " SUM(o.total_amount) / NULLIF(MAX(t.total), 0) * 100"
+                " FROM sales_orders o"
+                " JOIN customers c ON c.id = o.customer_id"
+                f" CROSS JOIN (SELECT SUM(o.total_amount) AS total FROM sales_orders o WHERE {_W}) t"
+                f" WHERE {_W} GROUP BY c.region_code"
+            ),
+        ),
+    ],
+    ids=[
+        "nullable_side_walking_back_to_preserved_side",
+        "two_stage_avg_over_grouped_subquery",
+        "two_stage_count_and_sum_over_grouped_subquery",
+        "pre_aggregated_subquery_joined_by_unique_key",
+        "cross_join_one_row_total_denominator",
+    ],
+)
+def test_legitimate_two_stage_and_outer_join_queries_pass(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=DEMO_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+_REGION_CATALOG = replace(
+    DEMO_CATALOG,
+    tables={**DEMO_CATALOG.tables, "regions": frozenset({"code"})},
+    joins=_DEMO_FOREIGN_KEYS | {("customers", "region_code", "regions", "code")},
+)
+_LEFT_C = "LEFT JOIN customers c ON c.id = o.customer_id"
+_LEFT_S = "LEFT JOIN shipments s ON s.order_id = o.id"
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (_REV, f"{_S} {_LEFT_C} {_LEFT_S} WHERE {_W}"),
+        (
+            _REV,
+            (
+                "SELECT c.region_code, m.id, SUM(o.total_amount) FROM sales_orders o"
+                f" {_LEFT_C} LEFT JOIN employees m ON m.id = o.sales_rep_id"
+                f" WHERE {_W} GROUP BY c.region_code, m.id"
+            ),
+        ),
+        (
+            _REV,
+            f"{_S} {_LEFT_C} LEFT JOIN regions r ON r.code = c.region_code WHERE {_W}",
+        ),
+        (
+            _REV,
+            (
+                f"{_S} {_LEFT_C} LEFT JOIN regions r ON r.code = c.region_code"
+                f" {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+        (
+            _CNT,
+            f"{_K} {_LEFT_C} LEFT JOIN invoices iv ON iv.order_id = o.id WHERE {_W}",
+        ),
+        (
+            _GROSS[0],
+            (
+                "SELECT SUM(i.line_amount - i.unit_cost * i.quantity)"
+                " FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id"
+                f" LEFT JOIN products p ON p.id = i.product_id {_LEFT_C} {_LEFT_S}"
+                f" WHERE {_W}"
+            ),
+        ),
+        (
+            _CNT,
+            (
+                "WITH t AS (SELECT o.id, o.customer_id, o.sales_rep_id"
+                f" FROM sales_orders o WHERE {_W})"
+                " SELECT c.region_code, COUNT(t.id) FROM t"
+                " LEFT JOIN customers c ON c.id = t.customer_id"
+                " LEFT JOIN employees m ON m.id = t.sales_rep_id GROUP BY c.region_code"
+            ),
+        ),
+        (
+            _REV,
+            (
+                "SELECT SUM(o.total_amount) FROM shipments s"
+                " RIGHT JOIN (customers c RIGHT JOIN sales_orders o"
+                f" ON c.id = o.customer_id) ON s.order_id = o.id WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"{_S} LEFT JOIN (customers c JOIN regions r ON r.code = c.region_code)"
+                f" ON c.id = o.customer_id {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"{_S} LEFT JOIN (SELECT MAX(id) AS m FROM customers) t ON TRUE"
+                f" {_LEFT_S} WHERE {_W}"
+            ),
+        ),
+    ],
+    ids=[
+        "customer_then_shipment",
+        "two_dimensions_grouped",
+        "order_customer_region_chain",
+        "chain_then_shipment",
+        "count_with_two_left_joins",
+        "gross_profit_with_three_left_joins",
+        "count_cte_with_two_left_joins",
+        "two_right_joins",
+        "inner_join_inside_the_optional_side",
+        "one_row_subquery_then_shipment",
+    ],
+)
+def test_consecutive_outer_joins_along_keys_pass(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=_REGION_CATALOG)
+
+    assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "joins",
+    [
+        f"{_LEFT_C} LEFT JOIN sales_order_items i ON i.order_id = o.id",
+        f"LEFT JOIN sales_order_items i ON i.order_id = o.id {_LEFT_C}",
+        # The first ON matches one employee at most, yet every employee's row stays.
+        (
+            "JOIN employees m ON TRUE LEFT JOIN customers c"
+            f" ON c.id = o.customer_id AND c.account_manager_id = m.id {_LEFT_S}"
+        ),
+        (
+            f"JOIN invoices iv ON TRUE {_LEFT_C}"
+            " FULL JOIN shipments s ON s.order_id = o.id AND iv.order_id = s.order_id"
+        ),
+        (
+            "LEFT JOIN ((customers c JOIN employees m ON TRUE)"
+            " LEFT JOIN crm_notes n ON n.customer_id = c.id AND n.employee_id = m.id)"
+            f" ON c.id = o.customer_id {_LEFT_S}"
+        ),
+        (
+            "JOIN (SELECT order_id, unnest(ARRAY[1, 2]) AS u"
+            " FROM sales_order_items GROUP BY order_id) i ON i.order_id = o.id"
+        ),
+        "JOIN (SELECT MAX(id) AS m, unnest(ARRAY[1, 2]) AS u FROM customers) t ON TRUE",
+    ],
+    ids=[
+        "second_left_join_is_order_items",
+        "first_left_join_is_order_items",
+        "first_left_join_cannot_vouch_for_its_kept_side",
+        "full_join_cannot_vouch_for_its_kept_side",
+        "cross_join_inside_the_optional_side",
+        "unnest_beside_a_group_key",
+        "unnest_beside_a_one_row_total",
+    ],
+)
+def test_repeating_joins_beside_outer_joins_are_rejected(joins: str) -> None:
+    assessment = assess_metric_query(
+        f"{_S} {joins} WHERE {_W}", _contract(*_REV), catalog=_REGION_CATALOG
+    )
+
+    assert assessment.status == "insufficient", assessment.reason
+    assert "重复计算" in assessment.reason
+
+
+_PO = ("purchase_order_amount/v1", "purchase_orders.order_date")
+_PO_JOINED = (
+    " FROM purchase_orders p JOIN purchase_order_items i ON i.purchase_order_id = p.id"
+    " WHERE p.order_date >= DATE '2025-01-01'"
+)
+_PO_ALONE = (
+    "(SELECT SUM(q.total_cost) FROM purchase_orders q"
+    " WHERE q.order_date >= DATE '2025-01-01')"
+)
+_PO_CATALOG = replace(
+    DEMO_CATALOG,
+    tables={
+        **DEMO_CATALOG.tables,
+        "purchase_orders": frozenset({"id", "status", "total_cost", "order_date"}),
+    },
+)
+
+
+# The database computes an aggregate of outer columns alone in the outer query, over
+# its joined rows; one with a condition on the inner table repeats per inner row.
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (_PO, f"SELECT (SELECT SUM(p.total_cost) FROM customers c){_PO_JOINED}"),
+        (_PO, f"SELECT (SELECT SUM(p.total_cost)){_PO_JOINED}"),
+        (
+            _PO,
+            (
+                "SELECT (SELECT SUM(p.total_cost)"
+                f" FROM (SELECT c.id FROM customers c) z){_PO_JOINED}"
+            ),
+        ),
+        (
+            _PO,
+            (
+                "SELECT (SELECT SUM(CASE WHEN c.id > 0 THEN p.total_cost END)"
+                f" FROM customers c){_PO_JOINED}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"SELECT (SELECT SUM(o.total_amount) FROM customers c WHERE {_W})"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id"
+                " GROUP BY o.status, o.order_date"
+            ),
+        ),
+        *(
+            (_PO, f"SELECT {_PO_ALONE}, {figure}{_PO_JOINED}")
+            for figure in (
+                "(SELECT SUM(p.total_cost) FROM customers c)",
+                "(SELECT SUM(total_cost))",
+                "(SELECT SUM(total_cost) FROM customers c)",
+                "(SELECT SUM(total_cost) FROM (SELECT c.id FROM customers c) z)",
+                "(SELECT COUNT(CASE WHEN p.status = 'paid' THEN 1 END))",
+                "(SELECT COUNT(*) FILTER (WHERE p.status = 'paid'))",
+                "(SELECT COUNT(p))",
+                (
+                    "(SELECT SUM(p.total_cost - (SELECT MAX(c.id) FROM employees c))"
+                    " FROM customers c)"
+                ),
+            )
+        ),
+    ],
+    ids=[
+        "inner_from_another_table",
+        "inner_without_from",
+        "inner_from_a_subquery",
+        "condition_on_the_inner_table",
+        "revenue_grouped_outside",
+        "undeclared_inner_from_another_table",
+        "undeclared_unqualified_without_from",
+        "undeclared_unqualified_from_another_table",
+        "undeclared_unqualified_from_a_subquery",
+        "undeclared_conditional_count",
+        "undeclared_filtered_count",
+        "undeclared_whole_row_count",
+        "undeclared_alias_reused_one_level_deeper",
+    ],
+)
+def test_aggregates_of_outer_columns_in_a_subquery_are_rejected(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=_PO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        f"(SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.customer_id = c.id AND {_W})",
+        (
+            "(SELECT SUM(CASE WHEN o.customer_id = c.id THEN o.total_amount END)"
+            f" FROM sales_orders o WHERE {_W})"
+        ),
+        # Another table's own total beside it, one unqualified and one scaled per customer.
+        (
+            f"(SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.customer_id = c.id AND {_W}),"
+            " (SELECT COUNT(id) FROM crm_notes WHERE customer_id = c.id),"
+            " (SELECT SUM(t.hours * c.hourly_rate) FROM service_tickets t WHERE t.customer_id = c.id)"
+        ),
+    ],
+    ids=["filtered_by_customer", "conditional_by_customer", "own_totals_beside_it"],
+)
+def test_correlated_subqueries_over_their_own_table_pass(select: str) -> None:
+    assessment = assess_metric_query(
+        f"SELECT c.id, {select} FROM customers c", _contract(*_REV), catalog=_PO_CATALOG
+    )
+
+    assert assessment.status == "supported", assessment.reason
+
+
+_AUG = (
+    "status = 'delivered' AND order_date >= DATE '2025-08-01'"
+    " AND order_date < DATE '2025-09-01'"
+)
+_JUL = (
+    "status = 'delivered' AND order_date >= DATE '2025-07-01'"
+    " AND order_date < DATE '2025-08-01'"
+)
+_TOTAL = "SELECT SUM(total_amount) FROM sales_orders WHERE"
+_TWO_PERIODS = f"SELECT ({_TOTAL} {_AUG}) AS cur, ({_TOTAL} {_JUL}) AS prev"
+_OLD_CUSTOMERS = (
+    "SELECT customer_id FROM sales_orders WHERE order_date < DATE '2025-08-01'"
+)
+
+
+@pytest.mark.parametrize(
+    ("metric", "sql", "period"),
+    [
+        (_REV, _TWO_PERIODS, None),
+        (_REV, _TWO_PERIODS, "2025-08 compared_to 2025-07"),
+        (_REV, f"SELECT ({_TOTAL} {_AUG}) - ({_TOTAL} {_JUL}) AS diff", None),
+        (
+            _REV,
+            (
+                "SELECT customer_id,"
+                f" SUM(total_amount) / NULLIF(({_TOTAL} {_AUG}), 0) AS share"
+                f" FROM sales_orders WHERE {_AUG} GROUP BY customer_id"
+            ),
+            None,
+        ),
+        (
+            _REV,
+            (
+                f"{_TOTAL} {_AUG}"
+                " AND total_amount > (SELECT AVG(total_amount) FROM sales_orders)"
+            ),
+            None,
+        ),
+        (_REV, f"{_TOTAL} {_AUG} AND customer_id NOT IN ({_OLD_CUSTOMERS})", None),
+        (
+            _CNT,
+            (
+                f"SELECT COUNT(id) FROM sales_orders WHERE {_AUG}"
+                f" AND customer_id NOT IN ({_OLD_CUSTOMERS})"
+            ),
+            None,
+        ),
+    ],
+    ids=[
+        "two_periods",
+        "two_periods_in_scope",
+        "difference_of_two_periods",
+        "share_of_the_total",
+        "above_average_orders",
+        "new_customers",
+        "count_of_new_customers",
+    ],
+)
+def test_one_table_read_twice_without_aliases_passes(
+    metric: tuple[str, str], sql: str, period: str | None
+) -> None:
+    assessment = assess_metric_query(
+        sql,
+        _contract(*metric),
+        catalog=DEMO_CATALOG,
+        evaluation_scope={"period": period, "entities": []} if period else None,
+    )
 
     assert assessment.status == "supported", assessment.reason
