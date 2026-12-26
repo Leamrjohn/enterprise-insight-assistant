@@ -149,6 +149,59 @@ def test_questions_and_offers_are_no_conclusions(reply) -> None:
     assert not states_a_finding(reply)
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        QUESTION,
+        "华东下降了吗",
+        "华东是不是在下降",
+        "华东下降了，对吗？",
+        "华东下降了没有",
+        "华东下降了？",
+        "你好，帮我看看华东下降了吗？谢谢",
+        "你帮我看看华东下降了吗",
+        "你是说华东下降了吗",
+        "系统里CUST-0280是坏账吗？",
+        "我们的大客户最近有没有流失迹象？",
+        "2025年7月的采购金额变化大吗？",
+        "产能下降了吗",
+        "可以认定CUST-0280是坏账吗",
+        "你能查一下华东下降了吗？",
+        "你能看出华东在下降吗",
+        "能帮我看看华东涨了没有",
+        "有哪些客户逾期？",
+    ],
+)
+@pytest.mark.parametrize(
+    "reply",
+    ["是的", "没有。", "您好！对，没错。", "是的，还可以继续问我。", "没有下降"],
+)
+def test_a_bare_yes_or_no_says_what_the_question_says(question, reply) -> None:
+    assert states_a_finding(reply, question)
+    assert not states_a_finding(PLAIN, question)
+    assert not states_a_finding("好的，请问您想看哪个月？", question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "你好",
+        "你是机器人吗",
+        "你能分析下降了的客户吗",
+        "你能查1200万以上的订单吗",
+        "系统支持查近30天销售额前10名的客户吗",
+        "可以查华东8月的销售额吗",
+        "能帮我看华东下降的原因吗",
+        "你会记住我说过的话吗",
+        "是不是要先说清时间",
+        "环比下降了是指和上月比吗",
+    ],
+)
+@pytest.mark.parametrize("reply", ["是的", "没有。", "是的，请说明时间和区域。"])
+def test_a_yes_or_no_about_the_assistant_is_no_finding(question, reply) -> None:
+    assert not states_a_finding(reply, question)
+
+
 def _direct(reply: str | None, action: str = "direct_response") -> dict:
     return {
         "action": action,
@@ -225,6 +278,16 @@ def test_a_figure_that_is_still_there_becomes_a_question(switch) -> None:
     assert decision.task_status == "waiting_user"
 
 
+def test_a_bare_yes_becomes_a_question_only_when_on(switch) -> None:
+    state = _state(question="华东下降了吗", plan=_direct("是的。"))
+    switch(True)
+    update = planner._planner_terminal_node(state)
+    assert update["final_answer"].startswith(NOT_LOOKED_UP)
+    assert update["terminal_result"]["direct_reply_replaced"]
+    switch(False)
+    assert planner._planner_terminal_node(state)["final_answer"] == "是的。"
+
+
 def test_a_plain_reply_is_left_alone(switch) -> None:
     switch(True)
     assert planner._planner_terminal_node(_state(plan=_direct(PLAIN))) == {
@@ -262,13 +325,15 @@ def test_what_can_be_asked_names_only_what_the_task_may_read() -> None:
 # --- planning once more -------------------------------------------------------
 
 
-def _run_node(monkeypatch, second, *, fits: bool = True) -> tuple[dict, list[dict]]:
+def _run_node(
+    monkeypatch, second, *, fits: bool = True, first: str = FIGURE
+) -> tuple[dict, list[dict]]:
     contexts: list[dict] = []
 
     class Planned:
         def run(self, agent_input):
             contexts.append(agent_input.context)
-            outcome = _direct(FIGURE) if len(contexts) == 1 else second
+            outcome = _direct(first) if len(contexts) == 1 else second
             if isinstance(outcome, Exception):
                 raise outcome
             if outcome is None:
@@ -294,6 +359,13 @@ def test_a_figure_is_planned_again_with_the_reason(monkeypatch, switch) -> None:
         "model_attempts": 1,
         "before_figure_check": {"model_attempts": 1},
     }
+
+
+def test_a_bare_yes_is_planned_again_too(monkeypatch, switch) -> None:
+    switch(True)
+    analyze = {**_direct(None, "analyze"), "route": "data_only"}
+    update, contexts = _run_node(monkeypatch, analyze, first="是的。")
+    assert update["plan"]["action"] == "analyze" and len(contexts) == 2
 
 
 @pytest.mark.parametrize("second", [None, ModelBudgetExceeded("用完")])
@@ -397,6 +469,13 @@ def test_the_loop_sends_a_figure_back_once_then_leaves_it_to_the_last_check(
     assert outcome.plan and outcome.plan["response_message"] == PLAIN
     outcome, gateway = _loop(_reply(None))
     assert outcome.kind == "direct" and len(gateway.requests) == 1
+
+
+def test_the_loop_sends_a_bare_yes_back(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_reply("是的。"), _reply(PLAIN))
+    assert len(gateway.requests) == 2
+    assert outcome.plan and outcome.plan["response_message"] == PLAIN
 
 
 def test_the_loop_accepts_a_figure_with_the_switch_off(switch) -> None:
