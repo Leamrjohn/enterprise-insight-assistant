@@ -1099,3 +1099,26 @@ def test_held_draft_is_scored_as_approval_would_publish_it(
 
     assert observation.actual_outcome == expected
     assert observation.report_persisted
+
+
+def test_held_task_without_a_draft_is_scored_as_failed(db_session, test_user) -> None:
+    # Unreachable by design (only a report is held); approving it would raise.
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="没有草稿",
+        status="awaiting_review",
+        stage="completed",
+        result_data={},
+    )
+    db_session.add(task)
+    db_session.flush()
+
+    observation = observation_from_persisted_task(
+        db_session,
+        case_id="no-draft",
+        task_id=task.id,
+        approved_answer=_approved_answer,
+    )
+
+    assert observation.actual_outcome == "failed"
+    assert not observation.report_persisted

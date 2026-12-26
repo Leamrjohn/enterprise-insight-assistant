@@ -410,7 +410,7 @@ def observation_from_persisted_task(
         answer = (
             draft_answer(FinalAnalysisReport.model_validate(draft_data), result_data)
             if draft_data
-            else None  # nothing to approve: counted as failed
+            else None  # approving it raises in _publish_approved_draft: failed
         )
         outcome = _answer_outcome(answer, task_id=task.id)
     else:
