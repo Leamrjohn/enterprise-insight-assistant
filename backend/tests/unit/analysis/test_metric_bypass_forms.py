@@ -504,3 +504,58 @@ def test_an_end_that_is_not_a_written_date_is_no_end(gate, scope, bounds):
 def test_written_dates_still_bound_the_period(gate, when):
     assessment = _beside_revenue("COUNT(*)", {"period": "2025-08"}, when)
     assert assessment.status == "supported", assessment.reason
+
+
+def _joined_to_a_cte(cte: str, joined: str) -> str:
+    # One row per order, so a customer's orders repeat each other.
+    return f"""
+        WITH {cte} AS (SELECT s.customer_id AS id FROM sales_orders s)
+        SELECT SUM(o.total_amount) AS revenue
+        FROM sales_orders o JOIN {joined} c ON c.id = o.customer_id
+        WHERE o.status = 'delivered' AND {AUGUST}
+    """
+
+
+@pytest.mark.parametrize(
+    ("cte", "joined"),
+    [
+        ("customers", "customers"),
+        ("Customers", "customers"),
+        ('"customers"', "CUSTOMERS"),
+    ],
+)
+@pytest.mark.parametrize("catalog", [CATALOG, None], ids=["snapshot", "no-snapshot"])
+def test_a_cte_named_as_a_table_does_not_borrow_its_keys(gate, cte, joined, catalog):
+    sql = _joined_to_a_cte(cte, joined)
+    assessment = assess_metric_query(sql, _contract(), catalog=catalog)
+    assert not assessment.usable
+    assert "与数据表同名" in assessment.reason
+
+
+def test_a_cte_named_as_a_table_with_capitals_is_refused(gate):
+    catalog = SnapshotCatalog(
+        tables={"sales_orders": frozenset(), "Customers": frozenset()},
+        joins=frozenset({("sales_orders", "customer_id", "Customers", "id")}),
+    )
+    sql = _joined_to_a_cte('"Customers"', '"Customers"')
+    assert not assess_metric_query(sql, _contract(), catalog=catalog).usable
+
+
+def test_a_cte_named_as_a_table_in_a_nested_with_is_refused(gate):
+    sql = f"SELECT x.revenue FROM ({_joined_to_a_cte('customers', 'customers')}) x"
+    assert not assess_metric_query(sql, _contract(), catalog=CATALOG).usable
+
+
+@pytest.mark.parametrize(
+    ("name", "status"), [("customer_list", "supported"), ("customers", "insufficient")]
+)
+def test_a_harmless_cte_passes_only_under_a_name_of_its_own(gate, name, status):
+    # On purpose: the SQL validator refuses the name too, whatever the CTE holds.
+    sql = f"""
+        WITH {name} AS (SELECT c.id FROM customers c)
+        SELECT SUM(o.total_amount) AS revenue FROM sales_orders o
+        WHERE o.status = 'delivered' AND {AUGUST}
+            AND o.customer_id IN (SELECT l.id FROM {name} l)
+    """
+    assessment = assess_metric_query(sql, _contract(), catalog=CATALOG)
+    assert assessment.status == status, assessment.reason
