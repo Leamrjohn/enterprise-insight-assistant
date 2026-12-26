@@ -54,6 +54,30 @@ REGISTERED_COLUMN_NAMES = {
 _UNREGISTERED = "（列名未登记）"
 # No digits: the model chose the name, so a number in it is backed by nothing.
 _PLAIN_NAME = re.compile(r"[a-z][a-z_]{0,39}")
+# #281: a Chinese name reads as one when it ends in what a column holds.
+# shortcut: word lists, none can be complete; an unlisted name shows as its position
+# and a verdict worded as a noun (高风险客户数) stays. The machine names of #280 end it.
+_COLUMN_UNIT = (
+    r"[（(](?:%|％|百分点|元|千元|万元|亿元|天|件|个|笔|单|台|人|次|含税|不含税)[）)]"
+)
+_COLUMN_NOUN = (
+    r"[额数量率值价费款度型类级名号码日期份年季周天比人员金]"
+    r"|成本|费用|利润|毛利|净利|收入|支出|目标|预算|余额|库存"
+    r"|比例|百分比|百分点|同比|环比|[同环]比(?:增长|变化|变动)|变化|差异|差距"
+    r"|合计|总计|小计|排名|名次|指标|得分|评分|指数"
+    r"|名称|姓名|ID|SKU|编号|标识|状态|情况|原因|类别|品类|品牌|规格|渠道|方式|来源"
+    r"|地区|区域|大区|省份|城市|国家|部门|团队|公司|中心|行业|仓库"
+    r"|客户|供应商|产品|商品|代表|经理|订单|发票|合同|工单|客诉|项目|时间|时长"
+    r"|年[/-]?月|备注|描述"
+)
+_CHINESE_NAME = re.compile(
+    rf"(?:是否[A-Za-z\u4e00-\u9fff]{{1,12}}"
+    rf"|[A-Za-z\u4e00-\u9fff_/-]{{0,18}}(?:{_COLUMN_NOUN}))(?:{_COLUMN_UNIT})?"
+)
+_VERDICT = re.compile(
+    r"(?<!原)因|由于|导致|造成|使得|所致|表明|显示|是(?!否)|应该|应当|必须|建议"
+    r"|[了着]|来自|集中在|分之|[一二两三四五六七八九十半几]成(?![本品])"
+)
 _CHINESE_DIGITS = str.maketrans("0123456789", "〇一二三四五六七八九")
 
 
@@ -80,13 +104,17 @@ def column_labels(
     """W2-6: what the user reads for each result column.
 
     A metric's catalog name is used only when this evidence declared the metric.
-    An unregistered name is shown as it is and marked; inside a fact, one that is
-    not a plain name is replaced by the column's position.
+    An unregistered name is shown as it is and marked, a Chinese one unmarked; inside
+    a fact, one that is not a plain name is replaced by the column's position.
     """
     declared = {part.strip() for part in re.split("[,，、]", metric_ref or "")}
     labels: list[str] = []
     for index, column in enumerate(map(str, columns), start=1):
+        position = f"第{str(index).translate(_CHINESE_DIGITS)}列"
         if any("\u4e00" <= char <= "\u9fff" for char in column):
+            if in_fact and not _is_chinese_name(column.strip()):
+                unit = re.search(rf"{_COLUMN_UNIT}$", column.strip())
+                column = position + (unit[0] if unit else "") + _UNREGISTERED
             labels.append(column)
             continue
         name = column.strip().lower()
@@ -97,7 +125,7 @@ def column_labels(
             label = GENERAL_COLUMN_NAMES.get(name) or _METRIC_SYNONYMS.get(name)
         if label is None:
             if in_fact and not _PLAIN_NAME.fullmatch(name):
-                column = f"第{str(index).translate(_CHINESE_DIGITS)}列"
+                column = position
             label = column + _UNREGISTERED
         elif label in labels or label in columns:
             label = f"{label}（{name}）"
@@ -105,12 +133,45 @@ def column_labels(
     return labels
 
 
-def render_data_fields(
-    columns: list[str], row: list[object], metric_ref: str | None = None
-) -> str:
+def _is_chinese_name(column: str) -> bool:
+    return column in _DISPLAY_NAMES or (
+        _CHINESE_NAME.fullmatch(column) is not None and not _VERDICT.search(column)
+    )
+
+
+def fact_labels(evidence: DataEvidence) -> list[str]:
+    """What a fact, a computed sentence and a placeholder call each column.
+
+    #281: "2025年退款金额" becomes "期间退款金额" when this query covered exactly 2025.
+    Any other number in a name leaves only the column's position.
+    """
+    # Here, not above: asked_period reads unregistered.py, which reads this module.
+    from app.modules.reporting.asked_period import without_asked_periods
+
+    assessment = evidence.metric_assessment
+    covered = {
+        "evidence": [
+            {
+                "sql": evidence.sql,
+                "metric_assessment": {
+                    "time_column": assessment.time_column if assessment else None
+                },
+            }
+        ]
+    }
+    columns = [
+        without_asked_periods(name, name, covered, [])[0]
+        if re.search(r"\d", name)
+        else name
+        for name in evidence.columns
+    ]
+    return column_labels(columns, _metric_ref(evidence))
+
+
+def render_data_fields(labels: list[str], row: list[object]) -> str:
     return "，".join(
         f"{label}{'未返回' if value is None else f'为{value}'}"
-        for label, value in zip(column_labels(columns, metric_ref), row)
+        for label, value in zip(labels, row)
     )
 
 
@@ -192,9 +253,10 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
             for row in evidence.rows
             if evidence.columns and len(row) == len(evidence.columns)
         ]
+        labels = fact_labels(evidence)
         rows: list[str] = []
         for row in whole[:FACT_ROWS]:
-            text = render_data_fields(evidence.columns, row, _metric_ref(evidence))
+            text = render_data_fields(labels, row)
             # shortcut: each result states its first rows even past the limit, so
             # huge cells can exceed it; cut cells if such columns appear.
             if len(rows) >= MODEL_FACT_ROWS and used + len(text) > FACT_CHARS:
@@ -207,7 +269,7 @@ def stated_rows(data_evidence: list[DataEvidence]) -> list[StatedRows]:
             for text in derive_statements(
                 evidence.sql,
                 evidence.columns,
-                column_labels(evidence.columns, _metric_ref(evidence)),
+                labels,
                 whole,
                 today=business_today(),
             ):

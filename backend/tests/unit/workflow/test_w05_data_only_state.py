@@ -113,9 +113,21 @@ def test_a_report_that_fails_its_checks_is_not_kept(monkeypatch, state):
     assert _kept(monkeypatch, state) is None
 
 
-@pytest.mark.parametrize("column", ["销售额占比37%", "销售额 [引用:9]"])
-def test_data_alone_still_goes_through_the_real_checks(monkeypatch, column):
-    # A number no row holds, and an invented citation, stop it as in a full run.
-    evidence = {"purpose": "查询", "columns": [column], "rows": [[100]]}
+@pytest.mark.parametrize("cell", ["5兆", "甲 [引用:9]"])
+def test_data_alone_still_goes_through_the_real_checks(monkeypatch, cell):
+    # A number in a unit no check can vouch for, and an invented citation, stop it as
+    # in a full run.  In a cell: a column name brings neither into the answer (#281).
+    evidence = {"purpose": "查询", "columns": ["备注"], "rows": [[cell]]}
     data = {"status": "ready", "evidence": [evidence]}
     assert _kept(monkeypatch, {**DATA_ONLY, "data_result": data}) is None
+
+
+@pytest.mark.parametrize("column", ["销售额占比37%", "销售额 [引用:9]"])
+def test_a_column_name_brings_no_number_or_citation_into_the_answer(
+    monkeypatch, column
+):
+    evidence = {"purpose": "查询", "columns": [column], "rows": [[100]]}
+    data = {"status": "ready", "evidence": [evidence]}
+    state = _kept(monkeypatch, {**DATA_ONLY, "data_result": data})
+    assert "第一列（列名未登记）为100" in state["final_answer"]
+    assert "37" not in state["final_answer"] and "引用" not in state["final_answer"]
