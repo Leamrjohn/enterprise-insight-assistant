@@ -556,8 +556,8 @@ def test_approved_task_after_long_human_review_wait_is_not_killed_by_wall_limit(
     ("last_beat", "counted", "stopped"),
     [
         (0, 40.0, False),
-        # Known gap: beats that failed to save leave no trace, so a Worker that
-        # in fact lived to 200 is charged 140 all the same.
+        # Known gap: beats that failed to save leave no trace.  However long the
+        # Worker lived on, within its lease or past it, it is charged 140.
         (100, 140.0, False),
         (180, 220.0, False),  # was 300: stopped without a single rerun (#320)
         (259, 299.0, False),
