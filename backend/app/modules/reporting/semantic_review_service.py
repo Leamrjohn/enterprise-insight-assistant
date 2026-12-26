@@ -569,14 +569,15 @@ class SemanticReviewService:
                     for item in knowledge_result["evidences"]
                 ],
             }
-        if "searched" in (knowledge_result.get("attempts") or {}):
+        if {"searched", "points"} & (knowledge_result.get("attempts") or {}).keys():
             # Issue #276: names and hashes for the asker and for audits only.
+            # #299: which point a sentence answers, for the coverage rows.
             knowledge_result = {
                 **knowledge_result,
                 "attempts": {
                     key: value
                     for key, value in knowledge_result["attempts"].items()
-                    if key != "searched"
+                    if key not in ("searched", "points")
                 },
             }
         # W2-3: the rows are in data_result; repeating all the stated ones here would
