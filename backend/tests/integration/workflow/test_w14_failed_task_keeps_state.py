@@ -35,12 +35,12 @@ class WorkerKilled(BaseException):
     """Not an Exception: like a killed process, no handler of the task runs."""
 
 
-def _with_region(value: str) -> dict:
+def _with_region(value: str, message_id: int = 1) -> dict:
     state = empty_state()
     state["constraints"]["region"] = {
         "op": "include",
         "value": value,
-        "source_message_id": 1,
+        "source_message_id": message_id,
         "quote": f"以后只看{value}",
     }
     return state
@@ -287,27 +287,29 @@ def _ask(db, task_id, *, message_id, status):
 
 
 @pytest.mark.parametrize(
-    ("message_id", "status"),
+    ("message_id", "status", "kept"),
     [
         # Asked later: its answer to "not East any more" must not be refused.
-        (2, "queued"),
-        (2, "completed"),
-        # Asked earlier, but its own state is saved only when it is approved.
-        (0, "awaiting_review"),
+        (2, "queued", "华南"),
+        (2, "completed", "华南"),
+        # Asked earlier, and saved only when it is approved: the failed task's
+        # newer message still counts (#265).
+        (0, "awaiting_review", "华东"),
     ],
 )
-def test_a_failed_task_never_makes_another_tasks_save_stale(
-    monkeypatch, frozen_task, message_id, status
+def test_a_failed_task_and_another_task_both_keep_what_was_said(
+    monkeypatch, frozen_task, message_id, status, kept
 ):
     db, task_id = frozen_task
     other = _ask(db, task_id, message_id=message_id, status=status)
     _run(monkeypatch, task_id, RuntimeError("boom"))
     task, loaded = _stored(db, task_id)
-    assert (task.status, loaded.version) == ("failed", 0)
+    assert (task.status, loaded.state) == ("failed", EXTRACTED)
 
-    analysis_tasks._save_conversation_state(db, other, _with_region("华南"))
+    said = _with_region("华南", message_id)
+    analysis_tasks._save_conversation_state(db, other, said)
     db.commit()
-    assert _stored(db, task_id)[1].state == _with_region("华南")
+    assert _stored(db, task_id)[1].state["constraints"]["region"]["value"] == kept
 
 
 def test_a_finished_older_question_does_not_block_the_save(monkeypatch, frozen_task):
