@@ -1056,40 +1056,9 @@ def claim_execution(
     )
 
 
-def owns_execution(db: Session, *, task_id: int, execution_id: str) -> bool:
-    return (
-        db.query(AnalysisTask.id)
-        .filter(
-            AnalysisTask.id == task_id,
-            AnalysisTask.active_execution_id == execution_id,
-            AnalysisTask.status == "running",
-        )
-        .first()
-        is not None
-    )
-
-
 def renew_execution_lease(db: Session, *, task_id: int, execution_id: str) -> bool:
     """Extend a still-live execution lease from a dedicated Worker Session."""
-    attempt = (
-        db.query(TaskExecutionAttempt)
-        .filter(
-            TaskExecutionAttempt.task_id == task_id,
-            TaskExecutionAttempt.execution_id == execution_id,
-            TaskExecutionAttempt.status == "running",
-        )
-        .with_for_update()
-        .one_or_none()
-    )
-    if attempt is None:
-        db.rollback()
-        return False
-
-    now = database_now(db)
-    if attempt.lease_expires_at <= now:
-        db.rollback()
-        return False
-
+    # Task before execution, as in every write that needs both (#329, #374).
     task = (
         db.query(AnalysisTask)
         .filter(
@@ -1101,6 +1070,27 @@ def renew_execution_lease(db: Session, *, task_id: int, execution_id: str) -> bo
         .one_or_none()
     )
     if task is None:
+        db.rollback()
+        return False
+
+    attempt = (
+        db.query(TaskExecutionAttempt)
+        .filter(
+            TaskExecutionAttempt.task_id == task_id,
+            TaskExecutionAttempt.execution_id == execution_id,
+            TaskExecutionAttempt.status == "running",
+        )
+        # Not FOR UPDATE: an insert's foreign key check may hold this row while it
+        # waits for the task.
+        .with_for_update(key_share=True)
+        .one_or_none()
+    )
+    if attempt is None:
+        db.rollback()
+        return False
+
+    now = database_now(db)
+    if attempt.lease_expires_at <= now:
         db.rollback()
         return False
 
@@ -1121,9 +1111,18 @@ def checkpoint_stage(
 
     W4-1: for a graph node this is the write-ahead entry, committed before it runs.
     """
-    if not owns_execution(
-        db, task_id=attempt.task_id, execution_id=attempt.execution_id
-    ):
+    # First, for its lock: the checkpoint and the event below lock the execution.
+    updated = (
+        db.query(AnalysisTask)
+        .filter(
+            AnalysisTask.id == attempt.task_id,
+            AnalysisTask.active_execution_id == attempt.execution_id,
+            AnalysisTask.status == "running",
+        )
+        .update({AnalysisTask.stage: stage}, synchronize_session=False)
+    )
+    if not updated:
+        db.rollback()
         return False
     now = database_now(db)
     sequence = (
@@ -1157,11 +1156,6 @@ def checkpoint_stage(
         status="running",
         details=details,
     )
-    db.query(AnalysisTask).filter(
-        AnalysisTask.id == attempt.task_id,
-        AnalysisTask.active_execution_id == attempt.execution_id,
-        AnalysisTask.status == "running",
-    ).update({AnalysisTask.stage: stage}, synchronize_session=False)
     attempt.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
     db.commit()
     return True
@@ -1447,39 +1441,42 @@ def recover_expired_executions(
 ) -> list[int]:
     """Release only still-owned expired attempts for a fresh Worker claim."""
     current = now or database_now(db)
-    attempt_ids = [
-        attempt_id
-        for (attempt_id,) in db.query(TaskExecutionAttempt.id)
+    expired = (
+        db.query(
+            TaskExecutionAttempt.id,
+            TaskExecutionAttempt.task_id,
+            TaskExecutionAttempt.execution_id,
+        )
         .filter(
             TaskExecutionAttempt.status == "running",
             TaskExecutionAttempt.lease_expires_at <= current,
         )
         .all()
-    ]
+    )
     task_ids: list[int] = []
-    for attempt_id in attempt_ids:
+    for attempt_id, task_id, execution_id in expired:
+        # The same order and lock as in renew_execution_lease.
+        task = (
+            db.query(AnalysisTask)
+            .filter(
+                AnalysisTask.id == task_id,
+                AnalysisTask.status == "running",
+                AnalysisTask.active_execution_id == execution_id,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
         attempt = (
             db.query(TaskExecutionAttempt)
             .filter(
                 TaskExecutionAttempt.id == attempt_id,
                 TaskExecutionAttempt.status == "running",
+                TaskExecutionAttempt.lease_expires_at <= current,
             )
-            .with_for_update()
+            .with_for_update(key_share=True)
             .one_or_none()
         )
-        if attempt is None or attempt.lease_expires_at > current:
-            continue
-        task = (
-            db.query(AnalysisTask)
-            .filter(
-                AnalysisTask.id == attempt.task_id,
-                AnalysisTask.status == "running",
-                AnalysisTask.active_execution_id == attempt.execution_id,
-            )
-            .with_for_update()
-            .one_or_none()
-        )
-        if task is not None:
+        if task is not None and attempt is not None:
             mark_interrupted_calls_unknown(
                 db, task=task, now=current, execution_attempt_id=attempt.id
             )

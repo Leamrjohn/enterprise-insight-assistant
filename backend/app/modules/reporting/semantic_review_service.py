@@ -9,7 +9,6 @@ from dataclasses import replace
 from time import sleep
 from typing import Any, get_args
 
-import sqlglot
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
@@ -34,6 +33,7 @@ from app.modules.reporting.semantic_review import (
     EvidenceSemanticReview,
     SQLSemanticReview,
 )
+from app.modules.reporting.suspicions import tables_read
 from app.modules.runtime.context.engine import (
     ContextBudgetExceeded,
     ContextPolicy,
@@ -55,8 +55,6 @@ from app.modules.runtime.context_budget import (
 from app.modules.runtime.model_governance import model_context_scope
 from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import ValidationError
-from sqlglot import exp
-from sqlglot.errors import SqlglotError
 
 logger = logging.getLogger(__name__)
 
@@ -188,17 +186,6 @@ def _filter_values(
         if field.split(".", 1)[1]
         in visible.tables.get(field.split(".", 1)[0], frozenset())
     }
-
-
-def _tables_in_sql(sql: str) -> set[str] | None:
-    """Tables the SQL reads; None when it cannot be parsed, so nothing is hidden."""
-    try:
-        return {
-            table.name
-            for table in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table)
-        }
-    except SqlglotError:
-        return None
 
 
 def _complete_plan_output(raw_output: str) -> str:
@@ -467,7 +454,7 @@ class SemanticReviewService:
         )
         if runtime_settings().metric_gate_relaxed_enabled:
             system_prompt = f"{system_prompt}\n{_UNREGISTERED_METRIC_NOTE}"
-        used = _tables_in_sql(candidate.sql)
+        used = tables_read([candidate.sql])
         shown = (
             select_tables(catalog, [question]) | used
             if catalog is not None and used is not None
