@@ -35,9 +35,7 @@ def _run(candidates, outputs):
     return output, generator.calls, tool.inputs
 
 
-@pytest.mark.parametrize(
-    "code", ["sql_validation_error", "sql_semantic_error", "sql_statement_rejected"]
-)
+@pytest.mark.parametrize("code", ["sql_validation_error", "sql_semantic_error"])
 def test_the_same_refused_sql_runs_once(code) -> None:
     output, asked, ran = _run([_candidate(), _candidate()], [_refusal(code)] * 2)
 
@@ -76,7 +74,15 @@ def test_the_real_tool_refuses_the_same_sql_the_same_way(monkeypatch) -> None:
     )
 
 
-@pytest.mark.parametrize("code", ["sql_statement_timeout", "mcp_transport_unavailable"])
+@pytest.mark.parametrize(
+    "code",
+    [
+        "sql_statement_timeout",
+        "mcp_transport_unavailable",
+        # A division by zero can end with the row that caused it.
+        "sql_statement_rejected",
+    ],
+)
 def test_a_failure_that_may_pass_next_time_is_tried_again(code) -> None:
     output, _, ran = _run([_candidate(), _candidate()], [_refusal(code), ROWS])
 

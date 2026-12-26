@@ -56,6 +56,13 @@ def test_the_temporary_orders_can_be_read(orders_table) -> None:
     assert len(output.data["rows"]) == 2
 
 
+def test_a_grouping_error_does_not_depend_on_the_rows(orders_table) -> None:
+    """#318: so a rewrite that repeats this SQL need not run; WHERE keeps no row."""
+    sql = "SELECT o.customer_id, COUNT(o.id) AS n FROM sales_orders AS o"
+    outputs = [_query(sql), _query(sql + " WHERE o.id < 0")]
+    assert [output.error_code for output in outputs] == ["sql_semantic_error"] * 2
+
+
 @pytest.mark.parametrize(
     "sql",
     [
@@ -75,5 +82,3 @@ def test_a_wrong_statement_is_rewritten_not_replayed(orders_table, sql) -> None:
     assert output.repairable is True
     assert output.model_feedback
     assert output.error_code not in RETRYABLE_DATA_CODES
-    # #318: so a rewrite that repeats this SQL need not run.
-    assert _query(sql) == output

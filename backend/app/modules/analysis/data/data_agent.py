@@ -50,11 +50,10 @@ class _ColumnRepair:
     previous_result: ToolOutput
 
 
-# Refusals the same SQL gets again: the tool is given only the SQL, and its catalog and
-# data source are fixed for the task.  A timeout or an outage may pass next time.
-_SAME_SQL_SAME_REFUSAL = frozenset(
-    {"sql_validation_error", "sql_semantic_error", "sql_statement_rejected"}
-)
+# Refusals that never read the data, so the same SQL gets them again: the validator with
+# the task's fixed catalog, and PostgreSQL's GROUP BY check.  Not sql_statement_rejected,
+# which includes errors a changed row can end, such as a division by zero.
+_SAME_SQL_SAME_REFUSAL = frozenset({"sql_validation_error", "sql_semantic_error"})
 
 
 def _max_data_attempts() -> int:
@@ -474,8 +473,8 @@ class DataAgent(Agent):
                     ],
                 )
 
-            # shortcut: exact text only, a re-spaced copy still runs once more; compare
-            # SQL tokens if the stored sql_rejections show such copies.
+            # shortcut: identical text only, a re-spaced copy still runs; compare SQL
+            # tokens if that turns out to be common.
             if settled is not None and candidate.sql == settled[0]:
                 result = settled[1]
                 _record_rejection(
