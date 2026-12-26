@@ -165,6 +165,36 @@ def test_a_retry_can_save_over_what_its_original_saved(
     assert (loaded.version, loaded.state) == (2, done)
 
 
+def test_a_retry_that_analyses_nothing_leaves_a_newer_subject(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    """#265: a retry takes the subject from before the question with its source."""
+    monkeypatch.setattr(get_settings(), "conversation_state_mode", "shadow")
+    conversation = _conversation(client, db_session, test_user, monkeypatch)
+    set_tenant_scope(db_session, conversation.company_id)
+    assert save_state(
+        db_session,
+        conversation_id=conversation.id,
+        company_id=conversation.company_id,
+        state=set_subject(empty_state(), ["华北"], "2025-06", 1),
+        expected_version=0,
+    )
+    original, asked = _send(client, db_session, conversation.id, "华东区7月呢？")
+    newer, newer_asked = _send(client, db_session, conversation.id, "华南区8月呢？")
+    july = set_subject(_with_region("华东"), ["华东"], "2025-07", asked)
+    tasks._save_conversation_state(db_session, original, july)
+
+    retry = _retry(client, db_session, original)
+    frozen = retry.context_snapshot[STATE_SNAPSHOT_KEY]["state"]
+    assert frozen["constraints"] == july["constraints"]
+    assert (frozen["subject"]["period"], frozen["clock"]) == ("2025-06", {"subject": 1})
+
+    august = set_subject(empty_state(), ["华南"], "2025-08", newer_asked)
+    tasks._save_conversation_state(db_session, newer, august)
+    tasks._save_conversation_state(db_session, retry, frozen)
+    assert load_state(db_session, conversation.id).state["subject"] == august["subject"]
+
+
 def test_a_retry_does_not_save_over_another_tasks_state(
     client: TestClient, db_session: Session, test_user: User, monkeypatch
 ) -> None:
