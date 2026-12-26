@@ -29,6 +29,7 @@ from app.modules.workflow.lifecycle.execution import (
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask, AnalysisTaskDocument
+from app.modules.workflow.orchestration import graph
 from app.modules.workflow.tasks import process_analysis_task
 from celery.exceptions import SoftTimeLimitExceeded
 from openai import OpenAI
@@ -408,6 +409,40 @@ def test_a_mark_changed_since_a_failed_save_holds_the_report_saved_again(
     assert _task(company_task).status == "retrying"
     _assert_held_for_the_mark(_work(company_task))
     assert len(runs) == 1  # saved again, not analysed again
+
+
+def test_a_mark_cleared_before_a_resume_holds_the_report_on_the_old_data(
+    monkeypatch, company_task
+):
+    # #370: the data was read, the run broke off, and a fix corrected the value.
+    # The resumed graph goes on with the data it had; only its nodes are faked.
+    state = _marked_report(
+        monkeypatch, company_task, reviewed=True, then=[MARK], now=[]
+    )
+    review = {key: state.pop(key) for key in ("final_answer", "review_result")}
+
+    def break_off(*, checkpoint_callback, **_kwargs):
+        checkpoint_callback("data_node", "reviewer_node", state)
+        raise ConnectionError("down")
+
+    resumed_at = []
+
+    class _Nodes:
+        def invoke(self, resumed, _config):
+            resumed_at.append(resumed["resume_next_node"])
+            return {**resumed, **review}
+
+    monkeypatch.setattr(graph, "workflow", _Nodes())
+    _graph(
+        monkeypatch,
+        break_off,
+        lambda **kwargs: graph.run_analysis("销售额", 1, **kwargs),
+    )
+    with pytest.raises(Exception):  # noqa: B017 - Celery's retry, or the error itself
+        process_analysis_task.run(task_id=company_task.id)
+    assert _task(company_task).status == "retrying"
+    _assert_held_for_the_mark(_work(company_task))
+    assert resumed_at == ["reviewer_node"]
 
 
 def test_a_hard_kill_keeps_the_data_of_a_mixed_question_too(monkeypatch, company_task):
