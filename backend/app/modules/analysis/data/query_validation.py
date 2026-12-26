@@ -158,12 +158,15 @@ def _read_measures(
             join.args.get("using") or join.method == "NATURAL"
             for join in parsed.find_all(exp.Join)
         )
+        ordered = None if spell_out else _order_stars(parsed)
+        if ordered is not None and not open_laterals and _open_laterals(ordered):
+            return None  # * covers totals that only the next reading can see
         if spell_out:
             _name_outputs(parsed)
         statement = qualify(
-            parsed,
+            parsed if ordered is None else ordered,
             dialect="postgres",
-            expand_stars=not spell_out,  # it lists tables before subqueries
+            expand_stars=not spell_out,  # it cannot when a real table is covered
             validate_qualify_columns=False,
             quote_identifiers=False,
         )
@@ -179,6 +182,8 @@ def _read_measures(
             stars = [i for i, node in enumerate(statement.selects) if node.is_star]
         if len(statement.selects) != len(columns) and not stars:
             return None
+        if ordered is not None and any(node.is_star for node in statement.selects):
+            return None  # a real table: only spell_out can place what follows
         if open_laterals:
             _show_outer_sources(scope, order)
         if spell_out:
@@ -208,6 +213,70 @@ def _read_measures(
             *(index + shift for index in measures if index >= end - shift),
         ]
     return (statement, scope, measures) if measures else None
+
+
+def _order_stars(statement: exp.Expression) -> exp.Expression | None:
+    """#398: sqlglot expands * into tables and CTEs first, then subqueries; PostgreSQL
+    follows the text and puts the columns merged by USING first.  Written as l.*, w.*
+    the order is given and sqlglot still finds the columns.  None: read it as it is.
+    """
+    statement = statement.copy()
+    rewritten = False
+    for select in list(statement.find_all(exp.Select)):
+        if not select.args.get("from_") or not any(
+            isinstance(output, exp.Star) for output in select.expressions
+        ):
+            continue
+        sources, joins = _from_items(select)
+        merges = any(join.args.get("using") for join in joins)
+        if len(sources) == 1:
+            continue
+        if merges and (
+            joins != select.args.get("joins")
+            or any(set(join.args) <= {"this"} for join in joins)
+        ):
+            # shortcut: sqlglot looks for a USING column across commas and parentheses,
+            # PostgreSQL does not; the whole query is read as before until that matters.
+            return None
+        stars = [exp.Column(this=exp.Star(), table=name) for name in sources]
+        merged: list[exp.Identifier] = []
+        for place, join in enumerate(joins, start=2):
+            using = join.args.get("using") or []
+            for star in stars[:place]:
+                for column in using:
+                    star.this.append("except_", column.copy())
+            merged = [*using, *(column for column in merged if column not in using)]
+        outputs: list[exp.Expression] = []
+        for output in select.expressions:
+            if isinstance(output, exp.Star):
+                outputs += [exp.Column(this=column.copy()) for column in merged]
+                outputs += [star.copy() for star in stars]
+            else:
+                outputs.append(output)
+        select.set("expressions", outputs)
+        rewritten = True
+    return statement if rewritten else None
+
+
+def _from_items(item: exp.Expression) -> tuple[list[exp.Identifier], list[exp.Join]]:
+    """The names of the FROM items in the order of the text, and the joins between."""
+    inner = item.args["from_"].this if isinstance(item, exp.Select) else item.this
+    if isinstance(item, exp.Select) or (
+        isinstance(item, exp.Subquery) and isinstance(inner, exp.Table | exp.Subquery)
+    ):
+        names, joins = _from_items(inner)
+    else:
+        alias = item.args.get("alias")
+        name = alias.this if alias else inner
+        if not isinstance(name, exp.Identifier):  # PostgreSQL 16 needs no alias
+            name = exp.to_identifier(f"_from_{id(item)}")
+            item.set("alias", exp.TableAlias(this=name))
+        names, joins = [name.copy()], []
+    for join in item.args.get("joins") or []:
+        more, inside = _from_items(join.this)
+        names += more
+        joins += [join, *inside]
+    return names, joins
 
 
 def _name_outputs(statement: exp.Expression) -> None:

@@ -555,3 +555,73 @@ def test_a_total_found_last_never_confirms_there_are_no_records():
         "o.total_amount > (SELECT l.avg FROM (SELECT AVG(total_amount) FROM sales_orders) l)"
     )
     assert _status(sql, [("华东", None)]) == "invalid_result_shape"
+
+
+# --- #398: PostgreSQL expands * in the order of the text ---
+
+TOTAL = "(SELECT SUM(x) AS s FROM t) l"
+TOTAL_BY_G = "(SELECT SUM(x) AS s, g FROM t GROUP BY 2) l"
+CTES = (
+    "WITH t AS (SELECT 5 AS x, 2 AS g), w AS (SELECT 1 AS id, 'x' AS d), "
+    "h AS (SELECT 'x' AS d, 2 AS g), k AS (SELECT 3 AS g) "
+)
+
+
+# The integration suite checks these orders against PostgreSQL itself.
+STAR_ORDERS = [
+    (f"SELECT * FROM {TOTAL}, w", "s id d"),
+    (f"SELECT * FROM w, {TOTAL}", "id d s"),
+    (
+        f"SELECT * FROM {TOTAL} CROSS JOIN w JOIN {TOTAL_BY_G}2 ON true",
+        "s id d s g",
+    ),
+    ("SELECT * FROM (SELECT SUM(x) AS s FROM t), w", "s id d"),
+    ('SELECT * FROM (SELECT SUM(x) FROM t) "L"(s), w', "s id d"),
+    (f"SELECT * FROM LATERAL {TOTAL}, w", "s id d"),
+    (f"SELECT * FROM ({TOTAL} JOIN w ON true), k", "s id d g"),
+    (f"SELECT q.* FROM (SELECT * FROM {TOTAL}, w) q", "s id d"),
+    (f"SELECT w.d, *, 1 AS n FROM {TOTAL}, w", "d s id d n"),
+    # USING moves the merged columns to the front, the last JOIN's first.
+    (f"SELECT * FROM {TOTAL_BY_G} JOIN h USING (g)", "g s d"),
+    (f"SELECT * FROM h JOIN {TOTAL_BY_G} USING (g)", "g d s"),
+    (f"SELECT * FROM {TOTAL_BY_G} JOIN h USING (g) JOIN w USING (d)", "d g s id"),
+]
+
+
+@pytest.mark.parametrize(("sql", "columns"), STAR_ORDERS)
+def test_a_star_over_subqueries_and_ctes_keeps_the_order_of_the_text(sql, columns):
+    names = columns.split()
+
+    def status(total, other):
+        row = tuple(total if name == "s" else other for name in names)
+        return _status(CTES + sql, [row], columns=names)
+
+    assert status(None, "x") == "invalid_result_shape"
+    assert status(5, None) == "supported"
+    assert status(0, None) == "supported"
+
+
+@pytest.mark.parametrize(
+    ("sql", "columns", "row"),
+    [
+        # The other s is a plain field: only the place tells them apart.
+        (f"{TOTAL}, (VALUES (7)) v(s), w", "s s id d", (None, 7, 1, "x")),
+        # USING beside a comma: read as before, by name.
+        (f"k k2, {TOTAL_BY_G} JOIN h USING (g)", "g g s d", (1, 2, None, "x")),
+        # A real table's columns are unknown here: found by name.
+        (f"{TOTAL}, regions r, w", "s code id d", (None, "a", 1, "x")),
+    ],
+)
+def test_a_blank_total_under_a_star_is_still_rejected(sql, columns, row):
+    sql = f"{CTES} SELECT * FROM {sql}"
+    assert _status(sql, [row], columns=columns.split()) == "invalid_result_shape"
+
+
+def test_a_star_over_lateral_sees_the_total_inside():
+    sql = (
+        f"{CTES} SELECT * FROM LATERAL (SELECT SUM(x) FROM t) l(p), "
+        "(SELECT SUM(x) AS m FROM t) q, w"
+    )
+    columns = ("p", "m", "id", "d")
+    assert _status(sql, [(5, None, 1, "x")], columns=columns) == "supported"
+    assert _status(sql, [(None, None, 1, "x")], columns=columns) != "supported"
