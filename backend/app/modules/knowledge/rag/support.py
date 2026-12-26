@@ -18,7 +18,7 @@ from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.modules.knowledge.rag.validity import ValidityWindow
-from app.modules.reporting.numeric_validation import numbers_backed_by
+from app.modules.reporting.numeric_validation import digits_backed_by, numbers_backed_by
 from app.modules.runtime.context.engine import build_context, require_fit
 from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.support import SUPPORT
@@ -225,7 +225,8 @@ def _overrule_uncited(
         if not facts:
             return "no confirmed facts exist"
         # The year or customer number comes from the question; the figure must not.
-        if numbers_backed_by(stated, [question]) or not numbers_backed_by(
+        # Digits only: 约三成 alone has never been enough to keep a sentence.
+        if digits_backed_by(stated, [question]) or not numbers_backed_by(
             stated, [question, *facts]
         ):
             return "not a confirmed figure"
