@@ -15,6 +15,7 @@
           API 同步写任务和 Outbox，再尝试发布（conversations/api.py:342）
 结果      前端定时轮询 GET …/tasks/{task_id}（App.tsx:116）
 操作      取消 POST …/cancel；重试 POST …/retry
+          预算用完后继续 POST …/extend-budget；直接看已有结果 POST …/decline-budget（#341，默认关）
 错误      core/exceptions.py 统一处理（main.py:61-66）
 ```
 
@@ -157,6 +158,7 @@ frontend/src/
 | `running` | 当前阶段 | 取消 |
 | `retrying` | 系统正在恢复（不是错误） | 取消 |
 | `needs_clarification` | 具体问题 | 直接回答 |
+| `waiting_user` 且 `budget_wait` 有值 | 本次预算已用完 | 继续尝试、先看已有结果 |
 | `awaiting_review` | 等待审核 | 管理员可审核 |
 | `partial` | 报告 + **醒目的限制说明** | 重试、反馈 |
 | `completed` | 报告 | 反馈、复制 |

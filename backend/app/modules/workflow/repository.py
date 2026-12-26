@@ -6,6 +6,10 @@ from app.core.settings import get_settings
 from app.core.tracing import current_traceparent
 from app.db.clock import database_now
 from app.modules.conversations.state import STATE_SNAPSHOT_KEY
+from app.modules.runtime.model_governance import (
+    BUDGET_EXTENSION_KEY,
+    add_budget_segment,
+)
 from app.modules.workflow.delivery.outbox import cancel_unclaimed_analysis_task_event
 from app.modules.workflow.lifecycle.capacity import require_task_capacity
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -200,6 +204,40 @@ def lock_for_cancel(db: Session, task: AnalysisTask) -> str | None:
         # the review approved and the task cancelled.
         return f"task {task.id} is publishing an approved report"
     return None
+
+
+def _requeue_waiting(db: Session, task: AnalysisTask, result_data: dict | None) -> None:
+    require_task_transition(task.status, "queued")
+    task.status = "queued"
+    task.stage = "queued"
+    task.completed_at = None
+    task.result_summary = None
+    task.result_data = result_data
+
+
+def extend_task_budget(db: Session, task: AnalysisTask, *, company_id: int) -> None:
+    """W4-3 (#341): one more budget segment for a waiting task, which goes on from
+    its checkpoint.  Room in the monthly caps now is no promise for later calls."""
+    _admit_task(db, company_id=company_id, settings=get_settings())
+    db.refresh(task, with_for_update=True)
+    if not (task.budget_wait or {}).get("can_extend"):
+        raise ValueError("当前任务不能继续尝试，请刷新页面查看最新状态。")
+    add_budget_segment(db, task=task)
+    _requeue_waiting(db, task, None)
+
+
+def wrap_up_task(db: Session, task: AnalysisTask) -> None:
+    """W4-3 (#341): end a waiting task as if it could not have gone on."""
+    db.refresh(task, with_for_update=True)
+    if task.budget_wait is None:
+        raise ValueError("当前任务没有在等待选择，请刷新页面查看最新状态。")
+    result = task.result_data or {}
+    waiting = result[BUDGET_EXTENSION_KEY]
+    _requeue_waiting(
+        db,
+        task,
+        {**result, BUDGET_EXTENSION_KEY: {**waiting, "wrap_up": True}},
+    )
 
 
 def cancel_task(db: Session, task: AnalysisTask):

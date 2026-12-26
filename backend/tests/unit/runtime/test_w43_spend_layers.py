@@ -15,6 +15,8 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime import model_governance
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
+    add_budget_segment,
+    company_month_spend,
     model_call_scope,
     reserve_model_call,
 )
@@ -259,3 +261,63 @@ def test_the_platform_cap_adds_up_all_companies(
     db_session.expire_all()
     assert not task.model_budget_usage.get("calls")
     assert db_session.query(ModelCallRecord).filter_by(task_id=task.id).count() == 0
+
+
+def test_a_member_pays_for_the_first_execution_of_each_segment(
+    db_session, layers
+) -> None:
+    # #341: an added segment was the member's request; a rerun inside it was not.
+    company = _company(db_session, member_monthly_model_max_cost="0.50")
+    user = _member(db_session, company)
+    task, first = _task(db_session, company, user)
+    task.model_budget_snapshot = {**task.model_budget_snapshot, "max_cost": "0.15"}
+    _spent(db_session, task, first, "0.15")
+    _spent(db_session, task, _attempt(db_session, task), "0.01")
+
+    for paid in ("0.15", "0.05"):
+        add_budget_segment(db_session, task=task)
+        _spent(db_session, task, _attempt(db_session, task), paid)
+        _spent(db_session, task, _attempt(db_session, task), "0.01")
+
+    total, by_user = company_month_spend(db_session, company_id=company.id)
+    assert total == Decimal("0.38")
+    assert by_user == {user.id: Decimal("0.35")}
+
+
+def test_the_member_cap_holds_back_an_added_segment(db_session, layers) -> None:
+    company = _company(db_session)
+    user = _member(db_session, company, cap="0.20")
+    task, attempt = _task(db_session, company, user)
+    task.model_budget_snapshot = {**task.model_budget_snapshot, "max_cost": "0.15"}
+    _spent(db_session, task, attempt, "0.05")
+    add_budget_segment(db_session, task=task)  # exactly 0.20
+    _spent(db_session, task, _attempt(db_session, task), "0.1499")
+
+    # Its first execution is held to the cap, unlike a system rerun of the task.
+    with pytest.raises(ModelBudgetExceeded) as refused:
+        _call(
+            db_session,
+            task,
+            db_session.query(TaskExecutionAttempt)
+            .filter_by(execution_id=task.active_execution_id)
+            .one(),
+        )
+    assert refused.value.layer == "member"
+
+    before = task.model_budget_snapshot
+    with pytest.raises(ModelBudgetExceeded) as refused:
+        add_budget_segment(db_session, task=task)
+    assert refused.value.layer == "member"
+    assert task.model_budget_snapshot == before
+
+
+def test_the_platform_cap_holds_back_an_added_segment(db_session, layers) -> None:
+    layers(platform="0.000001")
+    company = _company(db_session)
+    task, _ = _task(db_session, company, _member(db_session, company))
+    db_session.commit()
+    with pytest.raises(ModelBudgetExceeded) as refused:
+        add_budget_segment(db_session, task=task)
+    assert refused.value.layer == "platform"
+    db_session.expire_all()  # the refusal committed, but nothing of the segment
+    assert "budget_extension" not in task.model_budget_snapshot

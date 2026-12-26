@@ -19,6 +19,11 @@ from app.modules.conversations.state import (
     load_state,
     save_state,
 )
+from app.modules.runtime.model_governance import (
+    BUDGET_EXTENSION_KEY,
+    segment_after_attempt,
+    segment_attempts,
+)
 from app.modules.workflow.audit.events import append_workflow_event, open_step
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -293,6 +298,11 @@ def finished_workflow_state(
     )
     if checkpoint is None or checkpoint.next_node is not None:
         return None
+    task = db.get(AnalysisTask, task_id)
+    if task is None or checkpoint.execution_attempt_id <= segment_after_attempt(
+        task.model_budget_snapshot
+    ):
+        return None  # W4-3 (#341): the user added budget to go on from there
     state = _trusted_workflow_state(
         db,
         checkpoint,
@@ -305,14 +315,23 @@ def finished_workflow_state(
     return state
 
 
+def wrap_up_reason(task: AnalysisTask) -> str | None:
+    """W4-3 (#341): why the task stopped, once its user chose to end its wait."""
+    wait = (task.result_data or {}).get(BUDGET_EXTENSION_KEY) or {}
+    return wait["reason"] if wait.get("wrap_up") else None
+
+
 def _may_publish_kept_result(db: Session, *, task: AnalysisTask) -> bool:
     """W0-4: whether a task with a spent budget gets one more attempt, only to
-    publish what an earlier attempt kept: a reviewed report, or (W0-5) its data.
+    publish what an earlier attempt kept: a reviewed report, or (W0-5) its data;
+    or to end a task whose user chose that, whatever it kept.
 
     That attempt counts too, so one that keeps dying cannot repeat for ever.
     """
-    if (task.attempt_count or 0) > get_settings().analysis_task_max_attempts:
+    if segment_attempts(task) > get_settings().analysis_task_max_attempts:
         return False
+    if wrap_up_reason(task) is not None:
+        return True
     state = WorkflowCheckpoint.state_patch["workflow_state"]
     return (
         db.query(WorkflowCheckpoint.id)
@@ -488,7 +507,11 @@ def _settle_redelivered_events(db: Session, *, task: AnalysisTask) -> None:
 
 
 def execution_wall_seconds(
-    db: Session, *, task_id: int, now: datetime | None = None
+    db: Session,
+    *,
+    task_id: int,
+    now: datetime | None = None,
+    after_attempt_id: int = 0,
 ) -> float:
     """Cumulative actual Worker execution time across attempts (excludes waits).
 
@@ -505,7 +528,10 @@ def execution_wall_seconds(
             TaskExecutionAttempt.lease_expires_at,
             TaskExecutionAttempt.status,
         )
-        .filter(TaskExecutionAttempt.task_id == task_id)
+        .filter(
+            TaskExecutionAttempt.task_id == task_id,
+            TaskExecutionAttempt.id > after_attempt_id,
+        )
         .all()
     )
     total = 0.0
@@ -573,7 +599,7 @@ def task_execution_exhaustion_reason(
     db: Session, *, task: AnalysisTask, now: datetime | None = None
 ) -> tuple[str, str] | None:
     """Return (error_type, error_message) once attempts or wall budget are spent,
-    or one step was interrupted twice.
+    or one step was interrupted twice.  Both count per budget segment (#341).
 
     Approved drafts (review_publish_only) publish already-validated work and are
     never blocked by earlier execution retries or human review wait time.
@@ -589,13 +615,19 @@ def task_execution_exhaustion_reason(
     settings = get_settings()
     max_attempts = settings.analysis_task_max_attempts
     max_wall_seconds = settings.analysis_task_max_wall_seconds
-    if (task.attempt_count or 0) >= max_attempts:
+    if segment_attempts(task) >= max_attempts:
         return (
             "TaskAttemptsExhausted",
             f"分析任务累计尝试已达上限（{max_attempts} 次），已停止重试。",
         )
     current = now or database_now(db)
-    if execution_wall_seconds(db, task_id=task.id, now=current) >= max_wall_seconds:
+    spent = execution_wall_seconds(
+        db,
+        task_id=task.id,
+        now=current,
+        after_attempt_id=segment_after_attempt(task.model_budget_snapshot),
+    )
+    if spent >= max_wall_seconds:
         return (
             "TaskDeadlineExceeded",
             f"分析任务累计执行时间已超过总上限（{max_wall_seconds} 秒），已停止重试。",

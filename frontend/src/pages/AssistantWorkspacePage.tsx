@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
 import {
+  BUDGET_WAIT_LABEL,
   ReportView,
   TASK_STATUS_META,
   TaskStatusBadge,
@@ -464,6 +465,29 @@ export function AssistantWorkspacePage({
     }
   }
 
+  async function handleBudgetChoice(
+    choose: ApiClient["extendTaskBudget"],
+  ) {
+    if (!canAnalyze || !conversation || !task) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      const queued = await choose(conversation.id, task.id);
+      if (activeConvIdRef.current !== conversation.id) return;
+      setPollInterrupted(false);
+      setTask(queued);
+      setMessages(await api.messages(conversation.id));
+    } catch (reason) {
+      if (handlePossibleAuthError(reason)) return;
+      setError(errorMessage(reason));
+      // Another tab may have chosen already: show what the task does now.
+      const latest = await api.task(conversation.id, task.id).catch(() => null);
+      if (latest && activeTaskIdRef.current === latest.id) setTask(latest);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   function startNewConversation() {
     loadAbortRef.current?.abort();
     activeConvIdRef.current = null;
@@ -487,7 +511,8 @@ export function AssistantWorkspacePage({
           ? task.can_retry
           : RETRYABLE_STATUSES.has(task.status)),
     );
-  const needsClarification = isWaitingForUser(task?.status);
+  const budgetWait = task?.budget_wait;
+  const needsClarification = isWaitingForUser(task?.status) && !budgetWait;
   const clarificationPrompt =
     task?.assistant_content ||
     [...messages].reverse().find((m) => m.role === "assistant" && m.content)
@@ -614,13 +639,18 @@ export function AssistantWorkspacePage({
             <section className="v3-chat-meta-strip" aria-label="当前任务状态">
               <div>
                 <span>状态</span>
-                <TaskStatusBadge status={task.status} />
+                <TaskStatusBadge
+                  status={task.status}
+                  label={budgetWait ? BUDGET_WAIT_LABEL : undefined}
+                />
               </div>
               <div>
                 <span>当前阶段</span>
                 <strong>
-                  {TASK_STATUS_META[task.stage as keyof typeof TASK_STATUS_META]
-                    ?.label ?? task.stage}
+                  {budgetWait
+                    ? BUDGET_WAIT_LABEL
+                    : (TASK_STATUS_META[task.stage as keyof typeof TASK_STATUS_META]
+                        ?.label ?? task.stage)}
                 </strong>
               </div>
               <div>
@@ -677,6 +707,39 @@ export function AssistantWorkspacePage({
             <div className="v3-chat-clarify-box" role="status">
               <strong>系统需要你补充以下信息：</strong>
               <p>{clarificationPrompt}</p>
+            </div>
+          )}
+
+          {budgetWait && (
+            <div className="v3-chat-clarify-box" role="status">
+              <strong>本次分析的预算已用完，已查到的内容都保存了。</strong>
+              <p>
+                {budgetWait.can_extend
+                  ? `可以再用一份预算继续尝试（还剩 ${budgetWait.remaining} 次机会），也可以先看已有结果。看了已有结果，这次分析就结束了。`
+                  : "现在不能再追加预算，可以先看已有结果。"}
+              </p>
+              {canAnalyze && (
+                <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                  {budgetWait.can_extend && (
+                    <button
+                      type="button"
+                      className="v3-btn-primary"
+                      disabled={actionBusy}
+                      onClick={() => void handleBudgetChoice(api.extendTaskBudget)}
+                    >
+                      继续尝试
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="v3-btn-secondary"
+                    disabled={actionBusy}
+                    onClick={() => void handleBudgetChoice(api.declineTaskBudget)}
+                  >
+                    先看已有结果
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

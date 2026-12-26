@@ -24,6 +24,7 @@ from app.modules.workflow.lifecycle.checkpoint import (
 )
 from app.modules.workflow.lifecycle.recovery import (
     RESUME_STATE_KEYS,
+    RETRY_BUDGET_INSUFFICIENT,
     apply_recovery_decision,
     recovery_decision_for_node,
 )
@@ -180,6 +181,7 @@ def fold_workflow_events(
         )
 
     state: dict[str, Any] = {}
+    before_last_node: dict[str, Any] = {}
     resume_next_node: str | None = None
     last_event_id: int | None = None
 
@@ -264,6 +266,7 @@ def fold_workflow_events(
                     mismatch_event_id=event.id,
                     mismatch_checkpoint_id=checkpoint_id,
                 )
+            before_last_node = dict(state)
             completed_node = details.get("completed_node")
             prior_retry = state.get("retry_context")
             if (
@@ -283,7 +286,12 @@ def fold_workflow_events(
             if not isinstance(failed_node, str) or not failed_node:
                 continue
             decision = recovery_decision_for_node(failed_node)
-            if decision is not None:
+            if details.get("error_code") == RETRY_BUDGET_INSUFFICIENT:
+                # W4-3 (#341): the router stopped only for want of budget.  It
+                # decides again as if it had not run, so the retry it refused is
+                # not in the history as a failure that was tried.
+                state = before_last_node
+            elif decision is not None:
                 state = apply_recovery_decision(state, decision)
             else:
                 for key in details.get("invalidated_state_keys") or []:
