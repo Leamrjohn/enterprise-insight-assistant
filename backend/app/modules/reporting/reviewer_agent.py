@@ -27,6 +27,7 @@ from app.modules.reporting.composer import (
     UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
     compose_report,
+    every_result_empty,
     keep_unverified_hypothesis,
     with_hypotheses,
 )
@@ -244,15 +245,10 @@ def _confirmed_no_records(data_result: dict, plan: dict) -> bool:
         return False
     if data_result.get("error_code") == "no_matching_records":
         return True
-    # The action loop hands over empty results as "ready" when documents came along.
-    evidence = data_result.get("evidence") or []
-    return bool(evidence) and all(
-        (item.get("result_assessment") or {}).get("status") == "no_matching_records"
-        for item in evidence
-    )
+    return every_result_empty(data_result)
 
 
-def _with_no_records(output: AgentOutput, data_result: dict) -> AgentOutput:
+def _with_no_records(output: AgentOutput) -> AgentOutput:
     """Issue #355: whatever became of the documents, say that no record matched.
 
     Added after the checks, which it cannot change: a fixed sentence without any
@@ -264,9 +260,7 @@ def _with_no_records(output: AgentOutput, data_result: dict) -> AgentOutput:
     metadata = output.evidence[0]
     report = metadata["report"]
     # As in compose_report, for a report whose documents the review dropped since.
-    if data_result.get("error_code") == "no_matching_records" and not (
-        report["confirmed_facts"] or report["document_findings"]
-    ):
+    if not (report["confirmed_facts"] or report["document_findings"]):
         report = {**report, "executive_summary": NO_MATCHING_RECORDS}
     return replace(
         output,
@@ -469,7 +463,7 @@ class ReviewerAgent(Agent):
         proposed = self._propose_inferences(input, report)
         output = self._review(input, report, proposed)
         if _confirmed_no_records(data_result, plan):
-            output = _with_no_records(output, data_result)
+            output = _with_no_records(output)
         if proposed is None or not output.success:
             return output
         return _with_inferences(output, proposed)
