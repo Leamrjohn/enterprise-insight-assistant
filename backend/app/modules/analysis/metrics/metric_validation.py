@@ -510,7 +510,7 @@ def _assess_one_metric(
             status="insufficient",
             reason=(
                 f"候选 SQL 在聚合的同一层关联了 {tables}，{aggregate_table} 的一行会被"
-                "重复计算；请改用 IN/EXISTS 子查询筛选，或各自汇总后再关联取数。"
+                "重复计算；请改用 IN/EXISTS 子查询筛选，或先汇总再关联。"
             ),
             definition=definition,
             lineage_columns=lineage_columns,
