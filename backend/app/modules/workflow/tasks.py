@@ -123,7 +123,7 @@ from app.modules.workflow.lifecycle.publication import (
     decide_completion,
 )
 from app.modules.workflow.lifecycle.recovery import RETRY_BUDGET_INSUFFICIENT
-from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
+from app.modules.workflow.lifecycle.render_mode import resolve_task_modes
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskDocument,
@@ -948,6 +948,9 @@ def _save_workflow_result(
     terminal_result = workflow_result.get("terminal_result")
     review_result = workflow_result.get("review_result") or {}
     raw_report = review_result.get("report")
+    analysed = (workflow_result.get("plan") or {}).get("action") == "analyze"
+    # #305: the part of the question the plan left out.
+    unclear = workflow_result.get("unclear") if analysed else None
     if isinstance(raw_report, dict):
         # T14: code, not the model, says which labelled data the report used.
         raw_report["limitations"] = [
@@ -955,6 +958,17 @@ def _save_workflow_result(
             *assumption_limitations(workflow_result.get("assumptions")),
             *all_time_limitations(workflow_result.get("data_result")),
             *_watermark_notes(db, record, execution, workflow_result),
+            *(
+                [
+                    {
+                        "code": "part_not_answered",
+                        "message": unclear["message"],
+                        "next_step": unclear["next_step"],
+                    }
+                ]
+                if unclear
+                else []
+            ),
             *(raw_report.get("limitations") or []),
             *suspected_limitations(
                 workflow_result.get("suspected_data") or [],
@@ -980,6 +994,9 @@ def _save_workflow_result(
             )
             report_rejected = True
             final_answer = REPORT_REJECTED_TEXT
+    if unclear and final_answer:
+        # Only the asker reads the answer, so it may quote the question.
+        final_answer = f"{final_answer}\n\n{unclear['ask']}"
     deterministic_validation = (
         _deterministic_validation_result(
             review_result, False if report_rejected else report is not None
@@ -1033,7 +1050,8 @@ def _save_workflow_result(
     plan = workflow_result.get("plan")
     plan = plan if isinstance(plan, dict) else {}
     default_output_mode, review_policy = _output_settings(db, record)
-    render_mode, render_reason = resolve_render_mode(
+    render_mode, render_reason, review_render_mode = resolve_task_modes(
+        record.question,
         requested_output_mode=plan.get("requested_output_mode"),
         default_output_mode=default_output_mode,
         analysis_depth=plan.get("analysis_depth"),
@@ -1056,7 +1074,7 @@ def _save_workflow_result(
         company_id=getattr(record, "company_id", None),
         deterministic_validation=deterministic_validation,
         review_policy=review_policy,
-        render_mode=render_mode,
+        render_mode=review_render_mode,
         suspected_data_present=suspected_data_present,
         data_result=workflow_result.get("data_result"),
         knowledge_result=workflow_result.get("knowledge_result"),

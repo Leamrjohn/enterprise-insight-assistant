@@ -49,11 +49,18 @@ Reviewer 之后  router.py:70 choose_next_action：stop / retry / replan
 
 **直接回复（W3-4，`DIRECT_REPLY_CHECK_ENABLED`，默认关）：**
 - `response_message` 最多 1000 字（不受开关控制）。
-- 直接回复没有查过数据，所以不许写数字：代码检查（`analysis/planner/direct_reply.py`），日期、编号、“前10名”“近30天”“三件事”这类固定写法除外。
+- 直接回复没有查过数据，所以不许写数字，也不许写没有数字的结论（“华东在下降”“前3名是甲、乙”“销售额最高的是华东”）：代码检查（`analysis/planner/direct_reply.py`），日期、编号、“前10名”“近30天”“三件事”“对比两个区域”这类固定写法除外，反问和说明能力的分句也除外。
 - 规划节点命中时，预算够就带反馈重新规划一次；动作循环第一次命中时退回给模型修改。
-- 所有路线都经过 `_planner_terminal_node`，在那里再查一遍：仍有数字就改成反问，`terminal_result.direct_reply_replaced` 为真。
+- 所有路线都经过 `_planner_terminal_node`，在那里再查一遍：仍有就改成反问，`terminal_result.direct_reply_replaced` 为真。
 - 超范围和拒答的回复末尾，由代码按任务冻结的授权结果写明能查什么。
-- 没有数字的结论（“华东在下降”）查不出来。
+- 整句只问“你能做什么”（`capability.py` 的 `asks_what_it_can_do`）时，从 `START` 直接进 `_planner_terminal_node`，由代码按任务冻结的授权结果回答，不调模型；恢复的任务仍从断点继续。别的问法照旧由模型回答。
+- 查不出来的：用户问“华东下降了吗”，只回答“是的”。
+
+**部分含糊（#305，`PARTIAL_CLARIFICATION_ENABLED`，默认关）：**
+- 开关打开时，问题只有一部分缺条件，Planner 仍选 `analyze`，`resolved_question` 只写清楚的部分，缺条件的部分写进单独的字段 `unclear`（原话和缺的条件）。取证和复核从头到尾只看清楚的部分，所以不需要逐点取证（#299）。
+- `unclear` 写错格式时走修复调用，不丢掉：丢掉等于悄悄少答一部分。它放在单独的状态字段里，重新规划后保留；规划复核改成反问时清空。
+- 追问由代码按缺的条件写在回答末尾，只在能逐字对上用户问题时引用原话。报告局限 `part_not_answered` 不写原话（报告可能被同事看到），报告因此算“部分回答”。
+- 工具路线和动作循环不支持。
 
 **期间单一来源（W3-5，`PLAN_PERIOD_ENABLED`，默认关）：**
 - 开关打开时，文档有效期窗口由计划的 `evaluation_scope.period` 算出（`analysis/planner/period.py`），和数据侧 SQL 校验读的是同一段文字、同一个读取函数；关闭时文档侧仍用 `rag/validity.py` 从问题文字解析。

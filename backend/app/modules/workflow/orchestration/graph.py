@@ -23,6 +23,7 @@ from app.modules.workflow.orchestration.nodes import (
 from app.modules.workflow.orchestration.nodes._common import (
     _route_after_state_extract,
 )
+from app.modules.workflow.orchestration.nodes.planner import asks_capabilities
 from app.modules.workflow.orchestration.state import WorkflowState
 from langgraph.graph import END, START, StateGraph
 
@@ -57,7 +58,10 @@ def _traced(name: str, node: Callable) -> Callable:
 def _route_from_start(state: WorkflowState) -> str:
     """Resume only an allow-listed graph node from a database checkpoint."""
     next_node = state.get("resume_next_node")
-    return next_node if next_node in _RESUMABLE_NODES else "state_extract_node"
+    if next_node in _RESUMABLE_NODES:
+        return next_node
+    # #305: code answers "你能做什么" on every route, before any model call.
+    return "planner_terminal_node" if asks_capabilities(state) else "state_extract_node"
 
 
 def _route_after_action_loop(

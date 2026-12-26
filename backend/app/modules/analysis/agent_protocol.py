@@ -25,6 +25,8 @@ class AgentOutput:
     plan: dict[str, Any] | None = None
     # W3-1: the Planner's points, apart from the plan, which goes into later prompts.
     points: list[dict[str, Any]] = field(default_factory=list)
+    # #305: the part of the question the plan leaves out until the user says more.
+    unclear: dict[str, Any] | None = None
     evidence: list[dict[str, Any]] = field(default_factory=list)
     # Counts, plus labels such as the reason a tool loop switched routes.
     attempts: dict[str, Any] = field(default_factory=dict)

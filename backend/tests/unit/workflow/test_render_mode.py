@@ -3,6 +3,8 @@ from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.workflow.lifecycle.render_mode import (
     EVIDENCE_VOLUME_THRESHOLD,
     resolve_render_mode,
+    resolve_task_modes,
+    stated_output_mode,
 )
 
 
@@ -108,3 +110,51 @@ def test_unknown_mode_values_never_force_a_mode(unknown: object) -> None:
         "answer",
         "auto_default_answer",
     )
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("简单说下，不要报告", "answer"),
+        ("华东区8月销售额多少？不用出报告了", "answer"),
+        ("别给我写分析报告，直接说结论", "answer"),
+        ("请出一份报告", "report"),
+        ("分析华东区下滑原因，并生成一份详细的分析报告。", "report"),
+        ("帮我写一份8月经营情况报告", "report"),
+        ("华东区8月销售额多少？", None),
+        ("报告里不要用太多颜色。", None),
+        ("不要报告给别人", None),
+        ("怎么生成一份报告？", None),
+        ("供应商被要求写一份整改报告，期限多久？", None),
+        ("质量部出了一份报告，结论是什么", None),
+        ("上次那份应收风险分析报告的结论是什么", None),
+        ("", None),
+    ],
+)
+def test_stated_output_mode_reads_only_plain_requests(
+    question: str, expected: str | None
+) -> None:
+    assert stated_output_mode(question) == expected
+
+
+@pytest.mark.parametrize(
+    ("question", "shown", "reviewed"),
+    [
+        # "不要报告" shortens the display but keeps the hold the data earned.
+        ("不要报告", "answer", "report"),
+        ("请出一份报告", "report", "report"),
+        ("销售额多少", "report", "report"),
+    ],
+)
+def test_stated_words_never_lift_a_review_hold(
+    question: str, shown: str, reviewed: str
+) -> None:
+    mode, _, review_mode = resolve_task_modes(
+        question,
+        requested_output_mode="auto",
+        default_output_mode="auto",
+        analysis_depth="point",
+        report=_report(),
+        suspected_data_present=True,
+    )
+    assert (mode, review_mode) == (shown, reviewed)

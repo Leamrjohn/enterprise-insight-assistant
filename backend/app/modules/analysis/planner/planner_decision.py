@@ -1,7 +1,11 @@
 import re
 from typing import Literal
 
-from app.modules.analysis.data.query_contract import ClarificationSpec, QuestionIntent
+from app.modules.analysis.data.query_contract import (
+    ClarificationSlot,
+    ClarificationSpec,
+    QuestionIntent,
+)
 from pydantic import (
     BaseModel,
     Field,
@@ -241,3 +245,20 @@ class PlannerDecision(BaseModel):
             raise ValueError("only terminal actions may include response_message")
 
         return self
+
+
+class UnclearPart(BaseModel):
+    """#305: the part of the question nobody can look up until the user says more."""
+
+    point: str = Field(min_length=1, max_length=80)
+    missing_slots: list[ClarificationSlot] = Field(min_length=1, max_length=3)
+
+
+class PartialDecision(PlannerDecision):
+    """A plan for the clear part, with the rest beside it.
+
+    Unlike malformed points, a malformed ``unclear`` fails validation: ignoring it
+    would leave part of the question unanswered without a word.
+    """
+
+    unclear: UnclearPart | None = Field(default=None, exclude=True)
