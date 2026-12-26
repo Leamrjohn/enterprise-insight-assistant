@@ -49,6 +49,12 @@ class _ColumnRepair:
     first_attempt: int
 
 
+# Refusals the same SQL always gets again.  A timeout or an outage may pass next time.
+_SAME_SQL_SAME_REFUSAL = frozenset(
+    {"sql_validation_error", "sql_semantic_error", "sql_statement_rejected"}
+)
+
+
 def _max_data_attempts() -> int:
     return get_settings().data_max_attempts
 
@@ -231,7 +237,10 @@ class DataAgent(Agent):
             "sql_attempts": 0,
         }
         first_attempt = 0
+        # The SQL that just failed, with its error and code: a rewrite that repeats it stops.
+        refused: tuple[str, str, str | None] | None = None
         if repair is not None:
+            refused = (repair.previous_sql, repair.reason, "invalid_result_shape")
             repair_reason = "result_columns_missing"
             repair_detail = repair.reason
             previous_sql = repair.previous_sql
@@ -298,6 +307,19 @@ class DataAgent(Agent):
                 # The agreement stands: a rewrite cannot pass by promising less.
                 candidate = candidate.model_copy(
                     update={"query_contract": repair.contract}
+                )
+
+            # shortcut: exact text only, a re-spaced copy still runs once more; compare
+            # SQL tokens if the stored sql_rejections show such copies.
+            if refused is not None and candidate.sql == refused[0]:
+                _, error, code = refused
+                _record_rejection(attempts, candidate, "sql_repeated", error)
+                return AgentOutput(
+                    success=False,
+                    attempts=attempts,
+                    error=error,
+                    error_code=code,
+                    evidence=[self._unanswered(candidate)],
                 )
 
             if input.context.get("semantic_review_enabled"):
@@ -535,6 +557,12 @@ class DataAgent(Agent):
             if result.repairable and attempt_index < _max_data_attempts() - 1:
                 repair_reason = result.error_code or "sql_validation_error"
                 previous_sql = candidate.sql
+                if result.error_code in _SAME_SQL_SAME_REFUSAL:
+                    refused = (
+                        candidate.sql,
+                        result.error or "经营数据查询失败。",
+                        result.error_code,
+                    )
                 if repair_reason == "sql_statement_rejected" and result.model_feedback:
                     # Decision 33: without the database's reason the rewrite is blind.
                     # Not behind sql_repair_detail_enabled: this path is new, so no
@@ -547,17 +575,7 @@ class DataAgent(Agent):
                 attempts=attempts,
                 error=result.error or "经营数据查询失败。",
                 error_code=result.error_code,
-                evidence=[
-                    {
-                        "sql": candidate.sql,
-                        "purpose": candidate.purpose,
-                        "query_contract": (
-                            candidate.query_contract.model_dump()
-                            if candidate.query_contract is not None
-                            else None
-                        ),
-                    }
-                ],
+                evidence=[self._unanswered(candidate)],
             )
         return AgentOutput(
             success=False,
@@ -565,6 +583,16 @@ class DataAgent(Agent):
             error="经营数据查询未能完成。",
             error_code="data_attempt_budget_exhausted",
         )
+
+    @staticmethod
+    def _unanswered(candidate: SQLCandidate) -> dict[str, Any]:
+        """The SQL that gave no result, as the evidence of a failed query."""
+        contract = candidate.query_contract
+        return {
+            "sql": candidate.sql,
+            "purpose": candidate.purpose,
+            "query_contract": contract.model_dump() if contract is not None else None,
+        }
 
     @staticmethod
     def _data_required_capabilities(intent: object) -> list[str]:
