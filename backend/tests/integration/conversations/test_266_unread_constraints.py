@@ -3,6 +3,7 @@
 import pytest
 from app.core.settings import get_settings
 from app.db.session import set_tenant_scope
+from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.state import (
     STATE_SNAPSHOT_KEY,
     empty_state,
@@ -45,11 +46,21 @@ def chat(client, db_session, test_user, monkeypatch):
         state = mark_read(state, items, rejected, asked)
         set_tenant_scope(db_session, conversation.company_id)
         tasks._save_conversation_state(db_session, task, state)
+        task.status = "completed"  # no longer counts towards the inflight limit
         db_session.commit()
 
     def leave_the_window():
-        for i in range(9):
-            ask(f"第{i}个月销售额？")
+        # Messages only: nine more tasks would exceed the inflight limit.
+        db_session.add_all(
+            ConversationMessage(
+                conversation_id=conversation.id,
+                role="user",
+                content=f"第{i}个月销售额？",
+                status="completed",
+            )
+            for i in range(9)
+        )
+        db_session.commit()
 
     def planned(task):
         """What the Planner reads, the extraction of the question itself aside."""
