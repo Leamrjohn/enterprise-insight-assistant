@@ -31,7 +31,9 @@ from app.modules.runtime.context_measurement import (
 from app.modules.workflow.audit.events import (
     EVENT_TYPE_OUTPUT_REUSED,
     append_workflow_event,
+    last_step_started_at,
     open_step,
+    reused_call_ids,
     reused_outputs,
 )
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -39,6 +41,7 @@ from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttemp
 from app.modules.workflow.models import AnalysisTask
 from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql import ColumnElement
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +180,65 @@ def refuse_unless_current(
 CHAT_MESSAGE_OVERHEAD_TOKENS = 4
 
 
+def _charged_tokens() -> ColumnElement[int]:
+    """As record_model_call settles it: a call without a price keeps its reservation."""
+    return case(
+        (
+            ModelCallRecord.billing_status == "settled",
+            ModelCallRecord.prompt_tokens + ModelCallRecord.completion_tokens,
+        ),
+        else_=ModelCallRecord.reserved_prompt_tokens
+        + ModelCallRecord.reserved_completion_tokens,
+    )
+
+
+def _usage_for_planning(scope: "ModelCallScope", task: AnalysisTask) -> dict[str, Any]:
+    """#322: the usage to decide on more work with; never what a new call is held to.
+
+    In the rerun of an interrupted step it is the usage the interrupted run saw here:
+    without the answers it already paid for and this one has yet to reuse.  Counting
+    those refuses, for want of budget, work that is paid and done.
+    """
+    usage = dict(task.model_budget_usage or {})
+    db, attempt = scope.db, scope.attempt
+    previous = _interrupted_attempt(scope) if hasattr(db, "query") else None
+    if previous is None:
+        return usage
+    step = open_step(db, attempt_id=attempt.id)
+    if step is None or step != open_step(db, attempt_id=previous.id):
+        return usage
+    paid = db.query(ModelCallRecord).filter(
+        ModelCallRecord.charge_kind != "local_resource"
+    )
+    if paid.filter(ModelCallRecord.execution_attempt_id == attempt.id).first():
+        # Past the recorded answers, or asking something else: they may stay unused.
+        return usage
+    rows = (
+        paid.filter(
+            ModelCallRecord.execution_attempt_id == previous.id,
+            ModelCallRecord.created_at
+            > last_step_started_at(db, attempt_id=previous.id),
+            ModelCallRecord.result_category == "success",
+            ModelCallRecord.recorded_output.is_not(None),
+            ModelCallRecord.model_call_id.not_in(
+                reused_call_ids(db, attempt_id=attempt.id)
+            ),
+        )
+        .with_entities(
+            ModelCallRecord.node_name, func.count(), func.sum(_charged_tokens())
+        )
+        .group_by(ModelCallRecord.node_name)
+        .all()
+    )
+    calls_by_node = dict(usage.get("calls_by_node") or {})
+    for node, calls, tokens in rows:
+        usage["calls"] -= calls
+        calls_by_node[node] -= calls
+        if node not in own_token_allowance_nodes():
+            usage["tokens"] -= tokens
+    return {**usage, "calls_by_node": calls_by_node}
+
+
 def remaining_model_budget() -> tuple[int, int] | None:
     """Read remaining (answer_calls, tokens) for the active governed task, if any."""
     scope = _scope.get()
@@ -186,7 +248,7 @@ def remaining_model_budget() -> tuple[int, int] | None:
     if task is None:
         return None
     budget = task.model_budget_snapshot or {}
-    usage = task.model_budget_usage or {}
+    usage = _usage_for_planning(scope, task)
     answer_calls = _answer_calls(budget, usage)
     tokens = _shared_tokens(usage)
     return (
@@ -208,7 +270,7 @@ def retry_round_fits(needed: Mapping[str, int], tokens: int) -> bool:
     if task is None:
         return True
     budget = task.model_budget_snapshot or {}
-    usage = task.model_budget_usage or {}
+    usage = _usage_for_planning(scope, task)
     calls_by_node = usage.get("calls_by_node") or {}
     if _answer_calls(budget, usage) + sum(needed.values()) > int(
         budget.get("max_calls", 0)
@@ -242,14 +304,7 @@ def task_call_sizes() -> dict[str, CallSizes]:
         ModelCallRecord.reserved_prompt_tokens
         + ModelCallRecord.reserved_completion_tokens
     )
-    # As record_model_call settles it: a call without a price keeps its reservation.
-    charged = case(
-        (
-            ModelCallRecord.billing_status == "settled",
-            ModelCallRecord.prompt_tokens + ModelCallRecord.completion_tokens,
-        ),
-        else_=reserved,
-    )
+    charged = _charged_tokens()
     rows = (
         scope.db.query(
             ModelCallRecord.node_name,
@@ -1003,23 +1058,29 @@ def _idempotency_key(
     return sha256(material.encode("utf-8")).hexdigest()
 
 
-def _interrupted_run_answer(scope: ModelCallScope, key: str) -> ModelCallRecord | None:
-    """The answer the attempt just before this one got to the same request.
+def _interrupted_attempt(scope: ModelCallScope) -> TaskExecutionAttempt | None:
+    """The attempt just before this one, if it crashed.
 
-    Only when that attempt crashed: one that failed may have failed because of
-    this very answer, so its rerun must ask again.
+    One that failed may have failed because of its answers, so its rerun must ask
+    again.
     """
-    db, attempt = scope.db, scope.attempt
     previous = (
-        db.query(TaskExecutionAttempt)
+        scope.db.query(TaskExecutionAttempt)
         .filter(
-            TaskExecutionAttempt.task_id == attempt.task_id,
-            TaskExecutionAttempt.id < attempt.id,
+            TaskExecutionAttempt.task_id == scope.attempt.task_id,
+            TaskExecutionAttempt.id < scope.attempt.id,
         )
         .order_by(TaskExecutionAttempt.id.desc())
         .first()
     )
-    if previous is None or previous.status != "expired":
+    return previous if previous is not None and previous.status == "expired" else None
+
+
+def _interrupted_run_answer(scope: ModelCallScope, key: str) -> ModelCallRecord | None:
+    """The answer the interrupted attempt just before this one got to this request."""
+    db, attempt = scope.db, scope.attempt
+    previous = _interrupted_attempt(scope)
+    if previous is None:
         return None
     # The same request may be made twice in a step: take its answers in order.
     used = reused_outputs(db, attempt_id=attempt.id, idempotency_key=key)
