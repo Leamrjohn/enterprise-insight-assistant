@@ -93,6 +93,11 @@ _REVIEW_HISTORY_NOTE = (
 _REVIEW_TODAY_NOTE = (
     "\n今天是 {today}（北京时间），初始计划里的期间是按它从“上个月”“去年”等说法换算的。"
 )
+_REVIEW_UNCLEAR_NOTE = (
+    "\n初始计划的 unclear_part 是用户问题里缺条件的一部分：resolved_question 有意不含它，"
+    "系统会另外请用户补充 missing_slots。不得因为少了这一部分就改成 needs_clarification，"
+    "也不得把它加回 resolved_question；其余部分照常复核。你输出的 JSON 不写 unclear_part。"
+)
 # Decides only who reads the note below; the model still picks the route.
 _MENTIONS_DOCUMENTS = re.compile(
     r"资料|文档|文件|报告|简报|复盘|备忘录|纪要|制度|政策"
@@ -352,6 +357,8 @@ class SemanticReviewService:
             texts.append(resolved_question)
         if today := (conversation_context or {}).get("business_today"):
             system_prompt += _REVIEW_TODAY_NOTE.format(today=today)
+        if proposed_plan.get("unclear_part"):
+            system_prompt += _REVIEW_UNCLEAR_NOTE
         shown = select_tables(catalog, texts) if catalog is not None else set()
         payload = {
             "question": question,
