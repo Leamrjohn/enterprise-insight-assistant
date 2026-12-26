@@ -44,6 +44,9 @@ STOPPED_EARLY_REASONS = frozenset(
         "task_attempts_exhausted",
         "step_interrupted_twice",
         "model_service_unavailable",
+        # #256: a new plan could not be made after a reviewed round.
+        "planning_too_long",
+        "planning_failed",
     }
 )
 

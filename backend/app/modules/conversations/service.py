@@ -592,6 +592,8 @@ def _stopped_early(task: AnalysisTask) -> bool:
         "task_attempts_exhausted",
         "step_interrupted_twice",
         "model_service_unavailable",
+        # Not planning_too_long: the same question would not fit again (#257).
+        "planning_failed",
     }
 
 

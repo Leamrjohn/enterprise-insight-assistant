@@ -29,6 +29,7 @@ from app.modules.analysis.planner.assumptions import (
     assumption_limitations,
 )
 from app.modules.analysis.planner.facts import extract_question_facts
+from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
 from app.modules.analysis.planner.rules import rule_question, shadow_details
 from app.modules.conversations.models import (  # noqa: F401
     Conversation,
@@ -123,6 +124,7 @@ from app.modules.workflow.lifecycle.publication import (
     answer_result,
     approved_decision,
     decide_completion,
+    report_has_answer,
 )
 from app.modules.workflow.lifecycle.recovery import RETRY_BUDGET_INSUFFICIENT
 from app.modules.workflow.lifecycle.render_mode import resolve_task_modes
@@ -586,13 +588,16 @@ def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
     }
 
 
-def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
+def _publish_kept_result(
+    db, execution: ClaimedExecution, reason: str, *, answer_only: bool = False
+) -> bool:
     """W0-4: on a budget, time or model service stop, publish the last reviewed
     result, or (W0-5, #250) the data the question already has.
 
     It goes through the same save path as a normal finish: deterministic
     validation, the review hold, cancellation and lease checks all apply, and
-    the stop reason makes the answer partial.  False when nothing was kept.
+    the stop reason makes the answer partial.  False when nothing was kept, or with
+    answer_only when what was kept only lists limitations.
     """
     record = db.get(AnalysisTask, execution.attempt.task_id)
     # An approved draft is the result to publish, not what came before it.
@@ -615,7 +620,7 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     try:
         # A report the final gate would reject is no kept result: the stop
         # keeps its own reason (and stays retryable) instead.
-        validate_report(
+        kept = validate_report(
             copy.deepcopy(state["review_result"]["report"]),
             allowed_chunk_ids=_frozen_allowed_chunk_ids(
                 db,
@@ -625,6 +630,10 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
             ),
         )
     except ReportValidationError:
+        return False
+    if answer_only and not report_has_answer(
+        kept, state.get("data_result"), state.get("knowledge_result")
+    ):
         return False
     terminal = {**(state.get("terminal_result") or {}), "reason": reason}
     state = {**state, "terminal_result": terminal}
@@ -639,6 +648,20 @@ def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
         db.rollback()
         return False
     return True
+
+
+def _publish_after_failed_planning(
+    db, execution: ClaimedExecution, workflow_result: dict[str, Any]
+) -> bool:
+    """#256: a replan clears the round before it, so when the new plan cannot be
+    made the reviewed answer is only in a checkpoint.  Without one, the planning
+    failure says more than a report of limitations would."""
+    terminal = workflow_result.get("terminal_result") or {}
+    if terminal.get("outcome") != "failed" or terminal.get("stage") != "planning":
+        return False
+    too_long = workflow_result.get("final_answer") == CONTEXT_TOO_LONG_TEXT
+    reason = "planning_too_long" if too_long else "planning_failed"
+    return _publish_kept_result(db, execution, reason, answer_only=True)
 
 
 def _wait_for_budget(db, execution: ClaimedExecution, reason: str) -> bool:
@@ -1611,6 +1634,12 @@ def process_analysis_task(self, task_id: int):
         ) == RETRY_BUDGET_INSUFFICIENT and _wait_for_budget(
             db, execution, RETRY_BUDGET_INSUFFICIENT
         ):
+            return
+
+        if _publish_after_failed_planning(db, execution, workflow_result):
+            logger.warning(
+                "Task %s could not plan again; published what it had", task_id
+            )
             return
 
         _save_workflow_result(db, record, execution, workflow_result)

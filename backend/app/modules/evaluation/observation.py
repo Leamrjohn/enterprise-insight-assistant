@@ -71,6 +71,8 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "task_attempts_exhausted": "incomplete",
     "step_interrupted_twice": "incomplete",
     "model_service_unavailable": "incomplete",
+    "planning_too_long": "incomplete",
+    "planning_failed": "incomplete",
     # The endings of workflow.lifecycle.budget_approval (#341).
     "budget_approval_rejected": "incomplete",
     "budget_approval_expired": "incomplete",
