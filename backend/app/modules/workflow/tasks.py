@@ -511,8 +511,8 @@ def _maintain_execution_lease(execution: ClaimedExecution):
 def _data_only_state(
     db, record: AnalysisTask, execution: ClaimedExecution
 ) -> dict | None:
-    """W0-5: a mixed question stopped before any review keeps the data it already
-    has, reported with the document side as failed.
+    """W0-5, #250: a question stopped before any review keeps the data it already
+    has; a mixed one reports the document side as failed.
 
     The report comes from the same Reviewer, without its semantic review (a model
     call), so numbers are checked and nothing from the documents is published.
@@ -520,8 +520,9 @@ def _data_only_state(
     state = latest_workflow_state(db, task_id=record.id) or {}
     data = state.get("data_result") or {}
     history = state.get("loop_history") or [{}]
+    route = (state.get("plan") or {}).get("route")
     if (
-        (state.get("plan") or {}).get("route") != "hybrid"
+        route not in {"hybrid", "data_only"}
         # A review that already ran has decided on this data; never go around it.
         # A document retry clears that review but keeps the data.
         or state.get("review_result")
@@ -539,10 +540,11 @@ def _data_only_state(
         "question": record.question,
         "user_id": record.user_id,
         "company_id": record.company_id,
-        "knowledge_result": {
-            "status": "failed",
-            "error_code": "knowledge_stopped_early",
-        },
+        "knowledge_result": (
+            {"status": "failed", "error_code": "knowledge_stopped_early"}
+            if route == "hybrid"
+            else None
+        ),
         "semantic_review_enabled": False,
     }
     # Same write-ahead entry as in the graph: a crash here counts for the step too.
@@ -552,6 +554,16 @@ def _data_only_state(
     if not review.get("report") or review.get("review_outcome") == "validation_failed":
         return None
     review["semantic_review_error"] = "任务提前停止，未执行证据语义复核。"
+    if route == "data_only":
+        # Nothing else in this report says it is short of a full answer.
+        review["review_status"] = review["review_outcome"] = "partial"
+        review["report"]["limitations"].append(
+            {
+                "code": "semantic_review_not_run",
+                "message": "任务提前停止，本次查询结果没有经过语义复核，只做了数字和格式校验。",
+                "next_step": "引用前请核对数据证据里的查询，或稍后重试。",
+            }
+        )
     return state
 
 
@@ -575,7 +587,7 @@ def _with_open_suspicions(db, record: AnalysisTask, state: dict) -> dict:
 
 def _publish_kept_result(db, execution: ClaimedExecution, reason: str) -> bool:
     """W0-4: on a budget, time or model service stop, publish the last reviewed
-    result, or (W0-5) the data a mixed question already has.
+    result, or (W0-5, #250) the data the question already has.
 
     It goes through the same save path as a normal finish: deterministic
     validation, the review hold, cancellation and lease checks all apply, and
