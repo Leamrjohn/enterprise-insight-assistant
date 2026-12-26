@@ -269,6 +269,10 @@ def test_only_the_tables_behind_the_answer_are_dated():
     assert dated_tables({**empty, "error_code": "sql_semantic_error"}) == []
     assert dated_tables({"error_code": "no_matching_records"}) == []
     assert dated_tables(None) == []
+    # #376: read as PostgreSQL; what cannot be read may be behind any table.
+    regex = "SELECT COUNT(*) FROM payments AS p WHERE p.status ~ 'a'"
+    assert dated_tables({"evidence": [{"sql": regex}]}) == ["payments"]
+    assert dated_tables({"evidence": [{"sql": "SELECT ("}]}) == list(TIME_COLUMNS)
 
 
 def test_the_dates_are_shown_as_the_tables_record_them():
