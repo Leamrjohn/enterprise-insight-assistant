@@ -132,14 +132,19 @@ def messages_to_summarize(
     return partil_messages[:limit]
 
 
-def planner_summary(summary: dict, *, window_start_id: int) -> list[str]:
+def planner_summary(
+    summary: dict, *, window_start_id: int, keep_partly_outside: bool = False
+) -> list[str]:
     """The texts the Planner may read, in item order.
 
     Only items whose sources are all older than ``window_start_id`` (the oldest
-    message in the Planner's own history), so nothing is said twice.
+    message in the Planner's own history), so nothing is said twice.  A complete
+    history (#302) also keeps an item with only some of them older: dropping it
+    would lose those messages.
     """
+    outside = any if keep_partly_outside else all
     return [
         item["text"]
         for item in summary.get("items", [])
-        if all(i < window_start_id for i in item["source_message_ids"])
+        if outside(i < window_start_id for i in item["source_message_ids"])
     ]

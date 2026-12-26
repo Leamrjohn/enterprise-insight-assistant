@@ -9,7 +9,12 @@ from app.db.clock import database_now
 from app.db.session import set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.repository import get_recent_context_messages
-from app.modules.conversations.summary import empty_summary, load_summary, save_summary
+from app.modules.conversations.summary import (
+    complete_through,
+    empty_summary,
+    load_summary,
+    save_summary,
+)
 from app.modules.runtime.context.policies.summary import SUMMARY
 from app.modules.runtime.model_governance import frozen_tier_model, reserve_model_call
 from app.modules.workflow import summary_tasks, tasks
@@ -217,6 +222,64 @@ def test_every_few_updates_the_summary_is_rebuilt(db_session) -> None:
     loaded = load_summary(db_session, task.conversation_id)
     assert loaded.summary["incremental_count"] == 0
     assert loaded.summary["items"] == [{"text": "重写", "source_message_ids": [first]}]
+
+
+def _long_history(db_session, count: int) -> AnalysisTask:
+    task = _task(db_session, count)
+    for message in db_session.query(ConversationMessage).filter_by(
+        conversation_id=task.conversation_id
+    ):
+        message.content = f"{message.content}：" + "华东区销售额" * 20
+    db_session.flush()
+    return task
+
+
+def test_ahead_of_the_window_the_summary_says_how_far_nothing_was_lost(
+    db_session, monkeypatch
+) -> None:
+    """#302: a lost item breaks the promise until a full rewrite keeps everything."""
+    monkeypatch.setattr(get_settings(), "complete_history_window_enabled", True)
+    task = _long_history(db_session, 20)
+    ids = _ids(db_session, task)
+    good = {"text": "要点", "source_message_ids": [ids[0]]}
+
+    def summarize_with(items: list) -> dict:
+        assert run_summary(db_session, task.id, FakeGateway(items)) == "saved"
+        return load_summary(db_session, task.conversation_id).summary
+
+    # The first batch is the oldest twelve; all of its items were kept.
+    summary = summarize_with([good])
+    assert summary["covered_through"] == summary["complete_through"] == ids[11]
+
+    # One call per task, so allow a second and a third.
+    task.model_budget_snapshot = {**BUDGET, "summary_max_calls": 3}
+    db_session.flush()
+    summary = summarize_with([good, {"text": "编造", "source_message_ids": [0]}])
+    assert summary["covered_through"] > ids[11]
+    assert complete_through(summary) == 0
+
+    db_session.add(
+        ConversationMessage(
+            conversation_id=task.conversation_id,
+            role="user",
+            content="数" * 900,
+            status="completed",
+        )
+    )
+    db_session.flush()
+    summary = summarize_with([good])
+    assert summary["incremental_count"] == 0  # rewritten from the messages
+    assert complete_through(summary) == summary["covered_through"] == ids[-1]
+
+
+def test_switched_off_the_summary_carries_no_promise(db_session) -> None:
+    task = _long_history(db_session, 20)
+    gateway = FakeGateway(
+        [{"text": "要点", "source_message_ids": [_ids(db_session, task)[0]]}]
+    )
+    assert run_summary(db_session, task.id, gateway) == "saved"
+    summary = load_summary(db_session, task.conversation_id).summary
+    assert "complete_through" not in summary
 
 
 @pytest.mark.parametrize(

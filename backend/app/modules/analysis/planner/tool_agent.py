@@ -15,7 +15,6 @@ from app.modules.analysis.planner.planner_agent import PlannerAgent, planning_kw
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.planner.planning import (
     PlanningService,
-    build_planning_system_prompt,
     finalize_decision,
 )
 from app.modules.analysis.tool_protocol import Toolset
@@ -93,7 +92,9 @@ class ToolCallingPlannerAgent(PlannerAgent):
         if self._planning_service is None:
             self._planning_service = PlanningService()
         try:
-            prompt, manifest = self._planning_service.prepare(input.question, **kwargs)
+            system_prompt, prompt, manifest = self._planning_service.prepare(
+                input.question, **kwargs
+            )
         except ContextBudgetExceeded:
             return super().run(input)  # refuses it too, before any model call
         session = _PlanSession(input.question)
@@ -103,7 +104,7 @@ class ToolCallingPlannerAgent(PlannerAgent):
         with model_context_scope(manifest):
             loop = run_tool_loop(
                 self._planning_service.gateway,
-                system_prompt=build_planning_system_prompt() + TOOL_LOOP_NOTE,
+                system_prompt=system_prompt + TOOL_LOOP_NOTE,
                 user_prompt=prompt,
                 specs=[*PLANNER_TOOL_SPECS, *lookup_specs],
                 handlers=handlers,

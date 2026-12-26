@@ -34,6 +34,17 @@ def empty_summary() -> dict:
     }
 
 
+def complete_through(summary: dict) -> int:
+    """#302: the newest message up to which the summary lost no item, or 0.
+
+    ``complete_through`` moves with ``covered_through`` only while every item the
+    model wrote was kept.  An update rewrites all items, so once the two differ
+    nothing earlier is promised either, until a full rewrite keeps everything.
+    """
+    covered = summary.get("covered_through", 0)
+    return covered if summary.get("complete_through", 0) == covered else 0
+
+
 @dataclass(frozen=True)
 class LoadedSummary:
     summary: dict

@@ -33,6 +33,8 @@ INVALID_OUTPUT = "invalid_output"
 class Summarization:
     items: list[dict] = field(default_factory=list)
     error: str | None = None
+    # Entries of the model's list that were not objects, so never became items.
+    malformed: int = 0
 
 
 def _as_dict(message: Message) -> dict:
@@ -67,7 +69,10 @@ def parse_output(raw: str) -> Summarization:
     if not isinstance(data, dict) or not isinstance(data.get("summary_items"), list):
         return Summarization(error=INVALID_OUTPUT)
     items = [item for item in data["summary_items"] if isinstance(item, dict)]
-    return Summarization(items[: 2 * MAX_SUMMARY_ITEMS])
+    return Summarization(
+        items[: 2 * MAX_SUMMARY_ITEMS],
+        malformed=len(data["summary_items"]) - len(items),
+    )
 
 
 def summarize(
