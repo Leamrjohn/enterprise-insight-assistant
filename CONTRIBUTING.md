@@ -74,7 +74,7 @@ Windows 中文路径下先启用 UTF-8，避免生成的 Git hook 中解释器�
 
 钩子使用与 CI 相同的 Ruff 0.16.1，检查 `backend/app`、`backend/tests`、`backend/scripts`。默认不自动修复或格式化；需要调整时，先对选定文件运行 `python -m ruff format <文件>`，检查差异后重新验证。存量问题仍是失败，不通过跳过钩子或忽略检查来宣称验收。
 
-`.github/workflows/ci.yml` 在 PR、push 和手动触发时分别运行 Ruff 检查、格式检查、Pyright、单元/脚本测试、集成测试、前端测试与构建、Compose 配置检查。后端使用 Python 3.12、独立 PostgreSQL/Redis 服务；复用初始化 SQL，并分别以迁移角色建表、应用角色运行测试。测试任务生成的 JUnit 保存 14 天。
+`.github/workflows/ci.yml` 在 PR、push 和手动触发时分别运行 Ruff 检查、格式检查、Pyright、单元/脚本测试、集成测试、前端测试与构建、Compose 配置检查。PR 改了 `backend/docker/`、`backend/requirements/`、`backend/.dockerignore` 或 `ci.yml` 时（或手动触发时）还会构建四个后端镜像，只构建不推送；这项不在必需检查里。后端使用 Python 3.12、独立 PostgreSQL/Redis 服务；复用初始化 SQL，并分别以迁移角色建表、应用角色运行测试。测试任务生成的 JUnit 保存 14 天。
 
 单元/脚本和集成任务使用 `-m "not e2e and not slow"`；被排除和条件跳过的场景不算通过。后端 CI 按 `backend/requirements/ci-linux-py312.lock` 校验哈希安装，再离线安装项目并检查声明与实装依赖一致性；运行日志记录实装版本。工作流存在不代表已在 GitHub 通过，也不自动启用分支保护；实际 PR run、必需检查和故障演练仍需单独验证。
 

@@ -369,6 +369,44 @@ jobs:
         run: cp backend/.env.example backend/.env
       - run: docker compose config --quiet
 
+  # #246: build only, never push; no registry login or secrets.  Not a required
+  # check, so auto-merge does not wait for it.
+  docker-build:
+    name: Docker build (${{ matrix.dockerfile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dockerfile: [api, worker, evaluation, evaluation-full]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # Pull requests build only when image inputs change (HEAD^1 is the base
+      # branch); manual runs always build; pushes are covered by the PR run.
+      - name: Check for image input changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          build=false
+          if [ "$EVENT" = workflow_dispatch ]; then
+            build=true
+          elif [ "$EVENT" = pull_request ]; then
+            files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+            if grep -qE '^(backend/(docker|requirements)/|backend/\.dockerignore$|\.github/workflows/ci\.yml$)' <<< "$files"; then
+              build=true
+            fi
+          fi
+          echo "build=$build" | tee -a "$GITHUB_OUTPUT"
+      - name: Build without pushing
+        if: steps.changes.outputs.build == 'true'
+        env:
+          IMAGE: ${{ matrix.dockerfile }}
+        run: docker build -f "backend/docker/$IMAGE.Dockerfile" backend
+
   docs:
     name: Docs links
     runs-on: ubuntu-24.04
