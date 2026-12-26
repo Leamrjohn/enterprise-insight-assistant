@@ -117,6 +117,39 @@ def _amount(words: str) -> tuple[Decimal, str] | None:
     return value, "年" if unit == "年数" else _SAME_MEASURE.get(unit, unit)
 
 
+def _states(direction: re.Pattern[str], before: str) -> bool:
+    """Whether the words right before a figure say it rose, or fell."""
+    near = before[-_NEAR_WORDS:]
+    said = direction.search(near)
+    return said is not None and not _NO_DIRECTION.search(near[: said.start()])
+
+
+def states_fall(text: str, start: int) -> bool:
+    """Whether the figure at ``start`` is told as a fall: 下降31.2%, not 下降-31.2%."""
+    before = text[max(0, start - _NEAR_WORDS) : start]
+    return text[start] != "-" and _states(_FALLS, before)
+
+
+def without_rises(sources: list[_Source], evidences: list[dict]) -> list[_Source]:
+    """What may back a fall: no plus from a column where a plus is a rise."""
+    results = [_cells_by_column(evidence) for evidence in evidences]
+    # A cell that reads 下降31% gives a plus too, so such a column shows no direction.
+    signed = {
+        column
+        for result in results
+        for column in result
+        if _CHANGE_COLUMN.search(column) and not _UNSIGNED_COLUMN.search(column)
+    } - {
+        column
+        for result in results
+        for column, column_cells in result.items()
+        if not all(_BARE_CELL.fullmatch(cell.strip()) for cell in column_cells)
+    }
+    return [
+        item for item in sources if item.value <= 0 or item.column.strip() not in signed
+    ]
+
+
 def _figures(text: str) -> list[_Figure]:
     figures: list[_Figure] = []
     for item in read_quantities(text):
@@ -171,11 +204,8 @@ def _figures(text: str) -> list[_Figure]:
             if "成" not in words and not re.match("[^百千]+分之", words):
                 error = min(error, step / 2)
             low, high = value - error, value + error
-        near = before[-_NEAR_WORDS:]
         rises, falls = (
-            words[0] not in "负-−－"
-            and (said := direction.search(near)) is not None
-            and not _NO_DIRECTION.search(near[: said.start()])
+            words[0] not in "负-−－" and _states(direction, before)
             for direction in (_RISES, _FALLS)
         )
         figures.append(_Figure(words, measure, value, low, high, counted, rises, falls))
@@ -312,21 +342,7 @@ def unbacked_figures(
         for cell in column_cells
     ]
     stated = _stated_counts([*documents, *cells])
-    # A cell that reads 下降31% gives a plus too, so such a column shows no direction.
-    signed = {
-        column
-        for result in results
-        for column in result
-        if _CHANGE_COLUMN.search(column) and not _UNSIGNED_COLUMN.search(column)
-    } - {
-        column
-        for result in results
-        for column, column_cells in result.items()
-        if not all(_BARE_CELL.fullmatch(cell.strip()) for cell in column_cells)
-    }
-    no_rises = [
-        item for item in values if item.value <= 0 or item.column.strip() not in signed
-    ]
+    no_rises = without_rises(values, evidences)
 
     def counted(figure: _Figure, start: int, end: int) -> bool:
         before, after = text[max(0, start - _NEAR) : start], text[end : end + _NEAR]
