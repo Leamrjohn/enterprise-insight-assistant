@@ -91,6 +91,9 @@ def test_the_same_unit_in_other_words_still_passes(answer, source):
         ("折扣订单数", "按5折"),
         ("增长客户数", "提高5个百分点"),
         ("变化（笔）", "提高5个百分点"),
+        ("增长百分点订单数", "提高5个百分点"),
+        ("历史千分订单数", "约为5‰"),
+        ("倍增计划客户数", "增长5倍"),
         ("占比", "约占5成"),  # 5%
         ("毛利率", "增长5倍"),
         ("订单数", "占比5％"),
@@ -110,6 +113,7 @@ def test_a_month_a_count_or_an_amount_backs_no_ratio(column, answer):
         ("毛利率变化", "提高5个百分点"),
         ("提升（百分点）", "提高5个百分点"),
         ("占比", "占百分之5"),
+        ("不良率（‰）", "约为5‰"),
         ("折扣", "按5折"),
         # a cell carries no unit, so any amount may be read from it
         ("账期", "5天"),

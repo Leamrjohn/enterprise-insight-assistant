@@ -86,16 +86,14 @@ _RANGE = re.compile(r"[^\S\n]*[-~～–—至到][^\S\n]*(?=\d)")
 # A cell has no unit of its own, so its column must name the ratio, by its last word:
 # neither 对比组订单数 nor a 占比 of 5 (5%) backs "5成".  No column is known to hold 成.
 _RATIO_CELLS = {
-    "‰": re.compile(r"‰|千分"),
-    "倍": re.compile(
-        r"(?:倍数?|比率|(?:^|[\s_])(?:ratio|multiple))[）)]?$", re.IGNORECASE
-    ),
-    "折": re.compile(r"(?:折扣?|(?:^|[\s_])discount)[）)]?$", re.IGNORECASE),
-    "百分点": re.compile(
-        r"百分点|(?:率|占比|比例|提升|下降|变化|增长|[增降涨跌]幅"
-        r"|(?:^|[\s_])(?:rate|growth|change))$",
-        re.IGNORECASE,
-    ),
+    unit: re.compile(rf"(?:{names})[）)]?$", re.IGNORECASE)
+    for unit, names in {
+        "‰": r"‰|千分[比率点]",
+        "倍": r"倍数?|比率|(?:^|[\s_])(?:ratio|multiple)",
+        "折": r"折扣?|(?:^|[\s_])discount",
+        "百分点": r"百分点|率|占比|比例|提升|下降|变化|增长|[增降涨跌]幅"
+        r"|(?:^|[\s_])(?:rate|growth|change)",
+    }.items()
 }
 # N-14 (user chose 5%, #2029): rounding to the shown digits may hide at most
 # this much, so 5000万 is not "1亿" and 0.5 is not "1次"; 1.23亿 is "1.2亿".
