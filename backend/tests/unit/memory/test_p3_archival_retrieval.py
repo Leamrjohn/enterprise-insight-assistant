@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 import pytest
 from app.core.config.snapshot import runtime_settings
@@ -11,7 +10,6 @@ from app.db.session import set_tenant_scope
 from app.modules.documents.models import Documents
 from app.modules.documents.rrf import fuse_rrf
 from app.modules.knowledge.rag.embeddings import EmbeddingProvider
-from app.modules.memory import service as memory_service
 from app.modules.memory.models import AnalysisMemory
 from app.modules.memory.service import (
     MEMORY_EMBEDDING_DIM,
@@ -391,17 +389,8 @@ def test_vector_route_degrades_gracefully_to_keyword_when_embedder_fails(
     assert [m["memory_id"] for m in selected] == [target.id]
 
 
-def test_persist_schedules_async_backfill_only_after_commit_and_compute_is_idempotent(
-    db_session, test_user, monkeypatch
-) -> None:
+def test_a_new_memory_gets_its_vector_only_once(db_session, test_user) -> None:
     company = _setup_company(db_session, test_user, "p3-backfill")
-    queued: list[tuple[int, int]] = []
-    monkeypatch.setattr(
-        memory_service,
-        "_enqueue_memory_embedding_backfill",
-        lambda memory_id, company_id: queued.append((memory_id, company_id)),
-    )
-
     task = AnalysisTask(
         user_id=test_user.id,
         company_id=company.id,
@@ -417,11 +406,6 @@ def test_persist_schedules_async_backfill_only_after_commit_and_compute_is_idemp
     )
     assert memory is not None
     assert memory.embedding is None
-    # Not dispatched before commit.
-    assert queued == []
-
-    db_session.commit()
-    assert queued == [(memory.id, company.id)]
 
     # Compute embedding once; second call is a no-op (idempotent).
     stub = _StubEmbedder({"华东": _unit_vec(7)}, default=_unit_vec(8))
@@ -442,57 +426,6 @@ def test_persist_schedules_async_backfill_only_after_commit_and_compute_is_idemp
         is False
     )
     assert len(stub.calls) == 1
-
-    # Rollback clears pending queue without dispatching.
-    queued.clear()
-    task2 = AnalysisTask(
-        user_id=test_user.id,
-        company_id=company.id,
-        question="华北区销售额复盘",
-        status="completed",
-        stage="completed",
-    )
-    db_session.add(task2)
-    db_session.flush()
-    mem2 = persist_report_memory(
-        db_session, task=task2, report=_sample_report("华北区销售额持平。")
-    )
-    assert mem2 is not None
-    db_session.rollback()
-    assert queued == []
-
-
-def test_backfill_celery_task_handles_failure_without_raising(monkeypatch) -> None:
-    from app.modules.memory import tasks as memory_tasks
-
-    class _FakeSession:
-        def __init__(self) -> None:
-            self.rolled_back = False
-
-        def __enter__(self) -> Any:
-            return self
-
-        def __exit__(self, *_args) -> None:
-            return None
-
-        def commit(self) -> None:
-            return None
-
-        def rollback(self) -> None:
-            self.rolled_back = True
-
-    fake_db = _FakeSession()
-    monkeypatch.setattr(memory_tasks, "SessionLocal", lambda: fake_db)
-    monkeypatch.setattr(memory_tasks, "set_tenant_scope", lambda _db, _cid: None)
-
-    def _boom(*_args, **_kwargs):
-        raise RuntimeError("embedding boom")
-
-    monkeypatch.setattr(memory_tasks, "compute_memory_embedding", _boom)
-
-    result = memory_tasks.backfill_memory_embedding(123, 45)
-    assert result == {"memory_id": 123, "company_id": 45, "updated": False}
-    assert fake_db.rolled_back is True
 
 
 class _StubReranker:
@@ -600,34 +533,3 @@ def test_reranker_order_replaces_cosine_order(db_session, test_user):
         reranker=_Prefers(),
     )
     assert [m["memory_id"] for m in selected] == [better.id, closer.id]
-
-
-def test_backfill_waits_for_the_outer_commit_after_a_savepoint(
-    db_session, test_user, monkeypatch
-) -> None:
-    company = _setup_company(db_session, test_user, "p3-backfill-savepoint")
-    queued: list[int] = []
-    monkeypatch.setattr(
-        memory_service,
-        "_enqueue_memory_embedding_backfill",
-        lambda memory_id, company_id: queued.append(memory_id),
-    )
-    task = AnalysisTask(
-        user_id=test_user.id,
-        company_id=company.id,
-        question="华东区销售额复盘",
-        status="completed",
-        stage="completed",
-    )
-    db_session.add(task)
-    db_session.flush()
-
-    with db_session.begin_nested():
-        memory = persist_report_memory(
-            db_session, task=task, report=_sample_report("华东区销售额同比增长12%。")
-        )
-    assert memory is not None
-    assert queued == []
-
-    db_session.commit()
-    assert queued == [memory.id]

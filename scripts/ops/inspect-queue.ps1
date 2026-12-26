@@ -40,6 +40,10 @@ WHERE event_type = 'conversation.summary_requested'
   AND status IN ('pending', 'publishing', 'broker_accepted')
   AND created_at < now() - interval '5 minutes'
 UNION ALL
+SELECT 'memory_embedding_outbox:' || status || ':' || count(*)
+FROM analysis_task_outbox_events
+WHERE event_type = 'memory.embedding_requested' GROUP BY status
+UNION ALL
 SELECT 'analysis_outbox_overdue_broker_accepted:' || count(*)
 FROM analysis_task_outbox_events
 WHERE event_type = 'analysis_task.created'
