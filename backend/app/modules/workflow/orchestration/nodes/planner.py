@@ -24,6 +24,11 @@ from app.modules.analysis.planner.capability import (
     capability_cards,
     what_i_can_do,
 )
+from app.modules.analysis.planner.clarification import (
+    GIVEN_FEEDBACK,
+    given_slots,
+    nothing_is_missing,
+)
 from app.modules.analysis.planner.direct_reply import (
     FIGURE_FEEDBACK,
     NOT_LOOKED_UP,
@@ -159,6 +164,8 @@ def _time_assumption(
         return None, None
     if not may_assume_time(state["question"], plan, business_today()):
         return None, None
+    if "time_range" in _given(state):  # stated, so there is nothing to assume
+        return None, None
     reply = build_toolset("data", state).call("data_freshness", {})
     if not reply.success:
         return None, None
@@ -176,6 +183,20 @@ def _snapshot_catalog(state: WorkflowState) -> SnapshotCatalog | None:
 
 def _data_catalog(state: WorkflowState) -> SnapshotCatalog | None:
     return _snapshot_catalog(state) if state.get("business_data_source") else None
+
+
+def _given(state: WorkflowState) -> set[str]:
+    """#305: what the question already states; empty with the switch off."""
+    if not runtime_settings().clarification_check_enabled:
+        return set()
+    return given_slots(state["question"], _data_catalog(state))
+
+
+def _missing_slots(plan: dict | None) -> list[str]:
+    """What a plan that asks the user back asks for."""
+    if not plan or plan.get("action") != "needs_clarification":
+        return []
+    return (plan.get("clarification") or {}).get("missing_slots") or []
 
 
 def _capabilities(state: WorkflowState) -> list[dict]:
@@ -204,6 +225,53 @@ def asks_capabilities(state: WorkflowState) -> bool:
     )
 
 
+def _plan_again(
+    state: WorkflowState,
+    agent: Agent,
+    context: dict,
+    first: AgentOutput,
+    feedback: dict,
+    kept_as: str,
+) -> AgentOutput:
+    """``first``, or a second pass told ``feedback`` when it fits and succeeds."""
+    # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
+    if not retry_round_fits({"planner": 2}, 5_600):
+        return first
+    try:
+        second = agent.run(
+            AgentInput(
+                question=state["question"],
+                user_id=state["user_id"],
+                context={**context, "feedback": feedback},
+            )
+        )
+    except ModelBudgetExceeded:
+        return first
+    if not second.success:
+        return first
+    second.attempts = {**(second.attempts or {}), kept_as: first.attempts}
+    return second
+
+
+def _replan_answered_question(
+    state: WorkflowState, agent: Agent, context: dict, first: AgentOutput
+) -> AgentOutput:
+    """#305: plan once more when the user is asked only for what they wrote."""
+    missing = _missing_slots(first.plan) if first.success else []
+    if (
+        not missing
+        or "feedback" in context
+        or not runtime_settings().clarification_check_enabled
+        or not nothing_is_missing(state["question"], missing, _data_catalog(state))
+    ):
+        return first
+    second = _plan_again(
+        state, agent, context, first, GIVEN_FEEDBACK, "before_clarification_check"
+    )
+    # Asking again, or anything but an analysis, leaves the first question.
+    return second if (second.plan or {}).get("action") == "analyze" else first
+
+
 def _replan_figure_reply(
     state: WorkflowState, agent: Agent, context: dict, first: AgentOutput
 ) -> AgentOutput:
@@ -218,27 +286,11 @@ def _replan_figure_reply(
         or "feedback" in context
         or not runtime_settings().direct_reply_check_enabled
         or not states_a_finding(plan.get("response_message"), state["question"])
-        # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
-        or not retry_round_fits({"planner": 2}, 5_600)
     ):
         return first
-    try:
-        second = agent.run(
-            AgentInput(
-                question=state["question"],
-                user_id=state["user_id"],
-                context={**context, "feedback": FIGURE_FEEDBACK},
-            )
-        )
-    except ModelBudgetExceeded:
-        return first
-    if not second.success:
-        return first
-    second.attempts = {
-        **(second.attempts or {}),
-        "before_figure_check": first.attempts,
-    }
-    return second
+    return _plan_again(
+        state, agent, context, first, FIGURE_FEEDBACK, "before_figure_check"
+    )
 
 
 def _planner_node(state: WorkflowState) -> NodeStep:
@@ -293,6 +345,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
                 question=state["question"], user_id=state["user_id"], context=context
             )
         )
+        result = _replan_answered_question(state, agent, context, result)
         assumption, blocker = (
             _time_assumption(state, result.plan) if result.success else (None, None)
         )
@@ -505,9 +558,31 @@ def _planner_terminal_node(state: WorkflowState) -> dict:
             resolved_question=None,
         ).model_dump()
         return {**_terminal(plan), "plan": plan}
+    asked = _without_given_slots(state, plan)
+    if asked is not plan:
+        return {**_terminal(asked), "plan": asked}
     if runtime_settings().direct_reply_check_enabled:
         return _checked_terminal(state, plan)
     return _terminal(plan)
+
+
+def _without_given_slots(state: WorkflowState, plan: dict) -> dict:
+    """#305: a question back that says which of its conditions are already there.
+
+    The model's words stay: they may explain more than the slots do.
+    """
+    missing = _missing_slots(plan)
+    given = _given(state) if missing else set()
+    still = [slot for slot in missing if slot not in given]
+    if not still or len(still) == len(missing):
+        return plan
+    labels = "、".join(_CLARIFICATION_SLOT_LABELS[s] for s in missing if s in given)
+    return {
+        **plan,
+        "clarification": {**plan["clarification"], "missing_slots": still},
+        "clarification_question": f"{_render_clarification(plan)}"
+        f"（{labels}已在问题里写明，不用再补充。）",
+    }
 
 
 def _checked_terminal(state: WorkflowState, plan: dict) -> dict:
