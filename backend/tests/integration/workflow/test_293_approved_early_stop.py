@@ -3,6 +3,7 @@
 import app.modules.workflow.tasks as analysis_tasks
 import pytest
 from app.db.session import set_tenant_scope
+from app.modules.conversations.service import task_can_retry
 from app.modules.memory.models import AnalysisMemory
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reviews.models import ReviewRequest
@@ -102,6 +103,8 @@ def test_approval_records_the_answer_it_would_have_had_without_review(
         review_status=review_status,
     )
     assert task.status == "completed"
+    # #385: cut short may be retried, approved or not.
+    assert task_can_retry(task) is (reason is not None)
     assert task.answer_result == {"kind": answer[0], "reason_code": answer[1]}
     assert task.result_data["publication"]["decision"] == decision
     # A complete report cut short is not a settled conclusion to remember.

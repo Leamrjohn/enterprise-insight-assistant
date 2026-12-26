@@ -115,6 +115,45 @@ def _fake_task(
             id="stopped_early_incomplete",
         ),
         pytest.param(
+            _fake_task(
+                status="completed",
+                result_data={
+                    "publication": {"reason_code": "human_review_approved"},
+                    "terminal_result": {
+                        "outcome": "completed",
+                        "reason": "model_budget_exhausted",
+                    },
+                },
+            ),
+            True,
+            id="approved_after_early_stop",
+        ),
+        pytest.param(
+            _fake_task(
+                status="completed",
+                result_data={
+                    "publication": {"reason_code": "human_review_approved"},
+                    "terminal_result": {"outcome": "completed", "reason": None},
+                },
+            ),
+            False,
+            id="approved_full_answer",
+        ),
+        pytest.param(
+            _fake_task(
+                status="completed",
+                result_data={
+                    "publication": {"reason_code": "human_review_approved"},
+                    "terminal_result": {
+                        "outcome": "completed",
+                        "reason": "planning_too_long",
+                    },
+                },
+            ),
+            False,
+            id="approved_after_planning_too_long",
+        ),
+        pytest.param(
             _fake_task(status="completed", result_data={}),
             False,
             id="normal_completed",
