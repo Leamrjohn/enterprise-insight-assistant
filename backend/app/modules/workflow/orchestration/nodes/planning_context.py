@@ -14,6 +14,7 @@ from app.modules.conversations.service import (
     STANDING_CONSTRAINT,
 )
 from app.modules.conversations.state import DEPTH_SNAPSHOT_KEY, STATE_SNAPSHOT_KEY
+from app.modules.conversations.state_update import without_clock
 from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY
 from app.modules.runtime.context.compressors import incomplete_history
 from app.modules.workflow.orchestration.state import WorkflowState
@@ -47,7 +48,7 @@ def _conversation(state: WorkflowState) -> dict | None:
         ]
         if untracked:
             context["standing_constraints"] = untracked
-        context["conversation_state"] = extracted
+        context["conversation_state"] = without_clock(extracted)
     return context
 
 

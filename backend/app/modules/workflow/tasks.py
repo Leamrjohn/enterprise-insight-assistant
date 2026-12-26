@@ -43,6 +43,7 @@ from app.modules.conversations.review_hold import PENDING_REVIEW_TEXT
 from app.modules.conversations.state import (
     DEPTH_SNAPSHOT_KEY,
     STATE_SNAPSHOT_KEY,
+    merge_into_saved,
     save_state,
 )
 from app.modules.conversations.state_update import set_subject
@@ -788,7 +789,7 @@ def _explain_for_wrap_up(
         return None, True
 
 
-def _state_with_subject(workflow_result: dict) -> dict | None:
+def _state_with_subject(workflow_result: dict, message_id: int | None) -> dict | None:
     """N-15 (user chose B, #2028): the scope this analysis covered becomes the
     subject a later "this region" or "same period" refers to."""
     state = workflow_result.get("conversation_state")
@@ -799,7 +800,12 @@ def _state_with_subject(workflow_result: dict) -> dict | None:
     period = scope.get("period") or None
     if not entities and not period:
         return state
-    return set_subject(state, entities, period)
+    return set_subject(state, entities, period, message_id)
+
+
+def _question_message_id(record: AnalysisTask) -> int | None:
+    frozen = (record.context_snapshot or {}).get(STATE_SNAPSHOT_KEY)
+    return (frozen or {}).get("message_id")
 
 
 def _save_conversation_state(
@@ -807,8 +813,8 @@ def _save_conversation_state(
 ) -> None:
     """M7: the state this task planned with, committed with its publication.
 
-    The version frozen at task creation guards the write: if another task of
-    the conversation saved first, its newer state is kept.
+    If another task of the conversation saved since this one was created, the two
+    states are merged: the newer message wins in each dimension (#265).
     """
     if conversation_state is None:
         return
@@ -821,25 +827,27 @@ def _save_conversation_state(
     db.flush()
     try:
         with db.begin_nested():
-            saved = save_state(
+            if not save_state(
                 db,
                 conversation_id=record.conversation_id,
                 company_id=record.company_id,
                 state=conversation_state,
                 expected_version=frozen["version"],
                 task_id=record.id,
-            )
+            ):
+                merge_into_saved(
+                    db,
+                    conversation_id=record.conversation_id,
+                    company_id=record.company_id,
+                    state=conversation_state,
+                    task_id=record.id,
+                )
     except SoftTimeLimitExceeded:
         raise  # the task is out of time, not this step
     except Exception as exc:
         if is_transient_database_error(exc):
             raise  # the publish cannot commit either; the task retry saves it again
         logger.exception("Task %s published without its conversation state", record.id)
-        return
-    if not saved:
-        logger.info(
-            "Task %s kept the newer conversation state of another task", record.id
-        )
 
 
 def _remember_report(db, record: AnalysisTask, report: FinalAnalysisReport) -> None:
@@ -1197,7 +1205,9 @@ def _save_workflow_result(
         # antigravity #2002: the user's own constraints this round are kept
         # and saved when the draft is approved (a rejection drops them).
         if workflow_result.get("conversation_state") is not None:
-            result_data[HELD_STATE_KEY] = _state_with_subject(workflow_result)
+            result_data[HELD_STATE_KEY] = _state_with_subject(
+                workflow_result, _question_message_id(record)
+            )
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -1226,7 +1236,11 @@ def _save_workflow_result(
     if task_status == "failed":
         keep_extracted_state(db, task=record)
     elif not held:
-        _save_conversation_state(db, record, _state_with_subject(workflow_result))
+        _save_conversation_state(
+            db,
+            record,
+            _state_with_subject(workflow_result, _question_message_id(record)),
+        )
     if task_status == "waiting_user":
         record.clarification_status = "waiting"
         record.clarification_missing_fields = (terminal_result or {}).get(
