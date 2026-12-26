@@ -14,6 +14,9 @@ if TYPE_CHECKING:
     from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
     from app.modules.workflow.models import AnalysisTask
 
+# error_code of a call that was still waiting for its answer when its task was cancelled.
+CANCELLED_BEFORE_SETTLEMENT = "task_cancelled_before_settlement"
+
 
 class ModelCallRecord(Base):
     __tablename__ = "model_call_records"

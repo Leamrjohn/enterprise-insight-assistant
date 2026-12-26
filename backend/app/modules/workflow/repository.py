@@ -14,6 +14,10 @@ from app.modules.runtime.model_governance import (
     add_budget_segment,
     budget_extensions_left,
 )
+from app.modules.workflow.audit.model_call import (
+    CANCELLED_BEFORE_SETTLEMENT,
+    ModelCallRecord,
+)
 from app.modules.workflow.delivery.outbox import cancel_unclaimed_analysis_task_event
 from app.modules.workflow.lifecycle.budget_approval import (
     ApprovalClosed,
@@ -366,6 +370,14 @@ def cancel_task(db: Session, task: AnalysisTask):
         if attempt is not None:
             attempt.status = "cancelled"
             attempt.finished_at = database_now(db)
+            # Its Worker may still get the answer and its real cost, so the call
+            # stays reserved; settle_cancelled_calls closes it if the Worker died.
+            db.query(ModelCallRecord).filter_by(
+                execution_attempt_id=attempt.id, billing_status="reserved"
+            ).update(
+                {ModelCallRecord.error_code: CANCELLED_BEFORE_SETTLEMENT},
+                synchronize_session=False,
+            )
     cancel_unclaimed_analysis_task_event(db, task_id=task.id)
     db.flush()
     return task
