@@ -13,7 +13,7 @@ from app.core.gateway.deepseek import DeepSeekGateway
 from app.core.gateway.fallback import FallbackModelGateway
 from app.core.gateway.minimax import MiniMaxGateway
 from app.core.settings import get_settings
-from app.modules.runtime import model_tiers
+from app.modules.runtime import model_governance, model_tiers
 from app.modules.runtime.context import policies
 from app.modules.runtime.context.engine import ContextPolicy
 from app.modules.runtime.context.policies.planner import PLANNER
@@ -25,6 +25,7 @@ from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
     ModelCallCancelled,
     model_call_scope,
+    recorded_answer_scope,
     reserve_model_call,
     tier_fallback_scope,
 )
@@ -222,6 +223,72 @@ def test_a_redelivered_call_cannot_use_the_extra_try(tiers) -> None:
         tiers.task.model_budget_usage["calls_by_node"] = {}
         with tier_fallback_scope(), pytest.raises(ModelBudgetExceeded):
             reserve()
+
+
+@pytest.fixture
+def rerun(tiers, monkeypatch):
+    """The rerun of a crashed step: it may look up the answers in the ledger."""
+    tiers.task.company_id = None
+    monkeypatch.setattr(
+        model_governance,
+        "_idempotency_key",
+        lambda _scope, *, provider, **_request: provider,
+    )
+    monkeypatch.setattr(
+        model_governance,
+        "_interrupted_run_answer",
+        lambda _scope, key: next(
+            (
+                record
+                for record in tiers.db.records
+                if (record.idempotency_key, record.result_category) == (key, "success")
+            ),
+            None,
+        ),
+    )
+    monkeypatch.setattr(
+        model_governance, "append_workflow_event", lambda *_args, **_event: None
+    )
+
+    def run(tier, main):
+        model_tiers._paused_until.clear()  # a new process knows of no pause
+        return tiers.run(tier, main)
+
+    return run
+
+
+def test_a_rerun_takes_the_answer_the_main_model_was_paid_for(tiers, rerun) -> None:
+    """Issue #331: the tier's call is spent, but the main model had answered."""
+    tiers.run(_Client(APITimeoutError(request=REQUEST)), _Client('{"a":1}'))
+    spent = dict(tiers.task.model_budget_usage)
+
+    tier, main = _Client(), _Client()
+    assert rerun(tier, main) == '{"a":1}'
+    assert tier.requests == main.requests == []
+    assert len(tiers.db.records) == 2
+    assert tiers.task.model_budget_usage == spent
+    assert model_tiers._paused_until == {}  # the tier's model did not fail
+
+
+def test_a_refused_tier_never_buys_an_answer_from_the_main_model(
+    tiers, rerun, monkeypatch
+) -> None:
+    # Only the tier's own estimate is over the limit: the main model could pay.
+    monkeypatch.setattr(
+        model_tiers._tier_gateway(MINIMAX), "count_tokens", lambda _text: 10**6
+    )
+    tier, main = _Client(), _Client("{}")
+    with pytest.raises(ModelBudgetExceeded, match="token budget exhausted"):
+        rerun(tier, main)
+    assert tier.requests == main.requests == []
+    assert tiers.db.records == []
+
+
+def test_only_a_recorded_answer_means_no_call_even_outside_a_task(tiers) -> None:
+    tiers.main.client = _Client("{}")
+    with recorded_answer_scope(), pytest.raises(ModelBudgetExceeded):
+        tiers.main.chat("问")
+    assert tiers.main.client.requests == []
 
 
 def _chosen(tiers, policy=SUPPORT, main=None):
