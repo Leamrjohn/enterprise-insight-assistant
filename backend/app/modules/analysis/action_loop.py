@@ -858,8 +858,21 @@ class ActionLoopAgent:
         # context_budget / unavailable / no_progress / answered_in_text): if we already
         # collected verified evidence, hand it to Reviewer marked incomplete so it
         # publishes as partial with action_loop_incomplete (never completed).
-        if session.evidence or session.retrieved:
-            data_evidences = list(session.evidence.values())
+        data_evidences = list(session.evidence.values())
+        stopped_by_tool = loop.stop_reason in ("denied", "exhausted", "unavailable")
+        # W2-1's rule, as on the fixed route: after a failed tool or a result nobody
+        # could judge, "no records" needs the model to submit it.
+        unconfirmed_empty = (
+            only_empty_results(data_evidences)
+            and not session.retrieved
+            and (
+                stopped_by_tool
+                or any(
+                    step["error_code"] == "invalid_result_shape" for step in loop.trace
+                )
+            )
+        )
+        if (data_evidences or session.retrieved) and not unconfirmed_empty:
             knowledge_evidences = list(session.retrieved.values())
             route = _derive_route(data_evidences, knowledge_evidences)
             incomplete_reason = loop.limit_detail or loop.stop_reason
@@ -902,7 +915,6 @@ class ActionLoopAgent:
             raise RetryableModelError("action loop model call failed transiently")
         # W0-6: the terminal reason is what stopped the loop, never an earlier
         # failure the model already moved past.
-        stopped_by_tool = loop.stop_reason in ("denied", "exhausted", "unavailable")
         code = (
             (
                 loop.trace[-1].get("error_code")
@@ -957,6 +969,14 @@ def _direct_outcome(
     )
 
 
+def only_empty_results(data_evidences: list[dict[str, Any]]) -> bool:
+    """Queries ran, and every one of them matched nothing."""
+    return bool(data_evidences) and all(
+        evidence["result_assessment"]["status"] == "no_matching_records"
+        for evidence in data_evidences
+    )
+
+
 def _derive_route(
     data_evidences: list[dict[str, Any]],
     knowledge_evidences: list[dict[str, Any]],
@@ -999,4 +1019,5 @@ __all__ = [
     "FinishDirectArgs",
     "KnowledgeAgent",
     "build_knowledge_result_from_evidences",
+    "only_empty_results",
 ]

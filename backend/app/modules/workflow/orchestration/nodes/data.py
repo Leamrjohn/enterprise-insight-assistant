@@ -26,7 +26,10 @@ from app.modules.workflow.orchestration.dispatch import (
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome, stop_status
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
-from app.modules.workflow.orchestration.nodes._common import _effective_question
+from app.modules.workflow.orchestration.nodes._common import (
+    _effective_question,
+    _no_records_update,
+)
 from app.modules.workflow.orchestration.nodes.planning_context import (
     remembers_a_period,
 )
@@ -195,22 +198,14 @@ def _query_step(state: WorkflowState, tools: Toolset) -> NodeStep:
             update=update,
         )
     if result.error_code == "no_matching_records":
-        data_result = {
-            "status": "insufficient_evidence",
-            "error": result.error or "没有匹配的经营记录。",
-            "error_code": result.error_code,
-            "attempts": result.attempts,
-            "candidate": result.evidence[0] if result.evidence else None,
-        }
-        update = {
-            "data_result": data_result,
-            "data_outcome": NodeOutcome(
-                status="no_matching_records",
-                output=data_result,
-                error_code=result.error_code,
-                checkpoint_patch=checkpoint_patch,
-            ).model_dump(),
-        }
+        update = _no_records_update(
+            {
+                "error": result.error or "没有匹配的经营记录。",
+                "attempts": result.attempts,
+                "candidate": result.evidence[0] if result.evidence else None,
+            },
+            checkpoint_patch,
+        )
         return NodeStep(
             next_node=(
                 "knowledge_node"
