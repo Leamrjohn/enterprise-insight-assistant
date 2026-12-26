@@ -16,6 +16,9 @@ RESULTS = {
     "tasks_stranded": [(0,)],
     "billing": [("settled", 10), ("unknown", 2)],
     "reserved_billing_stale": [(0,)],
+    "xid_age": [(1234,)],
+    "autovacuum_overdue": [(0,)],
+    "checkpoint": [(42.0, 8192)],
 }
 
 
@@ -29,7 +32,9 @@ def _samples(families):
 
 def test_metrics_report_every_status_and_the_oldest_event():
     samples = _samples(
-        build_metrics(RESULTS, {"worker": 12.0, "beat": None}, up=True, duration=0.1)
+        build_metrics(
+            RESULTS, {"worker": 12.0, "beat": None}, up=True, duration=0.1, volume={}
+        )
     )
 
     assert samples[("agent_tasks_inflight", (("status", "queued"),))] == 0
@@ -44,7 +49,9 @@ def test_metrics_report_every_status_and_the_oldest_event():
 
 
 def test_failed_database_read_reports_down_and_no_stale_numbers():
-    samples = _samples(build_metrics({}, {"worker": 3.0}, up=False, duration=5.0))
+    samples = _samples(
+        build_metrics({}, {"worker": 3.0}, up=False, duration=5.0, volume={})
+    )
 
     assert samples[("agent_exporter_up", ())] == 0
     assert not any(name == "agent_tasks_inflight" for name, _ in samples)
@@ -54,7 +61,9 @@ def test_no_label_identifies_a_task_user_or_company():
     labels = {
         key
         for _, sample_labels in _samples(
-            build_metrics(RESULTS, {"worker": 1.0, "beat": 2.0}, up=True, duration=0)
+            build_metrics(
+                RESULTS, {"worker": 1.0, "beat": 2.0}, up=True, duration=0, volume={}
+            )
         )
         for key, _ in sample_labels
     }
@@ -72,3 +81,18 @@ def test_heartbeat_age_reads_the_file_time(tmp_path):
         30, abs=2
     )
     assert heartbeat_age_seconds(tmp_path, "beat", time.time()) is None
+
+
+def test_volume_signal_is_reported_even_when_the_database_is_down():
+    def samples(volume):
+        return _samples(build_metrics({}, {}, up=False, duration=0, volume=volume))
+
+    read = samples({"available_bytes": 100})
+    assert read[("agent_db_volume_up", ())] == 1
+    assert read[("agent_db_volume_available_bytes", ())] == 100
+
+    failed = samples({"available_bytes": None})
+    assert failed[("agent_db_volume_up", ())] == 0
+    assert ("agent_db_volume_available_bytes", ()) not in failed
+
+    assert ("agent_db_volume_up", ()) not in samples({})

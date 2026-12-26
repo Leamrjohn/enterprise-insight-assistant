@@ -78,3 +78,51 @@ groups:
         annotations:
           summary: More than 5 model calls with unknown cost in the last hour
           runbook: unknown-cost-spike
+
+      # #332: database server health (the server log no longer carries warnings).
+      - alert: DatabaseDiskLow
+        expr: agent_db_volume_available_bytes < 2 * 1024 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Database volume has less than 2 GiB free
+          runbook: database-disk-low
+
+      - alert: DatabaseVolumeSignalDown
+        expr: agent_db_volume_up == 0
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: Database volume free space cannot be read
+          runbook: database-volume-signal-down
+
+      - alert: TransactionIdAgeHigh
+        expr: agent_db_xid_age > 500000000
+        for: 10m
+        labels:
+          severity: high
+        annotations:
+          summary: Old transaction ids are not being frozen
+          runbook: transaction-id-age-high
+
+      - alert: AutovacuumOverdue
+        expr: agent_db_autovacuum_overdue_tables > 0
+        for: 1h
+        labels:
+          severity: medium
+        annotations:
+          summary: Tables keep many dead rows
+          runbook: autovacuum-overdue
+
+      - alert: CheckpointOverdue
+        expr: >-
+          (agent_db_checkpoint_age_seconds > 900)
+          and (agent_db_wal_since_checkpoint_bytes > 16 * 1024 * 1024)
+        for: 15m
+        labels:
+          severity: high
+        annotations:
+          summary: No checkpoint completed although the database is writing
+          runbook: checkpoint-overdue
