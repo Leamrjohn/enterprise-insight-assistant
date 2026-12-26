@@ -12,6 +12,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
+from app.core.config.snapshot import runtime_settings
 from app.core.gateway.base import ToolCall, ToolChatResponse
 from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
@@ -40,7 +41,7 @@ from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
 from sqlalchemy import and_, case, func, or_, select, text
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Query, Session, aliased
 from sqlalchemy.sql import ColumnElement
 
 logger = logging.getLogger(__name__)
@@ -192,39 +193,46 @@ def _charged_tokens() -> ColumnElement[int]:
     )
 
 
-def _usage_for_planning(scope: "ModelCallScope", task: AnalysisTask) -> dict[str, Any]:
-    """#322: the usage to decide on more work with; never what a new call is held to.
-
-    In the rerun of an interrupted step it is the usage the interrupted run saw here:
-    without the answers it already paid for and this one has yet to reuse.  Counting
-    those refuses, for want of budget, work that is paid and done.
-    """
-    usage = dict(task.model_budget_usage or {})
+def _answers_yet_to_reuse(scope: "ModelCallScope") -> Query[ModelCallRecord] | None:
+    """#322: in the rerun of an interrupted step, the answers that run already paid
+    for and this one has yet to reuse."""
     db, attempt = scope.db, scope.attempt
     previous = _interrupted_attempt(scope) if hasattr(db, "query") else None
     if previous is None:
-        return usage
+        return None
     step = open_step(db, attempt_id=attempt.id)
     if step is None or step != open_step(db, attempt_id=previous.id):
-        return usage
+        return None
     paid = db.query(ModelCallRecord).filter(
         ModelCallRecord.charge_kind != "local_resource"
     )
     if paid.filter(ModelCallRecord.execution_attempt_id == attempt.id).first():
         # Past the recorded answers, or asking something else: they may stay unused.
+        return None
+    return paid.filter(
+        ModelCallRecord.execution_attempt_id == previous.id,
+        ModelCallRecord.created_at > last_step_started_at(db, attempt_id=previous.id),
+        ModelCallRecord.result_category == "success",
+        ModelCallRecord.recorded_output.is_not(None),
+        ModelCallRecord.model_call_id.not_in(
+            reused_call_ids(db, attempt_id=attempt.id)
+        ),
+    )
+
+
+def _usage_for_planning(scope: "ModelCallScope", task: AnalysisTask) -> dict[str, Any]:
+    """#322: the usage to decide on more work with; never what a new call is held to.
+
+    In the rerun of an interrupted step it is the usage the interrupted run saw here.
+    Counting the answers yet to reuse refuses, for want of budget, work that is paid
+    and done.
+    """
+    usage = dict(task.model_budget_usage or {})
+    unused = _answers_yet_to_reuse(scope)
+    if unused is None:
         return usage
     rows = (
-        paid.filter(
-            ModelCallRecord.execution_attempt_id == previous.id,
-            ModelCallRecord.created_at
-            > last_step_started_at(db, attempt_id=previous.id),
-            ModelCallRecord.result_category == "success",
-            ModelCallRecord.recorded_output.is_not(None),
-            ModelCallRecord.model_call_id.not_in(
-                reused_call_ids(db, attempt_id=attempt.id)
-            ),
-        )
-        .with_entities(
+        unused.with_entities(
             ModelCallRecord.node_name, func.count(), func.sum(_charged_tokens())
         )
         .group_by(ModelCallRecord.node_name)
@@ -305,6 +313,7 @@ def task_call_sizes() -> dict[str, CallSizes]:
         + ModelCallRecord.reserved_completion_tokens
     )
     charged = _charged_tokens()
+    unused = _answers_yet_to_reuse(scope)
     rows = (
         scope.db.query(
             ModelCallRecord.node_name,
@@ -317,11 +326,52 @@ def task_call_sizes() -> dict[str, CallSizes]:
             ModelCallRecord.result_category == "success",
             # Embedding and rerank rows share the table and spend no tokens.
             ModelCallRecord.charge_kind != "local_resource",
+            *(
+                []
+                if unused is None
+                else [
+                    ModelCallRecord.id.not_in(unused.with_entities(ModelCallRecord.id))
+                ]
+            ),
         )
         .group_by(ModelCallRecord.node_name)
         .all()
     )
     return {node: CallSizes(*sizes) for node, *sizes in rows}
+
+
+# shortcut: p90 tokens per call, measured on p3b-default-v9-r1 (model_call_records,
+# task 5050-5440); recount if a node's prompt grows.
+TOKENS_PER_CALL = {
+    "planner": 2800,
+    "semantic_review": 3000,
+    "data": 2900,
+    "knowledge": 2400,
+    "reviewer": 3200,
+}
+
+
+def last_call_reserve(sizes: Mapping[str, CallSizes]) -> int:
+    """The last call must fit as reserved, not as used, or the round is lost."""
+    output = frozen_max_output_tokens(get_settings().llm_max_output_tokens)
+    return max([output, *(seen.most_returned for seen in sizes.values())])
+
+
+def extra_calls_fit(needed: Mapping[str, int], tokens: int) -> bool:
+    """retry_round_fits for an optional call inside a node, and what must follow it.
+
+    With RETRY_ESTIMATE_FROM_USAGE_ENABLED a task whose own calls are larger than
+    ``tokens`` allows for needs more; never less, so this only refuses more.
+    """
+    if runtime_settings().retry_estimate_from_usage_enabled:
+        sizes = task_call_sizes()
+        measured = sum(
+            (sizes[node].most_tokens if node in sizes else TOKENS_PER_CALL[node])
+            * count
+            for node, count in needed.items()
+        )
+        tokens = max(tokens, measured + last_call_reserve(sizes))
+    return retry_round_fits(needed, tokens)
 
 
 def compute_action_loop_budget(

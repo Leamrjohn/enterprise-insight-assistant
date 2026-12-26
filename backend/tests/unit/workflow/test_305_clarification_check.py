@@ -192,7 +192,7 @@ def run(monkeypatch):
 
         monkeypatch.setattr(planner, "runtime_settings", lambda: settings)
         monkeypatch.setattr(planner, "PlannerAgent", FakePlanner)
-        monkeypatch.setattr(planner, "retry_round_fits", lambda *_args: fits)
+        monkeypatch.setattr(planner, "extra_calls_fit", lambda *_args: fits)
         monkeypatch.setattr(planner, "build_toolset", no_assumption)
         result = planner.planner_node(_state(question=question, **state))
         return result, contexts

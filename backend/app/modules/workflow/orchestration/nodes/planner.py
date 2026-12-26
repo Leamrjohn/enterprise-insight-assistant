@@ -49,8 +49,8 @@ from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
+    extra_calls_fit,
     model_node_scope,
-    retry_round_fits,
 )
 from app.modules.workflow.orchestration.node_outcome import NodeOutcome
 from app.modules.workflow.orchestration.node_runner import NodeStep, run_node
@@ -237,8 +237,8 @@ def _plan_again(
     kept_as: str,
 ) -> AgentOutput:
     """``first``, or a second pass told ``feedback`` when it fits and succeeds."""
-    # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
-    if not retry_round_fits({"planner": 2}, 5_600):
+    # One plan and one repair; tokens as TOKENS_PER_CALL in model_governance.
+    if not extra_calls_fit({"planner": 2}, 5_600):
         return first
     try:
         second = agent.run(

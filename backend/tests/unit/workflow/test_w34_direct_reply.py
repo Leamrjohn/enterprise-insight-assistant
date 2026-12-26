@@ -343,7 +343,7 @@ def _run_node(
             )
 
     monkeypatch.setattr(planner, "PlannerAgent", Planned)
-    monkeypatch.setattr(planner, "retry_round_fits", lambda *_args: fits)
+    monkeypatch.setattr(planner, "extra_calls_fit", lambda *_args: fits)
     step = planner._planner_node(_state())  # type: ignore[arg-type]
     return step.update, contexts
 

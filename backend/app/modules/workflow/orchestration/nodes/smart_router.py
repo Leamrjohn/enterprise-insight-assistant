@@ -1,12 +1,12 @@
 """智能路由节点。"""
 
 from app.core.config.snapshot import runtime_settings
-from app.core.settings import get_settings
 from app.modules.analysis.planner.assumptions import planner_feedback
 from app.modules.reporting.schemas import has_gaps
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.model_governance import (
-    frozen_max_output_tokens,
+    TOKENS_PER_CALL,
+    last_call_reserve,
     retry_round_fits,
     task_call_sizes,
 )
@@ -30,17 +30,9 @@ REPEATED_FAILURE = "repeated_failure"
 BLOCKED_RETRY_REASONS = frozenset(
     {RETRY_BUDGET_INSUFFICIENT, RETRY_COUNT_EXHAUSTED, REPEATED_FAILURE}
 )
-# shortcut: one round's cost per node, measured on p3b-default-v9-r1: calls per
-# round (data 2, knowledge 2, planner/reviewer 1) and p90 tokens per call
-# (model_call_records, task 5050-5440); recount if a node's repair loop changes.
+# shortcut: calls per round, measured on p3b-default-v9-r1 (model_call_records,
+# task 5050-5440); recount if a node's repair loop changes.
 _ROUND_CALLS = {"planner": 1, "data": 2, "knowledge": 2, "reviewer": 1}
-_TOKENS_PER_CALL = {
-    "planner": 2800,
-    "semantic_review": 3000,
-    "data": 2900,
-    "knowledge": 2400,
-    "reviewer": 3200,
-}
 _DATA_ROUTES = frozenset({"data_only", "hybrid"})
 _KNOWLEDGE_ROUTES = frozenset({"knowledge_only", "hybrid"})
 
@@ -73,8 +65,8 @@ _REVIEWED_NODES = frozenset({"planner", "data", "reviewer"})
 def _round_tokens(calls: dict[str, int]) -> int:
     """Conservative tokens for the round, including its semantic reviews."""
     reviews = sum(1 for node in calls if node in _REVIEWED_NODES)
-    return reviews * _TOKENS_PER_CALL["semantic_review"] + sum(
-        _TOKENS_PER_CALL[node] * n for node, n in calls.items()
+    return reviews * TOKENS_PER_CALL["semantic_review"] + sum(
+        TOKENS_PER_CALL[node] * n for node, n in calls.items()
     )
 
 
@@ -87,7 +79,7 @@ def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
     sizes = task_call_sizes()
 
     def per_call(node: str) -> int:
-        table, seen = _TOKENS_PER_CALL[node], sizes.get(node)
+        table, seen = TOKENS_PER_CALL[node], sizes.get(node)
         if seen is None:
             return table
         # Below the table only on a whole round.  Never for the Reviewer, whom a
@@ -103,9 +95,7 @@ def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
     tokens = sum(per_call(node) * n for node, n in calls.items())
     if "planner" in calls and state.get("semantic_review_enabled"):
         tokens += per_call(SEMANTIC_REVIEW_NODE)
-    # The last call must fit as reserved, not as used, or the round is lost.
-    output = frozen_max_output_tokens(get_settings().llm_max_output_tokens)
-    return tokens + max([output, *(seen.most_returned for seen in sizes.values())])
+    return tokens + last_call_reserve(sizes)
 
 
 def _keeps_other_side(state: WorkflowState, reason: str) -> bool:
