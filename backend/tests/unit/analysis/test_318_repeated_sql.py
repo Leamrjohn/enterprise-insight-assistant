@@ -70,11 +70,15 @@ def test_a_changed_sql_still_runs() -> None:
 
 
 def test_the_same_sql_is_not_reviewed_again() -> None:
+    """Nor with another contract, nor when a second review would refuse it: the
+    refusal of the tool, which reads only the SQL, is what the router gets."""
     reviewed: list[str] = []
 
     def review_sql(*, candidate, **_kwargs):
         reviewed.append(candidate.sql)
-        return SimpleNamespace(decision="execute")
+        if len(reviewed) == 1:
+            return SimpleNamespace(decision="execute")
+        return SimpleNamespace(decision="repair", reason="r", missing_requirements=[])
 
     # A registered metric, so the metric gate lets the SQL through to the tool.
     candidate = _candidate(
@@ -87,9 +91,11 @@ def test_the_same_sql_is_not_reviewed_again() -> None:
             "time_scope_column": "sales_orders.order_date",
         },
     )
+    changed = candidate.model_copy(deep=True)
+    changed.query_contract.required_concepts = ["回款"]
     tool = FakeSQLTool([_refusal("sql_validation_error")] * 2)
     output = DataAgent(
-        sql_generator=FakeSQLGenerator(outcomes=[candidate] * 2),
+        sql_generator=FakeSQLGenerator(outcomes=[candidate, changed]),
         sql_tool=tool,
         semantic_reviewer=SimpleNamespace(review_sql=review_sql),
     ).run(
@@ -97,7 +103,8 @@ def test_the_same_sql_is_not_reviewed_again() -> None:
     )
 
     assert output.error_code == "sql_validation_error"
-    assert (len(reviewed), len(tool.inputs)) == (1, 1)
+    assert len(reviewed) == 1
+    assert [call.parameters for call in tool.inputs] == [{"sql": candidate.sql}]
 
 
 def test_a_rewrite_for_missing_columns_that_repeats_the_sql_does_not_run() -> None:
