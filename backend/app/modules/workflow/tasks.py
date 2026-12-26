@@ -123,7 +123,7 @@ from app.modules.workflow.lifecycle.publication import (
     decide_completion,
 )
 from app.modules.workflow.lifecycle.recovery import RETRY_BUDGET_INSUFFICIENT
-from app.modules.workflow.lifecycle.render_mode import resolve_render_mode
+from app.modules.workflow.lifecycle.render_mode import resolve_task_modes
 from app.modules.workflow.models import (
     AnalysisTask,
     AnalysisTaskDocument,
@@ -1033,7 +1033,8 @@ def _save_workflow_result(
     plan = workflow_result.get("plan")
     plan = plan if isinstance(plan, dict) else {}
     default_output_mode, review_policy = _output_settings(db, record)
-    render_mode, render_reason = resolve_render_mode(
+    render_mode, render_reason, review_render_mode = resolve_task_modes(
+        record.question,
         requested_output_mode=plan.get("requested_output_mode"),
         default_output_mode=default_output_mode,
         analysis_depth=plan.get("analysis_depth"),
@@ -1056,7 +1057,7 @@ def _save_workflow_result(
         company_id=getattr(record, "company_id", None),
         deterministic_validation=deterministic_validation,
         review_policy=review_policy,
-        render_mode=render_mode,
+        render_mode=review_render_mode,
         suspected_data_present=suspected_data_present,
         data_result=workflow_result.get("data_result"),
         knowledge_result=workflow_result.get("knowledge_result"),
