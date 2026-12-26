@@ -433,9 +433,14 @@ def _check_numbers(
         return False, ["数据源中没有数值，无法校验答案中的数字"]
 
     # chinese_figures builds on this module
-    from app.modules.reporting.chinese_figures import states_fall, without_rises
+    from app.modules.reporting.chinese_figures import (
+        states_fall,
+        told_as_falls,
+        without_rises,
+    )
 
-    no_rises = without_rises(source_values, evidences)
+    falls = without_rises(source_values, evidences)
+    falls += told_as_falls(source_values, evidences)
     mismatches = [
         f"答案提及 {number.shown}{'%' if number.percent else ''}"
         f"{number.unit}"
@@ -447,8 +452,8 @@ def _check_numbers(
             # quoted from documents (提前-3).
             document_values
             if number.unit == "千"
-            # #436: a rise of 31.2% is no source for 下降31.2%
-            else no_rises
+            # #436: the source of 下降31.2% is -31.2, not a rise of 31.2
+            else falls
             if states_fall(text, number.start)
             else source_values,
         )
