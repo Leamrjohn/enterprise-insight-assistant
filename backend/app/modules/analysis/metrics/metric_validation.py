@@ -672,6 +672,8 @@ def _undeclared_aggregate_reason(
             )
         ):
             continue
+        if aggregates_outer_rows(node, catalog):
+            return OUTER_ROWS_REASON
         scope = node.find_ancestor(exp.Select) or statement
         scope_aliases = _scope_aliases(scope, cte_names)
         columns = _value_columns(node, scope_aliases)
@@ -705,18 +707,74 @@ def _undeclared_aggregate_reason(
     return None
 
 
-def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[str]:
+def _value_nodes(aggregate: exp.Expression) -> list[exp.Column]:
     """Columns whose value is aggregated; a CASE condition only picks rows."""
     picking = {
         id(column)
         for branch in aggregate.find_all(exp.If)
         for column in branch.this.find_all(exp.Column)
     }
-    return {
-        _canonical_column(column, aliases)
-        for column in aggregate.find_all(exp.Column)
-        if id(column) not in picking
-    }
+    return [
+        column for column in aggregate.find_all(exp.Column) if id(column) not in picking
+    ]
+
+
+def _value_columns(aggregate: exp.Expression, aliases: dict[str, str]) -> set[str]:
+    return {_canonical_column(column, aliases) for column in _value_nodes(aggregate)}
+
+
+OUTER_ROWS_REASON = (
+    "候选 SQL 在子查询里汇总外层查询的列，会按外层关联后的行或子查询的行数重复计算；"
+    "请把聚合写在读取该表的那一层。"
+)
+
+
+def aggregates_outer_rows(
+    aggregate: exp.Expression, catalog: SnapshotCatalog | None = None
+) -> bool:
+    """The aggregate reads outer columns and none of its own SELECT's.
+
+    SQL computes it in the outer query then, over that query's joined rows, or, with
+    a condition on the inner table, adds the outer value once per inner row.  Either
+    way the inner FROM says nothing about repeated rows.
+    """
+    scope = aggregate.find_ancestor(exp.Select)
+    whole = aggregate.parent if isinstance(aggregate.parent, exp.Filter) else aggregate
+    # A subquery inside the aggregate reads its own rows.
+    nested = {id(select) for select in whole.find_all(exp.Select)}
+    readers = [
+        reader
+        for column in _value_nodes(aggregate) or whole.find_all(exp.Column)
+        if (reader := _reading_select(column, catalog)) is not None
+        and id(reader) not in nested
+    ]
+    return bool(readers) and all(reader is not scope for reader in readers)
+
+
+def _reading_select(
+    column: exp.Column, catalog: SnapshotCatalog | None
+) -> exp.Select | None:
+    """The nearest enclosing SELECT whose own FROM supplies the column."""
+    table, name = column.table.lower(), column.name.lower()
+
+    def supplies(leaf: _SourceLeaf) -> bool:
+        # COUNT(o) names a whole row of o.
+        if leaf.alias.lower() == (table or name):
+            return True
+        if table:
+            return False
+        if leaf.subquery is not None:
+            names = {shown.lower() for shown in leaf.subquery.named_selects}
+            return bool(names & {name, "*"})
+        known = catalog.tables.get(leaf.name) if leaf.is_table and catalog else None
+        return known is None or name in known
+
+    select = column.find_ancestor(exp.Select)
+    while select is not None:
+        if any(map(supplies, _relation_leaves(_select_relation_tree(select)))):
+            return select
+        select = select.find_ancestor(exp.Select)
+    return None
 
 
 def _rewrites_metric_column(
@@ -1812,6 +1870,8 @@ def _required_aggregates(
     for aggregate in statement.find_all(aggregate_type):
         # A defaulted sum or avg would report 0 where the honest answer is "no data".
         if aggregate.find_ancestor(exp.Coalesce) is not None:
+            continue
+        if aggregates_outer_rows(aggregate):
             continue
         scope = aggregate.find_ancestor(exp.Select) or statement
         scope_aliases = _scope_aliases(scope, cte_names)

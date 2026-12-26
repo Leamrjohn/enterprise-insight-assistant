@@ -1659,3 +1659,116 @@ def test_repeating_joins_beside_outer_joins_are_rejected(joins: str) -> None:
 
     assert assessment.status == "insufficient", assessment.reason
     assert "重复计算" in assessment.reason
+
+
+_PO = ("purchase_order_amount/v1", "purchase_orders.order_date")
+_PO_JOINED = (
+    " FROM purchase_orders p JOIN purchase_order_items i ON i.purchase_order_id = p.id"
+    " WHERE p.order_date >= DATE '2025-01-01'"
+)
+_PO_ALONE = (
+    "(SELECT SUM(q.total_cost) FROM purchase_orders q"
+    " WHERE q.order_date >= DATE '2025-01-01')"
+)
+_PO_CATALOG = replace(
+    DEMO_CATALOG,
+    tables={
+        **DEMO_CATALOG.tables,
+        "purchase_orders": frozenset({"id", "status", "total_cost", "order_date"}),
+    },
+)
+
+
+# The database computes an aggregate of outer columns alone in the outer query, over
+# its joined rows; one with a condition on the inner table repeats per inner row.
+@pytest.mark.parametrize(
+    ("metric", "sql"),
+    [
+        (_PO, f"SELECT (SELECT SUM(p.total_cost) FROM customers c){_PO_JOINED}"),
+        (_PO, f"SELECT (SELECT SUM(p.total_cost)){_PO_JOINED}"),
+        (
+            _PO,
+            (
+                "SELECT (SELECT SUM(p.total_cost)"
+                f" FROM (SELECT c.id FROM customers c) z){_PO_JOINED}"
+            ),
+        ),
+        (
+            _PO,
+            (
+                "SELECT (SELECT SUM(CASE WHEN c.id > 0 THEN p.total_cost END)"
+                f" FROM customers c){_PO_JOINED}"
+            ),
+        ),
+        (
+            _REV,
+            (
+                f"SELECT (SELECT SUM(o.total_amount) FROM customers c WHERE {_W})"
+                " FROM sales_orders o JOIN sales_order_items i ON i.order_id = o.id"
+                " GROUP BY o.status, o.order_date"
+            ),
+        ),
+        *(
+            (_PO, f"SELECT {_PO_ALONE}, {figure}{_PO_JOINED}")
+            for figure in (
+                "(SELECT SUM(p.total_cost) FROM customers c)",
+                "(SELECT SUM(total_cost))",
+                "(SELECT SUM(total_cost) FROM customers c)",
+                "(SELECT SUM(total_cost) FROM (SELECT c.id FROM customers c) z)",
+                "(SELECT COUNT(CASE WHEN p.status = 'paid' THEN 1 END))",
+                "(SELECT COUNT(*) FILTER (WHERE p.status = 'paid'))",
+                "(SELECT COUNT(p))",
+                (
+                    "(SELECT SUM(p.total_cost - (SELECT MAX(c.id) FROM employees c))"
+                    " FROM customers c)"
+                ),
+            )
+        ),
+    ],
+    ids=[
+        "inner_from_another_table",
+        "inner_without_from",
+        "inner_from_a_subquery",
+        "condition_on_the_inner_table",
+        "revenue_grouped_outside",
+        "undeclared_inner_from_another_table",
+        "undeclared_unqualified_without_from",
+        "undeclared_unqualified_from_another_table",
+        "undeclared_unqualified_from_a_subquery",
+        "undeclared_conditional_count",
+        "undeclared_filtered_count",
+        "undeclared_whole_row_count",
+        "undeclared_alias_reused_one_level_deeper",
+    ],
+)
+def test_aggregates_of_outer_columns_in_a_subquery_are_rejected(
+    metric: tuple[str, str], sql: str
+) -> None:
+    assessment = assess_metric_query(sql, _contract(*metric), catalog=_PO_CATALOG)
+
+    assert assessment.status == "insufficient", assessment.reason
+
+
+@pytest.mark.parametrize(
+    "select",
+    [
+        f"(SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.customer_id = c.id AND {_W})",
+        (
+            "(SELECT SUM(CASE WHEN o.customer_id = c.id THEN o.total_amount END)"
+            f" FROM sales_orders o WHERE {_W})"
+        ),
+        # Another table's own total beside it, one unqualified and one scaled per customer.
+        (
+            f"(SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.customer_id = c.id AND {_W}),"
+            " (SELECT COUNT(id) FROM crm_notes WHERE customer_id = c.id),"
+            " (SELECT SUM(t.hours * c.hourly_rate) FROM service_tickets t WHERE t.customer_id = c.id)"
+        ),
+    ],
+    ids=["filtered_by_customer", "conditional_by_customer", "own_totals_beside_it"],
+)
+def test_correlated_subqueries_over_their_own_table_pass(select: str) -> None:
+    assessment = assess_metric_query(
+        f"SELECT c.id, {select} FROM customers c", _contract(*_REV), catalog=_PO_CATALOG
+    )
+
+    assert assessment.status == "supported", assessment.reason

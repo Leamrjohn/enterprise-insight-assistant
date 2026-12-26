@@ -21,12 +21,14 @@ from app.modules.analysis.metrics.metric_catalog import (
 )
 from app.modules.analysis.metrics.metric_validation import (
     INTEGER_DIVISION_REASON,
+    OUTER_ROWS_REASON,
     MetricQueryAssessment,
     _fan_out_tables,
     _has_required_equality,
     _is_count_distinct,
     _next_month,
     _single_period_months,
+    aggregates_outer_rows,
     decimals_of,
     is_denominator,
     is_number,
@@ -458,6 +460,8 @@ class _Query:
                     node
                 ):
                     continue
+                if aggregates_outer_rows(node):
+                    raise _Refused(OUTER_ROWS_REASON)
                 if joined:
                     self._refuse_repeated(select, node)
                 elif not (
