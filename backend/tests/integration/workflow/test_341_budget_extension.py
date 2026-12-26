@@ -277,7 +277,7 @@ def test_a_monthly_cap_offers_and_adds_nothing(chat, monkeypatch) -> None:
     get_settings.cache_clear()
     refused = asked.client.post(f"{asked.url}/extend-budget")
     assert refused.status_code == 409
-    assert "公司本月的模型额度" in refused.json()["detail"]
+    assert "公司本月的模型额度" in refused.json()["message"]
     asked.db.expire_all()
     assert asked.task.status == "waiting_user"
     assert asked.task.model_budget_snapshot == budget
