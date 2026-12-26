@@ -207,17 +207,26 @@ def _expire_lease(ct, *, ran_seconds: float) -> TaskExecutionAttempt:
     return attempt
 
 
-def test_a_later_attempt_publishes_what_an_earlier_one_kept(monkeypatch, company_task):
+@pytest.mark.parametrize(
+    ("layer", "reason"),
+    [
+        ("task", "model_budget_exhausted"),
+        ("company", "company_monthly_budget_exhausted"),
+    ],
+)
+def test_a_later_attempt_publishes_what_an_earlier_one_kept(
+    monkeypatch, company_task, layer, reason
+):
     _graph(
         monkeypatch,
         _review_then(ConnectionError("redis down"), company_task.kept),
-        _stop(ModelBudgetExceeded("spent")),
+        _stop(ModelBudgetExceeded("spent", layer=layer)),
     )
     with pytest.raises(Exception):  # noqa: B017 - Celery's retry, or the error itself
         process_analysis_task.run(task_id=company_task.id)
     assert _task(company_task).status == "retrying"
     _work(company_task)
-    _assert_published_once(company_task, "model_budget_exhausted")
+    _assert_published_once(company_task, reason)
 
 
 @pytest.mark.parametrize(

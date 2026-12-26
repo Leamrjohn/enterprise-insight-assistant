@@ -6,7 +6,12 @@ from dataclasses import dataclass, field
 from app.core.config.snapshot import runtime_settings
 from app.core.tokenizer import count_tokens
 from app.db.session import set_tenant_scope
-from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
+from app.modules.analysis.planner.planning import (
+    CONTEXT_TOO_LONG_TEXT,
+    PlannerInputs,
+    build_planning_system_prompt,
+    planner_context,
+)
 from app.modules.conversations.models import (
     WAITING_FOR_USER,
     Conversation,
@@ -30,7 +35,12 @@ from app.modules.conversations.state import (
     freeze_state,
     refreeze_for_retry,
 )
-from app.modules.conversations.summary import SUMMARY_SNAPSHOT_KEY, load_summary
+from app.modules.conversations.summary import (
+    SUMMARY_SNAPSHOT_KEY,
+    LoadedSummary,
+    complete_through,
+    load_summary,
+)
 from app.modules.conversations.summary_update import planner_summary
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
@@ -45,15 +55,25 @@ from app.modules.organizations.repository import (
     get_data_source,
     get_snapshot,
 )
+from app.modules.runtime.context.compressors import (
+    ASSISTANT_REPLY_CHARS,
+    HISTORY_RECENT_MESSAGES,
+)
+from app.modules.runtime.context.engine import ContextBudgetExceeded
+from app.modules.runtime.context.engine import count_tokens as count_payload_tokens
+from app.modules.runtime.context.policies.planner import PLANNER
 from app.modules.workflow.delivery.outbox import create_analysis_task_event
 from app.modules.workflow.models import AnalysisTask
 from app.modules.workflow.repository import (
+    BudgetApproval,
     cancel_task,
     create_task,
+    extend_task_budget,
     get_task_by_id,
     get_task_document_ids,
     get_task_input_artifact_version_ids,
     lock_for_cancel,
+    wrap_up_task,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -272,31 +292,18 @@ def create_conversation_task_service(
             content=content,
             status="completed",
         )
+        settings = runtime_settings()
+        complete_window = settings.complete_history_window_enabled
         messages = get_recent_context_messages(
             db,
             conversation_id=conversation_id,
             before_message_id=user_message.id,
-            limit=MAX_CONTEXT_MESSAGES + 1,
+            limit=(
+                COMPLETE_WINDOW_FETCH if complete_window else MAX_CONTEXT_MESSAGES + 1
+            ),
         )
-        conversation_context_snapshot = build_conversation_context(
-            messages,
-        )
-        # N-15: a message the length budget left out counts as outside the
-        # window, so the standing-requirement scan and the summary still see it.
-        # Nothing shown at all: every earlier message is outside the window.
-        history_start = (
-            oldest_shown_message_id(conversation_context_snapshot) or user_message.id
-        )
-        standing_constraints = find_standing_constraints(
-            get_older_user_messages(
-                db,
-                conversation_id=conversation_id,
-                before_message_id=history_start,
-            )
-        )
-        if standing_constraints:
-            conversation_context_snapshot["standing_constraints"] = standing_constraints
-        if runtime_settings().conversation_state_mode != "off":
+        frozen_state = None
+        if settings.conversation_state_mode != "off":
             # conversation_states has forced RLS; scope to the caller's company.
             set_tenant_scope(db, context.company.id)
             frozen_state = freeze_state(
@@ -305,18 +312,36 @@ def create_conversation_task_service(
             frozen_state["tracked_since_message_id"] = (
                 _state_tracked_since(db, conversation.id) or user_message.id
             )
-            conversation_context_snapshot[STATE_SNAPSHOT_KEY] = frozen_state
-        if runtime_settings().conversation_summary_mode != "off" and messages:
+        summary = None
+        if settings.conversation_summary_mode != "off" and messages:
             # conversation_summaries has forced RLS too.
             set_tenant_scope(db, context.company.id)
-            loaded = load_summary(db, conversation.id)
-            conversation_context_snapshot[SUMMARY_SNAPSHOT_KEY] = {
-                "version": loaded.version,
-                "items": planner_summary(
-                    loaded.summary,
-                    window_start_id=history_start,
+            summary = load_summary(db, conversation.id)
+        held = held_in_conversation(db, conversation.id)
+        conversation_context_snapshot = None
+        if complete_window:
+            conversation_context_snapshot = _complete_history(
+                db,
+                messages,
+                question=content,
+                user_message=user_message,
+                state=frozen_state,
+                # A summary the Planner will not read promises nothing.
+                summary=(
+                    summary
+                    if settings.conversation_summary_mode == "enforce" and not held
+                    else None
                 ),
-            }
+            )
+        if conversation_context_snapshot is None:
+            conversation_context_snapshot = _with_older_history(
+                db,
+                build_conversation_context(messages[-(MAX_CONTEXT_MESSAGES + 1) :]),
+                user_message=user_message,
+                summary=summary,
+            )
+        if frozen_state is not None:
+            conversation_context_snapshot[STATE_SNAPSHOT_KEY] = frozen_state
         if analysis_depth == "diagnostic":
             conversation_context_snapshot[DEPTH_SNAPSHOT_KEY] = analysis_depth
         missing_fields = _pending_missing_fields(db, conversation.id)
@@ -326,7 +351,7 @@ def create_conversation_task_service(
             )
         # W0-2a: no held draft reaches the Planner, in history or summary.
         conversation_context_snapshot = without_held(
-            conversation_context_snapshot, held_in_conversation(db, conversation.id)
+            conversation_context_snapshot, held
         )
         if conversation.data_source_id is None:
             raise DataSourceNotReadyError("会话没有关联经营数据源")
@@ -383,6 +408,77 @@ def create_conversation_task_service(
         raise
 
 
+def _with_older_history(
+    db: Session,
+    snapshot: dict,
+    *,
+    user_message: ConversationMessage,
+    summary: LoadedSummary | None,
+) -> dict:
+    """``snapshot`` plus what is kept of the messages before its history."""
+    # N-15: a message the length budget left out counts as outside the
+    # window, so the standing-requirement scan and the summary still see it.
+    # Nothing shown at all: every earlier message is outside the window.
+    history_start = oldest_shown_message_id(snapshot) or user_message.id
+    standing_constraints = find_standing_constraints(
+        get_older_user_messages(
+            db,
+            conversation_id=user_message.conversation_id,
+            before_message_id=history_start,
+        )
+    )
+    if standing_constraints:
+        snapshot["standing_constraints"] = standing_constraints
+    if summary is not None:
+        snapshot[SUMMARY_SNAPSHOT_KEY] = {
+            "version": summary.version,
+            "items": planner_summary(
+                summary.summary,
+                window_start_id=history_start,
+                keep_partly_outside=bool(snapshot.get("history_complete")),
+            ),
+        }
+    return snapshot
+
+
+def _complete_history(
+    db: Session,
+    messages: list[ConversationMessage],
+    *,
+    question: str,
+    user_message: ConversationMessage,
+    state: dict | None,
+    summary: LoadedSummary | None,
+) -> dict | None:
+    """#302: a history with no message missing, or None when that cannot be
+    promised and the task must use the usual window.
+
+    The Planner's own assembly has the last word: a prompt that would not fit, or
+    would only fit without the summary, promises nothing.
+    """
+    window = build_complete_context(
+        messages, question=question, summary=summary.summary if summary else {}
+    )
+    if window is None:
+        return None
+    snapshot = _with_older_history(
+        db, window, user_message=user_message, summary=summary
+    )
+    history = {k: v for k, v in snapshot.items() if k != SUMMARY_SNAPSHOT_KEY}
+    if state and runtime_settings().conversation_state_mode == "enforce":
+        history["conversation_state"] = state["state"]
+    items = snapshot.get(SUMMARY_SNAPSHOT_KEY, {}).get("items")
+    try:
+        sent, _manifest = planner_context(
+            question,
+            PlannerInputs(history, None, None, None, None, history_summary=items),
+        )
+    except ContextBudgetExceeded:
+        return None
+    kept = (sent.conversation_context or {}).get("history_complete")
+    return snapshot if kept else None
+
+
 def cancel_conversation_task_service(
     db: Session,
     *,
@@ -419,6 +515,65 @@ def cancel_conversation_task_service(
         raise
 
 
+def resume_waiting_task_service(
+    db: Session,
+    *,
+    conversation_id: int,
+    task_id: int,
+    context: CurrentCompanyContext,
+    extend: bool,
+    approval: BudgetApproval | None = None,
+) -> tuple[AnalysisTask, int | None] | None:
+    """W4-3 (#341): the user's answer to a task that spent its budget: go on with
+    one more budget segment, or end with what it has.  The same task is queued
+    again; returns it and its outbox event, or no event while the segment waits
+    for an admin.  With their ``approval``, ``context`` is still the user's."""
+    task = get_conversation_task_service(
+        db,
+        conversation_id=conversation_id,
+        task_id=task_id,
+        context=context,
+    )
+    if task is None:
+        return None
+    if extend:
+        # As for a retry: new model calls may read them again.
+        _require_documents_still_usable(
+            db,
+            context=context,
+            document_ids=get_task_document_ids(db, task_id=task.id),
+        )
+        _resolve_ready_owned_artifact_version_ids(
+            db,
+            context=context,
+            artifact_version_ids=get_task_input_artifact_version_ids(
+                db, task_id=task.id
+            ),
+        )
+    try:
+        if not extend:
+            wrap_up_task(db, task)
+        elif not extend_task_budget(
+            db, task, company_id=context.company.id, approval=approval
+        ):
+            touch_conversation(db, conversation_id=conversation_id)
+            db.commit()
+            db.refresh(task)
+            return task, None
+        assistant_message = get_assistant_message_by_task_id(db, task_id=task.id)
+        if assistant_message is not None:
+            assistant_message.status = "queued"
+            assistant_message.content = None
+        outbox_event = create_analysis_task_event(db, task_id=task.id)
+        touch_conversation(db, conversation_id=conversation_id)
+        db.commit()
+        db.refresh(task)
+        return task, outbox_event.id
+    except Exception:
+        db.rollback()
+        raise
+
+
 def _stopped_early(task: AnalysisTask) -> bool:
     """W0-4: a result cut short by a spent budget or time may be retried; it is
     completed with a kept report (partial before decision 42 step 2a-2),
@@ -427,6 +582,9 @@ def _stopped_early(task: AnalysisTask) -> bool:
     reason = (data.get("publication") or {}).get("reason_code") or data.get("type")
     return task.status in {"completed", "partial", "incomplete"} and reason in {
         "model_budget_exhausted",
+        "member_monthly_budget_exhausted",
+        "company_monthly_budget_exhausted",
+        "monthly_budget_exhausted",
         "task_deadline_exceeded",
         "task_attempts_exhausted",
         "step_interrupted_twice",
@@ -631,7 +789,7 @@ COMPRESSED_ASSISTANT_CHARS = 400
 MAX_STANDING_CONSTRAINTS = 5
 MAX_STANDING_CONSTRAINT_CHARS = 200
 # Words people use when a request should keep applying to what follows.
-_STANDING_CONSTRAINT = re.compile(
+STANDING_CONSTRAINT = re.compile(
     r"只看|只要|只分析|只统计|仅看|仅限|不要|不包括|不含|排除|除外|必须|一律|默认|以后|后面都|接下来都|都按"
 )
 
@@ -681,7 +839,7 @@ def find_standing_constraints(messages: list[ConversationMessage]) -> list[dict]
     found = []
     for message in reversed(messages):
         content = (message.content or "").strip()
-        if message.role == "user" and _STANDING_CONSTRAINT.search(content):
+        if message.role == "user" and STANDING_CONSTRAINT.search(content):
             found.append(
                 {"id": message.id, "content": content[:MAX_STANDING_CONSTRAINT_CHARS]}
             )
@@ -723,6 +881,127 @@ def context_window_start(messages: list) -> int | None:
     if shown is None or oldest is None or oldest >= shown:
         return None
     return shown
+
+
+# #302.  A message costs the prompt at least its JSON wrapper, so no window can
+# hold this many.
+COMPLETE_WINDOW_FETCH = 100
+# Prompt tokens left for what is not known when the window is cut: standing
+# constraints, the state, the date and feedback.  _complete_history checks the
+# ones known by then with the Planner's own assembly.
+COMPLETE_WINDOW_RESERVE = 150
+# The summary starts once the history fills the first share of the window's room,
+# then leaves only the newest messages within the second share unsummarized.  The
+# gap is what lets a question asked before the next summary is saved still find
+# every message in the window or in the summary.
+SUMMARIZE_ABOVE = 0.7
+SUMMARY_KEEP = 0.3
+
+
+def _window_room(question: str = "", summary_texts: list[str] | None = None) -> int:
+    """Tokens the Planner's prompt has left for history."""
+    fixed = {
+        "system": build_planning_system_prompt(history_complete=True),
+        "question": question,
+        "history_summary": summary_texts or [],
+    }
+    return (
+        PLANNER.available_tokens - count_payload_tokens(fixed) - COMPLETE_WINDOW_RESERVE
+    )
+
+
+def _newest_that_fit(
+    messages: list, *, room: int, reply_chars: int, share: float = 1
+) -> list[dict]:
+    """The longest run of the newest messages within ``share`` of both limits.
+
+    The text itself stays within context_history_max_tokens; ``room`` counts each
+    message as the Planner's compression can leave it (JSON wrapper included, a
+    reply older than the latest exchange cut short).  User text is never cut.
+    """
+    max_text_tokens = runtime_settings().context_history_max_tokens * share
+    window: list[dict] = []
+    text_tokens = prompt_tokens = 0
+    for message in reversed(messages):
+        original = (message.content or "").strip()
+        reply = message.role == "assistant"
+        content = original[:reply_chars] if reply else original
+        shown = {
+            "id": message.id,
+            "role": message.role,
+            "content": content,
+            "content_truncated": len(content) < len(original),
+        }
+        smallest = shown
+        if reply and len(window) >= HISTORY_RECENT_MESSAGES:
+            smallest = {**shown, "content": content[:ASSISTANT_REPLY_CHARS]}
+        text_tokens += count_tokens(content)
+        prompt_tokens += count_payload_tokens(smallest) + 1  # the list's comma
+        if text_tokens > max_text_tokens or prompt_tokens > room * share:
+            break
+        window.append(shown)
+    return window[::-1]
+
+
+def _with_content(messages: list) -> list:
+    return [m for m in messages if (m.content or "").strip()]
+
+
+def build_complete_context(
+    messages: list, *, question: str, summary: dict
+) -> dict | None:
+    """#302: the history cut by tokens alone, or None when a message it leaves out
+    is not in ``summary`` either.
+
+    ``messages`` are the newest COMPLETE_WINDOW_FETCH ones: as many as that means
+    older ones may exist that nobody looked at.
+    """
+    all_fetched = len(messages) < COMPLETE_WINDOW_FETCH
+    messages = _with_content(messages)
+    room = _window_room(question, [item["text"] for item in summary.get("items", [])])
+    window: list[dict] = []
+    for reply_chars in (MAX_CONTEXT_MESSAGE_CHARS, COMPRESSED_ASSISTANT_CHARS):
+        window = _newest_that_fit(messages, room=room, reply_chars=reply_chars)
+        if len(window) == len(messages):
+            break
+    if messages and not window:
+        return None  # even the latest message does not fit; the summary is no stand-in
+    if len(window) == len(messages) and not all_fetched:
+        return None  # nothing here shows whether the summary reaches the older ones
+    summarized = complete_through(summary)
+    if any(m.id > summarized for m in messages[: len(messages) - len(window)]):
+        return None
+    return {
+        "version": "3.0",
+        "messages": window,
+        "history_complete": True,
+        "context_manifest": {
+            "version": "conversation-context/v3",
+            "limits": {
+                "max_tokens": runtime_settings().context_history_max_tokens,
+                "room_tokens": room,
+            },
+            "summarized_through": summarized,
+            "message_ids": [m["id"] for m in window],
+        },
+    }
+
+
+def summary_window_start(messages: list) -> int | None:
+    """#302: the oldest message the summary need not cover yet; None when the
+    history is still short enough to be sent whole."""
+    messages = _with_content(messages)
+    room = _window_room()
+
+    def newest(share: float) -> list[dict]:
+        return _newest_that_fit(
+            messages, room=room, reply_chars=COMPRESSED_ASSISTANT_CHARS, share=share
+        )
+
+    if len(newest(SUMMARIZE_ABOVE)) == len(messages):
+        return None
+    kept = newest(SUMMARY_KEEP)
+    return kept[0]["id"] if kept else messages[-1].id
 
 
 def build_conversation_context(

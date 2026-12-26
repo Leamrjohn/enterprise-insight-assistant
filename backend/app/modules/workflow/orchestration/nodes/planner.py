@@ -18,16 +18,22 @@ from app.modules.analysis.planner.assumptions import (
     time_blocker,
     with_assumed_period,
 )
-from app.modules.analysis.planner.capability import capability_cards, what_i_can_do
+from app.modules.analysis.planner.capability import (
+    NO_SOURCES,
+    asks_what_it_can_do,
+    capability_cards,
+    what_i_can_do,
+)
 from app.modules.analysis.planner.direct_reply import (
     FIGURE_FEEDBACK,
     NOT_LOOKED_UP,
     PLAIN_REPLIES,
-    states_a_figure,
+    states_a_finding,
 )
 from app.modules.analysis.planner.facts import CAUSAL_WORDS
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
+    PlannerDecision,
     enforce_explicit_document_evidence_contract,
 )
 from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
@@ -127,6 +133,23 @@ def _render_clarification(plan: dict) -> str:
     return "请补充" + "、".join(labels) + example_text + "。"
 
 
+def _unclear_part(state: WorkflowState, part: dict) -> dict:
+    """#305: what the user is told about the part the plan leaves out.
+
+    Code writes it all.  The answer quotes the part only in the asker's own words;
+    the report, which colleagues may read, never does.
+    """
+    labels = "、".join(_CLARIFICATION_SLOT_LABELS[s] for s in part["missing_slots"])
+    quoted = part["point"] in state["question"]
+    named = f"“{part['point']}”这一部分" if quoted else "问题里还有一部分"
+    return {
+        **part,
+        "message": f"问题里还有一部分没写清{labels}，这次没有回答。",
+        "next_step": f"请补充{labels}后再问这一部分。",
+        "ask": f"另外，{named}没写清{labels}，这次没有回答。请补充{labels}。",
+    }
+
+
 def _time_assumption(
     state: WorkflowState, plan: dict | None
 ) -> tuple[dict | None, str | None]:
@@ -166,10 +189,25 @@ def _capabilities(state: WorkflowState) -> list[dict]:
     )
 
 
+def _what_i_can_do(state: WorkflowState) -> str:
+    return what_i_can_do(
+        state["question"],
+        catalog=_data_catalog(state),
+        document_ids=state.get("document_ids"),
+    )
+
+
+def asks_capabilities(state: WorkflowState) -> bool:
+    """#305: a question code answers from what the task froze."""
+    return runtime_settings().direct_reply_check_enabled and asks_what_it_can_do(
+        state["question"]
+    )
+
+
 def _replan_figure_reply(
     state: WorkflowState, agent: Agent, context: dict, first: AgentOutput
 ) -> AgentOutput:
-    """W3-4: plan once more when a direct reply states a figure nobody looked up.
+    """W3-4: plan once more when a direct reply states a finding nobody looked up.
 
     Keeps ``first`` when there is no budget or the second pass fails;
     planner_terminal_node still replaces its reply then.
@@ -179,7 +217,7 @@ def _replan_figure_reply(
         plan.get("action") != "direct_response"
         or "feedback" in context
         or not runtime_settings().direct_reply_check_enabled
-        or not states_a_figure(plan.get("response_message"))
+        or not states_a_finding(plan.get("response_message"))
         # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
         or not retry_round_fits({"planner": 2}, 5_600)
     ):
@@ -282,12 +320,19 @@ def _planner_node(state: WorkflowState) -> NodeStep:
         result.plan, assumptions = _keep_assumed_period(result.plan, assumptions)
         if not state.get("semantic_review_enabled"):
             result.plan = _with_depth(state["question"], result.plan)
+        unclear = None
+        if result.plan.get("action") == "analyze":
+            if result.unclear:
+                unclear = _unclear_part(state, result.unclear)
+            elif state.get("routing_feedback") is not None:
+                unclear = state.get("unclear")
         update = {
             "plan": result.plan,
             # Kept apart from the plan: semantic review may rebuild the plan.
             "assumptions": assumptions,
             # Apart from the plan too: it goes into later prompts.
             **({"points": result.points} if result.points else {}),
+            **({"unclear": unclear} if unclear or state.get("unclear") else {}),
             "scope_fingerprint": build_scope_fingerprint(state, result.plan),
             "planner_result": {
                 "status": "ready",
@@ -337,12 +382,22 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
     assert plan, "skip_if=_semantic_review_off keeps this node from running"
     catalog = _snapshot_catalog(state)
     memory = planning_context(state)
+    unclear = state.get("unclear")
     service = SemanticReviewService()
     try:
         with model_node_scope("semantic_review"):
             reviewed_plan = service.review_plan(
                 question=state["question"],
-                proposed_plan=plan,
+                proposed_plan=(
+                    {
+                        **plan,
+                        "unclear_part": {
+                            key: unclear[key] for key in ("point", "missing_slots")
+                        },
+                    }
+                    if unclear
+                    else plan
+                ),
                 catalog=catalog,
                 # What the user said, never long-term memory: this is a check.
                 conversation_context=_with_today(memory.conversation_context),
@@ -413,6 +468,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
     followed, kept = _keep_assumed_period(reviewed_plan.model_dump(), assumed)
     update = {
         **({"assumptions": []} if assumed and not kept else {}),
+        **({"unclear": None} if unclear and followed["action"] != "analyze" else {}),
         "plan": _with_depth(state["question"], followed),
         # The points split the question as it was before the review changed it.
         **(
@@ -439,24 +495,30 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
 def _planner_terminal_node(state: WorkflowState) -> dict:
     """Return a deterministic terminal response for non-analysis Planner actions."""
     plan = state.get("plan") or {}
+    if asks_capabilities(state):
+        plan = PlannerDecision(
+            action="direct_response",
+            route=None,
+            reason="用户问能做什么，由系统按本次可用的来源回答。",
+            clarification_question=None,
+            response_message=_what_i_can_do(state) or NO_SOURCES,
+            resolved_question=None,
+        ).model_dump()
+        return {**_terminal(plan), "plan": plan}
     if runtime_settings().direct_reply_check_enabled:
         return _checked_terminal(state, plan)
     return _terminal(plan)
 
 
 def _checked_terminal(state: WorkflowState, plan: dict) -> dict:
-    """W3-4: every route ends here, so no figure without evidence gets past it."""
+    """W3-4: every route ends here, so no finding without evidence gets past it."""
     action = plan.get("action")
     if action not in ("direct_response", "scope_exit", "refuse"):
         return _terminal(plan)
-    figure = states_a_figure(plan.get("response_message"))
-    if action == "direct_response" and not figure:
+    finding = states_a_finding(plan.get("response_message"))
+    if action == "direct_response" and not finding:
         return _terminal(plan)
-    help_text = what_i_can_do(
-        state["question"],
-        catalog=_data_catalog(state),
-        document_ids=state.get("document_ids"),
-    )
+    help_text = _what_i_can_do(state)
     if action == "direct_response":
         plan = {
             **plan,
@@ -468,12 +530,12 @@ def _checked_terminal(state: WorkflowState, plan: dict) -> dict:
         # Tells this apart from a question the model chose to ask.
         update["terminal_result"]["direct_reply_replaced"] = True
         return {**update, "plan": plan}
-    if figure:
+    if finding:
         plan = {**plan, "response_message": PLAIN_REPLIES[action]}
     update = _terminal(plan)
     if help_text:
         update["final_answer"] += f"\n\n{help_text}"
-    return {**update, "plan": plan} if figure else update
+    return {**update, "plan": plan} if finding else update
 
 
 def _terminal(plan: dict) -> dict:

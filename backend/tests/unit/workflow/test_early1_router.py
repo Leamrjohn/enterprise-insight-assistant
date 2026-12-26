@@ -1,5 +1,6 @@
 """提前-1 at the router: one side failing does not fail the whole task."""
 
+import pytest
 from app.modules.reporting.composer import compose_report
 from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
 from app.modules.workflow.orchestration.nodes.smart_router import _smart_router_node
@@ -59,9 +60,16 @@ def test_empty_data_still_wins_over_a_failed_document_side():
     assert choose_next_action(state) == ("stop", "no_matching_records")
 
 
-def test_a_data_question_whose_result_proves_nothing_is_unanswered_not_failed():
-    """W2-1: ('华东', None) used to be a full answer; it must not become a crash."""
-    code = "invalid_result_shape"
+@pytest.mark.parametrize(
+    "code",
+    [
+        "invalid_result_shape",
+        "insufficient_schema",
+        "query_contract_missing",
+    ],
+)
+def test_a_data_question_without_enough_evidence_is_unanswered_not_failed(code):
+    """W2-1, #271: ('华东', None), a missing field: cannot answer, not a crash."""
     data = {"status": "insufficient_evidence", "error_code": code}
     state = {
         "plan": {"route": "data_only"},
@@ -86,3 +94,13 @@ def test_a_data_question_whose_result_proves_nothing_is_unanswered_not_failed():
         decision=decision, outcome=terminal["outcome"], report=report, data_result=data
     )
     assert answer is not None and answer["kind"] == "cannot_answer"
+
+
+def test_a_broken_data_query_still_fails_a_data_question():
+    code = "sql_generation_permanent_error"
+    state = {
+        "plan": {"route": "data_only"},
+        "data_result": {"status": "failed", "error_code": code},
+        "data_outcome": _outcome("failed", code),
+    }
+    assert choose_next_action(state) == ("stop", "data_failed")

@@ -64,10 +64,16 @@ _NO_ANSWER_OUTCOMES: dict[str, Outcome] = {
     "external_retry_budget_exhausted": "incomplete",
     "repeated_failure": "incomplete",
     "model_budget_exhausted": "incomplete",
+    "member_monthly_budget_exhausted": "incomplete",
+    "company_monthly_budget_exhausted": "incomplete",
+    "monthly_budget_exhausted": "incomplete",
     "task_deadline_exceeded": "incomplete",
     "task_attempts_exhausted": "incomplete",
     "step_interrupted_twice": "incomplete",
     "model_service_unavailable": "incomplete",
+    # The endings of workflow.lifecycle.budget_approval (#341).
+    "budget_approval_rejected": "incomplete",
+    "budget_approval_expired": "incomplete",
 }
 
 logger = logging.getLogger(__name__)

@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 RecoveryMode = Literal["retry_node", "rerun_downstream"]
+# The router wanted another round, but the task's budget could not pay for one.
+RETRY_BUDGET_INSUFFICIENT = "retry_budget_insufficient"
 
 
 class RecoveryDecision(BaseModel):
@@ -46,6 +48,9 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "assumptions",
     "suspected_data",
     "points",
+    # #305: not cleared for a new plan either: a replan looks elsewhere, but what the
+    # user left unsaid is still missing.  planner_node writes it on every pass.
+    "unclear",
     # W3-8: never invalidated: its attempt_id says whether it is this attempt's own.
     "data_watermark",
 )

@@ -138,6 +138,8 @@ function makeMockApi(overrides: Partial<ApiClient> = {}): ApiClient {
     sendMessage: vi.fn(),
     cancelTask: vi.fn(),
     retryTask: vi.fn(),
+    extendTaskBudget: vi.fn(),
+    declineTaskBudget: vi.fn(),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -771,5 +773,114 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
         expect(screen.getByRole("button", { name: "重新发起" })).toBeTruthy();
       });
     }
+  });
+
+  describe("a task that waits for budget (#341)", () => {
+    const waiting = makeTask({
+      status: "waiting_user",
+      stage: "waiting_user",
+      can_retry: false,
+      report: null,
+      assistant_content: "本次分析的预算已用完，目前查到的内容已保存。",
+      budget_wait: { can_extend: true, remaining: 2 },
+    });
+
+    function open(overrides: Partial<ApiClient>, role: "analyst" | "viewer" = "analyst", task = waiting) {
+      const api = makeMockApi({
+        messages: vi.fn().mockResolvedValue(makeMessages(1, waiting.id, "incomplete")),
+        task: vi.fn().mockResolvedValue(task),
+        ...overrides,
+      });
+      render(
+        <AssistantWorkspacePage
+          api={api}
+          user={makeUser(role)}
+          sources={sampleSources}
+          documents={sampleDocs}
+          conversations={[sampleConversations[0]]}
+          refreshConversations={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      return api;
+    }
+
+    it.each([
+      ["继续尝试", "extendTaskBudget"],
+      ["先看已有结果", "declineTaskBudget"],
+    ] as const)("%s queues the same task and polls it to its end", async (button, method) => {
+      const task = vi.fn().mockResolvedValueOnce(waiting).mockResolvedValue(makeTask());
+      const queued = makeTask({ status: "queued", stage: "queued", report: null, budget_wait: null });
+      const api = open({ task, [method]: vi.fn().mockResolvedValue(queued) });
+
+      const choice = await screen.findByRole("button", { name: button });
+      expect(screen.getAllByText("等你决定").length).toBeGreaterThan(0);
+      // It asks for no answer.
+      expect(screen.queryByText("请补充信息")).toBeNull();
+      expect(screen.queryByRole("button", { name: "补充并继续" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "重新发起" })).toBeNull();
+
+      vi.useFakeTimers();
+      await act(async () => {
+        choice.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(api[method]).toHaveBeenCalledWith(1, waiting.id);
+      expect(screen.queryByRole("button", { name: button })).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(POLL_BACKOFF_MS[0]);
+      });
+      expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
+    });
+
+    it("waits for an admin when more budget passes the member's cap, and goes on by itself", async () => {
+      const asked = {
+        ...waiting,
+        budget_wait: { can_extend: false, remaining: 2, approval_expires_at: "2026-12-27T00:00:00Z" },
+      };
+      const task = vi.fn().mockResolvedValueOnce(waiting).mockResolvedValueOnce(asked).mockResolvedValue(makeTask());
+      open({ task, extendTaskBudget: vi.fn().mockResolvedValue(asked) });
+      const more = await screen.findByRole("button", { name: "继续尝试" });
+
+      vi.useFakeTimers();
+      await act(async () => {
+        more.click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getAllByText("等待批准").length).toBeGreaterThan(0);
+      expect(screen.getByText(/已向公司管理员申请/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "继续尝试" })).toBeNull();
+      expect(screen.getByRole("button", { name: "先看已有结果" })).toBeTruthy();
+      const calls = task.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS - 1);
+      });
+      expect(task.mock.calls.length).toBe(calls);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(REVIEW_POLL_MS + 1);
+      });
+      expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
+    });
+
+    it("says why more budget is refused and keeps both choices", async () => {
+      open({
+        extendTaskBudget: vi.fn().mockRejectedValue(new ApiError(409, "你本月的模型额度不够再试一次。")),
+      });
+      await userEvent.click(await screen.findByRole("button", { name: "继续尝试" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("你本月的模型额度不够再试一次。");
+      expect(screen.getByRole("button", { name: "继续尝试" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "先看已有结果" })).toBeTruthy();
+    });
+
+    it("offers only the result when no more budget can be added, and nothing to a viewer", async () => {
+      const closed = { ...waiting, budget_wait: { can_extend: false, remaining: 0 } };
+      open({}, "analyst", closed);
+      expect(await screen.findByRole("button", { name: "先看已有结果" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "继续尝试" })).toBeNull();
+      cleanup();
+
+      open({}, "viewer");
+      expect((await screen.findAllByText("等你决定")).length).toBeGreaterThan(0);
+      expect(screen.queryByRole("button", { name: "先看已有结果" })).toBeNull();
+    });
   });
 });

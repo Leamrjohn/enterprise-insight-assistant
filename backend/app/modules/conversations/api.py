@@ -24,6 +24,7 @@ from app.modules.conversations.service import (
     get_conversation_service,
     get_conversation_task_service,
     get_conversations_service,
+    resume_waiting_task_service,
     retry_conversation_task_service,
     task_can_retry,
 )
@@ -32,6 +33,7 @@ from app.modules.organizations.access import (
     get_current_company_context,
     require_analysis_permission,
 )
+from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox import publish_analysis_task_event
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
@@ -146,6 +148,7 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         answer_result=result_data.get("answer_result"),
         unfinished_explanation=task.unfinished_explanation,
         can_retry=task_can_retry(task),
+        budget_wait=task.budget_wait,
         review=review,
         observability=_task_observability(db, task),
         created_at=task.created_at,
@@ -270,6 +273,97 @@ def cancel_conversation_task_endpoint(
         raise HTTPException(status_code=409, detail=str(exc))
     if task is None:
         raise HTTPException(status_code=404, detail="task not found")
+    return _conversation_task_out(db, task)
+
+
+# Which monthly cap has no room for one more budget segment.  The platform's is
+# not named: a company does not see it.
+_NO_ROOM = {
+    "member": "你本月的模型额度不够再试一次，请联系公司所有者调整额度。",
+    "company": "公司本月的模型额度不够再试一次，请联系公司所有者。",
+}
+
+
+@router.post(
+    "/conversations/{conversation_id}/tasks/{task_id}/extend-budget",
+    response_model=ConversationTaskOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def extend_task_budget_endpoint(
+    conversation_id: int,
+    task_id: int,
+    context: CurrentCompanyContext = Depends(require_analysis_permission),
+    db: Session = Depends(get_db),
+):
+    """W4-3 (#341): go on with a task that waits for budget, or ask an admin when
+    that takes more than the member's cap (``budget_wait.approval_expires_at``).
+
+    A later call may still be refused when others spend the month's rest first.
+    """
+    try:
+        resumed = resume_waiting_task_service(
+            db,
+            conversation_id=conversation_id,
+            task_id=task_id,
+            context=context,
+            extend=True,
+        )
+    except TaskAdmissionLimitError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="analysis task admission limit reached",
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except TaskCapacityAdmissionError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="analysis task capacity is unavailable",
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except ModelBudgetExceeded as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=_NO_ROOM.get(exc.layer, "本月的模型额度不够再试一次。"),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _resumed_out(db, resumed)
+
+
+@router.post(
+    "/conversations/{conversation_id}/tasks/{task_id}/decline-budget",
+    response_model=ConversationTaskOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def decline_task_budget_endpoint(
+    conversation_id: int,
+    task_id: int,
+    context: CurrentCompanyContext = Depends(require_analysis_permission),
+    db: Session = Depends(get_db),
+):
+    """W4-3 (#341): end a task that waits for budget with what it already has.
+
+    That may still pay for one call, the unfinished explanation.
+    """
+    try:
+        resumed = resume_waiting_task_service(
+            db,
+            conversation_id=conversation_id,
+            task_id=task_id,
+            context=context,
+            extend=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _resumed_out(db, resumed)
+
+
+def _resumed_out(db: Session, resumed) -> ConversationTaskOut:
+    if resumed is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    task, event_id = resumed
+    if event_id is not None:
+        publish_analysis_task_event(db, event_id=event_id)
     return _conversation_task_out(db, task)
 
 

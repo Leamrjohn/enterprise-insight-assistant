@@ -12,6 +12,7 @@ import logging
 from dataclasses import dataclass
 
 from app.core.celery_app import celery_app
+from app.core.config.snapshot import runtime_settings
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
@@ -19,9 +20,17 @@ from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.conversations.models import ConversationMessage
 from app.modules.conversations.repository import history_messages
 from app.modules.conversations.review_hold import held_in_conversation
-from app.modules.conversations.service import context_window_start
+from app.modules.conversations.service import (
+    context_window_start,
+    summary_window_start,
+)
 from app.modules.conversations.summarizer import OVER_BUDGET, Summarization, summarize
-from app.modules.conversations.summary import empty_summary, load_summary, save_summary
+from app.modules.conversations.summary import (
+    complete_through,
+    empty_summary,
+    load_summary,
+    save_summary,
+)
 from app.modules.conversations.summary_update import (
     apply_summary,
     messages_to_summarize,
@@ -79,7 +88,9 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     messages = [
         _Message(row.id, row.role, held.get(row.id, row.content)) for row in rows
     ]
-    start = context_window_start(messages)
+    # #302: ahead of the window, so the next question finds the summary ready.
+    ahead = runtime_settings().complete_history_window_enabled
+    start = (summary_window_start if ahead else context_window_start)(messages)
     if start is None:
         return "in_window"
     loaded = load_summary(db, record.conversation_id)
@@ -92,7 +103,12 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
     if not batch:
         return "up_to_date"
 
-    rewrite = loaded.summary.get("incremental_count", 0) >= REWRITE_EVERY
+    covered = loaded.summary.get("covered_through", 0)
+    unbroken = complete_through(loaded.summary) == covered
+    # An item was lost: only a rewrite from the messages can bring it back.
+    rewrite = loaded.summary.get("incremental_count", 0) >= REWRITE_EVERY or (
+        ahead and not unbroken
+    )
     with model_call_scope(
         db,
         task=record,
@@ -132,6 +148,8 @@ def run_summary(db: Session, task_id: int, gateway: ModelGateway) -> str:
         logger.warning("Task %s summary came back empty; kept the old one", record.id)
         return "empty_kept_old"
     summary["incremental_count"] = 0 if rewrite else base["incremental_count"] + 1
+    if ahead and (rewrite or unbroken) and not rejected and not result.malformed:
+        summary["complete_through"] = summary["covered_through"]
     saved = save_summary(
         db,
         conversation_id=record.conversation_id,

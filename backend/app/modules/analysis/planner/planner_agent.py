@@ -9,6 +9,7 @@ from app.core.exceptions import (
 )
 from app.db.errors import is_transient_database_error
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
+from app.modules.analysis.planner.planner_decision import PartialDecision
 from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.tool_protocol import Tool
 from app.modules.runtime.context.engine import ContextBudgetExceeded
@@ -140,9 +141,11 @@ class PlannerAgent(Agent):
                 error_code="planner_unexpected_error",
             )
 
+        unclear = decision.unclear if isinstance(decision, PartialDecision) else None
         return AgentOutput(
             success=True,
             plan=decision.model_dump(),
             points=[point.model_dump() for point in decision.points],
+            unclear=unclear.model_dump() if unclear else None,
             attempts={"model_attempts": self._planning_service.model_attempts},
         )

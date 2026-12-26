@@ -24,7 +24,9 @@ TASK_TRANSITIONS: dict[str, frozenset[str]] = {
     "failed": frozenset(),
     "cancelled": frozenset(),
     "needs_clarification": frozenset(),
-    "waiting_user": frozenset(),
+    # W4-3 (#341): only a task that waits for budget goes on, or wraps up; it is
+    # incomplete when its request for more is rejected or gets no answer.
+    "waiting_user": frozenset({"queued", "incomplete"}),
 }
 
 

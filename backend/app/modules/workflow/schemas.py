@@ -70,6 +70,16 @@ class UnfinishedExplanationOut(BaseModel):
     advice: str
 
 
+class BudgetWaitOut(BaseModel):
+    """W4-3 (#341): the choice a task that spent its budget waits for."""
+
+    can_extend: bool
+    remaining: int
+    # Set while an admin has not answered the request for more (a segment over
+    # the member's monthly cap).
+    approval_expires_at: datetime | None = None
+
+
 class ConversationTaskOut(BaseModel):
     """Stable task view used by the chat page while polling."""
 
@@ -95,6 +105,8 @@ class ConversationTaskOut(BaseModel):
     unfinished_explanation: UnfinishedExplanationOut | None = None
     # Issues #252, #257: whether retrying this task is allowed and useful.
     can_retry: bool = False
+    # W4-3 (#341): None unless the task waits for its user to add budget.
+    budget_wait: BudgetWaitOut | None = None
     review: ConversationTaskReviewOut | None = None
     observability: dict[str, Any] | None = None
     created_at: datetime | None

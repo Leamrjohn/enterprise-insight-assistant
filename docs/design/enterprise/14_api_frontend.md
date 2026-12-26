@@ -15,6 +15,7 @@
           API 同步写任务和 Outbox，再尝试发布（conversations/api.py:342）
 结果      前端定时轮询 GET …/tasks/{task_id}（App.tsx:116）
 操作      取消 POST …/cancel；重试 POST …/retry
+          预算用完后继续 POST …/extend-budget；直接看已有结果 POST …/decline-budget（#341，默认关）
 错误      core/exceptions.py 统一处理（main.py:61-66）
 ```
 
@@ -157,6 +158,8 @@ frontend/src/
 | `running` | 当前阶段 | 取消 |
 | `retrying` | 系统正在恢复（不是错误） | 取消 |
 | `needs_clarification` | 具体问题 | 直接回答 |
+| `waiting_user` 且 `budget_wait` 有值 | 本次预算已用完 | 继续尝试、先看已有结果 |
+| `waiting_user` 且 `budget_wait.approval_expires_at` 有值 | 等待批准追加预算 | 先看已有结果（撤回申请）；管理员可批准 |
 | `awaiting_review` | 等待审核 | 管理员可审核 |
 | `partial` | 报告 + **醒目的限制说明** | 重试、反馈 |
 | `completed` | 报告 | 反馈、复制 |
@@ -166,6 +169,16 @@ frontend/src/
 **`partial` 不能和 `completed` 长得一样：** 否则用户会把不完整结论当完整结论。
 
 **未完成说明（W4-4，`UNFINISHED_EXPLANATION_ENABLED`，默认关）：** 打开后，未完成、失败、取消的任务在详情接口多一个 `unfinished_explanation`，页面按“想做什么、做了什么、遇到什么、为什么停、建议”五部分显示。其中“做了什么、遇到什么、为什么停”始终由 `workflow/lifecycle/explanation.py` 按检查点里的状态码和登记过的停止原因选固定句子；新任务单独预留说明的调用与 token 额度（不挤占主链工作额度），在 Worker 收尾且剩余时间充足时由主模型概括“想做什么”并从代码候选里选“建议”，主模型超时或暂不可用时切备用模型，仍失败、预算不足、任务已超时、取消或无 Worker 结束的任务一律退回代码模板；说明不进对话历史。没有权限的来源和取数失败用同一句话；审核驳回或校验没过的结果不描述内容。新增停止原因时要在 `STOPS` 里登记，否则显示通用句。
+
+**追加预算的审批（#341，`TASK_BUDGET_APPROVAL_ENABLED`，默认关）：** “继续尝试”超过成员本月额度时不再直接拒绝，而是生成申请；公司额度不够时仍直接拒绝。申请记在等待中的任务里，编号就是审计事件（`workflow_events` 的 `budget_approval_*`）的编号，每次申请、批准、拒绝、过期、撤回都留一条，写明谁操作的。
+
+| 接口 | 谁能用 | 做什么 |
+|---|---|---|
+| `GET /budget-approvals` | 本公司管理员、所有者 | 待批的申请：申请人、任务号、金额、时间；不含问题内容和成员花费 |
+| `POST /budget-approvals/{id}/approve` | 同上 | 只对这一份预算跳过个人额度，任务按申请人的权限从检查点继续；公司和平台额度不够时 409，申请保留 |
+| `POST /budget-approvals/{id}/reject` | 同上 | 任务按“未完成”结束，不再调用模型 |
+
+管理员不能处理自己的申请（额度是所有者设的），所有者可以。24 小时没人处理，定时任务按“未完成”结束。
 
 ### 3.3 报告页
 

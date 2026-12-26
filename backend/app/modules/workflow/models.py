@@ -247,6 +247,29 @@ class AnalysisTask(Base):
         return explain_task(self)
 
     @property
+    def budget_wait(self) -> dict[str, Any] | None:
+        """W4-3 (#341): what the user may do with a task that waits for budget."""
+        from app.modules.runtime.model_governance import (
+            BUDGET_EXTENSION_KEY,
+            budget_extensions_left,
+        )
+
+        if self.status != "waiting_user" or BUDGET_EXTENSION_KEY not in (
+            self.result_data or {}
+        ):
+            return None
+        left = budget_extensions_left(self)
+        approval = (self.result_data or {})[BUDGET_EXTENSION_KEY].get("approval")
+        return {
+            "can_extend": get_settings().task_budget_extension_enabled
+            and left > 0
+            and approval is None,
+            "remaining": left,
+            # An admin's answer to a segment over the member's cap, until then.
+            "approval_expires_at": approval["expires_at"] if approval else None,
+        }
+
+    @property
     def answered_partially(self) -> bool:
         """A finished task with a partial answer: completed since decision 42 step
         2a-2, status partial before it."""

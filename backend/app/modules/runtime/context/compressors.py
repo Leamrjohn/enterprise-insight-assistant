@@ -18,6 +18,12 @@ HISTORY_RECENT_MESSAGES = 2
 ASSISTANT_REPLY_CHARS = 80
 
 
+def incomplete_history(context: dict, *, truncated: bool = True) -> dict:
+    """The same history without the promise that nothing is missing (#302)."""
+    rest = {k: v for k, v in context.items() if k != "history_complete"}
+    return {**rest, "history_truncated": truncated}
+
+
 def compress_history(conversation_context: Any) -> Any:
     """Shorten older assistant replies; never drop or cut what the user said.
 
@@ -42,11 +48,14 @@ def compress_history(conversation_context: Any) -> Any:
         else m
         for m in older
     ]
-    return {
+    compressed = {
         **conversation_context,
         "messages": [*shortened, *messages[-HISTORY_RECENT_MESSAGES:]],
-        "history_truncated": True,
     }
+    # #302: a shortened reply is marked on itself; no message has gone missing.
+    if not conversation_context.get("history_complete"):
+        compressed["history_truncated"] = True
+    return compressed
 
 
 def _is_long_reply(message: dict) -> bool:

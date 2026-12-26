@@ -27,6 +27,7 @@ def _fake_task(
         result_data=result_data,
         report=None,
         unfinished_explanation=None,
+        budget_wait=None,
         review_request=None,
         created_at=None,
         updated_at=None,

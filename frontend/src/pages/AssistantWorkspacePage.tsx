@@ -7,6 +7,7 @@ import {
   ReportView,
   TASK_STATUS_META,
   TaskStatusBadge,
+  budgetWaitLabel,
   isWaitingForUser,
 } from "../components/ReportPanel";
 import { navigate } from "../router";
@@ -35,6 +36,18 @@ const POLL_STOP_STATUSES = new Set([
   "needs_clarification",
   "waiting_user",
 ]);
+/** A person has to answer first: a reviewer, or an admin asked for more budget. */
+function waitsForApproval(task: Task): boolean {
+  return (
+    task.status === "awaiting_review" ||
+    Boolean(task.budget_wait?.approval_expires_at)
+  );
+}
+
+function pollingEnds(task: Task): boolean {
+  return POLL_STOP_STATUSES.has(task.status) && !waitsForApproval(task);
+}
+
 const CANCELLABLE_STATUSES = new Set(["queued", "running", "retrying"]);
 const RETRYABLE_STATUSES = new Set(["failed", "cancelled"]);
 
@@ -223,12 +236,12 @@ export function AssistantWorkspacePage({
     }
   }, [routeConversationId, conversations, conversation, draftMode, loadConversation]);
 
-  // Backoff polling (2s->4s->8s->10s; 30s for awaiting_review), retry up to 3 consecutive errors, visibility pause, 401 redirect.
+  // Backoff polling (2s->4s->8s->10s; 30s while a person has to approve), retry up to 3 consecutive errors, visibility pause, 401 redirect.
   const pollingConvId = conversation?.id ?? null;
   const pollingTaskId = task?.id ?? null;
   const pollingStatus = task?.status ?? null;
-  const pollingStopped =
-    !pollingStatus || POLL_STOP_STATUSES.has(pollingStatus);
+  const pollingStopped = !task || pollingEnds(task);
+  const pollingSlowly = task !== null && waitsForApproval(task);
 
   useEffect(() => {
     if (!pollingConvId || !pollingTaskId || pollingStopped || !pollingStatus) return;
@@ -236,7 +249,7 @@ export function AssistantWorkspacePage({
     let cancelled = false;
     let attemptIndex = 0;
     let consecutiveErrors = 0;
-    let currentStatus = pollingStatus;
+    let slowly = pollingSlowly;
     let timerId: number | null = null;
     let pollController: AbortController | null = null;
 
@@ -251,7 +264,7 @@ export function AssistantWorkspacePage({
       if (cancelled) return;
       if (document.visibilityState === "hidden") return;
       const delay =
-        currentStatus === "awaiting_review"
+        slowly
           ? REVIEW_POLL_MS
           : POLL_BACKOFF_MS[Math.min(attemptIndex, POLL_BACKOFF_MS.length - 1)];
       clearTimer();
@@ -288,9 +301,9 @@ export function AssistantWorkspacePage({
         consecutiveErrors = 0;
         setPollInterrupted(false);
         setError("");
-        currentStatus = latest.status;
+        slowly = waitsForApproval(latest);
         setTask(latest);
-        if (POLL_STOP_STATUSES.has(latest.status)) {
+        if (pollingEnds(latest)) {
           const freshMessages = await api.messages(
             pollingConvId,
             controller.signal,
@@ -305,7 +318,7 @@ export function AssistantWorkspacePage({
           setMessages(freshMessages);
           return;
         }
-        if (latest.status !== "awaiting_review") {
+        if (!slowly) {
           attemptIndex += 1;
         }
         scheduleNext();
@@ -346,6 +359,7 @@ export function AssistantWorkspacePage({
     pollingConvId,
     pollingTaskId,
     pollingStopped,
+    pollingSlowly,
     pollingStatus,
     pollRetryNonce,
     handlePossibleAuthError,
@@ -464,6 +478,29 @@ export function AssistantWorkspacePage({
     }
   }
 
+  async function handleBudgetChoice(
+    choose: ApiClient["extendTaskBudget"],
+  ) {
+    if (!canAnalyze || !conversation || !task) return;
+    setActionBusy(true);
+    setError("");
+    try {
+      const queued = await choose(conversation.id, task.id);
+      if (activeConvIdRef.current !== conversation.id) return;
+      setPollInterrupted(false);
+      setTask(queued);
+      setMessages(await api.messages(conversation.id));
+    } catch (reason) {
+      if (handlePossibleAuthError(reason)) return;
+      setError(errorMessage(reason));
+      // Another tab may have chosen already: show what the task does now.
+      const latest = await api.task(conversation.id, task.id).catch(() => null);
+      if (latest && activeTaskIdRef.current === latest.id) setTask(latest);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   function startNewConversation() {
     loadAbortRef.current?.abort();
     activeConvIdRef.current = null;
@@ -487,7 +524,8 @@ export function AssistantWorkspacePage({
           ? task.can_retry
           : RETRYABLE_STATUSES.has(task.status)),
     );
-  const needsClarification = isWaitingForUser(task?.status);
+  const budgetWait = task?.budget_wait;
+  const needsClarification = isWaitingForUser(task?.status) && !budgetWait;
   const clarificationPrompt =
     task?.assistant_content ||
     [...messages].reverse().find((m) => m.role === "assistant" && m.content)
@@ -614,13 +652,18 @@ export function AssistantWorkspacePage({
             <section className="v3-chat-meta-strip" aria-label="当前任务状态">
               <div>
                 <span>状态</span>
-                <TaskStatusBadge status={task.status} />
+                <TaskStatusBadge
+                  status={task.status}
+                  label={budgetWaitLabel(task)}
+                />
               </div>
               <div>
                 <span>当前阶段</span>
                 <strong>
-                  {TASK_STATUS_META[task.stage as keyof typeof TASK_STATUS_META]
-                    ?.label ?? task.stage}
+                  {budgetWaitLabel(task) ??
+                    TASK_STATUS_META[task.stage as keyof typeof TASK_STATUS_META]
+                      ?.label ??
+                    task.stage}
                 </strong>
               </div>
               <div>
@@ -677,6 +720,41 @@ export function AssistantWorkspacePage({
             <div className="v3-chat-clarify-box" role="status">
               <strong>系统需要你补充以下信息：</strong>
               <p>{clarificationPrompt}</p>
+            </div>
+          )}
+
+          {budgetWait && (
+            <div className="v3-chat-clarify-box" role="status">
+              <strong>本次分析的预算已用完，已查到的内容都保存了。</strong>
+              <p>
+                {budgetWait.approval_expires_at
+                  ? `再用一份预算会超过你本月的额度，已向公司管理员申请，${formatTime(budgetWait.approval_expires_at)} 前有效。获批后自动接着分析；没有获批，或到期没人处理，这次分析就按未完成结束，不再给出已有结果。想要已有结果，请现在选“先看已有结果”，申请会一起撤回。`
+                  : budgetWait.can_extend
+                  ? `可以再用一份预算继续尝试（还剩 ${budgetWait.remaining} 次机会），也可以先看已有结果。看了已有结果，这次分析就结束了。`
+                  : "现在不能再追加预算，可以先看已有结果。"}
+              </p>
+              {canAnalyze && (
+                <div style={{ display: "flex", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                  {budgetWait.can_extend && (
+                    <button
+                      type="button"
+                      className="v3-btn-primary"
+                      disabled={actionBusy}
+                      onClick={() => void handleBudgetChoice(api.extendTaskBudget)}
+                    >
+                      继续尝试
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="v3-btn-secondary"
+                    disabled={actionBusy}
+                    onClick={() => void handleBudgetChoice(api.declineTaskBudget)}
+                  >
+                    先看已有结果
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

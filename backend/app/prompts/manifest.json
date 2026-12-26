@@ -5,6 +5,12 @@
     "variables": [],
     "sha256": "21ef137caa20dce98a03e89e350c5233a1a27a33972a446a540512b08d97ca70"
   },
+  "planner.system_complete_history": {
+    "version": "1.0.0",
+    "file": "planner/system_complete_history.md",
+    "variables": [],
+    "sha256": "a77614859648de872318b4d5fc643d513c5a967077af34cd2dcdf4ad5d28d83c"
+  },
   "knowledge.answer_system": {
     "version": "1.0.0",
     "file": "knowledge/answer_system.md",
@@ -30,6 +36,18 @@
     "file": "knowledge/support_data_fact_option.md",
     "variables": [],
     "sha256": "cc28c937b11f876f6df897caa1d7f02e042d606a8481c42601ce5b3bf4adada1"
+  },
+  "knowledge.answer_points_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/answer_points_rule.md",
+    "variables": [],
+    "sha256": "956720d34a9c6f2f64f95b4ef04e0c233ac764561929c2794161f5bd70b02f6b"
+  },
+  "knowledge.support_points_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/support_points_rule.md",
+    "variables": [],
+    "sha256": "e1d52de7f19fa9f3082b1ee538b96d5290fab9f93440e91e24f5021d82a518fd"
   },
   "knowledge.number_rule": {
     "version": "1.0.0",

@@ -1,5 +1,6 @@
 import pytest
 from app.modules.reporting.schemas import FinalAnalysisReport
+from app.modules.runtime.model_governance import MONTHLY_STOP_CODES
 from app.modules.workflow.lifecycle.publication import decide_completion
 
 
@@ -211,7 +212,12 @@ def test_a_round_stopped_for_retry_budget_is_never_fully_published() -> None:
 
 @pytest.mark.parametrize(
     "reason",
-    ["model_budget_exhausted", "task_deadline_exceeded", "model_service_unavailable"],
+    [
+        "model_budget_exhausted",
+        *MONTHLY_STOP_CODES.values(),
+        "task_deadline_exceeded",
+        "model_service_unavailable",
+    ],
 )
 def test_a_stop_never_bypasses_the_gate_or_the_review_hold(reason) -> None:
     # W0-4: a result kept on a budget or time stop is checked like any other.

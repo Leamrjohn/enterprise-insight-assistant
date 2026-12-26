@@ -14,10 +14,12 @@ from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
 from app.modules.analysis.planner.planner_decision import (
+    PartialDecision,
     PlannerDecision,
     enforce_explicit_document_evidence_contract,
     route_over_points,
 )
+from app.modules.runtime.context.compressors import incomplete_history
 from app.modules.runtime.context.engine import (
     build_context,
     require_fit,
@@ -83,9 +85,19 @@ def _canonical_symmetric_month_scope(
     )
 
 
-def build_planning_system_prompt() -> str:
-    """Return the immutable policy for one structured planning decision."""
-    return get_prompt_registry().text("planner.system")
+def build_planning_system_prompt(history_complete: bool = False) -> str:
+    """Return the immutable policy for one structured planning decision.
+
+    #302: a complete history has its own text, without the rule about truncated
+    history and with one rule for what evaluation_scope may take from history.
+    """
+    return get_prompt_registry().text(
+        "planner.system_complete_history" if history_complete else "planner.system"
+    )
+
+
+def _history_complete(conversation_context: dict | None) -> bool:
+    return bool((conversation_context or {}).get("history_complete"))
 
 
 def _standing_constraints_note(conversation_context: dict | None) -> str:
@@ -111,6 +123,11 @@ def _conversation_state_note(conversation_context: dict | None) -> str:
     """
     if "conversation_state" not in (conversation_context or {}):
         return ""
+    not_truncated = (
+        ""
+        if _history_complete(conversation_context)
+        else "conversation_state 不是被截断的历史：即使 history_truncated 为 true，"
+    )
     return (
         "\nconversation_context.conversation_state 是本会话当前仍有效的结构化要求，"
         "由系统从用户原话中核对后记下：constraints 按维度记录用户的长期范围要求"
@@ -118,7 +135,7 @@ def _conversation_state_note(conversation_context: dict | None) -> str:
         "（用于理解“这个区域”等指代）。除非用户本轮明确改变，否则它们继续有效，"
         "constraints 的每一项都必须写进 resolved_question 和 evaluation_scope；"
         "例如 constraints 里 region 为 include 华东，resolved_question 就要写明华东区。"
-        "\nconversation_state 不是被截断的历史：即使 history_truncated 为 true，"
+        f"\n{not_truncated}"
         "constraints 里的期间、区域、客户类型等也算用户已经明确给出，不要因此追问。"
         "period 为 include 2025年 而问题没给月份时，按2025年全年分析，"
         "resolved_question 写明2025年全年。问题里的“这个区域”“我负责的这类客户”等指代"
@@ -161,7 +178,9 @@ def _period_note(conversation_context: dict | None) -> str:
     )
 
 
-def _history_summary_block(history_summary: list[str] | None) -> str:
+def _history_summary_block(
+    history_summary: list[str] | None, conversation_context: dict | None
+) -> str:
     """Only with a summary (C9c), so every other prompt stays as it was.
 
     C9e: the summary may resolve a reference to an early turn, but never adds
@@ -169,6 +188,12 @@ def _history_summary_block(history_summary: list[str] | None) -> str:
     """
     if not history_summary:
         return ""
+    if _history_complete(conversation_context):
+        no_need_to_ask = "不要因为 messages 里找不到就追问。"
+        standing = "conversation_state.constraints 和 standing_constraints。"
+    else:
+        no_need_to_ask = "不要因为 history_truncated 为 true 或历史里找不到就追问。"
+        standing = "conversation_state.constraints。"
     return (
         "\n<history_summary>\n"
         f"{inside_tag('history_summary', json.dumps(history_summary, ensure_ascii=False))}\n</history_summary>"
@@ -177,10 +202,10 @@ def _history_summary_block(history_summary: list[str] | None) -> str:
         "与 conversation_context 或本轮问题冲突时，以后两者为准。"
         "\n问题里的“最开始问的那个区域”“最早说的那个客户”“开头那个指标”等指代，"
         "按 history_summary 中对应的内容解析，并写进 resolved_question 和 "
-        "evaluation_scope；不要因为 history_truncated 为 true 或历史里找不到就追问。"
+        f"evaluation_scope；{no_need_to_ask}"
         "\nhistory_summary 记的是过去的问答，不是长期范围要求：本轮问题没有指代它时，"
         "不得把其中的区域、客户、产品、期间等带进 resolved_question 或 "
-        "evaluation_scope；长期有效的范围只看 conversation_state.constraints。"
+        f"evaluation_scope；长期有效的范围只看 {standing}"
     )
 
 
@@ -202,11 +227,27 @@ def _capability_block(capabilities: list[dict] | None) -> str:
         "\n本轮在九个字段之外再加第十个字段 points，把问题拆成要回答的点，格式为"
         '[{"point":"2025年8月华东区销售额","sources":["data"]}]。'
         "一件事一个点，最多 5 个，每个不超过 80 字，只写要什么，不写怎么查；"
+        "时间和对象写全，单独读一个点也能看懂；"
         "只问一件事就写一个点。sources 写回答这个点必须查的来源，"
         "只能用 data、knowledge，可以两个都写；问变化的原因时两个都要。"
         "需要的来源没有卡片时照实写，不要换成别的来源。"
         "route 要包含所有点的来源。action 不是 analyze 时 points 写 []。"
     )
+
+
+# #305: added after either prompt with PARTIAL_CLARIFICATION_ENABLED only.
+UNCLEAR_PART_NOTE = (
+    "\n本轮再多加一个字段 unclear，平时写 null。问题里有几件事，其中一部分条件齐全、"
+    "另一部分缺少必要条件时，不要选 needs_clarification：action 用 analyze，"
+    "resolved_question、intent、evaluation_scope（以及要求写的 points）只写条件齐全的部分，"
+    "缺条件的部分写进 unclear，格式为"
+    '{"point":"费用是多少","missing_slots":["time_range"]}。'
+    "point 从 question 里逐字抄下缺条件的那一段，不超过 80 字；有几处就抄最主要的一处。"
+    "missing_slots 的取值和 clarification 相同，最多三个，几处缺的都写上。"
+    "没有写进 resolved_question 的部分必须写进 unclear，不能悄悄略去。"
+    "历史里已经给出的条件不算缺。整个问题都缺条件时仍选 needs_clarification，"
+    "unclear 写 null；action 不是 analyze 时 unclear 也写 null。"
+)
 
 
 def build_planning_user_prompt(
@@ -245,7 +286,7 @@ def build_planning_user_prompt(
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"
-        f"{_history_summary_block(history_summary)}"
+        f"{_history_summary_block(history_summary, conversation_context)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"
         f"{inside_tag('planner_memory', memory_json)}\n</planner_memory>"
@@ -319,7 +360,9 @@ def planner_context(
     build = build_context(
         PLANNER,
         {
-            "system": build_planning_system_prompt(),
+            "system": build_planning_system_prompt(
+                _history_complete(inputs.conversation_context)
+            ),
             "question": question,
             **{
                 _SECTIONS[name]: value
@@ -347,6 +390,20 @@ def planner_context(
         # The cards are an extra: they go before any history or memory is cut.
         logger.info("Capability cards left out", extra={"context_tokens": build.tokens})
         return planner_context(question, inputs._replace(capabilities=None))
+    if (
+        inputs.conversation_context
+        and _history_complete(inputs.conversation_context)
+        and inputs.history_summary
+        and "history_summary" not in build.payload
+    ):
+        # #302: without the summary the messages it covered are missing after all.
+        return planner_context(
+            question,
+            inputs._replace(
+                history_summary=None,
+                conversation_context=incomplete_history(inputs.conversation_context),
+            ),
+        )
     payload = require_fit(build)
     return PlannerInputs(
         **{name: payload.get(value) for name, value in _SECTIONS.items()}
@@ -446,7 +503,7 @@ def build_planning_repair_prompt(
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"
-        f"{_history_summary_block(history_summary)}"
+        f"{_history_summary_block(history_summary, conversation_context)}"
         f"{_core_memory_block(core_memory)}"
         "\n<planner_memory>\n"
         f"{inside_tag('planner_memory', memory_json)}\n</planner_memory>"
@@ -478,11 +535,17 @@ class PlanningService:
     def gateway(self) -> ModelGateway:
         return self._gateway
 
-    def prepare(self, question: str, **context) -> tuple[str, ContextManifest | None]:
-        """T11e: the user prompt and manifest decide() sends, or ContextBudgetExceeded."""
+    def prepare(
+        self, question: str, **context
+    ) -> tuple[str, str, ContextManifest | None]:
+        """T11e: the system and user prompts and the manifest decide() sends, or
+        ContextBudgetExceeded."""
         given = PlannerInputs(*(context.get(name) for name in PlannerInputs._fields))
-        _inputs, manifest, prompt = self._prepare(question, given)
-        return prompt, manifest
+        inputs, manifest, prompt = self._prepare(question, given)
+        system_prompt = build_planning_system_prompt(
+            _history_complete(inputs.conversation_context)
+        )
+        return system_prompt, prompt, manifest
 
     def _prepare(
         self, question: str, given: "PlannerInputs"
@@ -528,6 +591,16 @@ class PlanningService:
             core_memory,
             capabilities,
         ) = inputs
+        system_prompt = build_planning_system_prompt(
+            _history_complete(conversation_context)
+        )
+
+        # shortcut: not in prepare(): the tool route's submit_plan has no such field;
+        # add it there when that route leaves its allowlist.
+        partial = runtime_settings().partial_clarification_enabled
+        decision_type = PartialDecision if partial else PlannerDecision
+        note = UNCLEAR_PART_NOTE if partial else ""
+        prompt += note
 
         last_failure: ValidationError | RetryableModelError | None = None
         last_raw_output = ""
@@ -544,7 +617,7 @@ class PlanningService:
             try:
                 self.model_attempts += 1
                 declare_sections(
-                    system=build_planning_system_prompt(),
+                    system=system_prompt,
                     question=question,
                     history=(
                         json.dumps(conversation_context, ensure_ascii=False)
@@ -588,7 +661,7 @@ class PlanningService:
                 with model_context_scope(manifest):
                     raw_output = self._gateway.chat(
                         prompt=prompt,
-                        system_prompt=build_planning_system_prompt(),
+                        system_prompt=system_prompt,
                         json_mode=True,
                     )
             except RetryableModelError as error:
@@ -604,7 +677,7 @@ class PlanningService:
                 raise
 
             try:
-                decision = PlannerDecision.model_validate_json(raw_output)
+                decision = decision_type.model_validate_json(raw_output)
                 return finalize_decision(
                     question, decision, points_asked=bool(capabilities)
                 )
@@ -632,6 +705,7 @@ class PlanningService:
                     core_memory=core_memory,
                     capabilities=capabilities,
                 )
+                prompt += note
 
         if isinstance(last_failure, RetryableModelError):
             raise last_failure

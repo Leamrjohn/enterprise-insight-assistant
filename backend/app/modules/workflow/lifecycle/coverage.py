@@ -28,9 +28,11 @@ class TaskCoveragePoint(Base):
     found but did not make it there.  No rows means coverage was not computed,
     never that everything was covered.
 
-    Each source is looked up once for the whole question.  When it serves several
+    A source is looked up once for the whole question.  When it serves several
     points, "point_not_checked" says that nobody knows which of them it answered:
-    with "evidence", only that the source gave some.
+    with "evidence", only that the source gave some.  Documents looked up point by
+    point (#299) say so instead; "point_not_answered" means that nothing the report
+    keeps from them answers this one.
     """
 
     __tablename__ = "task_coverage_points"
@@ -118,6 +120,28 @@ def coverage_points(
     return points
 
 
+def _points_in_report(
+    knowledge: dict, report: FinalAnalysisReport | None
+) -> dict[int, bool] | None:
+    """#299: whether each point's sentences are still in the report with a citation;
+    None when the documents were not looked up point by point, or nobody could tell."""
+    by_point = (knowledge.get("attempts") or {}).get("points")
+    if by_point is None or report is None:
+        return None
+    stated = [
+        (item.statement, set(item.citation_chunk_ids))
+        for item in [*report.document_findings, *report.hypotheses]
+    ]
+    return {
+        point["position"]: any(
+            sentence["text"] in text and cited & set(sentence["chunk_ids"])
+            for sentence in point["sentences"]
+            for text, cited in stated
+        )
+        for point in by_point
+    }
+
+
 def coverage_by_point(
     *,
     question: str,
@@ -134,6 +158,7 @@ def coverage_by_point(
         return whole
     found = {row["source"]: (row["status"], row["reason_code"]) for row in whole}
     claims = Counter(source for point in points for source in set(point["sources"]))
+    answered = _points_in_report(workflow_result.get("knowledge_result") or {}, report)
     # Looked up for the question though no point named it: it may serve any of them.
     unclaimed = [source for source in found if source not in claims]
     rows = []
@@ -145,7 +170,10 @@ def coverage_by_point(
                 if status == "confirmed_none":
                     status, reason_code = "insufficient", "point_not_checked"
                 elif status == "evidence":
-                    reason_code = reason_code or "point_not_checked"
+                    if source != "knowledge" or answered is None:
+                        reason_code = reason_code or "point_not_checked"
+                    elif not answered.get(position):
+                        status, reason_code = "insufficient", "point_not_answered"
             rows.append(
                 {
                     "position": position,
@@ -193,6 +221,28 @@ def with_coverage_limitations(
         and not stated & _SOURCE_LIMITATIONS[point["source"]]
     ]
     return report.model_copy(update={"limitations": [*report.limitations, *missing]})
+
+
+def with_unanswered_points(
+    report: FinalAnalysisReport, workflow_result: dict[str, Any]
+) -> FinalAnalysisReport:
+    """#299: documents that answer only some of the points are not a full answer.
+    Never the point's own words, for the reason with_coverage_opening gives."""
+    knowledge = workflow_result.get("knowledge_result") or {}
+    if _points_in_report(knowledge, report) is None:
+        return report
+    rows = coverage_by_point(
+        question="", workflow_result=workflow_result, report=report
+    )
+    count = sum(row["reason_code"] == "point_not_answered" for row in rows)
+    if not count:
+        return report
+    gap = Limitation(
+        code="point_not_answered",
+        message=f"问题里有 {count} 个要点没有在公司资料里找到依据，这次没有回答。",
+        next_step="补充相关资料，或把没有答到的部分单独再问一次。",
+    )
+    return report.model_copy(update={"limitations": [*report.limitations, gap]})
 
 
 def with_coverage_opening(

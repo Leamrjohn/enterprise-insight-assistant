@@ -38,6 +38,7 @@ from app.modules.runtime.model_governance import (
     ModelCallCancelled,
     model_call_scope,
     model_context_scope,
+    segment_after_attempt,
 )
 from app.modules.runtime.prompts import get_prompt_registry, inside_tag
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
@@ -118,6 +119,24 @@ STOPS: dict[str, tuple[str, str]] = {
         _MORE_EVIDENCE,
     ),
     "model_budget_exhausted": ("本次分析的模型用量已用完，所以停止。", _NARROWER),
+    "member_monthly_budget_exhausted": (
+        "你本月的模型额度不够继续分析，所以停止。",
+        "请联系公司所有者调整额度，或等下个月再提问。",
+    ),
+    "company_monthly_budget_exhausted": (
+        "公司本月的模型额度不够继续分析，所以停止。",
+        "请联系公司所有者，或等下个月再提问。",
+    ),
+    # Whose is not said: a company does not see the platform's usage.
+    "monthly_budget_exhausted": (
+        "本月的模型额度不够继续分析，所以停止。",
+        "请联系管理员，或等下个月再提问。",
+    ),
+    "budget_approval_rejected": ("追加预算的申请没有获批，所以停止。", _NARROWER),
+    "budget_approval_expired": (
+        "追加预算的申请到期没有人处理，所以停止。",
+        "请联系公司管理员后重新提问，或缩小问题范围。",
+    ),
     "task_deadline_exceeded": _OUT_OF_TIME,
     "TaskDeadlineExceeded": _OUT_OF_TIME,
     "task_attempts_exhausted": _NO_ATTEMPTS,
@@ -466,7 +485,9 @@ def build_task_unfinished_explanation(
     if remaining_wall_seconds is None:
         try:
             spent = (
-                execution_wall_seconds(db, task_id=task.id)
+                execution_wall_seconds(
+                    db, task_id=task.id, after_attempt_id=segment_after_attempt(budget)
+                )
                 if hasattr(db, "query")
                 else 0.0
             )
