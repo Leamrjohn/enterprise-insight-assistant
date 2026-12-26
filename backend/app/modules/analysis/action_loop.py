@@ -594,13 +594,14 @@ class _ActionLoopSession:
             self.held_direct is None
             and args.action == "direct_response"
             and runtime_settings().direct_reply_check_enabled
-            and states_a_finding(args.response_message)
+            and states_a_finding(args.response_message, self._question)
         ):
             # Once: a second one is accepted, and planner_terminal_node replaces it.
             self.held_direct = args
             return ToolReply(
                 {
-                    "error": "直接回复里不能写数字或经营结论。"
+                    "error": "直接回复里不能写数字或经营结论，"
+                    "对业务问题只答“是的”“没有”也算。"
                     + (
                         "已经查到证据，请用 finish_analysis 提交。"
                         if self.evidence or self.retrieved

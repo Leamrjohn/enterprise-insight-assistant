@@ -217,7 +217,7 @@ def _replan_figure_reply(
         plan.get("action") != "direct_response"
         or "feedback" in context
         or not runtime_settings().direct_reply_check_enabled
-        or not states_a_finding(plan.get("response_message"))
+        or not states_a_finding(plan.get("response_message"), state["question"])
         # One plan and one repair; tokens as _TOKENS_PER_CALL in smart_router.
         or not retry_round_fits({"planner": 2}, 5_600)
     ):
@@ -515,7 +515,7 @@ def _checked_terminal(state: WorkflowState, plan: dict) -> dict:
     action = plan.get("action")
     if action not in ("direct_response", "scope_exit", "refuse"):
         return _terminal(plan)
-    finding = states_a_finding(plan.get("response_message"))
+    finding = states_a_finding(plan.get("response_message"), state["question"])
     if action == "direct_response" and not finding:
         return _terminal(plan)
     help_text = _what_i_can_do(state)

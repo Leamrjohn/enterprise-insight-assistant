@@ -3,8 +3,9 @@ since nothing was looked up for it.
 
 Code decides, without a model: whatever still reads as an amount once dates,
 codes and fixed phrases are taken out, and the usual ways to state a trend or a
-ranking.  shortcut: a bare "是的" to a question that states one passes; telling
-those apart needs a model's judgment.
+ranking.  A bare "是的" or "没有" says what the question says, so it needs evidence
+too unless the question is about the assistant.  shortcut: "你能确认这是坏账吗" counts
+as about the assistant; telling those apart needs a model's judgment.
 """
 
 import re
@@ -48,12 +49,29 @@ _CLAUSE_END = re.compile(r"[，,。！!？?；;\n“”\"「」]")
 _ASKS_OR_OFFERS = re.compile(
     r"什么|哪|谁|多少|怎么|如何|为何|是否|有没有|吗|帮|可以(?!看[到出]|发现|说)"
 )
+# A whole clause that only says yes or no: 是的, 没有, 没有下降.
+_YES_OR_NO = re.compile(
+    r"(?:是的?|对的?|没错|(?:确实|的确)(?:如此|是)?|是这样的?|应该是的?|不是的?|不对|有的?|会的"
+    rf"|(?:并?没有?|并?未|有)(?:明显|出现)?{_TREND}?)[呀啊呢哦]?"
+)
+_QUESTION_CLAUSE = re.compile(r"[^，,。！!；;\n？?]+[？?]?")
+# Any question mark: 没有 to 有哪些客户逾期？ is a conclusion too.
+_ASKS_YES_OR_NO = re.compile(r"吗|是否|是不是|有没有|对不对|[对是]吧|没有?$|[？?]$")
+# What the assistant is or can do, how to ask, what a word means; not 你能看出华东下降了吗.
+_ABOUT_US = re.compile(
+    rf"^(?!.*(?:(?:在|持续|是否|有没有){_TREND}|(?:{_TREND}|[涨跌降])了)(?:吗|没有?)?[？?]?$).*?"
+    r"(?:(?:[你您]们?|系统|助手|机器人|这里)(?:都|也|还)?(?:能|会|可以|支持|是(?!说)|有|叫|在|记)"
+    r"|^\s*(?:请问)?(?:还|也)?(?:能不能|能否|可不可以|能|可以|支持)"
+    r"(?:帮|查|看(?![出到])|问|分析|对比|比较|统计)"
+    r"|说清|提问|是指|指的是)"
+)
 
 # Trusted execution feedback for the second planning pass.
 FIGURE_FEEDBACK = {
     "direct_reply_figure": {
         "rule": (
-            "上一次选了 direct_response，但 response_message 里写了数字或经营结论，"
+            "上一次选了 direct_response，但 response_message 里写了数字或经营结论"
+            "（对业务问题只答“是的”“没有”也算），"
             "而这次没有查过任何数据或资料。回答需要经营数据或公司资料时选 analyze；缺少必要条件时选 "
             "needs_clarification；只是问候、说明能力或用法时仍选 direct_response，"
             "但 response_message 不写任何数字和经营结论。"
@@ -82,8 +100,21 @@ def states_a_figure(reply: str | None) -> bool:
     return False
 
 
-def states_a_finding(reply: str | None) -> bool:
-    """A figure, or a trend or ranking stated without one."""
+def answers_yes_or_no(reply: str | None, question: str) -> bool:
+    """#305: a bare yes or no to a question that is not about the assistant."""
+    return any(
+        _YES_OR_NO.fullmatch(clause.strip())
+        for clause in _CLAUSE_END.split(reply or "")
+    ) and any(
+        _ASKS_YES_OR_NO.search(clause) and not _ABOUT_US.search(clause)
+        for clause in _QUESTION_CLAUSE.findall(question)
+    )
+
+
+def states_a_finding(reply: str | None, question: str = "") -> bool:
+    """A figure, trend or ranking, or a yes or no to a business ``question``."""
+    if answers_yes_or_no(reply, question):
+        return True
     return states_a_figure(reply) or any(
         _CONCLUSION.search(clause.strip()) and not _ASKS_OR_OFFERS.search(clause)
         for clause in _CLAUSE_END.split(reply or "")
