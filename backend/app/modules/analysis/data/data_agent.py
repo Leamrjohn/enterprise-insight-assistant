@@ -49,8 +49,9 @@ class _ColumnRepair:
     first_attempt: int
 
 
-# Refusals the same SQL always gets again, whatever contract comes with it: the tool
-# reads only the SQL.  A timeout or an outage may pass next time.
+# Refusals the same SQL gets again, whatever contract comes with it: the tool is given
+# only the SQL, and its catalog and data source are fixed for the task.  A timeout or
+# an outage may pass next time.
 _SAME_SQL_SAME_REFUSAL = frozenset(
     {"sql_validation_error", "sql_semantic_error", "sql_statement_rejected"}
 )

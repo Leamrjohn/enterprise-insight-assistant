@@ -75,3 +75,5 @@ def test_a_wrong_statement_is_rewritten_not_replayed(orders_table, sql) -> None:
     assert output.repairable is True
     assert output.model_feedback
     assert output.error_code not in RETRYABLE_DATA_CODES
+    # #318: so a rewrite that repeats this SQL need not run.
+    assert _query(sql) == output

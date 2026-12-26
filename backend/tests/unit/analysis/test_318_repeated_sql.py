@@ -6,7 +6,8 @@ import pytest
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.data.data_agent import DataAgent
 from app.modules.analysis.data.sql_candidate import SQLCandidate
-from app.modules.analysis.tool_protocol import ToolOutput
+from app.modules.analysis.data.sql_tool import SQLTool
+from app.modules.analysis.tool_protocol import ToolInput, ToolOutput
 from tests.unit.analysis.test_agents import FakeSQLGenerator, FakeSQLTool
 
 SQL = "SELECT o.total_amount FROM sales_orders AS o"
@@ -51,6 +52,28 @@ def test_the_same_refused_sql_runs_once(code) -> None:
             {"code": "sql_repeated", "reason": "被拒", "metric_ref": None, "sql": SQL}
         ],
     }
+
+
+def test_the_real_tool_refuses_the_same_sql_the_same_way(monkeypatch) -> None:
+    """Refused by the validator, before any connection is opened."""
+    sql = "SELECT u.email FROM users AS u"
+    tool, ran = SQLTool(), []
+    refusals = [tool.execute(ToolInput({"sql": sql})) for _ in range(2)]
+    assert refusals[0] == refusals[1]
+    assert refusals[0].error_code == "sql_validation_error"
+
+    execute = tool.execute
+    monkeypatch.setattr(tool, "execute", lambda i: ran.append(i) or execute(i))
+    generator = FakeSQLGenerator(outcomes=[_candidate(sql)] * 2)
+    output = DataAgent(sql_generator=generator, sql_tool=tool).run(
+        AgentInput(question="q", user_id=1)
+    )
+
+    assert len(ran) == 1
+    assert (output.error, output.error_code) == (
+        refusals[0].error,
+        "sql_validation_error",
+    )
 
 
 @pytest.mark.parametrize("code", ["sql_statement_timeout", "mcp_transport_unavailable"])
