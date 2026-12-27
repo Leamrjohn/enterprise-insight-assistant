@@ -1,11 +1,14 @@
 """W3-5: the plan's period also decides which document versions are valid, and an
 assumed period survives a replan.  All behind PLAN_PERIOD_ENABLED."""
 
+import json
 from datetime import date
 from types import SimpleNamespace
 
 import pytest
+from app.core.gateway.base import ToolCall, ToolChatResponse
 from app.core.settings import get_settings
+from app.modules.analysis import action_loop
 from app.modules.analysis.agent_protocol import AgentOutput
 from app.modules.analysis.planner.assumptions import (
     assumed_quarter,
@@ -17,12 +20,13 @@ from app.modules.analysis.planner.planning import (
     build_planning_repair_prompt,
     build_planning_user_prompt,
 )
-from app.modules.analysis.tool_protocol import ToolOutput
+from app.modules.analysis.tool_protocol import ToolOutput, Toolset
 from app.modules.knowledge.rag.validity import (
     ValidityWindow,
     business_today,
     resolve_validity_window,
 )
+from app.modules.knowledge.tool_agent import KNOWLEDGE_TOOL_SPECS
 from app.modules.reporting.semantic_review_service import (
     _REVIEW_TODAY_NOTE,
     SemanticReviewService,
@@ -31,6 +35,7 @@ from app.modules.workflow.lifecycle.recovery import recovery_decision_for_node
 from app.modules.workflow.orchestration.nodes import knowledge, planner, smart_router
 from pydantic import ValidationError
 from tests.unit.workflow.test_assume_time_node import ANALYZE, CLARIFY
+from tests.unit.workflow.test_p2a_action_loop import _FakeTool
 
 TODAY = date(2026, 12, 24)
 EVERY = ValidityWindow(date.min, TODAY)
@@ -324,3 +329,114 @@ def test_plan_review_reads_today_only_when_given(monkeypatch):
     note = _REVIEW_TODAY_NOTE.format(today="2026-12-24")
     assert dated["system_prompt"] == plain["system_prompt"] + note
     assert dated["payload"] == plain["payload"]
+
+
+# --- #309: the action loop has no plan; its model states the period per search
+
+
+def _loop_searches(monkeypatch, enabled, question, searches):
+    """The model's request, its tool replies and what rag_search was really asked."""
+    settings = get_settings().model_copy(update={"plan_period_enabled": enabled})
+    monkeypatch.setattr(action_loop, "runtime_settings", lambda: settings)
+    monkeypatch.setattr(action_loop, "business_today", lambda: TODAY)
+    calls = [
+        ToolChatResponse(
+            None, (ToolCall(f"c{i}", "search_documents", json.dumps(arguments)),)
+        )
+        for i, arguments in enumerate(searches)
+    ]
+    end = {"reason": "查不到"}
+    calls.append(
+        ToolChatResponse(
+            None, (ToolCall("end", "report_insufficient", json.dumps(end)),)
+        )
+    )
+    requests: list[dict] = []
+
+    class Gateway:
+        def chat_with_tools(self, messages, tools, *, tool_choice="auto"):
+            requests.append({"system": messages[0]["content"], "tools": tools})
+            return calls.pop(0)
+
+        def count_tokens(self, text):
+            return len(text)
+
+    rag = _FakeTool(
+        "rag_search", lambda _p: ToolOutput(success=True, data={"evidences": []})
+    )
+    outcome = action_loop.ActionLoopAgent(
+        tools=Toolset.of(rag),
+        gateway=Gateway(),  # type: ignore[arg-type]
+        sleep=lambda _s: None,
+    ).run(
+        question=question,
+        user_id=7,
+        company_id=3,
+        document_ids=[8],
+        document_titles=[],
+        semantic_review_enabled=False,
+    )
+    [offered] = [
+        tool
+        for tool in requests[0]["tools"]
+        if tool["function"]["name"] == "search_documents"
+    ]
+    return requests[0]["system"], offered, outcome.telemetry["trace"], rag.calls
+
+
+def test_with_the_switch_off_the_loop_reads_the_question_as_before(monkeypatch):
+    system, offered, trace, asked = _loop_searches(
+        monkeypatch,
+        False,
+        "2024年6月的退货规定是什么？",
+        [{"query": "退货"}, {"query": "退货 审批", "period": "2025-08"}],
+    )
+    assert offered == KNOWLEDGE_TOOL_SPECS[0].to_openai()
+    assert "business_today" not in system
+    # A period is not part of the tool the model was given.
+    assert trace[1]["error_code"] == "tool_arguments_invalid"
+    assert [call["validity_window"] for call in asked] == [["2024-06-01", "2024-06-30"]]
+
+
+@pytest.mark.parametrize(
+    ("question", "stated", "window"),
+    [
+        # Said two turns ago: July 2025.  The question alone would mean today.
+        ("那 8 月的退货规定呢？", {"period": "2025-08"}, ["2025-08-01", "2025-08-31"]),
+        ("退货规定是什么？", {}, ["2026-12-24", "2026-12-24"]),
+        ("退货规定是什么？", {"period": None}, ["2026-12-24", "2026-12-24"]),
+        ("退货规定是什么？", {"period": "当时"}, ["0001-01-01", "2026-12-24"]),
+        # The question names another year: every version, whatever the model wrote.
+        ("按2024年的制度，8月超标几单？", {"period": "2025-08"}, EVERY.to_parameter()),
+        ("2024年6月的退货规定是什么？", {}, EVERY.to_parameter()),
+    ],
+)
+def test_the_loop_searches_the_period_its_model_states(
+    monkeypatch, question, stated, window
+):
+    system, offered, _trace, [asked] = _loop_searches(
+        monkeypatch, True, question, [{"query": "退货", **stated}]
+    )
+    assert "period" in offered["function"]["parameters"]["properties"]
+    assert "是 2026-12-24" in system and "只能写成：2025、2025-Q3" in system
+    assert asked["validity_window"] == window
+    # What the model may not choose stays what code set.
+    assert (asked["company_id"], asked["document_ids"]) == (3, [8])
+
+
+def test_the_same_words_may_be_searched_again_only_in_another_window(monkeypatch):
+    _system, _offered, trace, asked = _loop_searches(
+        monkeypatch,
+        True,
+        "退货规定改了什么？",
+        [
+            {"query": "退货", "period": "2025-08"},
+            {"query": "退货", "period": "2024-08"},
+            {"query": "退货", "period": "2025-08 to 2025-08"},
+        ],
+    )
+    assert [call["validity_window"][0] for call in asked] == [
+        "2025-08-01",
+        "2024-08-01",
+    ]
+    assert trace[2]["error_code"] == "search_repeated"
