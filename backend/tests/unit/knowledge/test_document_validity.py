@@ -5,6 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.db.session import set_tenant_scope
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
@@ -20,7 +21,10 @@ from app.modules.knowledge.rag.validity import (
     resolve_validity_window,
 )
 from app.modules.knowledge.tool import RAGTool
+from app.modules.knowledge.tool_agent import ToolCallingKnowledgeAgent
 from app.modules.organizations.models import Company
+from app.modules.reporting import asked_period as asked_period_module
+from app.modules.reporting.reviewer_agent import ReviewerAgent
 
 TODAY = date(2026, 11, 2)
 TRAPS = (
@@ -298,3 +302,112 @@ def test_prompt_shows_validity_only_when_registered():
     assert "valid_from" not in first
     assert 'valid_from="2025-01-01" valid_to="至今"' in second
     assert 'applies_to="华东区域"' in second
+
+
+def test_knowledge_agents_preserve_effective_dates_for_reviewer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        asked_period_module, "business_today", lambda: date(2026, 12, 27)
+    )
+    doc = next(
+        d
+        for d in json.loads(TRAPS.read_text(encoding="utf-8"))["documents"]
+        if d["key"] == "travel-v1"
+    )
+    evidence = {
+        "chunk_id": 11,
+        "document_id": 5,
+        "content": doc["content"],
+        "score": 0.9,
+        "effective_from": doc["effective_from"],
+        "effective_to": doc["effective_to"],
+    }
+
+    class _StaticRag(Tool):
+        name = "rag_search"
+        description = "returns one dated chunk"
+
+        def execute(self, input: ToolInput) -> ToolOutput:
+            return ToolOutput(
+                success=True,
+                data={
+                    "status": "ready",
+                    "evidences": [evidence],
+                    "system_prompt": "s",
+                    "user_prompt": "u",
+                    "allowed_chunk_ids": [11],
+                },
+            )
+
+    class _FixedGateway(ModelGateway):
+        def chat(
+            self,
+            prompt: str,
+            system_prompt: str | None = None,
+            *,
+            json_mode: bool = False,
+        ) -> str:
+            return json.dumps(
+                {
+                    "answer": "2024年6月时，员工出差住宿费报销上限为每晚450元。",
+                    "citations": [{"chunk_id": 11, "quote": "每晚450元"}],
+                },
+                ensure_ascii=False,
+            )
+
+        def chat_with_tools(self, messages, tools, **_kwargs):
+            return ToolChatResponse(
+                text=None,
+                tool_calls=(
+                    ToolCall(
+                        id="call_1",
+                        name="submit_answer",
+                        arguments=json.dumps(
+                            {
+                                "answer": "2024年6月时，员工出差住宿费报销上限为每晚450元。",
+                                "citations": [{"chunk_id": 11}],
+                            },
+                            ensure_ascii=False,
+                        ),
+                    ),
+                ),
+            )
+
+        def count_tokens(self, text: str) -> int:
+            return len(text)
+
+    asked = "2024年6月时，出差住宿费每晚报销上限是多少？"
+    for agent in (
+        KnowledgeAgent(rag_tool=_StaticRag(), gateway=_FixedGateway()),
+        ToolCallingKnowledgeAgent(rag_tool=_StaticRag(), gateway=_FixedGateway()),
+    ):
+        knowledge_output = agent.run(
+            AgentInput(question=asked, user_id=1, context={"company_id": 1})
+        )
+        assert knowledge_output.evidence[0]["effective_from"] == "2023-01-01"
+        assert knowledge_output.evidence[0]["effective_to"] == "2024-12-31"
+
+        review_output = ReviewerAgent(
+            citation_validator=lambda *_args, **_kwargs: (True, [])
+        ).run(
+            AgentInput(
+                question=asked,
+                user_id=1,
+                context={
+                    "asked_question": asked,
+                    "plan": {
+                        "route": "knowledge_only",
+                        "intent": {"kind": "document_question"},
+                    },
+                    "data_result": {"status": "not_run", "evidence": []},
+                    "knowledge_result": {
+                        "status": "ready",
+                        "answer": knowledge_output.answer,
+                        "evidences": knowledge_output.evidence,
+                    },
+                },
+            )
+        )
+        assert review_output.evidence[0]["answer_validation"]["numbers_valid"] is True
+        assert "450元" in (review_output.answer or "")

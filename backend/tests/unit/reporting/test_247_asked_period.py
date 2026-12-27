@@ -4,8 +4,13 @@ Only as a whole, only in the user's own words, and only when a query covered exa
 that period or a cited passage names that month.  It vouches for no other number.
 """
 
+import json
+from datetime import date
+from pathlib import Path
+
 import pytest
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
+from app.modules.reporting import asked_period as asked_period_module
 from app.modules.reporting.asked_period import queried_period
 from app.modules.reporting.numeric_validation import numbers_backed_by, validate_numbers
 from app.modules.reporting.reviewer_agent import ReviewerAgent
@@ -400,3 +405,439 @@ def test_the_node_hands_over_what_the_user_typed(
     )
     assert seen[0].question == "2025年3月销售额是多少？"
     assert seen[0].context["asked_question"] == "上月销售额是多少？"
+
+
+_TRAPS_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "fixtures"
+    / "evaluation_retrieval"
+    / "version_traps_v1.json"
+)
+_N5_TODAY = date(2026, 12, 27)
+
+
+def _trap_docs() -> dict[str, dict]:
+    payload = json.loads(_TRAPS_PATH.read_text(encoding="utf-8"))
+    return {doc["key"]: doc for doc in payload["documents"]}
+
+
+def _dated_evidence(
+    content: str, effective_from: object, effective_to: object
+) -> list[dict]:
+    return [
+        {
+            "chunk_id": 1,
+            "content": content,
+            "effective_from": effective_from,
+            "effective_to": effective_to,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("doc_key", "asked", "answer"),
+    [
+        (
+            "travel-v1",
+            "根据公司资料，2024年6月时，非一线城市出差住宿费每晚报销上限是多少？",
+            "2024年6月时，非一线城市出差住宿费每晚报销上限为450元。",
+        ),
+        (
+            "discount-v1",
+            "根据公司资料，2024年10月时，区域销售经理最高能批多少折扣？",
+            "根据2024版销售折扣权限规定（自2024年1月起执行），区域销售经理可批准的最高折扣为12%，超过部分须报销售总监。因此2024年10月时，区域销售经理最高能批准12%的折扣。",
+        ),
+        (
+            "credit-v1",
+            "2024年5月时，单一客户信用额度超过多少需要财务总监审批？",
+            "2024年5月时，单一客户信用额度超过200万元须由财务总监审批。",
+        ),
+        (
+            "return-v1",
+            "2024年6月时，客户收货后多少天内可以申请退货？",
+            "2024年6月时，客户可在收货后30天内申请退货。",
+        ),
+        (
+            "safety-stock-v1",
+            "2024年6月时，A类物料安全库存天数是多少？",
+            "2024年6月时，A类物料安全库存天数为30天。",
+        ),
+        (
+            "supplier-v1",
+            "2024年7月时，新供应商综合评分达到多少分才能准入？",
+            "2024年7月时，新供应商综合评分达到70分方可准入。",
+        ),
+        (
+            "invoice-v1",
+            "2024年3月时，交付后几个工作日内要开发票？",
+            "2024年3月时，订单交付后须在7个工作日内开具发票。",
+        ),
+        (
+            "complaint-v1",
+            "2024年6月时，高严重度客诉要在多长时间内响应？",
+            "2024年6月时，高严重度客诉须在48小时内响应。",
+        ),
+    ],
+)
+def test_n5_version_trap_v1_documents_pass_when_validity_covers_month(
+    monkeypatch: pytest.MonkeyPatch,
+    doc_key: str,
+    asked: str,
+    answer: str,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    doc = _trap_docs()[doc_key]
+    evidences = _dated_evidence(
+        doc["content"], doc["effective_from"], doc["effective_to"]
+    )
+    assert validate_numbers(
+        answer, None, knowledge_evidences=evidences, asked=asked
+    ) == (True, [])
+
+
+def test_n5_duration_three_months_and_yearless_since_do_not_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    for content in (
+        "自2025年1月1日起执行，3个月内受理工单31张",
+        "自2025年1月1日起执行，连续三个月受理工单31张",
+        "7月起受理工单31张",
+        "金额2000元，受理工单31张",
+    ):
+        assert validate_numbers(
+            "2025年10月受理工单31张",
+            None,
+            knowledge_evidences=_dated_evidence(content, "2025-01-01", None),
+            asked="2025年10月受理工单多少张？",
+        ) == (True, [])
+
+
+def test_n5_known_limit_passage_without_any_period_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Known limit: when a cited passage states no period at all and its validity
+    # covers the asked month, numeric validation cannot tell whether the figure
+    # actually belongs to that month; semantic review must catch mismatches.
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    assert validate_numbers(
+        "2025年10月受理工单31张",
+        None,
+        knowledge_evidences=_dated_evidence("受理工单31张", "2025-01-01", None),
+        asked="2025年10月受理工单多少张？",
+    ) == (True, [])
+
+
+@pytest.mark.parametrize(
+    ("asked", "answer", "effective_from", "effective_to"),
+    [
+        # Half-month validity coverage
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2024-06-15", "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2024-01-01", "2024-06-15"),
+        # Whole year half-covered
+        ("2024年报销上限是多少？", "2024年每晚450元", "2024-01-01", "2024-06-30"),
+        ("2024年报销上限是多少？", "2024年每晚450元", "2024-07-01", "2024-12-31"),
+        # Future month with open-ended or explicit future effective_to (capped at today)
+        ("2028年6月报销上限是多少？", "2028年6月每晚450元", "2025-01-01", None),
+        ("2026年12月报销上限是多少？", "2026年12月每晚450元", "2025-01-01", None),
+        ("2028年6月报销上限是多少？", "2028年6月每晚450元", "2025-01-01", "2030-12-31"),
+        # Wrong year / wrong month / finer granularity / deadline
+        ("2024年6月报销上限是多少？", "2023年6月每晚450元", "2023-01-01", "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年7月每晚450元", "2023-01-01", "2024-12-31"),
+        (
+            "2024年6月报销上限是多少？",
+            "截至2024年6月每晚450元",
+            "2023-01-01",
+            "2024-12-31",
+        ),
+        # Invalid types or invalid dates
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", None, "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "", "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", 20240101, "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2024-02-30", "2024-12-31"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2023-01-01", ""),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2023-01-01", 20241231),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2023-01-01", "2024-13-01"),
+        ("2024年6月报销上限是多少？", "2024年6月每晚450元", "2025-01-01", "2024-01-01"),
+    ],
+)
+def test_n5_invalid_or_partial_validity_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    answer: str,
+    effective_from: object,
+    effective_to: object,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    valid, errors = validate_numbers(
+        answer,
+        None,
+        knowledge_evidences=_dated_evidence(
+            "员工出差住宿费报销上限为每晚450元。", effective_from, effective_to
+        ),
+        asked=asked,
+    )
+    assert valid is False
+    assert errors
+
+
+def test_n5_missing_top_level_keys_do_not_fall_back_to_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    asked = "2024年6月报销上限是多少？"
+    answer = "2024年6月每晚450元"
+    for evidence in (
+        {
+            "chunk_id": 1,
+            "content": "员工出差住宿费报销上限为每晚450元。",
+            "source": {"effective_from": "2023-01-01", "effective_to": "2024-12-31"},
+        },
+        {
+            "chunk_id": 1,
+            "content": "员工出差住宿费报销上限为每晚450元。",
+            "effective_from": "2023-01-01",
+        },
+        {
+            "chunk_id": 1,
+            "content": "员工出差住宿费报销上限为每晚450元。",
+            "effective_to": "2024-12-31",
+        },
+    ):
+        assert (
+            validate_numbers(answer, None, knowledge_evidences=[evidence], asked=asked)[
+                0
+            ]
+            is False
+        )
+
+
+def test_n5_requires_all_evidences_to_cover_the_asked_period(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    docs = _trap_docs()
+    v1 = {
+        "chunk_id": 1,
+        "content": docs["travel-v1"]["content"],
+        "effective_from": docs["travel-v1"]["effective_from"],
+        "effective_to": docs["travel-v1"]["effective_to"],
+    }
+    v2 = {
+        "chunk_id": 2,
+        "content": docs["travel-v2"]["content"],
+        "effective_from": docs["travel-v2"]["effective_from"],
+        "effective_to": docs["travel-v2"]["effective_to"],
+    }
+    undated = {
+        "chunk_id": 3,
+        "content": "员工出差住宿费报销上限为每晚700元。",
+        "effective_from": None,
+        "effective_to": None,
+    }
+    asked = "2024年6月时，出差住宿费每晚报销上限是多少？"
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为450元", None, knowledge_evidences=[v1], asked=asked
+        )[0]
+        is True
+    )
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为520元", None, knowledge_evidences=[v1, v2], asked=asked
+        )[0]
+        is False
+    )
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为700元",
+            None,
+            knowledge_evidences=[v1, undated],
+            asked=asked,
+        )[0]
+        is False
+    )
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为450元",
+            None,
+            knowledge_evidences=[v1, v2],
+            asked=asked,
+        )[0]
+        is False
+    )
+    # No cited document at all
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为450元", None, knowledge_evidences=[], asked=asked
+        )[0]
+        is False
+    )
+
+
+def test_n5_does_not_vouch_when_data_result_has_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    data = _data(_sql(_between("2024-03-01", "2024-04-01")), 1200)
+    evidences = _dated_evidence("标准说明内容。", "2024-01-01", "2024-12-31")
+    assert (
+        validate_numbers(
+            "2024年6月销售额1200元",
+            data,
+            knowledge_evidences=evidences,
+            asked="2024年6月销售额是多少？",
+        )[0]
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "asked", "answer"),
+    [
+        ("2024年销售额1200万", "2025年3月销售额是多少？", "2025年3月销售额1200万"),
+        (
+            "库存简报-2025-07｜受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("7月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("七月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "第三季度受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("上半年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("下半年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("Q3受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025/07受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025/7受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025.7受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025.07受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("去年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("今年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("前年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("本年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("上年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("上月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("本月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("7 月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("七 月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "第 3 季度受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "3 季度受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("2025Q3受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("25Q3受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025H1受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("H1受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "2024财年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "FY2024受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "2024 全年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "二〇二四年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("202507受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "20250731受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "2025 / 7受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("当月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("当年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("７月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+    ],
+)
+def test_n5_passage_naming_another_period_does_not_vouch(
+    monkeypatch: pytest.MonkeyPatch, content: str, asked: str, answer: str
+) -> None:
+    # Known limit of _OTHER: abbreviated forms like "24年" or "上周" are not caught.
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    assert (
+        validate_numbers(
+            answer,
+            None,
+            knowledge_evidences=_dated_evidence(content, "2024-01-01", None),
+            asked=asked,
+        )[0]
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    ("content", "asked", "answer"),
+    [
+        (
+            "流体系统组件003由供应商A生产。",
+            "流体系统组件028退了多少款？",
+            "现有资料没有组件028的记录。",
+        ),
+        (
+            "流体系统组件 053 累计退货3次。",
+            "流体系统组件028退了多少款？",
+            "现有资料没有组件028的记录。",
+        ),
+        (
+            "产品流体系统组件078整改期限15天。",
+            "流体系统组件028退了多少款？",
+            "现有资料没有组件028的记录。",
+        ),
+        ("本月无额外指标。", "销量多少？", "销量28。"),
+        ("本月无额外指标。", "华东区情况？", "华东区28。"),
+        ("本月无额外指标。", "数量是多少？", "28。"),
+    ],
+)
+def test_n5_unbacked_codes_and_bare_numbers_stay_refused(
+    content: str, asked: str, answer: str
+) -> None:
+    assert (
+        validate_numbers(
+            answer, None, knowledge_evidences=_cited(content), asked=asked
+        )[0]
+        is False
+    )
+
+
+def test_n5_model_computed_difference_stays_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
+    assert (
+        validate_numbers(
+            "2024年6月每晚上限450元，比新版低70元。",
+            None,
+            knowledge_evidences=_dated_evidence(
+                "本制度自2023年1月1日起执行。员工出差住宿费报销上限为每晚450元。",
+                "2023-01-01",
+                "2024-12-31",
+            ),
+            asked="2024年6月每晚报销上限是多少？",
+        )[0]
+        is False
+    )

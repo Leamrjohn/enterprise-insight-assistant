@@ -411,7 +411,13 @@ def validate_numbers(
     checked = _check_numbers(text, data_result, documents)
     if checked[0] or not asked:
         return checked
-    text, documents = without_asked_periods(text, asked, data_result, documents)
+    text, documents = without_asked_periods(
+        text,
+        asked,
+        data_result,
+        documents,
+        knowledge_evidences=knowledge_evidences,
+    )
     return _check_numbers(text, data_result, documents)
 
 

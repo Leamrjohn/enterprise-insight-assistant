@@ -587,6 +587,10 @@ class KnowledgeAgent(Agent):
             }
             if "rerank_score" in evidence:
                 cited_evidence["rerank_score"] = evidence["rerank_score"]
+            if "effective_from" in evidence:
+                cited_evidence["effective_from"] = evidence["effective_from"]
+            if "effective_to" in evidence:
+                cited_evidence["effective_to"] = evidence["effective_to"]
             if "source" in evidence:
                 cited_evidence["source"] = evidence["source"]
             cited_evidences.append(cited_evidence)
