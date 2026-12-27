@@ -300,13 +300,19 @@ def chunk_text_with_passages(
     if max_chars <= 0:
         raise ValueError("passage bound is invalid")
     paragraphs = split_paragraphs(content)
+    if pages is not None:
+        if len(pages) != len(paragraphs):
+            raise ValueError("page count must match paragraph count")
+        if any(page is not None and page <= 0 for page in pages):
+            raise ValueError("page numbers must be positive")
     if any(paragraph.startswith("# ") for paragraph in paragraphs):
         document_name = ""
+    resolved_pages = pages if pages is not None else [None] * len(paragraphs)
     return [
         chunk
         for section in _title_sections(paragraphs)
         for chunk in _section_passages(
-            section, max_chars, document_name, pages or [None] * len(paragraphs)
+            section, max_chars, document_name, resolved_pages
         )
     ]
 

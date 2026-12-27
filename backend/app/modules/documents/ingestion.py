@@ -84,7 +84,7 @@ def _title_from_name(document: Documents) -> str:
     name = " ".join(strip_invisible_chars(document.name).split())
     extension = document.file_type or ""
     if extension and name.lower().endswith(extension.lower()):
-        name = name[: -len(extension)]
+        name = name[: -len(extension)].strip()
     return name
 
 

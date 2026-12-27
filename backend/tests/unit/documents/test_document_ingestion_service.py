@@ -165,6 +165,106 @@ def test_later_pdf_pages_are_found_by_a_word_only_in_the_document_name(
     ]
 
 
+def test_pdf_page_number_reaches_rag_tool_and_report_citations(
+    db_session: Session, test_user: User, tmp_path, monkeypatch
+) -> None:
+    from app.modules.analysis.agent_protocol import AgentInput
+    from app.modules.analysis.tool_protocol import ToolInput
+    from app.modules.knowledge import tool as rag_module
+    from app.modules.knowledge.agent import KnowledgeAgent
+    from app.modules.knowledge.schemas import RetrievalBrief
+    from app.modules.reporting.composer import compose_report
+
+    class FakeEmbedder:
+        def embed(self, _text: str) -> list[float]:
+            return [0.1] * 384
+
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    class FakeReranker:
+        def score(self, _question: str, passages: list[str]) -> list[float]:
+            return [0.9 if "304" in passage else 0.1 for passage in passages]
+
+    def savepoint_session() -> Session:
+        return Session(
+            bind=db_session.connection(), join_transaction_mode="create_savepoint"
+        )
+
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbedder
+    )
+    monkeypatch.setattr(rag_module, "LocalEmbeddingProvider", FakeEmbedder)
+    monkeypatch.setattr(rag_module, "SessionLocal", savepoint_session)
+
+    document = _create_pending_document(db_session, test_user, "pdf-cite")
+    document.name = "差旅费报销管理办法.pdf"
+    document.file_path = "policy-cite.pdf"
+    document.file_type = ".pdf"
+    db_session.commit()
+    _write_pages(
+        tmp_path / "policy-cite.pdf", ["Travel allowance", None, "Tier three 304"]
+    )
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
+    )
+
+    found = rag_module.RAGTool(reranker=FakeReranker()).execute(
+        ToolInput(
+            parameters={
+                "question": "差旅三类标准是多少",
+                "company_id": document.company_id,
+                "document_ids": [document.id],
+            }
+        )
+    )
+    assert found.success and found.data["status"] == "ready"
+    evidences = found.data["evidences"]
+    assert len(evidences) == 1
+    assert evidences[0]["page_number"] == 3
+    assert evidences[0]["source"]["page_number"] == 3
+    assert evidences[0]["source"]["document_name"] == "差旅费报销管理办法.pdf"
+
+    # Both the direct action-loop path (raw evidences) and KnowledgeAgent keep source.page_number.
+    cited = (
+        KnowledgeAgent(support_check=False)
+        ._cited_output(
+            input=AgentInput(question="差旅三类标准是多少", user_id=1, context={}),
+            gateway=None,
+            answer="三类标准为304。",
+            cited_chunk_ids=[evidences[0]["chunk_id"]],
+            evidences=evidences,
+            validity_window=[],
+            brief=RetrievalBrief(question="差旅三类标准是多少"),
+            attempts={},
+        )
+        .evidence
+    )
+    for route, route_evidences in (("hybrid", evidences), ("knowledge_only", cited)):
+        report = compose_report(
+            route=route,
+            data_result={
+                "status": "ready" if route == "hybrid" else "not_run",
+                "evidence": [{"purpose": "查询", "columns": ["c"], "rows": [[1]]}]
+                if route == "hybrid"
+                else [],
+            },
+            knowledge_result={
+                "status": "ready",
+                "answer": "三类标准为304。",
+                "evidences": route_evidences,
+            },
+        )
+        assert report.document_citations[0].source is not None
+        assert report.document_citations[0].source.page_number == 3
+        assert (
+            report.document_citations[0].source.document_name
+            == "差旅费报销管理办法.pdf"
+        )
+
+
 def test_passage_records_fall_back_when_a_document_has_only_a_heading() -> None:
     fallback = [ChunkText(content="# 只有标题", paragraph_start=1, paragraph_end=1)]
 

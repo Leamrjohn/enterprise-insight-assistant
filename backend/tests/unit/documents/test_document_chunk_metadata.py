@@ -132,6 +132,12 @@ def test_document_name_stands_in_for_a_missing_title_only() -> None:
     assert len(chunks) > 2
     assert all(chunk.content.startswith("差旅费报销管理办法\n") for chunk in chunks)
 
+    # Subheadings without an H1 keep the document name as the top-level title.
+    subheaded = "## 住宿标准\n\n每晚 500 元。"
+    assert chunk_text_with_passages(subheaded, document_name="差旅制度") == [
+        ChunkText("差旅制度｜住宿标准\n每晚 500 元。", 2, 2)
+    ]
+
     # A title anywhere, even after a preamble, leaves the result unchanged.
     titled = "前言内容。\n\n# 差旅制度\n\n住宿标准每晚 500 元。"
     assert chunk_text_with_passages(
@@ -148,6 +154,12 @@ def test_a_passage_never_spans_two_pages() -> None:
         ChunkText("HT-001\n合同 HT-001 第一页\n第一页末", 1, 2, 1),
         ChunkText("HT-001\n第三页", 3, 3, 3),
     ]
+
+
+@pytest.mark.parametrize("bad_pages", [[], [1], [1, 2, 3], [0, 1], [-1, 1]])
+def test_passage_chunking_rejects_mismatched_or_non_positive_pages(bad_pages) -> None:
+    with pytest.raises(ValueError):
+        chunk_text_with_passages("第一段\n\n第二段", pages=bad_pages)
 
 
 def test_empty_text_has_no_passages_and_the_strategy_is_registered() -> None:

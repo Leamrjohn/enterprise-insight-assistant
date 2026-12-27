@@ -30,6 +30,9 @@ it("names the cited document, and falls back to its id in older reports", () => 
     "差旅制度.md · 第 2 版 · 有效期 2025-01-01 至今",
   );
   expect(
+    citationSource({ ...citation, source: { ...source, page_number: 3 } }),
+  ).toBe("差旅制度.md · 第 2 版 · 第 3 页 · 有效期 2025-01-01 至今");
+  expect(
     citationSource({ ...citation, source: { ...source, effective_to: "2025-12-31" } }),
   ).toContain("至 2025-12-31");
   // A replaced version may have an end date and no start date.
