@@ -1,3 +1,4 @@
+import pytest
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
@@ -134,3 +135,42 @@ def test_front_matter_with_text_does_not_swallow_the_first_real_document() -> No
     answer = next(chunk for chunk in chunks if "销售额" in chunk.content)
     assert "2024年1月事实包" in answer.content
     assert "资料汇编" not in answer.content
+
+
+def test_chunk_file_strips_utf8_bom_so_markdown_titles_work(tmp_path) -> None:
+    source = tmp_path / "policy.md"
+    source.write_bytes("\ufeff# 差旅制度\n\n住宿标准每晚 500 元。".encode())
+
+    chunks = chunk_file(source, include_metadata=True)
+    assert chunks == [ChunkText("# 差旅制度\n\n住宿标准每晚 500 元。", 1, 2)]
+
+    passages = chunk_text_with_passages("\n\n".join(chunk.content for chunk in chunks))
+    assert passages[0].content == "差旅制度\n住宿标准每晚 500 元。"
+
+
+@pytest.mark.parametrize(
+    ("raw_bytes", "exc_type"),
+    [
+        ("新制度正文".encode("gbk"), UnicodeDecodeError),
+        (b"hello\x00world", ValueError),
+        (b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n", ValueError),
+    ],
+)
+def test_chunk_file_rejects_unreadable_text_content(
+    tmp_path, raw_bytes: bytes, exc_type: type[Exception]
+) -> None:
+    source = tmp_path / "bad.txt"
+    source.write_bytes(raw_bytes)
+
+    with pytest.raises(exc_type):
+        chunk_file(source, include_metadata=True)
+
+
+def test_chunk_file_accepts_layout_control_characters(tmp_path) -> None:
+    source = tmp_path / "report.txt"
+    text = "第一页\t金额\n\n\f第二页\v换行\x1b[0m"
+    source.write_bytes(text.encode())
+
+    chunks = chunk_file(source)
+
+    assert chunks == ["第一页\t金额\n\n第二页\v换行\x1b[0m"]
