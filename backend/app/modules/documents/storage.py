@@ -13,6 +13,7 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import Settings
+from app.core.text import strip_invisible_chars
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,7 +33,7 @@ def _validate_document_name(
     if not original_name:
         raise InvalidDocumentNameError("Original name cannot be None")
     normalized_name = original_name.replace("\\", "/")
-    safe_name = normalized_name.split("/")[-1].strip()
+    safe_name = strip_invisible_chars(normalized_name.split("/")[-1]).strip()
 
     if not safe_name or safe_name in {".", ".."}:
         raise InvalidDocumentNameError(f"Invalid document name: '{original_name}'")

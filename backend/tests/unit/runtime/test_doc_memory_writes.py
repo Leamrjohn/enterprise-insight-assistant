@@ -713,3 +713,18 @@ def test_undoing_a_retire_refuses_once_the_document_is_back(world):
     world["db"].flush()
     with pytest.raises(service.WriteConflict):
         _admin_undo(world, retired)
+
+
+def test_doc_update_input_schema_strips_invisible_chars_from_name() -> None:
+    from app.modules.runtime.schemas import DocUpdateInputSchema
+    from pydantic import ValidationError
+
+    longest = "名" * 255
+    parsed = DocUpdateInputSchema(document_id=1, name=f"\ufeff{longest}\u200b\u3164")
+    assert parsed.name == longest
+
+    kept_none = DocUpdateInputSchema(document_id=1, document_kind="制度")
+    assert kept_none.name is None
+
+    with pytest.raises(ValidationError):
+        DocUpdateInputSchema(document_id=1, name="\u200b\u3164\u2800")

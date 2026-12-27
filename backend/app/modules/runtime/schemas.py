@@ -3,6 +3,7 @@
 from datetime import date
 from typing import Literal
 
+from app.core.text import strip_invisible_if_str
 from app.modules.analysis.data.data_request import DataRequest
 from pydantic import (
     BaseModel,
@@ -203,6 +204,11 @@ class DocUpdateInputSchema(BaseModel):
     effective_to: date | None = Field(default=None, description="失效日期")
     document_kind: str | None = Field(default=None, max_length=50)
     applies_to: str | None = Field(default=None, max_length=200)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def clean_name(cls, value: object) -> object:
+        return strip_invisible_if_str(value)
 
     @model_validator(mode="after")
     def _changes_something(self) -> "DocUpdateInputSchema":

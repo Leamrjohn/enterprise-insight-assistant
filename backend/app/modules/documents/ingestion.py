@@ -4,6 +4,7 @@ from typing import BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
 from app.core.settings import Settings
+from app.core.text import strip_invisible_chars
 from app.modules.documents.chunk_repository import add_chunk
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
@@ -114,14 +115,21 @@ def process_document_chunks(
             raise ValueError("Document has neither a file nor text content")
         if not chunk_records:
             raise EmptyDocumentError("Document has no extractable text")
-        chunk_records = [
-            record
-            if isinstance(record, ChunkText)
-            else ChunkText(
-                content=record, paragraph_start=index + 1, paragraph_end=index + 1
+        cleaned_records: list[ChunkText] = []
+        for index, record in enumerate(chunk_records):
+            is_chunk = isinstance(record, ChunkText)
+            raw = record.content if is_chunk else record
+            cleaned = strip_invisible_chars(raw).strip()
+            if not cleaned:
+                continue
+            start = record.paragraph_start if is_chunk else index + 1
+            end = record.paragraph_end if is_chunk else index + 1
+            cleaned_records.append(
+                ChunkText(content=cleaned, paragraph_start=start, paragraph_end=end)
             )
-            for index, record in enumerate(chunk_records)
-        ]
+        chunk_records = cleaned_records
+        if not chunk_records:
+            raise EmptyDocumentError("Document has no extractable text")
         full_text = "\n\n".join(record.content for record in chunk_records)
         chunk_records_by_strategy = {
             PARAGRAPH_CHUNK_STRATEGY: chunk_records,
