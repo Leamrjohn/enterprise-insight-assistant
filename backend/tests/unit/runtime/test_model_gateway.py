@@ -565,3 +565,195 @@ def test_deepseek_gateway_converts_auth_error_to_permanent_error(monkeypatch):
         create.assert_called_once()
     finally:
         get_settings.cache_clear()
+
+
+def test_create_completion_redacts_messages_immutably_and_logs_count(
+    monkeypatch, caplog
+):
+    import json
+
+    from app.core import redaction
+    from app.core.gateway.base import create_completion
+    from app.core.logging import JsonFormatter
+
+    monkeypatch.setattr(logging.getLogger("app.core.gateway.base"), "disabled", False)
+
+    fake_sk = "sk-" + "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    fake_jwt = (
+        "eyJ"
+        + "hbGciOiJIUzI1NiJ9."
+        + "eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+        + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    )
+    original_messages = [
+        {"role": "system", "content": "规则：postgresql://app:Pa55word@db:5432/x"},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": f"营收 13800000000 元，产品 SK-1001，密钥是{fake_sk}",
+                }
+            ],
+        },
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "query",
+                        "arguments": '{"token": "' + "abcdefgh" + '12345678"}',
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": f"Bearer {fake_jwt}"},
+    ]
+    snapshot = json.loads(json.dumps(original_messages, ensure_ascii=False))
+
+    create = Mock(return_value="ok")
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.core.gateway.base"):
+        result = create_completion(client, model="m", messages=original_messages)
+
+    assert result == "ok"
+    assert original_messages == snapshot
+    sent = create.call_args.kwargs["messages"]
+    assert (
+        sent[0]["content"] == f"规则：postgresql://app:{redaction.REDACTED}@db:5432/x"
+    )
+    assert (
+        sent[1]["content"][0]["text"]
+        == f"营收 13800000000 元，产品 SK-1001，密钥是{redaction.REDACTED}"
+    )
+    assert (
+        sent[2]["tool_calls"][0]["function"]["arguments"]
+        == f'{{"token": "{redaction.REDACTED}"}}'
+    )
+    assert fake_jwt not in sent[3]["content"]
+    assert redaction.REDACTED in sent[3]["content"]
+
+    formatted = [json.loads(JsonFormatter().format(rec)) for rec in caplog.records]
+    assert len(formatted) == 1
+    assert "4" in formatted[0]["message"]
+    assert fake_sk not in formatted[0]["message"]
+    assert "Pa55word" not in formatted[0]["message"]
+
+
+def test_create_completion_passes_clean_business_messages_verbatim(monkeypatch, caplog):
+    from app.core.gateway.base import create_completion
+
+    monkeypatch.setattr(logging.getLogger("app.core.gateway.base"), "disabled", False)
+
+    messages = [
+        {"role": "system", "content": "只依据证据回答，营收目标1200万元。"},
+        {
+            "role": "user",
+            "content": (
+                '<evidence chunk_id="1">\n'
+                "营收 13800000000 元，产品 SK-1001，"
+                "订单 20251227000123456，单次 token：128000\n"
+                "</evidence>"
+            ),
+        },
+    ]
+    create = Mock(return_value="ok")
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.core.gateway.base"):
+        create_completion(client, model="m", messages=messages)
+
+    assert create.call_args.kwargs["messages"] is messages
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize(
+    ("gateway_cls_name", "env_key", "extra_env", "test_tools"),
+    [
+        ("DeepSeekGateway", "DEEPSEEK_API_KEY", {}, True),
+        ("OpenAIGateway", "OPENAI_API_KEY", {"LLM_MODEL": "gpt-4o-mini"}, False),
+        ("MiniMaxGateway", "MINIMAX_API_KEY", {}, True),
+        ("LiteLLMGateway", "LITELLM_API_KEY", {}, True),
+    ],
+)
+def test_all_external_gateways_redact_outbound_secrets_without_touching_business_data(
+    monkeypatch, gateway_cls_name, env_key, extra_env, test_tools
+):
+    import sys
+
+    from app.core import redaction
+    from app.core.gateway.litellm import LiteLLMGateway
+    from app.core.gateway.minimax import MiniMaxGateway
+
+    monkeypatch.setattr(redaction, "_known_secrets", ())
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    if logging.lastResort is not None:
+        monkeypatch.setattr(
+            logging.lastResort, "formatter", logging.lastResort.formatter
+        )
+    monkeypatch.setenv(env_key, "gw-secret-value-123")
+    for k, v in extra_env.items():
+        monkeypatch.setenv(k, v)
+    get_settings.cache_clear()
+    try:
+        gateways = {
+            "DeepSeekGateway": DeepSeekGateway,
+            "OpenAIGateway": OpenAIGateway,
+            "MiniMaxGateway": MiniMaxGateway,
+            "LiteLLMGateway": LiteLLMGateway,
+        }
+        gateway = gateways[gateway_cls_name]()
+        response = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content="ok", tool_calls=[]),
+                )
+            ],
+            usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+        )
+        create = Mock(return_value=response)
+        gateway.client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+
+        fake_sk = "sk-" + "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        gateway.chat(
+            f"营收 13800000000 元，SK-1001，密钥是{fake_sk}",
+            system_prompt="连接串 redis://:r3dis@cache:6379/0",
+        )
+        chat_msgs = create.call_args.kwargs["messages"]
+        assert "r3dis" not in chat_msgs[0]["content"]
+        assert fake_sk not in chat_msgs[1]["content"]
+        assert "13800000000 元" in chat_msgs[1]["content"]
+        assert "SK-1001" in chat_msgs[1]["content"]
+
+        if test_tools:
+            create.reset_mock()
+            gateway.chat_with_tools(
+                messages=[
+                    {"role": "user", "content": "查一下"},
+                    {
+                        "role": "tool",
+                        "tool_call_id": "1",
+                        "content": "token="
+                        + "abcdefgh"
+                        + "12345678 订单 20251227000123456",
+                    },
+                ],
+                tools=[],
+            )
+            tool_msgs = create.call_args.kwargs["messages"]
+            assert "abcdefgh12345678" not in tool_msgs[1]["content"]
+            assert redaction.REDACTED in tool_msgs[1]["content"]
+            assert "20251227000123456" in tool_msgs[1]["content"]
+    finally:
+        get_settings.cache_clear()
