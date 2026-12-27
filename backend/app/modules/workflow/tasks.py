@@ -182,6 +182,8 @@ def _frozen_allowed_chunk_ids(
 
 # Where a held task keeps its conversation state until approval.
 HELD_STATE_KEY = "held_conversation_state"
+# #317: how far the business data reached when the held draft's figures were read.
+HELD_WATERMARK_KEY = "held_data_watermark"
 REPORT_REJECTED_TEXT = "报告未通过发布前校验，未发布。"
 
 
@@ -1208,6 +1210,7 @@ def _save_workflow_result(
             result_data[HELD_STATE_KEY] = _state_with_subject(
                 workflow_result, _question_message_id(record)
             )
+        result_data[HELD_WATERMARK_KEY] = workflow_result.get("data_watermark")
     # W0-2a: the draft text stays in result_data for publishing; what the asker
     # reads says it waits for review.
     shown_answer = PENDING_REVIEW_TEXT if held else final_answer
@@ -1267,6 +1270,32 @@ def _publish_approved_draft(
     draft = result_data.get("report_draft")
     if draft is None:
         raise ValueError("approved review task is missing its report draft")
+    # #317: the draft may have waited for days, so look at the data once more.  Only
+    # notes are added: what the reviewer approved stays as it was.
+    held = {
+        "data_result": result_data.get("data_result"),
+        # A draft held before the key existed: nothing to compare with.
+        "data_watermark": result_data.pop(
+            HELD_WATERMARK_KEY, {"attempt_id": None, "tables": {}}
+        ),
+    }
+    try:
+        notes = _watermark_notes(db, record, execution, held)
+    except SoftTimeLimitExceeded:
+        # The stop would fail the task, and an approved report may not be lost to a
+        # note.  The hard time limit still ends a Worker that is stuck.
+        db.rollback()
+        held["terminal_result"] = {"reason": "task_deadline_exceeded"}
+        notes = _watermark_notes(db, record, execution, held)
+    if _stop_if_cancelled(db, record):
+        return
+    limitations = draft.get("limitations") or []
+    added = [
+        note
+        for note in notes
+        if note["code"] != "data_as_of" and note not in limitations
+    ]
+    draft = {**draft, "limitations": [*limitations, *added]}
     allowed_chunk_ids = _frozen_allowed_chunk_ids(
         db, task_id=record.id, company_id=record.company_id, report=draft
     )
