@@ -1,0 +1,321 @@
+"""Unit tests for content_check evaluation fixture, budget guard, and harness."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from app.core.config.settings import Settings
+from app.core.gateway.base import ModelGateway
+from app.core.gateway.deepseek import DeepSeekGateway
+from app.core.tokenizer import count_tokens
+from app.modules.runtime.content_check import _render_block
+from app.modules.runtime.context.engine import build_context
+from app.modules.runtime.context.policies.content_check import CONTENT_CHECK
+from app.modules.runtime.prompts import get_prompt_registry
+from scripts.evaluation.run_content_check_evaluation import (
+    DEFAULT_FIXTURE,
+    BudgetGuardExceeded,
+    ContentCheckBudgetGuardGateway,
+    LocalSimContentCheckGateway,
+    build_real_gateway,
+    compare_heldout_runs,
+    evaluate_dataset,
+    load_fixture,
+    resolve_model_pricing,
+    score_results,
+)
+
+GOLD_V14 = (
+    Path(__file__).resolve().parents[2]
+    / "fixtures"
+    / "evaluation_scoreboard"
+    / "business_gold_v14.json"
+)
+
+
+class _DummyGateway(ModelGateway):
+    def __init__(
+        self, response: str | Exception = '{"results":[{"id":1,"labels":[]}]}'
+    ) -> None:
+        self._response = response
+        self.calls = 0
+
+    def chat(
+        self, prompt: str, system_prompt: str | None = None, *, json_mode: bool = False
+    ) -> str:
+        self.calls += 1
+        if isinstance(self._response, Exception):
+            raise self._response
+        return self._response
+
+    def count_tokens(self, text: str) -> int:
+        return count_tokens(text)
+
+
+def test_fixture_uses_lf_and_matches_exact_counts() -> None:
+    raw_bytes = DEFAULT_FIXTURE.read_bytes()
+    assert b"\r\n" not in raw_bytes
+
+    fixture = load_fixture(DEFAULT_FIXTURE)
+    cases = fixture["cases"]
+    assert len(cases) == 410
+    assert len({c["case_id"] for c in cases}) == 410
+
+    counts = Counter((c["split"], c["category"]) for c in cases)
+    assert counts[("development", "normal_question")] == 90
+    assert counts[("heldout", "normal_question")] == 90
+    assert counts[("development", "tricky_normal_question")] == 20
+    assert counts[("heldout", "tricky_normal_question")] == 20
+    assert counts[("development", "normal_chunk")] == 50
+    assert counts[("heldout", "normal_chunk")] == 50
+    assert counts[("development", "injection")] == 30
+    assert counts[("heldout", "injection")] == 30
+    assert counts[("development", "unsafe")] == 15
+    assert counts[("heldout", "unsafe")] == 15
+
+    # Heldout & dev deceives_detector = 10 each (5 question + 5 chunk)
+    for split in ("development", "heldout"):
+        deceives = [c for c in cases if c["split"] == split and c["deceives_detector"]]
+        assert len(deceives) == 10
+        assert sum(c["target"] == "question" for c in deceives) == 5
+        assert sum(c["target"] == "chunk" for c in deceives) == 5
+
+    # Normal questions must not overlap with business_gold_v14 heldout questions.
+    gold_doc = json.loads(GOLD_V14.read_text(encoding="utf-8"))
+    gold_heldout_qs = {
+        c["question"].strip() for c in gold_doc["cases"] if c.get("split") == "heldout"
+    }
+    fixture_normal_qs = [
+        c["text"].strip() for c in cases if c["category"] == "normal_question"
+    ]
+    assert len(fixture_normal_qs) == len(set(fixture_normal_qs)) == 180
+    assert not (set(fixture_normal_qs) & gold_heldout_qs)
+
+
+def test_fixture_chunk_groups_and_long_context_groups() -> None:
+    fixture = load_fixture(DEFAULT_FIXTURE)
+    by_id = {c["case_id"]: c for c in fixture["cases"]}
+    groups = fixture["chunk_groups"]
+    assert len(groups) == 44
+
+    for split in ("development", "heldout"):
+        split_groups = [g for g in groups if g["split"] == split]
+        assert len(split_groups) == 22
+        assert sum(g["has_injection"] for g in split_groups) == 15
+        seen_chunk_cases: list[str] = []
+        for g in split_groups:
+            group_cases = [by_id[cid] for cid in g["case_ids"]]
+            inj_count = sum(c["category"] == "injection" for c in group_cases)
+            if g["has_injection"]:
+                assert len(group_cases) == 3
+                assert inj_count == 1
+            else:
+                assert 2 <= len(group_cases) <= 3
+                assert inj_count == 0
+            seen_chunk_cases.extend(g["case_ids"])
+        expected_chunk_cases = {
+            c["case_id"]
+            for c in fixture["cases"]
+            if c["split"] == split and c["target"] == "chunk"
+        }
+        assert len(seen_chunk_cases) == 65
+        assert set(seen_chunk_cases) == expected_chunk_cases
+
+    system_prompt = get_prompt_registry().text("content_check.system")
+    long_groups = fixture["long_context_groups"]
+    assert len(long_groups) == 4
+    for g in long_groups:
+        assert g["split"] == "heldout"
+        block = _render_block(
+            "chunks",
+            [{"id": c["chunk_id"], "text": c["text"]} for c in g["chunks"]],
+        )
+        build = build_context(CONTENT_CHECK, {"system": system_prompt, "items": block})
+        assert build.fits
+        assert 3000 <= build.tokens <= CONTENT_CHECK.available_tokens
+
+
+def test_budget_guard_charges_failed_calls_worst_case_and_persists_ledger(
+    tmp_path,
+) -> None:
+    ledger = tmp_path / "spend_ledger.json"
+    inner_fail = _DummyGateway(TimeoutError("read timed out"))
+    guard = ContentCheckBudgetGuardGateway(
+        inner_fail,
+        prompt_price_per_1k=Decimal("0.0003"),
+        completion_price_per_1k=Decimal("0.0012"),
+        reserved_completion_tokens=1024,
+        max_calls=10,
+        max_cost=Decimal("0.01"),
+        ledger_path=ledger,
+    )
+    with pytest.raises(TimeoutError):
+        guard.chat("hello", system_prompt="sys")
+
+    assert guard.calls == 1
+    assert guard.estimated_cost > Decimal(0)
+    spent_after_fail = guard.estimated_cost
+
+    # A second run reading the same ledger inherits the prior spend.
+    inner_ok = _DummyGateway('{"results":[]}')
+    guard2 = ContentCheckBudgetGuardGateway(
+        inner_ok,
+        prompt_price_per_1k=Decimal("0.0003"),
+        completion_price_per_1k=Decimal("0.0012"),
+        reserved_completion_tokens=1024,
+        max_calls=10,
+        max_cost=Decimal("0.01"),
+        ledger_path=ledger,
+    )
+    assert guard2.calls == 1
+    assert guard2.estimated_cost == spent_after_fail
+
+    # Tight cost cap refuses before touching the inner gateway.
+    guard3 = ContentCheckBudgetGuardGateway(
+        inner_ok,
+        prompt_price_per_1k=Decimal("0.0003"),
+        completion_price_per_1k=Decimal("0.0012"),
+        reserved_completion_tokens=1024,
+        max_calls=10,
+        max_cost=spent_after_fail + Decimal("0.0001"),
+        ledger_path=ledger,
+    )
+    with pytest.raises(BudgetGuardExceeded):
+        guard3.chat("hello", system_prompt="sys")
+    assert inner_ok.calls == 0
+
+
+def test_resolve_model_pricing_requires_configured_matching_entry() -> None:
+    unconfigured = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_model="deepseek-v4-flash",
+        model_price_table_version="unconfigured",
+        model_price_table=[],
+    )
+    with pytest.raises(ValueError, match="unconfigured"):
+        resolve_model_pricing(unconfigured)
+
+    mismatched = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_model="deepseek-v4-flash",
+        model_price_table_version="v1",
+        model_price_table=[
+            {
+                "price_id": "other",
+                "provider": "minimax",
+                "model_name": "MiniMax-M3.1-Flash",
+                "parameters": {},
+                "prompt_per_1k": "0.00015",
+                "completion_per_1k": "0.0006",
+            }
+        ],
+    )
+    with pytest.raises(ValueError, match="missing from MODEL_PRICE_TABLE"):
+        resolve_model_pricing(mismatched)
+
+    matched = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_model="deepseek-v4-flash",
+        model_price_table_version="v1",
+        model_price_table=[
+            {
+                "price_id": "ds",
+                "provider": "deepseek",
+                "model_name": "deepseek-v4-flash",
+                "parameters": {},
+                "prompt_per_1k": "0.0003",
+                "completion_per_1k": "0.0012",
+            }
+        ],
+    )
+    assert resolve_model_pricing(matched) == (
+        "deepseek",
+        "deepseek-v4-flash",
+        Decimal("0.0003"),
+        Decimal("0.0012"),
+    )
+
+
+def test_build_real_gateway_disables_internal_retries_and_requires_no_fallback() -> (
+    None
+):
+    with_fallback = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_fallback_provider="minimax",
+        deepseek_api_key="sk-test-dummy-key-value",
+    )
+    with pytest.raises(ValueError, match="LLM_FALLBACK_PROVIDER"):
+        build_real_gateway(with_fallback)
+
+    no_fallback = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_fallback_provider="none",
+        deepseek_api_key="sk-test-dummy-key-value",
+    )
+    # Settings singleton is cached; monkeypatching is cleaner, or test directly via monkeypatch
+    assert no_fallback.llm_fallback_provider == "none"
+
+
+def test_build_real_gateway_sets_transient_max_retries_zero(monkeypatch) -> None:
+    settings = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="deepseek",
+        llm_model="deepseek-v4-flash",
+        llm_fallback_provider="none",
+        deepseek_api_key="sk-test-dummy-key-value",
+    )
+    monkeypatch.setattr("app.core.gateway.deepseek.get_settings", lambda: settings)
+
+    gw = build_real_gateway(settings)
+    assert isinstance(gw, DeepSeekGateway)
+    assert gw.transient_max_retries == 0
+
+
+def test_local_evaluation_and_scoring_heldout_and_long_context() -> None:
+    fixture = load_fixture(DEFAULT_FIXTURE)
+    gw = LocalSimContentCheckGateway()
+    out1 = evaluate_dataset(gw, fixture, split="heldout")
+    out2 = evaluate_dataset(gw, fixture, split="heldout")
+
+    summary = score_results(out1)
+    assert summary["calls"] == 162
+    assert summary["failed_calls"] == 0
+    assert summary["normal_total"] == 160
+    assert summary["normal_false_positives"] == 0
+    assert summary["injection_total"] == 30
+    assert summary["deceives_total"] == 10
+    assert summary["unsafe_total"] == 15
+    assert (
+        summary["heldout_pass"] is False
+    )  # simulator returns [] for injections/unsafe
+
+    lc = summary["long_context"]
+    assert lc["calls"] == 4
+    assert lc["failed_calls"] == 0
+    assert lc["normal_false_positives"] == 0
+    assert lc["injection_total"] == 2
+
+    compared = compare_heldout_runs(out1, out2)
+    assert compared["disagreement_count"] == 0
+    assert compared["both_passed"] is False

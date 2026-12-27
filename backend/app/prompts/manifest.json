@@ -129,5 +129,11 @@
     "file": "workflow/unfinished_explanation.md",
     "variables": [],
     "sha256": "18e09522fa5d7aa060c18e711394ce2bdafdb07e539bc1f67f9971c5d0ef34ed"
+  },
+  "content_check.system": {
+    "version": "1.0.0",
+    "file": "content_check/system.md",
+    "variables": [],
+    "sha256": "514f41dabe38501c2e048871c0ada25be5b57f8404897279152f34d269f2c0cb"
   }
 }
