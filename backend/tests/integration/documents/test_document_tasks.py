@@ -23,7 +23,7 @@ def test_document_worker_persists_mocked_ingestion_output(monkeypatch) -> None:
     chunk_texts = ["first chunk", "second chunk"]
     indexed_texts = [
         *chunk_texts,
-        "first chunk\nsecond chunk",
+        "report\nfirst chunk\nsecond chunk",
         "first chunk\n\nsecond chunk",
     ]
     embeddings = [[0.1] * 384, [0.2] * 384, [0.3] * 384, [0.4] * 384]
@@ -221,7 +221,7 @@ def test_document_worker_indexes_and_retrieves_real_text_file(
         ]
         assert [chunk.content for chunk in chunks] == [
             stored_document.content,
-            stored_document.content,
+            f"report\n{stored_document.content}",
             stored_document.content,
         ]
         assert all(chunk.embedding is not None for chunk in chunks)

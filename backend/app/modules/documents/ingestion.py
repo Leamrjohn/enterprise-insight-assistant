@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import BinaryIO
 
@@ -22,6 +23,8 @@ from app.utils.document_chunk import (
     chunk_file,
     chunk_text_for_strategy,
     chunk_text_with_metadata,
+    chunk_text_with_passages,
+    split_paragraphs,
 )
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -76,13 +79,31 @@ def upload_document_service(
         raise
 
 
-def passage_records(content: str, fallback: list[ChunkText]) -> list[ChunkText]:
+def _title_from_name(document: Documents) -> str:
+    """The document's name as a one-line title, without its file extension."""
+    name = " ".join(strip_invisible_chars(document.name).split())
+    extension = document.file_type or ""
+    if extension and name.lower().endswith(extension.lower()):
+        name = name[: -len(extension)]
+    return name
+
+
+def passage_records(
+    content: str,
+    fallback: list[ChunkText],
+    *,
+    document_name: str = "",
+    pages: Sequence[int | None] | None = None,
+) -> list[ChunkText]:
     """Passages for one document; never empty when the document has text.
 
     Text made only of headings or quotes has no passages, and retrieval refuses a
     document missing a strategy, so such a document indexes its fallback chunks.
     """
-    return chunk_text_for_strategy(content, PASSAGE_CHUNK_STRATEGY) or fallback
+    return (
+        chunk_text_with_passages(content, document_name=document_name, pages=pages)
+        or fallback
+    )
 
 
 def process_document_chunks(
@@ -125,15 +146,32 @@ def process_document_chunks(
             start = record.paragraph_start if is_chunk else index + 1
             end = record.paragraph_end if is_chunk else index + 1
             cleaned_records.append(
-                ChunkText(content=cleaned, paragraph_start=start, paragraph_end=end)
+                ChunkText(
+                    content=cleaned,
+                    paragraph_start=start,
+                    paragraph_end=end,
+                    page_number=record.page_number if is_chunk else None,
+                )
             )
         chunk_records = cleaned_records
         if not chunk_records:
             raise EmptyDocumentError("Document has no extractable text")
         full_text = "\n\n".join(record.content for record in chunk_records)
+        # Counted on the cleaned text: cleaning can add or drop paragraphs.
+        pages = [
+            record.page_number
+            for record in chunk_records
+            for _ in split_paragraphs(record.content)
+        ]
         chunk_records_by_strategy = {
             PARAGRAPH_CHUNK_STRATEGY: chunk_records,
-            PASSAGE_CHUNK_STRATEGY: passage_records(full_text, chunk_records),
+            PASSAGE_CHUNK_STRATEGY: passage_records(
+                full_text,
+                chunk_records,
+                document_name=_title_from_name(document),
+                pages=pages,
+            ),
+            # Its windows overlap across pages, so they carry no page number.
             SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
                 full_text, SLIDING_WINDOW_CHUNK_STRATEGY
             ),
@@ -170,6 +208,7 @@ def process_document_chunks(
                 content=chunk_record.content,
                 token_count=len(chunk_record.content.split()),
                 embedding=embedding,
+                page_number=chunk_record.page_number,
                 paragraph_start=chunk_record.paragraph_start,
                 paragraph_end=chunk_record.paragraph_end,
             )

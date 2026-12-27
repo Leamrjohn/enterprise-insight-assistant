@@ -1,8 +1,9 @@
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from app.utils.pdf_text import extract_pdf_text, is_pdf_file_header
+from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
 
 PARAGRAPH_CHUNK_STRATEGY = "paragraph_v1"
 SLIDING_WINDOW_CHUNK_STRATEGY = "sliding_window_v1"
@@ -19,11 +20,16 @@ class ChunkText:
     content: str
     paragraph_start: int
     paragraph_end: int
+    page_number: int | None = None
+
+
+def split_paragraphs(content: str) -> list[str]:
+    return [p.strip() for p in content.split("\n\n") if p.strip()]
 
 
 def chunk_text_with_metadata(content: str, max_tokens: int = 512) -> list[ChunkText]:
     """Split text while retaining its one-based paragraph range."""
-    paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
+    paragraphs = split_paragraphs(content)
     chunks: list[ChunkText] = []
     buffer: list[str] = []
     buffer_start = 0
@@ -180,10 +186,12 @@ def _title_sections(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
     return sections
 
 
-def _section_context(section: list[tuple[int, str]]) -> tuple[str, str]:
+def _section_context(
+    section: list[tuple[int, str]], default_title: str
+) -> tuple[str, str]:
     title = next(
         (text[2:].split("\n", 1)[0].strip() for _, text in section if text[:2] == "# "),
-        "",
+        default_title,
     )
     text = "\n".join(paragraph for _, paragraph in section)
     identifiers = list(dict.fromkeys(_IDENTIFIER.findall(text)))
@@ -219,9 +227,12 @@ def _body_units(lines: list[str], max_chars: int) -> tuple[list[str], str]:
 
 
 def _section_passages(
-    section: list[tuple[int, str]], max_chars: int
+    section: list[tuple[int, str]],
+    max_chars: int,
+    default_title: str,
+    pages: Sequence[int | None],
 ) -> list[ChunkText]:
-    title, identifiers = _section_context(section)
+    title, identifiers = _section_context(section, default_title)
     chunks: list[ChunkText] = []
     heading = ""
     table_header = ""
@@ -237,10 +248,17 @@ def _section_passages(
         # People ask about 2025年7月 or 2025年07月, so the label says both.
         label = _PADDED_MONTH.sub(r"\1\2（\g<0>）", label)
         body = "\n".join(([table_header] if table_header else []) + buffer)
-        chunks.append(ChunkText(f"{label}\n{body}" if label else body, start, end))
+        chunks.append(
+            ChunkText(
+                f"{label}\n{body}" if label else body, start, end, pages[start - 1]
+            )
+        )
         buffer.clear()
 
     for number, paragraph in section:
+        # A passage never spans two pages, so the page it cites is exact.
+        if buffer and pages[number - 1] != pages[end - 1]:
+            flush()
         lines = [line.strip() for line in paragraph.split("\n") if line.strip()]
         if lines[0].startswith("#"):
             flush()
@@ -265,22 +283,31 @@ def _section_passages(
 
 
 def chunk_text_with_passages(
-    content: str, *, max_chars: int = MAX_PASSAGE_BODY_CHARS
+    content: str,
+    *,
+    max_chars: int = MAX_PASSAGE_BODY_CHARS,
+    document_name: str = "",
+    pages: Sequence[int | None] | None = None,
 ) -> list[ChunkText]:
     """Split text into short passages that each say which document they came from.
 
     Length is counted in characters, so Chinese text is really bounded, and short
     enough for the embedding model to read all of it.  Cutting a document apart
     loses what its opening said, so every passage repeats the title, the section
-    heading and the document's identifiers.
+    heading and the document's identifiers.  A document with no title of its own
+    uses ``document_name``.  ``pages`` is the page number of each paragraph.
     """
     if max_chars <= 0:
         raise ValueError("passage bound is invalid")
-    paragraphs = [p.strip() for p in content.split("\n\n") if p.strip()]
+    paragraphs = split_paragraphs(content)
+    if any(paragraph.startswith("# ") for paragraph in paragraphs):
+        document_name = ""
     return [
         chunk
         for section in _title_sections(paragraphs)
-        for chunk in _section_passages(section, max_chars)
+        for chunk in _section_passages(
+            section, max_chars, document_name, pages or [None] * len(paragraphs)
+        )
     ]
 
 
@@ -309,14 +336,31 @@ def read_utf8_text_file(file_path: Path) -> str:
     return content
 
 
+def _chunk_pages(pages: list[str]) -> list[ChunkText]:
+    """Chunk page by page; paragraph numbers keep counting across pages."""
+    chunks: list[ChunkText] = []
+    for page_number, text in enumerate(pages, start=1):
+        offset = chunks[-1].paragraph_end if chunks else 0
+        chunks.extend(
+            replace(
+                chunk,
+                paragraph_start=chunk.paragraph_start + offset,
+                paragraph_end=chunk.paragraph_end + offset,
+                page_number=page_number,
+            )
+            for chunk in chunk_text_with_metadata(text)
+        )
+    return chunks
+
+
 def chunk_file(
     file_path: Path, *, include_metadata: bool = False
 ) -> list[str] | list[ChunkText]:
     """读取文件并分块。"""
     if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
-        content = extract_pdf_text(file_path)
+        chunks = _chunk_pages(extract_pdf_pages(file_path))
     else:
-        content = read_utf8_text_file(file_path)
+        chunks = chunk_text_with_metadata(read_utf8_text_file(file_path))
     if not include_metadata:
-        return chunk_text(content)
-    return chunk_text_with_metadata(content)
+        return [chunk.content for chunk in chunks]
+    return chunks
