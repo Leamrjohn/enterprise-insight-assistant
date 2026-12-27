@@ -69,6 +69,7 @@ from app.modules.workflow.delivery.outbox import (
 )
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
+from app.utils.document_chunk import read_utf8_text_file
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -241,6 +242,15 @@ def _imported_document(
         UnsupportedDocumentTypeError,
     ) as error:
         raise service.WriteRejected("import_file_invalid") from error
+    try:
+        if stored.extension == ".pdf":
+            raise ValueError("PDF import is not supported")
+        content = read_utf8_text_file(stored.absolute_path)
+        if not content.strip():
+            raise ValueError("imported file has no extractable text")
+    except (UnicodeDecodeError, ValueError) as error:
+        stored.absolute_path.unlink(missing_ok=True)
+        raise service.WriteRejected("import_file_not_text") from error
     if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
         stored.absolute_path.unlink(missing_ok=True)
         raise service.WriteRejected("document_duplicate")
