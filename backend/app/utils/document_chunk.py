@@ -293,11 +293,24 @@ def chunk_text_for_strategy(content: str, strategy: str) -> list[ChunkText]:
     raise ValueError(f"unsupported chunk strategy: {strategy}")
 
 
+_BINARY_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def read_utf8_text_file(file_path: Path) -> str:
+    """读取 UTF-8（含可选 BOM）纯文本，拒绝含二进制控制符或 PDF 头的文件。"""
+    content = file_path.read_text(encoding="utf-8-sig")
+    if _BINARY_CONTROL_RE.search(content):
+        raise ValueError("file contains binary control characters")
+    if content.lstrip().startswith("%PDF-"):
+        raise ValueError("PDF content is not supported as plain text")
+    return content
+
+
 def chunk_file(
     file_path: Path, *, include_metadata: bool = False
 ) -> list[str] | list[ChunkText]:
     """读取文件并分块。"""
-    content = file_path.read_text(encoding="utf-8")
+    content = read_utf8_text_file(file_path)
     if not include_metadata:
         return chunk_text(content)
     return chunk_text_with_metadata(content)

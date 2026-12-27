@@ -1,11 +1,13 @@
 """T11d: document and memory writes through the T13 framework."""
 
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from app.core.settings import get_settings
 from app.db.session import set_tenant_scope
+from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
+from app.modules.documents.vector_repository import search_similar_chunks
 from app.modules.identity.models import User
 from app.modules.memory.models import AnalysisMemory
 from app.modules.organizations.models import Company, CompanyMember
@@ -79,6 +81,8 @@ def world(db_session, tmp_path, monkeypatch):
         "own": own,
         "others": others,
         "indexed": indexed,
+        "import_dir": folder,
+        "upload_dir": settings.upload_dir,
     }
 
 
@@ -180,6 +184,167 @@ def test_the_same_file_twice_is_a_duplicate(world):
     )
 
     assert _approve(world, again).error_code == "document_duplicate"
+
+
+@pytest.mark.parametrize(
+    ("file_name", "raw_bytes"),
+    [
+        ("binary.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n"),
+        ("ascii.pdf", b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"),
+        ("disguised.txt", b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"),
+        ("plain.pdf", "普通文本".encode()),
+        ("gbk.txt", "新制度正文".encode("gbk")),
+        ("nul.txt", b"hello\x00world"),
+        ("blank.txt", b"\xef\xbb\xbf  \n\n"),
+    ],
+)
+def test_ingest_rejects_unreadable_files_without_leaving_rows_or_copies(
+    world, file_name: str, raw_bytes: bytes
+):
+    (world["import_dir"] / file_name).write_bytes(raw_bytes)
+    before = world["db"].query(Documents).count()
+
+    operation = _approve(
+        world, _write(world, "doc_ingest", file_name=file_name, min_view_role="any")
+    )
+    world["db"].commit()
+
+    assert (operation.status, operation.error_code) == (
+        "failed",
+        "import_file_not_text",
+    )
+    assert world["db"].query(Documents).count() == before
+    assert world["indexed"] == []
+    if world["upload_dir"].exists():
+        assert list(world["upload_dir"].iterdir()) == []
+
+
+def test_ingest_accepts_utf8_bom_markdown(world):
+    (world["import_dir"] / "带BOM.md").write_bytes(
+        "\ufeff# 差旅制度\n\n住宿标准每晚 500 元。".encode()
+    )
+    operation = _approve(
+        world, _write(world, "doc_ingest", file_name="带BOM.md", min_view_role="any")
+    )
+    assert operation.status == "applied"
+
+
+@pytest.mark.parametrize(
+    ("file_name", "raw_bytes"),
+    [
+        ("binary.pdf", b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n"),
+        ("ascii.pdf", b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"),
+        ("gbk.txt", "新制度正文".encode("gbk")),
+        ("nul.txt", b"hello\x00world"),
+    ],
+)
+def test_update_to_unreadable_file_keeps_old_version_valid_and_searchable(
+    world, file_name: str, raw_bytes: bytes
+):
+    db = world["db"]
+    own = world["own"]
+    today = datetime.now(UTC).date()
+    own.effective_from = today - timedelta(days=10)
+    db.add(
+        DocumentChunk(
+            document_id=own.id,
+            company_id=world["company"].id,
+            chunk_strategy="paragraph_v1",
+            chunk_index=0,
+            content="旧制度生效中",
+            token_count=1,
+            embedding=[1.0] + [0.0] * 383,
+        )
+    )
+    db.flush()
+    (world["import_dir"] / file_name).write_bytes(raw_bytes)
+    before = db.query(Documents).count()
+
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name=file_name)
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == (
+        "failed",
+        "import_file_not_text",
+    )
+    assert db.query(Documents).count() == before
+    assert own.version_group is None
+    assert own.version_number is None
+    assert own.effective_to is None
+    assert own.superseded_by_document_id is None
+    assert own.status == "completed"
+    assert own.retired_at is None
+    assert world["indexed"] == []
+    if world["upload_dir"].exists():
+        assert list(world["upload_dir"].iterdir()) == []
+
+    hits = search_similar_chunks(
+        db,
+        [1.0] + [0.0] * 383,
+        company_id=world["company"].id,
+        valid_between=(today, today),
+    )
+    assert [hit["document_id"] for hit in hits] == [own.id]
+
+
+def test_update_of_versioned_document_to_unreadable_file_keeps_current_version_valid(
+    world,
+):
+    db = world["db"]
+    own = world["own"]
+    today = datetime.now(UTC).date()
+    own.effective_from = today - timedelta(days=10)
+    db.flush()
+
+    v2_op = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name="新制度.txt")
+    )
+    v2 = db.get(Documents, v2_op.result["document_id"])
+    assert v2 is not None
+    v2.status = "completed"
+    db.add(
+        DocumentChunk(
+            document_id=v2.id,
+            company_id=world["company"].id,
+            chunk_strategy="paragraph_v1",
+            chunk_index=0,
+            content="第二版制度生效中",
+            token_count=1,
+            embedding=[1.0] + [0.0] * 383,
+        )
+    )
+    db.commit()
+    world["indexed"].clear()
+    before_count = db.query(Documents).count()
+    existing_uploads = set(world["upload_dir"].iterdir())
+
+    (world["import_dir"] / "bad.pdf").write_bytes(
+        b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n"
+    )
+    failed = _approve(
+        world, _write(world, "doc_update", document_id=v2.id, file_name="bad.pdf")
+    )
+    db.commit()
+
+    assert (failed.status, failed.error_code) == ("failed", "import_file_not_text")
+    assert db.query(Documents).count() == before_count
+    assert (v2.effective_to, v2.superseded_by_document_id, v2.status) == (
+        None,
+        None,
+        "completed",
+    )
+    assert world["indexed"] == []
+    assert set(world["upload_dir"].iterdir()) == existing_uploads
+
+    hits = search_similar_chunks(
+        db,
+        [1.0] + [0.0] * 383,
+        company_id=world["company"].id,
+        valid_between=(today, today),
+    )
+    assert [hit["document_id"] for hit in hits] == [v2.id]
 
 
 def test_metadata_update_and_its_undo(world):
