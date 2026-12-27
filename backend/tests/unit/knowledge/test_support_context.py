@@ -101,7 +101,7 @@ def _evidences_entry(calls: list[dict]):
     return next(e for e in calls[0]["manifest"].sections if e.name == "evidences")
 
 
-def test_the_prompt_text_is_unchanged(monkeypatch):
+def test_the_prompt_text_is_exact(monkeypatch):
     prompt = _check(monkeypatch, "off", evidence=SCOPED)[0]["prompt"]
     assert prompt == (
         f"资料：\n{SCOPED_MATERIAL}\n问题：\n<question>\n上限是多少？\n</question>"

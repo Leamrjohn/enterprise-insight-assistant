@@ -69,7 +69,7 @@
       "document_note",
       "other_tables_note"
     ],
-    "sha256": "041075ea1137505eea76332ddb9dcec7aece09ba75b32bd3ea15d1ae1029cb18"
+    "sha256": "a478a3e4a51a3c98dd25230249bc9a748927c262653d415fa1337b24b2284883"
   },
   "review.sql_system": {
     "version": "1.0.0",
