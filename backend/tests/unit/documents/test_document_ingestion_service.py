@@ -370,3 +370,69 @@ def test_process_document_chunks_raises_empty_error_when_all_chunks_invisible(
         )
 
     assert document.status == "failed"
+
+
+def test_process_document_chunks_indexes_imported_pdf_file(
+    tmp_path, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from tests.unit.input_artifacts.test_parser import _write_text_pdf
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    pdf_path = uploads / "policy.pdf"
+    _write_text_pdf(pdf_path, "Travel allowance is 500")
+
+    now = datetime.now(UTC)
+    document = Documents(
+        id=3,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="policy.pdf",
+        content=None,
+        source="import",
+        file_path="uploads/policy.pdf",
+        file_type=".pdf",
+        status="processing",
+        updated_at=now,
+    )
+    fake_db = _FakeSession(document)
+    recorded: list[tuple[str, str]] = []
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.2] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "LocalEmbeddingProvider",
+        FakeEmbeddingProvider,
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "_still_this_version",
+        lambda _db, _doc_id, _ver: True,
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "add_chunk",
+        lambda **kwargs: recorded.append((kwargs["chunk_strategy"], kwargs["content"])),
+    )
+
+    settings = get_settings().model_copy(update={"storage_dir": tmp_path})
+    result = process_document_chunks(
+        db=fake_db,  # type: ignore[arg-type]
+        document=document,
+        settings=settings,
+        claimed_version=now,
+    )
+
+    assert result.status == "completed"
+    assert result.content == "Travel allowance is 500"
+    assert [strategy for strategy, _ in recorded] == [
+        PARAGRAPH_CHUNK_STRATEGY,
+        PASSAGE_CHUNK_STRATEGY,
+        SLIDING_WINDOW_CHUNK_STRATEGY,
+    ]
+    assert all("Travel allowance is 500" in content for _, content in recorded)
