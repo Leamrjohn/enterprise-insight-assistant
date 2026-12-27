@@ -337,14 +337,17 @@ def create_tool_server(
 def main() -> None:
     import uvicorn
 
+    from app.core.logging import configure_logging
     from app.core.settings import get_settings
 
-    key = get_settings().tool_context_signing_key.get_secret_value().encode()
+    settings = get_settings()
+    configure_logging(settings)
+    key = settings.tool_context_signing_key.get_secret_value().encode()
     warm_up()  # the port opens, and the health check passes, only once models load
     app = create_tool_server(signing_key=key).streamable_http_app(
         stateless_http=True, json_response=True, host="0.0.0.0"
     )
-    uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT)
+    uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT, log_config=None)
 
 
 if __name__ == "__main__":
