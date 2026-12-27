@@ -51,30 +51,24 @@
 - `coverage.py`（`_METRIC_TABLES` 与 `_ASKED_METRIC` 自动按名称长度降序匹配，`"采购明细金额"` 优先于 `"采购金额"` 映射到 `purchase_order_items`）
 - `facts.py`（`"采购明细金额"` 以“额”结尾且在 `_DISPLAY_NAMES` 中，机器名 `purchase_order_item_amount` 为小写字母下划线）
 
-### 2.2 提示词可见性与 CI 回放门禁取舍（需审查确认）
+### 2.2 提示词可见性与 CI 回放门禁取舍（已审定：采用方案 B）
 
-CI `behavior-data` 中的 `sql`（`cassettes_v2`，24 题）和 `model_route`（`cassettes_layers_v1`，20 题）会读取包含 `purchase_orders` 和 `purchase_order_items` 的演示库快照并把 `available_metrics(catalog, question)` 写入提示词；若提示词文本发生变化，离线回放会因请求哈希（`request_key`）失配而报错（`routing` 和 `long_conversation` 不传入该目录快照，不受影响）。因此有两种实现取舍：
+CI `behavior-data` 中的 `sql`（`cassettes_v2`，24 题）和 `model_route`（`cassettes_layers_v1`，20 题）会读取包含 `purchase_orders` 和 `purchase_order_items` 的演示库快照并把 `available_metrics(catalog, question)` 写入提示词；若提示词文本发生变化，离线回放会因请求哈希（`request_key`）失配而报错（`routing` 和 `long_conversation` 不传入该目录快照，不受影响）。经方案审查，**定案采用方案 B（独立提示词触发字段，不复用 `on_request`）**：
 
-1. **方案 A（标准常驻登记，`on_request=False`，逻辑最纯）**
-   - **做法**：仅在 `METRIC_DEFINITIONS` 新增 `purchase_order_item_amount/v1`，与 `order_item_amount/v1` 完全对称；同步更新 `test_tool_calling_data_agent.py` 中硬编码的指标数断言（`20 -> 21`）并在 `test_registered_metrics.py` 补充回归测试。
-   - **优点**：最简单、无额外条件分支；`metric_lookup` 无参列表和未直接写“采购”字样的问题（如“毛利为什么下降”或用近义词提问）都能直接看到该指标。
-   - **代价与风险**：会改变 `cassettes_v2`（24 题）和 `cassettes_layers_v1`（20 题）全部提示词，需经主人批准后付费重录（历史参考约 $0.15）；且 `behavior_gate_baseline.json`（2026-12-14）记录显示全量重录 `model_route` 存在随机波动低于 17/20 基线的风险。
+- **实现定案**：
+  1. 不复用 `on_request=True`，在 `MetricDefinition` 新增默认为空的独立字段 `listed_for: str = ""`；`purchase_order_item_amount/v1` 放在 `shipment_count/v1` 之后、`open_receivable/v1` 之前，并设 `listed_for="采购"`。
+  2. 仅在 `sql_generation.available_metrics` 增加一处过滤判断：当 `definition.listed_for` 非空且 `question is not None` 时，仅在 `definition.listed_for in question` 时列出；`question is None` 时全量列出（保持 `metric_contract_lines(None)` 等契约不变）。
+  3. 触发词只用 `"采购"`，并在代码旁以 `shortcut:` 注释写明限制（非“采购”字面提问时不主动在提示词列出，后续若全量重录录音可再放开）。
+  4. `lookups.py`、`unregistered.py`、`metric_validation.py`、`semantic_catalog.BUSINESS_JOINS` 均不改动；`metric_validation.py` 的 SQL 校验与按名 `metric_lookup` 始终认该指标。
+  5. 保持非采购题的提示词逐字不变，使 `cassettes_v2`（24 题）和 `cassettes_layers_v1`（20 题）零失配、零付费重录。
+- **放弃的方案 A（常驻提示词，`on_request=False`）**：虽无词表限制，但会改动全部 44 题 CI 回放提示词并触发付费全量重录及 `model_route` 基线波动风险，审查决定不采用。
 
-2. **方案 B（仅在问题提及采购时在提示词列出，如类似 `open_receivable/v1` 的按需展示条件）**
-   - **做法**：在 `METRIC_DEFINITIONS` 登记该指标并设为仅在问题含“采购”时于 `available_metrics(catalog, question)` 列出（或复用/扩展按需展示字段），SQL 校验 `assess_metric_query` 与按名 `metric_lookup` 始终放行该指标。经检索，`sql_results_v1.json` 与 `sql_results_layers_v1.json` 均不包含“采购”字样。
-   - **优点**：44 道 CI 回放录音零失配、零付费重录、不触发 `model_route` 全量重录波动风险；本地与 CI 可直接全绿。
-   - **代价与反对理由**：引入关键词触发词表（`shortcut`），若用户问“进货金额/供应商采购行成本”但未字面出现“采购”，提示词不会主动列出该指标；如果直接复用 `on_request=True`，`metric_lookup(name=None)` 也不会返回该指标，且需调整 `test_open_receivable.py` 中 `len(METRIC_DEFINITIONS) - 1` 的断言（或新增独立字段，多 1 处小逻辑）。
-
-**当前推荐**：
-- 若优先考虑**零回归风险与不新增付费重录**，推荐 **方案 B**（提示词仅对含“采购”的问题列出，后续若统一重录录音时再去掉按需门槛）；
-- 若决定**保持指标列表绝对统一且同意付费重录 `cassettes_v2` + `cassettes_layers_v1`**，则采用 **方案 A**。
-- 在本次**方案审查阶段**请审查方与主人明确确认采用方案 A 还是方案 B。
-
-### 2.3 计划改动文件清单（实现阶段）
-- `backend/app/modules/analysis/metrics/metric_catalog.py`：新增 `purchase_order_item_amount/v1`。
-- （若选方案 B）`backend/app/modules/analysis/data/sql_generation.py`（及视实现方式调整 `backend/app/tool_service/lookups.py` 或 `test_open_receivable.py`）：控制非采购问题不把该指标写进提示词。
-- `backend/tests/unit/analysis/test_tool_calling_data_agent.py`：更新指标计数断言（`20 -> 21`）。
-- `backend/tests/unit/analysis/test_registered_metrics.py`：新增 `purchase_order_item_amount/v1` 回归测试（多表联查按品类聚合通过、扇出关联/错列/`COALESCE(..., 0)` 仍被拦截、上下文预算 `SQL` / `REVIEW_PLAN` / `REVIEW_SQL` 仍在上限内）。
+### 2.3 改动文件清单（定案）
+- `backend/app/modules/analysis/metrics/metric_catalog.py`：在 `MetricDefinition` 新增 `listed_for: str = ""`，并在 `shipment_count/v1` 之后、`open_receivable/v1` 之前登记 `purchase_order_item_amount/v1`（`listed_for="采购"`，附 `shortcut` 注释）。
+- `backend/app/modules/analysis/data/sql_generation.py`：仅在 `available_metrics(catalog, question)` 增加 `definition.listed_for` 在 `question is not None` 时的过滤条件。
+- `backend/tests/unit/analysis/test_open_receivable.py`：在 `test_the_metric_is_listed_only_for_a_current_balance` 中从 `every`（`question=None`）过滤掉按关键词触发的 `purchase_order_item_amount/v1`，与非采购问题下的真实列表对齐。
+- `backend/tests/unit/analysis/test_tool_calling_data_agent.py`：更新指标数断言 `20 -> 21`。
+- `backend/tests/unit/analysis/test_registered_metrics.py`：在测试目录中补齐 `purchase_order_items` / `purchase_orders` / `products` / `product_categories` / `suppliers` 及外键 `purchase_order_items.purchase_order_id -> purchase_orders.id` 等测试夹具（不改校验代码与 `BUSINESS_JOINS`），覆盖按品类/按供应商通过、各类违规 SQL 拦截、含“采购”才列出、不含时提示词逐字不变、`METRIC_GATE_RELAXED` 下不声明指标仍拒、上下文预算测试。
 
 ---
 
