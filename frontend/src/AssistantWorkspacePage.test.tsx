@@ -140,6 +140,7 @@ function makeMockApi(overrides: Partial<ApiClient> = {}): ApiClient {
     retryTask: vi.fn(),
     extendTaskBudget: vi.fn(),
     declineTaskBudget: vi.fn(),
+    submitTaskFeedback: vi.fn(),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -882,5 +883,47 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
       expect((await screen.findAllByText("等你决定")).length).toBeGreaterThan(0);
       expect(screen.queryByRole("button", { name: "先看已有结果" })).toBeNull();
     });
+  });
+
+  it("submits report feedback on a completed report including for viewer, and keeps confirmation per task", async () => {
+    const user = userEvent.setup();
+    const submitTaskFeedback = vi.fn().mockResolvedValue({
+      write_operation_id: 5,
+      feedback_id: 9,
+      task_id: 11,
+      kind: "wrong_number",
+      comment: "数字偏高",
+      status: "applied",
+    });
+    const api = makeMockApi({
+      messages: vi.fn().mockResolvedValue(makeMessages(1, 11, "completed")),
+      task: vi.fn().mockResolvedValue(makeTask({ status: "completed" })),
+      submitTaskFeedback,
+    });
+
+    render(
+      <AssistantWorkspacePage
+        api={api}
+        user={makeUser("viewer")}
+        sources={sampleSources}
+        documents={sampleDocs}
+        conversations={[sampleConversations[0]]}
+        refreshConversations={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "有错" }));
+    await user.type(screen.getByLabelText(/补充原因/), "数字偏高");
+    await user.click(screen.getByRole("button", { name: "提交反馈" }));
+
+    await waitFor(() => {
+      expect(submitTaskFeedback).toHaveBeenCalledWith(1, 11, {
+        kind: "wrong_number",
+        comment: "数字偏高",
+      });
+    });
+    expect(screen.getByRole("status").textContent).toContain(
+      "已记录反馈：有错 · 数字错误（数字偏高）",
+    );
   });
 });

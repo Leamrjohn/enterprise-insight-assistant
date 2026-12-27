@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ReportView } from "./App";
 import type { Report, Task } from "./types";
@@ -188,5 +188,106 @@ describe("ReportView render mode (P0.5)", () => {
 
     expect(screen.getByRole("heading", { name: "报告未发布" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("驳回理由：证据不足。");
+  });
+});
+
+describe("ReportView feedback controls (N7)", () => {
+  it("shows feedback buttons on completed/partial reports in both modes, and hides them elsewhere", () => {
+    const onSubmitFeedback = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <ReportView
+        report={report}
+        task={task({ render_mode: "answer" })}
+        onSubmitFeedback={onSubmitFeedback}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "有用" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "有错" })).toBeTruthy();
+
+    rerender(
+      <ReportView
+        report={report}
+        task={task({ status: "partial", render_mode: "report" })}
+        onSubmitFeedback={onSubmitFeedback}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "有用" })).toBeTruthy();
+
+    for (const hidden of [
+      task({ status: "awaiting_review" }),
+      task({ status: "incomplete" }),
+      task({ status: "failed", report: null }),
+      task({
+        status: "partial",
+        review: { id: 1, status: "rejected", reason_code: "review_policy_strict", decision_note: "不通过", reviewed_at: null },
+      }),
+    ]) {
+      rerender(<ReportView report={hidden.report} task={hidden} onSubmitFeedback={onSubmitFeedback} />);
+      expect(screen.queryByRole("button", { name: "有用" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "有错" })).toBeNull();
+    }
+  });
+
+  it("submits useful feedback on click and manages keyboard focus for issue form", async () => {
+    const user = userEvent.setup();
+    const onSubmitFeedback = vi.fn().mockResolvedValue(undefined);
+    render(<ReportView report={report} task={task({})} onSubmitFeedback={onSubmitFeedback} />);
+
+    await user.click(screen.getByRole("button", { name: "有用" }));
+    expect(onSubmitFeedback).toHaveBeenCalledWith({ kind: "useful", comment: "" });
+
+    const wrongBtn = screen.getByRole("button", { name: "有错" });
+    expect(wrongBtn.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(wrongBtn);
+    expect(wrongBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "数字错误" }));
+
+    await user.keyboard("{Escape}");
+    expect(wrongBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(wrongBtn);
+
+    await user.click(wrongBtn);
+    await user.click(screen.getByRole("radio", { name: "引用错误" }));
+    const textarea = screen.getByLabelText(/补充原因/);
+    await user.type(textarea, "引用了已作废制度");
+    await user.click(screen.getByRole("button", { name: "提交反馈" }));
+
+    await waitFor(() => {
+      expect(onSubmitFeedback).toHaveBeenCalledWith({
+        kind: "wrong_citation",
+        comment: "引用了已作废制度",
+      });
+    });
+  });
+
+  it("validates comment length, surfaces errors with alert role, and renders confirmation as plain text", async () => {
+    const user = userEvent.setup();
+    const onSubmitFeedback = vi.fn().mockRejectedValueOnce(new Error("当前无权对该报告提交反馈。"));
+    const { rerender } = render(
+      <ReportView report={report} task={task({})} onSubmitFeedback={onSubmitFeedback} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "有用" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("当前无权对该报告提交反馈。");
+
+    await user.click(screen.getByRole("button", { name: "有错" }));
+    const textarea = screen.getByLabelText(/补充原因/);
+    fireEvent.change(textarea, { target: { value: "超".repeat(501) } });
+    expect(textarea.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain("最多 500 字");
+    expect((screen.getByRole("button", { name: "提交反馈" }) as HTMLButtonElement).disabled).toBe(true);
+
+    rerender(
+      <ReportView
+        report={report}
+        task={task({})}
+        submittedFeedback={{ kind: "other", comment: "<script>alert(1)</script>" }}
+        onSubmitFeedback={onSubmitFeedback}
+      />,
+    );
+    const done = screen.getByRole("status");
+    expect(done.textContent).toContain("已记录反馈：有错 · 其他问题（<script>alert(1)</script>）");
+    expect(done.querySelector("script")).toBeNull();
   });
 });

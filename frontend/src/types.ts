@@ -521,3 +521,14 @@ export type ModelSpend = {
   cap: string | null;
   company: CompanySpend | null;
 };
+
+export type FeedbackKind = "useful" | "wrong_number" | "wrong_citation" | "other";
+
+export interface ReportFeedbackResponse {
+  write_operation_id: number;
+  feedback_id: number;
+  task_id: number;
+  kind: FeedbackKind;
+  comment: string;
+  status: string;
+}

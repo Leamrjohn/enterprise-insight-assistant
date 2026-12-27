@@ -12,6 +12,8 @@ from app.modules.conversations.schemas import (
     ConversationOut,
     ConversationTaskRetryAccepted,
     ExcludedDocument,
+    ReportFeedbackCreate,
+    ReportFeedbackOut,
 )
 from app.modules.conversations.service import (
     ConversationDocumentScopeError,
@@ -34,6 +36,9 @@ from app.modules.organizations.access import (
     require_analysis_permission,
 )
 from app.modules.runtime.model_governance import ModelBudgetExceeded
+from app.modules.runtime.tools.registry import default_registry
+from app.modules.runtime.writes import service as writes_service
+from app.modules.runtime.writes.platform_models import ReportFeedback
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox import publish_analysis_task_event
 from app.modules.workflow.lifecycle.checkpoint import WorkflowCheckpoint
@@ -411,6 +416,74 @@ def retry_conversation_task_endpoint(
         assistant_message=ConversationMessageOut.model_validate(
             bundle.assistant_message
         ),
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/tasks/{task_id}/feedback",
+    response_model=ReportFeedbackOut,
+    status_code=status.HTTP_200_OK,
+)
+def submit_task_feedback_endpoint(
+    conversation_id: int,
+    task_id: int,
+    payload: ReportFeedbackCreate,
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+    db: Session = Depends(get_db),
+):
+    task = get_conversation_task_service(
+        db,
+        conversation_id=conversation_id,
+        task_id=task_id,
+        context=context,
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    if task.status not in {"completed", "partial"} or not task.report:
+        raise HTTPException(status_code=409, detail="report is not ready for feedback")
+    definition = default_registry().get("feedback_submit")
+    assert definition is not None, "feedback_submit is registered in the catalog"
+    savepoint = db.begin_nested()
+    operation = writes_service.propose(
+        db,
+        company_id=context.company.id,
+        task_id=task.id,
+        actor_id=context.user.id,
+        definition=definition,
+        arguments={
+            "task_id": task.id,
+            "kind": payload.kind,
+            "comment": payload.comment,
+        },
+        key_extra=f"user:{context.user.id}",
+    )
+    if operation.status != "applied":
+        error_code = operation.error_code
+        savepoint.rollback()
+        if error_code == "report_not_readable":
+            raise HTTPException(
+                status_code=403, detail="report feedback is not permitted"
+            )
+        raise HTTPException(status_code=409, detail="feedback could not be recorded")
+    feedback_id = (operation.result or {}).get("feedback_id")
+    if (
+        not isinstance(feedback_id, int)
+        or db.query(ReportFeedback.id)
+        .filter(ReportFeedback.id == feedback_id, ReportFeedback.deleted_at.is_(None))
+        .first()
+        is None
+    ):
+        savepoint.rollback()
+        raise HTTPException(status_code=409, detail="feedback could not be recorded")
+    savepoint.commit()
+    db.commit()
+    return ReportFeedbackOut(
+        write_operation_id=operation.id,
+        feedback_id=feedback_id,
+        task_id=task.id,
+        kind=payload.kind,
+        comment=payload.comment,
+        status=operation.status,
     )
 
 
