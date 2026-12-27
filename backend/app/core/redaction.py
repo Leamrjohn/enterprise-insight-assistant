@@ -1,5 +1,6 @@
 """Shared sensitive-text patterns for logs and task traces."""
 
+import json
 import logging
 import re
 import sys
@@ -28,6 +29,121 @@ SENSITIVE_PATTERN = re.compile(
     r"|\b[a-z][a-z0-9+.-]*://[^\s:@/]*:[^\s@/]+@"
     r"|\bBearer\s+\S+",
     re.IGNORECASE,
+)
+
+_OUTBOUND_QUOTED_NAME = (
+    r"(?:api[ _-]?key|secret[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key"
+    r"|(?:access|refresh|auth|api|client|id)[_-]?token|token|passw(?:or)?d|pwd|secret"
+    r"|密码|口令|密钥|令牌)"
+)
+_OUTBOUND_PW_NAME = r"(?:passw(?:or)?d|pwd|密码|口令)"
+_OUTBOUND_KEY_NAME = (
+    r"(?:api[ _-]?key|secret[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key"
+    r"|token|secret|密钥|令牌)"
+)
+_OUTBOUND_UNQUOTED_VALUE = r"(?:(?![\"'\\,;])[!-~]){6,256}"
+_OUTBOUND_SEP = r"\s{0,3}(?:[:：]|是|为)\s{0,3}"
+_OUTBOUND_HAS_DIGIT = r"(?=[!-/:-~]{0,64}\d)"
+_OUTBOUND_HAS_LETTER = r"(?=[!-@\[-\x60{-~]{0,64}[A-Za-z])"
+_OUTBOUND_NO_REDACTED = r"(?!\[REDACTED)"
+
+
+def _quoted_credential_rule(escape_depth: int) -> tuple[re.Pattern[str], str]:
+    """Match quoted credentials at a fixed JSON backslash-escape depth (0, 1, or 3)."""
+    val = (
+        rf"(?:\\{{{2 * escape_depth + 2}}}"
+        rf"|\\{{{2 * escape_depth + 1}}}[\"']"
+        rf"|\\{{{escape_depth + 1}}}[ !#-&(-\[\]-~]"
+        rf"|(?!\3)[ -\[\]-~])"
+    )
+    pattern = (
+        rf"(?i:({_OUTBOUND_QUOTED_NAME}\\{{0,3}}[\"']?\s{{0,3}}[:=：]\s{{0,3}})"
+        rf"((?<!\\)\\{{{escape_depth}}}([\"'])))"
+        rf"{_OUTBOUND_NO_REDACTED}{val}{{1,256}}(?=\\{{{escape_depth}}}\3)"
+    )
+    return re.compile(pattern), rf"\1\2{REDACTED}"
+
+
+_OUTBOUND_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----"
+            r"(?:[A-Za-z0-9+/=\s]|\\{1,4}[nr])*"
+            r"(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?"
+        ),
+        REDACTED,
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_-])sk-"
+            r"(?=[A-Za-z0-9_-]*[A-Za-z0-9]{16}"
+            r"|(?=[a-z0-9_-]*[A-Z])(?=[A-Z0-9_-]*[a-z])[A-Za-z_-]*\d)"
+            r"[A-Za-z0-9_-]{20,}"
+        ),
+        REDACTED,
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9])"
+            r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+            r"|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})"
+        ),
+        REDACTED,
+    ),
+    _quoted_credential_rule(0),
+    _quoted_credential_rule(1),
+    _quoted_credential_rule(3),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9+.-])"
+            r"([A-Za-z][A-Za-z0-9+.-]{0,30}://[^\s:@/\"'\\]{0,128}:)"
+            r"(?:(?![/\"'\\,])[!-~]){1,256}@"
+        ),
+        rf"\1{REDACTED}@",
+    ),
+    (
+        re.compile(
+            r"(?i:(?<![A-Za-z0-9_])(Bearer|Basic)\s{1,3})"
+            r"(?=[A-Za-z._~+/=-]{0,200}\d)[A-Za-z0-9._~+/=-]{16,}"
+        ),
+        rf"\1 {REDACTED}",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_-])"
+            r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+        ),
+        REDACTED,
+    ),
+    (
+        re.compile(
+            rf"(?i:({_OUTBOUND_PW_NAME}\s{{0,3}}=\s{{0,3}}))"
+            rf"{_OUTBOUND_NO_REDACTED}{_OUTBOUND_UNQUOTED_VALUE}"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    (
+        re.compile(
+            rf"(?i:({_OUTBOUND_PW_NAME}{_OUTBOUND_SEP}))"
+            rf"{_OUTBOUND_NO_REDACTED}{_OUTBOUND_HAS_DIGIT}{_OUTBOUND_UNQUOTED_VALUE}"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    (
+        re.compile(
+            rf"(?i:({_OUTBOUND_KEY_NAME}\s{{0,3}}=\s{{0,3}}))"
+            rf"{_OUTBOUND_NO_REDACTED}{_OUTBOUND_HAS_LETTER}{_OUTBOUND_UNQUOTED_VALUE}"
+        ),
+        rf"\1{REDACTED}",
+    ),
+    (
+        re.compile(
+            rf"(?i:({_OUTBOUND_KEY_NAME}{_OUTBOUND_SEP}))"
+            rf"{_OUTBOUND_NO_REDACTED}{_OUTBOUND_HAS_DIGIT}"
+            rf"{_OUTBOUND_HAS_LETTER}{_OUTBOUND_UNQUOTED_VALUE}"
+        ),
+        rf"\1{REDACTED}",
+    ),
 )
 
 
@@ -61,3 +177,34 @@ def redact_text(text: str) -> str:
     for secret in _known_secrets:
         text = text.replace(secret, REDACTED)
     return SENSITIVE_PATTERN.sub(REDACTED, text)
+
+
+def redact_outbound_secrets_with_count(text: str) -> tuple[str, int]:
+    """Mask only secrets, DB connection passwords, and tokens before external model calls."""
+    count = 0
+    for pattern, replacement in _OUTBOUND_RULES:
+        text, n = pattern.subn(replacement, text)
+        count += n
+    if _known_secrets:
+        variants: set[str] = set()
+        for secret in _known_secrets:
+            if not secret:
+                continue
+            variants.add(secret)
+            json_escaped = json.dumps(secret)[1:-1]
+            if json_escaped != secret:
+                variants.add(json_escaped)
+        for variant in sorted(variants, key=len, reverse=True):
+            if variant in text:
+                pattern = re.compile(
+                    rf"(?<![A-Za-z0-9]){re.escape(variant)}(?![A-Za-z0-9])"
+                )
+                text, n = pattern.subn(REDACTED, text)
+                count += n
+    return text, count
+
+
+def redact_outbound_secrets(text: str) -> str:
+    """Mask secrets, DB connection passwords, and tokens while leaving business data intact."""
+    redacted, _ = redact_outbound_secrets_with_count(text)
+    return redacted
