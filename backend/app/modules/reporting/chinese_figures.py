@@ -130,11 +130,11 @@ def states_fall(text: str, start: int) -> bool:
     return text[start] != "-" and _states(_FALLS, before)
 
 
-def without_rises(sources: list[_Source], evidences: list[dict]) -> list[_Source]:
-    """What may back a fall: no plus from a column where a plus is a rise."""
+def _signed_columns(evidences: list[dict]) -> set[str]:
+    """The columns where a plus is a rise and a minus a fall."""
     results = [_cells_by_column(evidence) for evidence in evidences]
     # A cell that reads 下降31% gives a plus too, so such a column shows no direction.
-    signed = {
+    return {
         column
         for result in results
         for column in result
@@ -145,8 +145,23 @@ def without_rises(sources: list[_Source], evidences: list[dict]) -> list[_Source
         for column, column_cells in result.items()
         if not all(_BARE_CELL.fullmatch(cell.strip()) for cell in column_cells)
     }
+
+
+def without_rises(sources: list[_Source], evidences: list[dict]) -> list[_Source]:
+    """What may back a fall: no plus from a column where a plus is a rise."""
+    signed = _signed_columns(evidences)
     return [
         item for item in sources if item.value <= 0 or item.column.strip() not in signed
+    ]
+
+
+def told_as_falls(sources: list[_Source], evidences: list[dict]) -> list[_Source]:
+    """The falls of such columns as words tell them: -31.2 is 下降31.2."""
+    signed = _signed_columns(evidences)
+    return [
+        item._replace(value=-item.value)
+        for item in sources
+        if item.value < 0 and item.column.strip() in signed
     ]
 
 

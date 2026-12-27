@@ -9,6 +9,7 @@ import re
 from collections import defaultdict
 
 from app.modules.analysis.metrics.facts import fact_labels
+from app.modules.reporting.chinese_figures import told_as_falls
 from app.modules.reporting.citation_patterns import CITATION_PATTERN
 from app.modules.reporting.numeric_validation import (
     _display_matches_source,
@@ -67,6 +68,7 @@ def misplaced_figures(
     ``backing``: passages and sentences code computed; what they say always stands.
     """
     vouching = [value for item in backing for value in _source_values(item)]
+    results = [{"columns": item.columns, "rows": item.rows} for item in evidences]
     rows: list[tuple[dict[str, str], list[_Source]]] = []
     columns_of: dict[str, set[str]] = defaultdict(set)
     # Column names are read too, so that 退货数量 does not name the object 退货.
@@ -127,6 +129,8 @@ def misplaced_figures(
             else:
                 own += figures
         own += [source._replace(value=-source.value) for source in own]
+        # validate_numbers takes -31.2 for 下降31.2% (#436), whoever's row it is in
+        others += told_as_falls(others, results)
         # Beside a figure of its own, another may belong to something left unnamed.
         if any(_display_matches_source(number, own) for number in numbers):
             continue
