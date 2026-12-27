@@ -45,6 +45,58 @@ def _pdf_bytes(*pages: str | None, password: str | None = None) -> bytes:
     return buffer.getvalue()
 
 
+def _invisible_pdf_bytes() -> bytes:
+    """Real PDF whose extracted text layer contains only a zero-width space."""
+    cmap = (
+        b"/CIDInit /ProcSet findresource begin\n"
+        b"12 dict begin\n"
+        b"begincmap\n"
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+        b"/CMapName /Adobe-Identity-UCS def\n"
+        b"/CMapType 2 def\n"
+        b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+        b"1 beginbfchar\n<61> <200B>\nendbfchar\n"
+        b"endcmap\n"
+        b"CMapName currentdict /CMap defineresource pop\n"
+        b"end\nend"
+    )
+    stream = b"BT /F1 12 Tf 72 720 Td (a) Tj ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        b"<< /Length "
+        + str(len(stream)).encode("ascii")
+        + b" >>\nstream\n"
+        + stream
+        + b"\nendstream",
+        b"<< /Length "
+        + str(len(cmap)).encode("ascii")
+        + b" >>\nstream\n"
+        + cmap
+        + b"\nendstream",
+    ]
+    document = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for object_number, object_content in enumerate(objects, start=1):
+        offsets.append(len(document))
+        document.extend(f"{object_number} 0 obj\n".encode("ascii"))
+        document.extend(object_content)
+        document.extend(b"\nendobj\n")
+    xref_offset = len(document)
+    document.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+    document.extend(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        document.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+    document.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(document)
+
+
 @pytest.fixture
 def world(db_session, tmp_path, monkeypatch):
     writes.register_platform_writes()
@@ -225,6 +277,8 @@ def test_the_same_file_twice_is_a_duplicate(world):
         ("gbk.txt", "新制度正文".encode("gbk")),
         ("nul.txt", b"hello\x00world"),
         ("blank.txt", b"\xef\xbb\xbf  \n\n"),
+        ("invisible.txt", "\u200b\u3164\n\n\u2800\uffa0\ufe0f".encode()),
+        ("invisible.pdf", _invisible_pdf_bytes()),
     ],
 )
 def test_ingest_rejects_unreadable_files_without_leaving_rows_or_copies(
@@ -253,8 +307,10 @@ def test_ingest_rejects_unreadable_files_without_leaving_rows_or_copies(
     [
         "\ufeff# 差旅制度\n\n住宿标准每晚 500 元。",
         "项目\t金额\n\n\f第二页\v换行",
+        "2025年\u200b7月制度。",
+        "❤️",
     ],
-    ids=["bom", "tab_formfeed_vtab"],
+    ids=["bom", "tab_formfeed_vtab", "mixed_zwsp", "emoji_vs16"],
 )
 def test_ingest_accepts_normal_utf8_text(world, text: str):
     (world["import_dir"] / "正常.md").write_bytes(text.encode())
@@ -271,6 +327,8 @@ def test_ingest_accepts_normal_utf8_text(world, text: str):
         ("ascii.pdf", b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"),
         ("gbk.txt", "新制度正文".encode("gbk")),
         ("nul.txt", b"hello\x00world"),
+        ("invisible.txt", "\u200b\u3164\ufe0f".encode()),
+        ("invisible.pdf", _invisible_pdf_bytes()),
     ],
 )
 def test_update_to_unreadable_file_keeps_old_version_valid_and_searchable(
