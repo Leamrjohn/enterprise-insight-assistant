@@ -945,3 +945,7 @@ e606a3a7882782f71fd438aea42dab1818dcd4a6:backend/tests/fixtures/evaluation_sql/c
 e606a3a7882782f71fd438aea42dab1818dcd4a6:backend/tests/fixtures/evaluation_sql/cassettes_v2/f8b5aaefb75e75227ce19468d1885f57bf8802382e2d2063bade4e392aa6d762.json:generic-api-key:1
 e606a3a7882782f71fd438aea42dab1818dcd4a6:backend/tests/fixtures/evaluation_sql/cassettes_v2/fdb99de14000f2e389b4d0efa55a289dd862c78705175221a35e2e0d927ab256.json:generic-api-key:1
 c776b5ad1d92b3c3ea3136acb39e2fcf6f79c9ec:backend/tests/integration/workflow/test_content_check_task.py:generic-api-key:656
+# #461: two repair answers added to the routing gate; same request-hash false positive,
+# each value equals its file name (checked when added).
+cd21de75841dd84c9554c349f313c42fae0c3948:backend/tests/fixtures/evaluation_routing/cassettes_heldout_v1/c07d6f30ad084d24b43af508e9a1c3975461df338a443ca0cc1e8805cb68f3df.json:generic-api-key:1
+cd21de75841dd84c9554c349f313c42fae0c3948:backend/tests/fixtures/evaluation_routing/cassettes_heldout_v1/c0ba9eac4adb2eab29eff2a31d441080e337a6f15c50e02dcf77a6d06efb9166.json:generic-api-key:1
