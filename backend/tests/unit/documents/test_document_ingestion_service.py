@@ -277,9 +277,6 @@ def test_process_document_chunks_strips_invisible_chars_and_drops_empty_chunks(
 ) -> None:
     from datetime import UTC, datetime
 
-    from app.core.exceptions import EmptyDocumentError
-
-    assert EmptyDocumentError is not None
     now = datetime.now(UTC)
     document = Documents(
         id=1,

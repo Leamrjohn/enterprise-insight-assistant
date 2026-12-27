@@ -11,7 +11,19 @@ def test_strip_invisible_chars_removes_invisible_and_preserves_zwj_emojis() -> N
     )
     assert strip_invisible_chars(dirty) == "2025年7月销售额"
     assert strip_invisible_chars("👩\u200d7") == "👩7"
-    assert strip_invisible_chars("👨‍👩‍👧 👩‍💻 🏳️‍🌈") == "👨‍👩‍👧 👩‍💻 🏳️‍🌈"
+    emojis = (
+        "\U0001f468\u200d\U0001f469\u200d\U0001f467 "
+        "\U0001f469\U0001f3fd\u200d\U0001f4bb "
+        "\U0001f3f3\ufe0f\u200d\U0001f308 "
+        "\U0001f3c3\u200d\u2640\ufe0f "
+        "\u2764\ufe0f\u200d\U0001f525 "
+        "\U0001f408\u200d\u2b1b"
+    )
+    assert strip_invisible_chars(emojis) == emojis
+    assert strip_invisible_chars("\ufe0f") == ""
+    assert strip_invisible_chars("\U000e0100\n") == "\n"
+    assert strip_invisible_chars("\u200b\ufe0f") == ""
+    assert strip_invisible_chars("\ufe0f\u200d\ufe0f") == ""
 
 
 def test_strip_invisible_chars_turns_line_break_controls_into_newlines() -> None:

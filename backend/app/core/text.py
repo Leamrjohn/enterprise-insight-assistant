@@ -19,11 +19,16 @@ _INVISIBLE_CHARS_RE = re.compile(
     r"\U000e0000-\U000e007f]"
     rf"|(?<![{_EMOJI_CHAR}])\u200d|\u200d(?![{_EMOJI_CHAR}])"
 )
+_ORPHAN_VARIATION_SELECTORS_RE = re.compile(
+    r"(?<!\S)[\ufe00-\ufe0f\U000e0100-\U000e01ef]"
+    r"[\ufe00-\ufe0f\U000e0100-\U000e01ef\u200d]*"
+)
 
 
 def strip_invisible_chars(text: str) -> str:
     """Remove invisible chars while keeping line breaks and emoji ZWJ sequences."""
-    return _INVISIBLE_CHARS_RE.sub("", _LINE_BREAK_CONTROLS_RE.sub("\n", text))
+    cleaned = _INVISIBLE_CHARS_RE.sub("", _LINE_BREAK_CONTROLS_RE.sub("\n", text))
+    return _ORPHAN_VARIATION_SELECTORS_RE.sub("", cleaned)
 
 
 def strip_invisible_if_str(value: object) -> object:

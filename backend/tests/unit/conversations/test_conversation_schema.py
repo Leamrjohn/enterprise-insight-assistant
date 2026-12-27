@@ -112,7 +112,15 @@ def test_question_preserves_line_break_separation_emoji_zwj_and_vs() -> None:
         msg = ConversationMessageCreate(content=f"销售额 7{sep}8 月")
         assert msg.content == "销售额 7\n8 月"
 
-    emojis = "👨‍👩‍👧 👩‍💻 🏳️‍🌈 ☺\ufe0e ☺\ufe0f 边\U000e0100"
+    emojis = (
+        "\U0001f468\u200d\U0001f469\u200d\U0001f467 "
+        "\U0001f469\U0001f3fd\u200d\U0001f4bb "
+        "\U0001f3f3\ufe0f\u200d\U0001f308 "
+        "\U0001f3c3\u200d\u2640\ufe0f "
+        "\u2764\ufe0f\u200d\U0001f525 "
+        "\U0001f408\u200d\u2b1b "
+        "☺\ufe0e ☺\ufe0f 边\U000e0100"
+    )
     assert ConversationMessageCreate(content=emojis).content == emojis
 
 
@@ -140,6 +148,10 @@ def test_invisible_chars_do_not_count_toward_length_limits() -> None:
         "\u3164\u2800\uffa0\u115f\u1160\u034f",
         " \u200b\n\t ",
         " \x0b\x0c\x85 ",
+        "\ufe0f",
+        "\U000e0100\n",
+        "\u200b\ufe0f",
+        "\ufe0f\u200d\ufe0f",
     ],
 )
 def test_only_invisible_chars_rejected_by_schemas_and_returns_422(
