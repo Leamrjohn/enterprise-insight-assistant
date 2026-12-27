@@ -87,6 +87,7 @@ export function MemoryGlossaryPage({
     standing_constraints: "",
     domain_notes: "",
   });
+  const [coreUsed, setCoreUsed] = useState<boolean | null>(null);
   const [clearBlockTarget, setClearBlockTarget] =
     useState<CoreMemoryBlockKey | null>(null);
 
@@ -146,6 +147,12 @@ export function MemoryGlossaryPage({
     } catch (reason) {
       if (handleAuth(reason)) return;
       setError(errMsg(reason));
+    }
+    // Only a confirmed "off" shows the notice; a failed lookup says nothing.
+    try {
+      setCoreUsed((await api.coreMemoryStatus()).used_for_analysis);
+    } catch {
+      setCoreUsed(null);
     }
   }, [api, handleAuth]);
 
@@ -407,6 +414,12 @@ export function MemoryGlossaryPage({
         {notice && (
           <p className="v3-alert-success" role="status">
             {notice}
+          </p>
+        )}
+
+        {tab === "blocks" && coreUsed === false && (
+          <p className="v3-ws-muted" role="note">
+            核心记忆功能未启用，保存的内容不影响分析。
           </p>
         )}
 
