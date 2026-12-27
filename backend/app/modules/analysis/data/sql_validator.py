@@ -446,14 +446,14 @@ class _Names:
         name, or a later one, as the real table."""
         if node.recursive:
             raise ValueError("不允许使用递归查询（WITH RECURSIVE）")
+        # Compared whatever the case: a catalog name may hold capitals.
+        taken = {table.lower() for table in self.allowed_tables}
+        if self.catalog is not None:
+            taken |= {table.lower() for table in self.catalog.tables}
         for cte in node.ctes:
             # A CTE may not pass itself off as a business or system table.
             name = cte.ctename.lower()
-            if (
-                name.startswith("pg_")
-                or name in self.allowed_tables
-                or (self.catalog is not None and self.catalog.has_table(name))
-            ):
+            if name.startswith("pg_") or name in taken:
                 raise ValueError(f"临时结果名 {name!r} 不能与数据表或系统表同名")
             output = self.select(cte.ctequery, parent, ctes)
             ctes[cte.ctename] = _renamed(output, cte.aliascolnames)
