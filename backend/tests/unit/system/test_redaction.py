@@ -44,6 +44,84 @@ def test_leaves_ordinary_text_alone(text):
     assert redact_text(text) == text
 
 
+def _with_id_check(body: str) -> str:
+    total = sum(int(char) * 2 ** (17 - i) for i, char in enumerate(body))
+    return body + "10X98765432"[total % 11]
+
+
+# Made-up numbers: only the check digits are real.
+FAKE_ID = _with_id_check("11010119900307771")
+FAKE_ID_X = next(
+    number
+    for number in (_with_id_check(f"62010219851231{n:03}") for n in range(100))
+    if number.endswith("X")
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (f"身份证{FAKE_ID}，已登记", f"身份证{REDACTED}，已登记"),
+        (f"id={FAKE_ID_X.lower()} ok", f"id={REDACTED} ok"),
+        ("卡号6222020000000000018，已登记", f"卡号{REDACTED}，已登记"),
+        ("card 6222 0200 0000 0000 018 ok", f"card {REDACTED} ok"),
+        ("card 4111-1111-1111-1111.", f"card {REDACTED}."),
+        ("card=6222020123456789 200 OK", f"card={REDACTED} 200 OK"),
+        ("card 6222 0201 2345 6789 200 OK", f"card {REDACTED} 200 OK"),
+        ("密码：“abc 123”，已更新", f"{REDACTED}，已更新"),
+        ("密码: abc12345", REDACTED),
+        ("数据库密码：Pa55word!9，已更新", f"数据库{REDACTED}，已更新"),
+        ("口令为：abcdefgh 后面", f"{REDACTED} 后面"),
+        ("密码是Pa55word9，请更换", f"{REDACTED}，请更换"),
+        ('{"密码": "abc 123"}', '{"' + REDACTED + "}"),
+        (json.dumps({"t": '{"密码": "abc123"}'}, ensure_ascii=False), None),
+    ],
+)
+def test_redacts_id_and_card_numbers_and_chinese_passwords(text, expected):
+    out = redact_text(text)
+    if expected is None:
+        assert "abc123" not in out
+    else:
+        assert out == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "订单号 20251227000123456",
+        "订单号 202512270001234567",
+        "订单号 100001202612270001",
+        "订单号 SO6222020000000000018",
+        "订单号 6222020000000000019",
+        "订单号 4111111111111112",
+        "时间戳 1766793600123",
+        "时间戳 1766793600123456",
+        "时间戳 1766793600123456789",
+        "2026-12-27T08:00:00.123456+00:00",
+        "比率 0.4111111111111111",
+        "金额 4111111111111111.25",
+        "trace 4111111111111111abcdef0123456789",
+        f"编号 {FAKE_ID[:-1]}{(int(FAKE_ID[-1]) + 1) % 10}",
+        f"编号 9{FAKE_ID}",
+        "密码：错误，请重试",
+        "密码为空",
+        "密码重置 3 次",
+        "口令是 pureletters",
+    ],
+)
+def test_keeps_ordinary_long_numbers_and_password_prose(text):
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    "unit", ["密码", "密码：", "密码是", '密码:"', "密码 ", "密码：“", "6222 ", "4111"]
+)
+def test_new_log_rules_run_in_linear_time(unit):
+    started = time.perf_counter()
+    redact_text((unit * 50_000)[:50_000])
+    assert time.perf_counter() - started < 1.0
+
+
 def test_long_unbroken_text_is_redacted_quickly():
     started = time.perf_counter()
     redact_text("a" * 50_000 + " password_nope")

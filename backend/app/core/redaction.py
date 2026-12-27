@@ -25,11 +25,49 @@ SENSITIVE_PATTERN = re.compile(
     # Prefixed names (db_password, JWT_SECRET), quoted JSON keys, quoted values with spaces.
     r"|\b\w*?(?:api[ _-]?key(?: provided)?|access[_-]?token|secret[_-]?access[_-]?key|signing[_-]?key|password|secret)[\"']?\s*[:=]\s*"
     r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+    # ASCII values only, so prose after the name ("密码：错误") stays readable; without
+    # a colon or equals sign the value must hold a digit.
+    r"|(?:密码|口令)\\*[\"']?\s{0,3}(?:[是为]?\s{0,3}[:：=]\s{0,3}"
+    r"(?:\"[^\"]*\"|'[^']*'|“[^”]{0,200}”|[“‘]?[!-~]+)"
+    r"|[是为]\s{0,3}[“‘]?(?=[!-~]*\d)[!-~]{6,})"
     # Credentials inside connection URLs (postgresql://user:pw@host, redis://:pw@host).
     r"|\b[a-z][a-z0-9+.-]*://[^\s:@/]*:[^\s@/]+@"
     r"|\bBearer\s+\S+",
     re.IGNORECASE,
 )
+
+# shortcut: about 1 in 10 order numbers with a card's prefix and length also pass the
+# Luhn check and are masked; ask for a nearby word such as 卡号 if that hides too much.
+_BANK_CARD = re.compile(
+    r"(?<![A-Za-z0-9])(?<!\d\.)"
+    # UnionPay and old ICBC cards, 16 to 19 digits; Visa and Mastercard, 16 digits.
+    r"(?:(?:62\d{2}|9558)(?:[ -]?\d{4}){3}(?:\d{1,3}|[ -]\d{3})?"
+    r"|(?:4\d{3}|5[1-5]\d{2})(?:[ -]?\d{4}){3})"
+    r"(?![A-Za-z0-9])(?!\.\d)"
+)
+# Province code, area, birth date, sequence and check character (GB 11643).
+_NATIONAL_ID = re.compile(
+    r"(?<!\d)(?:1[1-5]|2[1-3]|3[1-7]|4[1-6]|5[0-4]|6[1-5]|71|8[1-3])\d{4}"
+    r"(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)"
+)
+
+
+def _mask_bank_card(match: re.Match[str]) -> str:
+    text = match[0]
+    # A spaced last group of three may be another number (a status code, an amount).
+    for end in (len(text), len(text) - 4):
+        digits = [int(char) for char in reversed(text[:end]) if char.isdigit()]
+        total = sum(digits[::2]) + sum(sum(divmod(2 * d, 10)) for d in digits[1::2])
+        if len(digits) >= 16 and total % 10 == 0:
+            return REDACTED + text[end:]
+    return text
+
+
+def _mask_national_id(match: re.Match[str]) -> str:
+    values = [10 if char in "Xx" else int(char) for char in match[0]]
+    total = sum(value * 2 ** (17 - i) for i, value in enumerate(values))
+    return REDACTED if total % 11 == 1 else match[0]
+
 
 _OUTBOUND_QUOTED_NAME = (
     r"(?:api[ _-]?key|secret[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key"
@@ -180,7 +218,9 @@ def redact_text(text: str) -> str:
     """Replace each sensitive match so the surrounding message stays readable."""
     for secret in _known_secrets:
         text = text.replace(secret, REDACTED)
-    return SENSITIVE_PATTERN.sub(REDACTED, text)
+    text = SENSITIVE_PATTERN.sub(REDACTED, text)
+    text = _BANK_CARD.sub(_mask_bank_card, text)
+    return _NATIONAL_ID.sub(_mask_national_id, text)
 
 
 def redact_outbound_secrets_with_count(text: str) -> tuple[str, int]:
