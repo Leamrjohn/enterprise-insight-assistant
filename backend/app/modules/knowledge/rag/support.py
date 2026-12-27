@@ -199,6 +199,7 @@ def _render_prompt(
     sentences: list[str],
     evidences: list[dict],
     confirmed_facts: list[str],
+    points_text: str = "",
 ) -> str:
     material = _render_material(evidences)
     numbered = "\n".join(
@@ -209,7 +210,11 @@ def _render_prompt(
         if confirmed_facts
         else ""
     )
-    return f"资料：\n{material}\n问题：{question}{facts}\n待核对的句子：\n{numbered}"
+    return (
+        f"资料：\n{material}\n"
+        f"问题：\n<question>\n{inside_tag('question', question)}\n</question>"
+        f"{points_text}{facts}\n待核对的句子：\n{numbered}"
+    )
 
 
 def _parse(raw_output: str) -> dict[int, SentenceVerdict]:
@@ -352,7 +357,7 @@ def check_support(
     with model_context_scope(manifest):
         raw_output = gateway.chat(
             prompt=_render_prompt(
-                question + listed, sentences, evidences, confirmed_facts or []
+                question, sentences, evidences, confirmed_facts or [], listed
             ),
             system_prompt=system_prompt,
             json_mode=True,

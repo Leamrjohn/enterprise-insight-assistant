@@ -118,7 +118,10 @@ def build_prompt(
     system_prompt = get_prompt_registry().text("knowledge.answer_system")
     user_prompt = f"""资料：
 {context}
-问题：{question}
+问题：
+<question>
+{inside_tag("question", question)}
+</question>
 要求：
 1. answer 只能基于提供的资料回答。
 2. citations 必须列出支撑答案的 chunk_id。
