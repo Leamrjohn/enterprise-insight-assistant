@@ -1,6 +1,8 @@
 import subprocess
+import time
 
 import pytest
+from app.utils import pdf_text
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
@@ -224,11 +226,42 @@ def test_extract_pdf_text_and_chunk_file_support_real_pdf_and_legacy_text_pdf(
     ]
 
 
-def test_extract_pdf_text_kills_timed_out_subprocess(tmp_path) -> None:
-    pdf_path = _make_multipage_pdf(tmp_path, ["Slow page"])
+@pytest.mark.parametrize(
+    ("limits", "reason"),
+    [
+        ({"max_pages": 1}, "pdf_page_budget_exceeded"),
+        # "First" + blank line + "Third" is 12 characters.
+        ({"max_chars": 11}, "pdf_text_budget_exceeded"),
+    ],
+)
+def test_extract_pdf_pages_text_enforces_page_and_text_budgets(
+    tmp_path, limits: dict[str, int], reason: str
+) -> None:
+    pdf_path = _make_multipage_pdf(tmp_path, ["First", "Third"])
 
+    assert extract_pdf_pages_text(pdf_path, max_pages=2, max_chars=12)
+    with pytest.raises(PdfTextError, match=reason):
+        extract_pdf_pages_text(pdf_path, **limits)
+
+
+def test_extract_pdf_text_kills_timed_out_subprocess(tmp_path, monkeypatch) -> None:
+    # A real child that would outlive the limit: run() returns only once it is dead.
+    started = tmp_path / "started"
+    slow_child = tmp_path / "slow_child.py"
+    slow_child.write_text(
+        "import pathlib, sys, time\n"
+        "pathlib.Path(sys.argv[1]).touch()\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pdf_text, "__file__", str(slow_child))
+
+    begin = time.monotonic()
     with pytest.raises(PdfTextError, match="pdf_timeout"):
-        extract_pdf_text(pdf_path, timeout_seconds=1e-6)
+        extract_pdf_text(started, timeout_seconds=5)
+
+    assert started.exists()
+    assert time.monotonic() - begin < 30
 
 
 def test_extract_pdf_text_reads_last_stderr_line_and_rejects_control_chars(

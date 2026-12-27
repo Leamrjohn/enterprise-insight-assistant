@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from app.core.settings import get_settings
@@ -33,14 +34,10 @@ def _pdf_bytes(*pages: str | None, password: str | None = None) -> bytes:
         if text is None:
             writer.add_blank_page(width=612, height=792)
             continue
-        tmp = writer
-        # Build a one-page PDF with Helvetica text via _write_text_pdf helper shape.
-        from tempfile import TemporaryDirectory
-
         with TemporaryDirectory() as directory:
             page_path = Path(directory) / "page.pdf"
             _write_text_pdf(page_path, text)
-            tmp.append(page_path)
+            writer.append(page_path)
     if password is not None:
         writer.encrypt(password)
     buffer = BytesIO()
@@ -587,6 +584,43 @@ def test_version_invalid_dates_leave_no_file_or_pending_index_and_keep_old(
     assert _snapshot_fields(own) == before_fields
     assert world["indexed"] == []
     assert not world["upload_dir"].exists() or list(world["upload_dir"].iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("scan", "pdf_error", "expected_error"),
+    [
+        (ScanResult("rejected"), None, "import_file_malware_detected"),
+        (ScanResult("failed"), None, "import_scanner_unavailable"),
+        (ScanResult("clean"), "pdf_timeout", "import_file_invalid"),
+    ],
+)
+def test_update_to_refused_pdf_keeps_old_version_and_leaves_nothing(
+    world, monkeypatch, scan: ScanResult, pdf_error: str | None, expected_error: str
+):
+    db = world["db"]
+    own = world["own"]
+    before_fields = _snapshot_fields(own)
+    before_count = db.query(Documents).count()
+    (world["import_dir"] / "新版.pdf").write_bytes(_pdf_bytes("Updated policy"))
+    monkeypatch.setattr(writes, "_scan_imported_pdf", lambda _path, _settings: scan)
+    if pdf_error is not None:
+        monkeypatch.setattr(
+            writes,
+            "extract_pdf_text",
+            lambda _path: (_ for _ in ()).throw(PdfTextError(pdf_error)),
+        )
+
+    op = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name="新版.pdf")
+    )
+    db.commit()
+
+    # The PDF's own reason, not document_version_invalid: PdfTextError is a ValueError.
+    assert (op.status, op.error_code) == ("failed", expected_error)
+    assert db.query(Documents).count() == before_count
+    assert _snapshot_fields(own) == before_fields
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
 
 
 def test_new_version_unexpected_error_cleans_copied_file_and_skips_indexing(
