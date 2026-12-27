@@ -104,6 +104,14 @@ def route_over_points(decision: "PlannerDecision") -> "PlannerDecision":
     return decision.model_copy(update={"route": "hybrid"})
 
 
+_NULLABLE_FIELDS = (
+    "route",
+    "clarification_question",
+    "response_message",
+    "resolved_question",
+)
+
+
 class PlannerDecision(BaseModel):
     action: PlanAction = Field(
         description=(
@@ -180,6 +188,18 @@ class PlannerDecision(BaseModel):
     points: SkipJsonSchema[list[PlanPoint]] = Field(
         default_factory=list, max_length=5, exclude=True
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _omitted_fields_are_null(cls, data: object) -> object:
+        """#461: validate_action_contract still rejects a field the action needs.
+
+        Not field defaults: those would drop the fields from ``required`` in the
+        submit_plan schema, and the model must keep being asked for them.
+        """
+        if not isinstance(data, dict):
+            return data
+        return {**dict.fromkeys(_NULLABLE_FIELDS), **data}
 
     @field_validator("points", mode="wrap")
     @classmethod
