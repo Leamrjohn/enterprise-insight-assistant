@@ -17,7 +17,7 @@ from app.modules.runtime.prompts import inside_tag
 
 MAX_MATCHES = 10
 MAX_VALUE_CHARS = 120
-_MIN_SHORT_NAME_LEN = 3
+_MIN_SHORT_NAME_LEN = 4
 _MAX_AMBIGUOUS_CANDIDATES = 5
 _ASCII_WORD = r"[A-Za-z0-9_]"
 _SHORT_NAME_COLUMNS = frozenset({"customers.name", "suppliers.name"})
@@ -54,7 +54,6 @@ class AmbiguousEntityMatch:
     alias: str
     columns: tuple[str, ...]
     candidates: tuple[str, ...]
-    total_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -251,7 +250,7 @@ def resolve_entity_values(
         matched_pairs = sorted(
             {(col, val) for col, val in name_values if val.startswith(alias)}
         )
-        if not matched_pairs:
+        if not matched_pairs or len(matched_pairs) > _MAX_AMBIGUOUS_CANDIDATES:
             continue
         suppressed_spans.append(span)
         if len(matched_pairs) == 1:
@@ -264,8 +263,7 @@ def resolve_entity_values(
                 AmbiguousEntityMatch(
                     alias=alias,
                     columns=cols,
-                    candidates=vals[:_MAX_AMBIGUOUS_CANDIDATES],
-                    total_count=len(vals),
+                    candidates=vals,
                 )
             )
         if len(short_matches) + len(ambiguous) >= MAX_MATCHES:
@@ -314,19 +312,11 @@ def planner_entity_instruction(grounding: EntityGrounding | None) -> str:
             f"唯一对应 {short.column} = {json.dumps(short.value, ensure_ascii=False)}"
         )
     for amb in grounding.ambiguous:
-        total = amb.total_count or len(amb.candidates)
-        if total > len(amb.candidates):
-            lines.append(
-                f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
-                f"匹配 {total} 个候选（前 {len(amb.candidates)} 个，{', '.join(amb.columns)}）："
-                f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
-            )
-        else:
-            lines.append(
-                f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
-                f"匹配多个候选（{', '.join(amb.columns)}）："
-                f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
-            )
+        lines.append(
+            f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
+            f"匹配多个候选（{', '.join(amb.columns)}）："
+            f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
+        )
     rules: list[str] = []
     if grounding.exact:
         rules.append(

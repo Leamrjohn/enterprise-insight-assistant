@@ -319,7 +319,6 @@ def test_resolve_entity_values_marks_ambiguous_short_names_without_guessing() ->
             alias="华东精密",
             columns=("customers.name",),
             candidates=("华东精密仪器有限公司", "华东精密制造有限公司"),
-            total_count=2,
         ),
     )
 
@@ -408,11 +407,41 @@ def test_resolve_entity_values_ignores_ordinary_words_and_repeated_categories() 
     assert doc_product.exact == (("product_categories.name", "流体系统"),)
     assert doc_product.ambiguous == ()
 
-    many = resolve_entity_values(catalog, "华东医疗2025年销售额")
-    assert len(many.ambiguous) == 1
-    assert many.ambiguous[0].total_count == 7
-    assert len(many.ambiguous[0].candidates) == 5
-    assert "匹配 7 个候选（前 5 个" in planner_entity_instruction(many)
+    # More than 5 candidates is a class of entities (e.g. region + industry), not a short name.
+    region_industry_catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {
+                **_TABLES,
+                "regions": [{"name": "name"}],
+            },
+            "entity_values": {
+                "regions.name": ["华东", "华南", "西部"],
+                "customers.name": [
+                    *(f"华东汽车行业客户{i:03d}" for i in range(1, 8)),
+                    *(f"华东医疗器械客户{i:03d}" for i in range(1, 8)),
+                    *(f"华南物流自动化客户{i:03d}" for i in range(1, 8)),
+                    *(f"西部物流自动化客户{i:03d}" for i in range(1, 8)),
+                    "内蒙古伊利实业有限公司",
+                    "上海市政工程有限公司",
+                    "浙江省建工集团",
+                ],
+            },
+        }
+    )
+    for class_q, expected_region in (
+        ("华东汽车行业客户2025年销售额", "华东"),
+        ("华东医疗行业2025年销售额", "华东"),
+        ("华南物流成本2025年多少", "华南"),
+        ("西部物流费用2025年为什么上涨", "西部"),
+    ):
+        resolved = resolve_entity_values(region_industry_catalog, class_q)
+        assert resolved.exact == (("regions.name", expected_region),)
+        assert resolved.short_matches == ()
+        assert resolved.ambiguous == ()
+
+    # 3-character place names must not match as short names even when unique.
+    for place_q in ("内蒙古2025年销售额", "上海市2025年销售额", "浙江省2025年销售额"):
+        assert resolve_entity_values(region_industry_catalog, place_q).is_empty
 
 
 def test_resolve_entity_values_keeps_separate_region_outside_full_name() -> None:

@@ -350,14 +350,10 @@ _SECTIONS = {
 
 
 _AGGREGATE_ALL_HINT = re.compile(
-    r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个|合计|汇总|总计|都|两家|多家|几类"
+    r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个|合计|汇总|总计|(?<!成)都|两家|多家|几类"
 )
 _SLOT_BY_COLUMN: dict[str, ClarificationSlot] = {
     "customers.name": "customer",
-    "customers.customer_code": "customer",
-    "regions.name": "region",
-    "products.name": "product",
-    "product_categories.name": "product",
 }
 
 
@@ -409,17 +405,10 @@ def ground_plan_entities(
             if col in _SLOT_BY_COLUMN:
                 slot = _SLOT_BY_COLUMN[col]
                 break
-        total = amb.total_count or len(amb.candidates)
-        if total > len(amb.candidates):
-            ask = (
-                f"您提到的“{amb.alias}”对应 {total} 个对象"
-                f"（如{'、'.join(amb.candidates)}等），请问您具体要分析哪一个？"
-            )[:300]
-        else:
-            ask = (
-                f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
-                "请问您具体要分析哪一个？"
-            )[:300]
+        ask = (
+            f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
+            "请问您具体要分析哪一个？"
+        )[:300]
         return type(decision)(
             action="needs_clarification",
             route=None,

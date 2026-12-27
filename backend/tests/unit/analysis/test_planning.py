@@ -601,7 +601,6 @@ def test_planning_service_asks_clarification_instead_of_guessing_ambiguous_short
                 alias="华东精密",
                 columns=("customers.name",),
                 candidates=("华东精密仪器有限公司", "华东精密制造有限公司"),
-                total_count=2,
             ),
         )
     )
@@ -617,23 +616,21 @@ def test_planning_service_asks_clarification_instead_of_guessing_ambiguous_short
     assert "华东精密仪器有限公司" in (clarified.clarification_question or "")
     assert "华东精密制造有限公司" in (clarified.clarification_question or "")
 
-    # More than 5 candidates mentions total count in the clarification question.
-    many_ambiguous = EntityGrounding(
+    # "成都" must not match the aggregate-all hint "都".
+    chengdu_ambiguous = EntityGrounding(
         ambiguous=(
             AmbiguousEntityMatch(
-                alias="华东医疗",
-                columns=("customers.name",),
-                candidates=tuple(f"华东医疗器械客户{i:03d}" for i in range(1, 6)),
-                total_count=7,
+                alias="成都检测",
+                columns=("suppliers.name",),
+                candidates=("成都检测仪表一厂", "成都检测仪表二厂"),
             ),
         )
     )
-    clarified_many = PlanningService(gateway=gateway).decide(
-        "华东医疗2025年销售额是多少？",
-        entity_grounding=many_ambiguous,
+    chengdu_clarified = PlanningService(gateway=gateway).decide(
+        "成都检测2025年销售额",
+        entity_grounding=chengdu_ambiguous,
     )
-    assert clarified_many.action == "needs_clarification"
-    assert "7 个对象" in (clarified_many.clarification_question or "")
+    assert chengdu_clarified.action == "needs_clarification"
 
     # Explicit aggregate/plural questions still analyze without forced clarification.
     for aggregate_q in (
