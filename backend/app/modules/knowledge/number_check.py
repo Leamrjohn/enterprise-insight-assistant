@@ -17,7 +17,11 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.core.gateway.base import ModelGateway
-from app.modules.knowledge.rag.support import CheckedSentence, split_sentences
+from app.modules.knowledge.rag.support import (
+    CheckedSentence,
+    knowledge_manifest,
+    split_sentences,
+)
 from app.modules.reporting.numeric_validation import numbers_backed_by
 from app.modules.reporting.placeholders import (
     LIST_MARK,
@@ -27,7 +31,12 @@ from app.modules.reporting.placeholders import (
     read_quantities,
 )
 from app.modules.runtime.context.engine import ContextBudgetExceeded
-from app.modules.runtime.model_governance import ModelBudgetExceeded, retry_round_fits
+from app.modules.runtime.context.policies.number_repair import NUMBER_REPAIR
+from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
+    extra_calls_fit,
+    model_context_scope,
+)
 from app.modules.runtime.prompts import get_prompt_registry
 from pydantic import BaseModel, Field, ValidationError
 
@@ -69,8 +78,8 @@ class NumberCheck:
         checked = [self._first_check(text) for text in drafts]
         failed = [index for index, (_, problems) in enumerate(checked) if problems]
         # The rewrite, the support check, then the evidence review; tokens at the
-        # p90 per call (_TOKENS_PER_CALL in smart_router).
-        if failed and retry_round_fits({"knowledge": 2, "reviewer": 1}, 9_600):
+        # p90 per call (TOKENS_PER_CALL in model_governance).
+        if failed and extra_calls_fit({"knowledge": 2, "reviewer": 1}, 9_600):
             for index, text in self._rewrite(
                 gateway, [(index, drafts[index], checked[index][1]) for index in failed]
             ).items():
@@ -166,12 +175,17 @@ class NumberCheck:
                 for index, text, problems in failed
             ],
         }
+        system_prompt = get_prompt_registry().text("knowledge.number_repair")
         try:
-            raw = gateway.chat(
-                prompt=json.dumps(payload, ensure_ascii=False),
-                system_prompt=get_prompt_registry().text("knowledge.number_repair"),
-                json_mode=True,
+            manifest = knowledge_manifest(
+                NUMBER_REPAIR, {"system": system_prompt, **payload}
             )
+            with model_context_scope(manifest):
+                raw = gateway.chat(
+                    prompt=json.dumps(payload, ensure_ascii=False),
+                    system_prompt=system_prompt,
+                    json_mode=True,
+                )
             rewrite = _Rewrite.model_validate_json(raw)
         except (
             ValidationError,

@@ -2,10 +2,15 @@
 declined question is told what can be asked.  Behind DIRECT_REPLY_CHECK_ENABLED."""
 
 import json
+from dataclasses import replace
 
 import pytest
-from app.core.exceptions import PermanentModelError
-from app.core.gateway.base import ToolCall, ToolChatResponse
+from app.core.exceptions import PermanentModelError, RetryableModelError
+from app.core.gateway.base import (
+    ToolCall,
+    ToolCallingUnsupportedError,
+    ToolChatResponse,
+)
 from app.core.settings import get_settings
 from app.modules.analysis import action_loop
 from app.modules.analysis.action_loop import ActionLoopAgent, FinishDirectArgs
@@ -25,6 +30,7 @@ from app.modules.analysis.planner.direct_reply import (
 )
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.tool_protocol import ToolOutput, Toolset
+from app.modules.runtime import tool_loop
 from app.modules.runtime.model_governance import ModelBudgetExceeded, ModelCallCancelled
 from app.modules.workflow.lifecycle import publication
 from app.modules.workflow.orchestration import graph
@@ -149,6 +155,59 @@ def test_questions_and_offers_are_no_conclusions(reply) -> None:
     assert not states_a_finding(reply)
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        QUESTION,
+        "华东下降了吗",
+        "华东是不是在下降",
+        "华东下降了，对吗？",
+        "华东下降了没有",
+        "华东下降了？",
+        "你好，帮我看看华东下降了吗？谢谢",
+        "你帮我看看华东下降了吗",
+        "你是说华东下降了吗",
+        "系统里CUST-0280是坏账吗？",
+        "我们的大客户最近有没有流失迹象？",
+        "2025年7月的采购金额变化大吗？",
+        "产能下降了吗",
+        "可以认定CUST-0280是坏账吗",
+        "你能查一下华东下降了吗？",
+        "你能看出华东在下降吗",
+        "能帮我看看华东涨了没有",
+        "有哪些客户逾期？",
+    ],
+)
+@pytest.mark.parametrize(
+    "reply",
+    ["是的", "没有。", "您好！对，没错。", "是的，还可以继续问我。", "没有下降"],
+)
+def test_a_bare_yes_or_no_says_what_the_question_says(question, reply) -> None:
+    assert states_a_finding(reply, question)
+    assert not states_a_finding(PLAIN, question)
+    assert not states_a_finding("好的，请问您想看哪个月？", question)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "你好",
+        "你是机器人吗",
+        "你能分析下降了的客户吗",
+        "你能查1200万以上的订单吗",
+        "系统支持查近30天销售额前10名的客户吗",
+        "可以查华东8月的销售额吗",
+        "能帮我看华东下降的原因吗",
+        "你会记住我说过的话吗",
+        "是不是要先说清时间",
+        "环比下降了是指和上月比吗",
+    ],
+)
+@pytest.mark.parametrize("reply", ["是的", "没有。", "是的，请说明时间和区域。"])
+def test_a_yes_or_no_about_the_assistant_is_no_finding(question, reply) -> None:
+    assert not states_a_finding(reply, question)
+
+
 def _direct(reply: str | None, action: str = "direct_response") -> dict:
     return {
         "action": action,
@@ -225,6 +284,16 @@ def test_a_figure_that_is_still_there_becomes_a_question(switch) -> None:
     assert decision.task_status == "waiting_user"
 
 
+def test_a_bare_yes_becomes_a_question_only_when_on(switch) -> None:
+    state = _state(question="华东下降了吗", plan=_direct("是的。"))
+    switch(True)
+    update = planner._planner_terminal_node(state)
+    assert update["final_answer"].startswith(NOT_LOOKED_UP)
+    assert update["terminal_result"]["direct_reply_replaced"]
+    switch(False)
+    assert planner._planner_terminal_node(state)["final_answer"] == "是的。"
+
+
 def test_a_plain_reply_is_left_alone(switch) -> None:
     switch(True)
     assert planner._planner_terminal_node(_state(plan=_direct(PLAIN))) == {
@@ -262,13 +331,15 @@ def test_what_can_be_asked_names_only_what_the_task_may_read() -> None:
 # --- planning once more -------------------------------------------------------
 
 
-def _run_node(monkeypatch, second, *, fits: bool = True) -> tuple[dict, list[dict]]:
+def _run_node(
+    monkeypatch, second, *, fits: bool = True, first: str = FIGURE
+) -> tuple[dict, list[dict]]:
     contexts: list[dict] = []
 
     class Planned:
         def run(self, agent_input):
             contexts.append(agent_input.context)
-            outcome = _direct(FIGURE) if len(contexts) == 1 else second
+            outcome = _direct(first) if len(contexts) == 1 else second
             if isinstance(outcome, Exception):
                 raise outcome
             if outcome is None:
@@ -278,7 +349,7 @@ def _run_node(monkeypatch, second, *, fits: bool = True) -> tuple[dict, list[dic
             )
 
     monkeypatch.setattr(planner, "PlannerAgent", Planned)
-    monkeypatch.setattr(planner, "retry_round_fits", lambda *_args: fits)
+    monkeypatch.setattr(planner, "extra_calls_fit", lambda *_args: fits)
     step = planner._planner_node(_state())  # type: ignore[arg-type]
     return step.update, contexts
 
@@ -294,6 +365,13 @@ def test_a_figure_is_planned_again_with_the_reason(monkeypatch, switch) -> None:
         "model_attempts": 1,
         "before_figure_check": {"model_attempts": 1},
     }
+
+
+def test_a_bare_yes_is_planned_again_too(monkeypatch, switch) -> None:
+    switch(True)
+    analyze = {**_direct(None, "analyze"), "route": "data_only"}
+    update, contexts = _run_node(monkeypatch, analyze, first="是的。")
+    assert update["plan"]["action"] == "analyze" and len(contexts) == 2
 
 
 @pytest.mark.parametrize("second", [None, ModelBudgetExceeded("用完")])
@@ -360,13 +438,14 @@ def _reply(message: str | None) -> ToolChatResponse:
     )
 
 
-def _loop(*responses, tools: Toolset | None = None):
+def _loop(*responses, tools: Toolset | None = None, cancel_check=None, **options):
     gateway = _ScriptedGateway(list(responses))
     agent = ActionLoopAgent(
         tools=tools or Toolset.of(),
         snapshot_catalog=CATALOG,
         gateway=gateway,
         sleep=lambda _s: None,
+        **options,
     )
     outcome = agent.run(
         question=QUESTION,
@@ -375,6 +454,7 @@ def _loop(*responses, tools: Toolset | None = None):
         document_ids=[],
         document_titles=[],
         semantic_review_enabled=False,
+        cancel_check=cancel_check,
     )
     return outcome, gateway
 
@@ -397,6 +477,13 @@ def test_the_loop_sends_a_figure_back_once_then_leaves_it_to_the_last_check(
     assert outcome.plan and outcome.plan["response_message"] == PLAIN
     outcome, gateway = _loop(_reply(None))
     assert outcome.kind == "direct" and len(gateway.requests) == 1
+
+
+def test_the_loop_sends_a_bare_yes_back(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_reply("是的。"), _reply(PLAIN))
+    assert len(gateway.requests) == 2
+    assert outcome.plan and outcome.plan["response_message"] == PLAIN
 
 
 def test_the_loop_accepts_a_figure_with_the_switch_off(switch) -> None:
@@ -435,6 +522,154 @@ def test_a_technical_failure_keeps_its_own_code(switch) -> None:
     outcome, _ = _loop(_reply(FIGURE), PermanentModelError("模型不可用"))
     assert (outcome.kind, outcome.terminal_outcome) == ("terminal", "failed")
     assert outcome.loop_stop_reason == "model_error"
+
+
+# --- a reply written as text (#305) ------------------------------------------
+
+
+def _text(message: str = FIGURE) -> ToolChatResponse:
+    return ToolChatResponse(message, ())
+
+
+def _ending(outcome) -> tuple:
+    assert outcome.plan is None
+    return (
+        outcome.kind,
+        outcome.loop_stop_reason,
+        outcome.terminal_outcome,
+        outcome.terminal_message,
+        outcome.error_code,
+    )
+
+
+def test_a_text_reply_ends_the_loop_with_the_switch_off(switch) -> None:
+    switch(False)
+    outcome, gateway = _loop(_text(PLAIN))
+    assert len(gateway.requests) == 1
+    assert outcome.terminal_outcome == "insufficient_evidence"
+    assert "text_sent_back" not in outcome.telemetry
+
+
+def test_a_greeting_written_as_text_is_submitted_and_shown(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_text(PLAIN), _reply(PLAIN))
+    draft, request = gateway.requests[1][-2:]
+    assert draft == {"role": "assistant", "content": PLAIN}
+    assert request["role"] == "user" and "finish_direct" in request["content"]
+    assert outcome.telemetry["text_sent_back"]
+    update = planner._planner_terminal_node(_state(plan=outcome.plan))
+    assert update["final_answer"] == PLAIN
+
+
+def test_a_figure_written_as_text_still_meets_every_check(switch) -> None:
+    switch(True)
+    outcome, gateway = _loop(_text(), _reply(FIGURE), _reply(FIGURE))
+    assert "不能写数字" in gateway.requests[2][-1]["content"]
+    update = planner._planner_terminal_node(_state(plan=outcome.plan))
+    assert update["terminal_result"]["direct_reply_replaced"]
+
+
+def test_a_text_reply_may_turn_into_a_lookup(switch) -> None:
+    switch(True)
+    outcome, _ = _loop(
+        _text(),
+        _call("run_sql", **json.loads(_sql_args())),
+        _call(
+            "finish_analysis",
+            resolved_question="8月销售额",
+            selected_evidence_ids=["E1"],
+            reason="查到了",
+        ),
+        tools=_sql_tool(success=True, data={"columns": ["销售额"], "rows": [[1200]]}),
+    )
+    assert outcome.kind == "analysis" and len(outcome.data_evidences) == 1
+    assert outcome.incomplete_reason is None
+
+
+@pytest.mark.parametrize(
+    "follow_up",
+    [
+        _text(PLAIN),
+        PermanentModelError("模型不可用"),
+        RetryableModelError("稍后再试"),
+        ToolCallingUnsupportedError("不支持"),
+        ModelBudgetExceeded("用完"),
+    ],
+)
+def test_a_follow_up_without_an_answer_ends_as_before(switch, follow_up) -> None:
+    switch(False)
+    before, _ = _loop(_text())
+    switch(True)
+    after, gateway = _loop(_text(), follow_up)
+    assert len(gateway.requests) == 2
+    assert _ending(after) == _ending(before)
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        {"action_loop_max_total_tokens": 1},
+        {"action_loop_max_seconds": 5.0},
+        {"action_loop_max_rounds": 1},
+        "context",
+    ],
+)
+def test_a_follow_up_that_does_not_fit_ends_as_before(
+    monkeypatch, switch, limit
+) -> None:
+    switch(False)
+    before, _ = _loop(_text())
+    switch(True)
+    if limit == "context":
+        # Only the follow-up is over: the first round measures as it is.
+        real = tool_loop.condense_messages
+        monkeypatch.setattr(
+            tool_loop,
+            "condense_messages",
+            lambda messages, **kw: replace(
+                real(messages, **kw), fits=len(messages) == 2
+            ),
+        )
+    else:
+        if "action_loop_max_total_tokens" in limit:
+            first = before.telemetry["max_context_tokens"]
+            limit = {"action_loop_max_total_tokens": first + 1}
+        settings = action_loop.runtime_settings().model_copy(update=limit)
+        monkeypatch.setattr(action_loop, "runtime_settings", lambda: settings)
+    ticks = iter(range(0, 1000, 4))
+    after, gateway = _loop(_text(), clock=lambda: next(ticks))
+    assert len(gateway.requests) == 1
+    # The last round never asks; the others asked and could not send it.
+    asked = "action_loop_max_rounds" not in limit
+    assert after.telemetry.get("text_sent_back", False) is asked
+    assert _ending(after) == _ending(before)
+
+
+def test_a_stop_during_the_follow_up_is_not_swallowed(switch) -> None:
+    switch(True)
+    for stop in (SoftTimeLimitExceeded(), ModelCallCancelled("取消")):
+        with pytest.raises(type(stop)):
+            _loop(_text(), stop)
+    asked = iter([False, True])
+    outcome, _ = _loop(_text(), cancel_check=lambda: next(asked))
+    assert outcome.terminal_outcome == "cancelled"
+
+
+def test_after_a_lookup_or_without_words_a_text_reply_is_the_end(switch) -> None:
+    switch(True)
+    query = _call("run_sql", **json.loads(_sql_args()))
+    rows = _sql_tool(success=True, data={"columns": ["销售额"], "rows": [[1200]]})
+    found, gateway = _loop(query, _text(), tools=rows)
+    assert found.kind == "analysis" and found.incomplete_reason == "answered_in_text"
+    assert len(gateway.requests) == 2
+
+    failed = _sql_tool(success=False, error="列不存在", model_feedback="列不存在")
+    nothing, gateway = _loop(query, _text("没有查到。"), tools=failed)
+    assert nothing.terminal_outcome == "insufficient_evidence"
+    assert len(gateway.requests) == 2
+
+    _blank, gateway = _loop(_text(" \n"))
+    assert len(gateway.requests) == 1
 
 
 # --- "你能做什么" (#305) -------------------------------------------------------

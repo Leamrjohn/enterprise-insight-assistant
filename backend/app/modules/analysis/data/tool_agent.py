@@ -357,6 +357,11 @@ class _DataToolSession:
         """The fixed route's gates, in the same order. None means all passed."""
         context = self._input.context
         if not context.get("semantic_review_enabled"):
+            if metric_assessment.unreadable:
+                return self._refuse(
+                    "metric_contract_" + metric_assessment.status,
+                    metric_assessment.reason,
+                )
             return None
         if isinstance(self.intent, dict):
             missing, unexpected = self._agent._contract_gaps(

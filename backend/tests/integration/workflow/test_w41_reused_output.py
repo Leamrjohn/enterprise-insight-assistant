@@ -10,8 +10,19 @@ import pytest
 from app.core.gateway import deepseek
 from app.core.gateway.base import ToolChatResponse
 from app.core.settings import get_settings
+from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.data.data_agent import DataAgent
+from app.modules.analysis.data.sql_generation import SQLGenerationService
+from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.runtime import model_tiers
-from app.modules.runtime.model_governance import model_node_scope
+from app.modules.runtime.model_governance import (
+    ModelBudgetExceeded,
+    compute_action_loop_budget,
+    model_node_scope,
+    remaining_model_budget,
+    retry_round_fits,
+    task_call_sizes,
+)
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.lifecycle.execution import recover_expired_executions
@@ -21,6 +32,7 @@ from openai import APITimeoutError
 from pydantic import SecretStr
 from tests.integration.workflow.test_w01_w06_worker_stops import task_row  # noqa: F401
 from tests.integration.workflow.test_w04_timeout_recover import (
+    DATA,
     Killed,
     _expire_lease,
     _graph,
@@ -41,12 +53,17 @@ TOOLS = [{"type": "function", "function": {"name": "sql_query", "parameters": {}
 
 @pytest.fixture
 def provider(monkeypatch):
-    """A gateway whose provider answers "答1", "答2", ... and counts its calls."""
-    asked = []
+    """A gateway whose provider answers "答1", "答2", ... and counts its calls.
+
+    ``replies`` says what else the nth call answers, or raises."""
+    asked, replies = [], {}
 
     def create(**request):
         asked.append(request)
-        message = SimpleNamespace(content=f"答{len(asked)}", tool_calls=None)
+        reply = replies.get(len(asked), f"答{len(asked)}")
+        if isinstance(reply, BaseException):
+            raise reply
+        message = SimpleNamespace(content=reply, tool_calls=None)
         return SimpleNamespace(
             choices=[SimpleNamespace(message=message, finish_reason="stop")],
             usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5),
@@ -58,7 +75,7 @@ def provider(monkeypatch):
     gateway.client = SimpleNamespace(
         chat=SimpleNamespace(completions=SimpleNamespace(create=create))
     )
-    return SimpleNamespace(gateway=gateway, asked=asked)
+    return SimpleNamespace(gateway=gateway, asked=asked, replies=replies)
 
 
 def _asks(gateway, answers, *questions, then):
@@ -274,3 +291,274 @@ def test_the_real_knowledge_node_asks_the_same_question_again(
         .all()
     )
     assert asked == len(calls) == len(reused) == 2
+
+
+# --- #322: what a rerun may still spend, before it reuses what was paid ---
+
+
+def _limit(ct, **limits) -> None:
+    task = _task(ct)
+    task.model_budget_snapshot = {
+        **task.model_budget_snapshot,
+        "max_total_tokens": 1_000_000,
+        **limits,
+    }
+    ct.db.commit()
+
+
+def _budgets(gateway, seen, *questions, then, planned=False):
+    """In data_node: note the budget left before each question and at the end."""
+
+    def attempt(*, stage_callback, checkpoint_callback, **_kwargs):
+        if planned:  # a finished step of the same attempt
+            stage_callback("planning", "planner_node")
+            gateway.chat("规划")
+            checkpoint_callback("planner_node", "data_node", {"plan": DATA["plan"]})
+        stage_callback("querying_data", "data_node")
+        for question in questions:
+            seen.append(remaining_model_budget())
+            gateway.chat(question)
+        seen.append(remaining_model_budget())
+        raise then
+
+    return attempt
+
+
+# With a price a call is charged what it used, without one what it reserved.
+@pytest.mark.parametrize("priced", [True, False])
+def test_a_rerun_sees_the_budget_the_interrupted_run_saw(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+    priced,
+):
+    _limit(company_task)
+    if priced:
+        price = {
+            "price_id": "p",
+            "provider": "deepseek",
+            "model_name": provider.gateway.model_name,
+            "prompt_per_1k": "0.0001",
+            "completion_per_1k": "0.0001",
+        }
+        _task(company_task).model_policy_snapshot = {
+            "model_pricing": {"version": "v", "entries": [price]}
+        }
+        company_task.db.commit()
+    first, second = [], []
+    _graph(
+        monkeypatch,
+        _budgets(provider.gateway, first, "一", "二", then=Killed(), planned=True),
+        _budgets(provider.gateway, second, "一", "二", "三", then=ValueError("stop")),
+    )
+    _crash(company_task)
+    _run_to_the_end(company_task)
+
+    # The finished planning step stays spent; the two answers are not counted twice.
+    assert [calls for calls, _ in first] == [9, 8, 7]
+    assert second[:3] == first
+    assert second[3][0] == 6
+    assert second[3][1] < first[2][1]
+    assert not priced or first[2][1] - second[3][1] == 15
+
+
+def test_a_rerun_that_asks_something_else_counts_everything_spent(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    _limit(company_task, max_calls=3)
+    first, second = [], []
+    _graph(
+        monkeypatch,
+        _budgets(provider.gateway, first, "一", "二", then=Killed()),
+        _budgets(provider.gateway, second, "新", "一", then=ValueError("stop")),
+    )
+    _crash(company_task)
+    _run_to_the_end(company_task)
+
+    assert [calls for calls, _ in first] == [3, 2, 1]
+    # Two answers were expected to be reused, until a new question was paid for.
+    assert [calls for calls, _ in second] == [3, 0, 0]
+
+
+def test_the_budget_a_rerun_sees_never_pays_for_a_new_call(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    _limit(company_task, max_calls=2)
+    refused = []
+
+    def rerun(*, stage_callback, **_kwargs):
+        stage_callback("querying_data", "data_node")
+        assert remaining_model_budget()[0] == 2
+        with pytest.raises(ModelBudgetExceeded):
+            provider.gateway.chat("新")
+        refused.append(1)
+        raise ValueError("stop")
+
+    _graph(
+        monkeypatch, _budgets(provider.gateway, [], "一", "二", then=Killed()), rerun
+    )
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert refused == [1]
+    assert len(provider.asked) == 2
+
+
+def test_only_an_answered_call_of_a_crashed_run_is_left_out(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """One died before its answer: it may have been billed, and is asked again."""
+    _limit(company_task)
+    provider.replies[2] = Killed()
+    first, second = [], []
+    _graph(
+        monkeypatch,
+        _budgets(provider.gateway, first, "一", "二", then=Killed()),
+        _budgets(provider.gateway, second, "一", then=ValueError("stop")),
+    )
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert [calls for calls, _ in first] == [10, 9]
+    assert [calls for calls, _ in second] == [9, 8]
+
+
+def test_after_a_failed_run_the_budget_counts_its_calls(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    _limit(company_task)
+    seen = []
+    _graph(
+        monkeypatch,
+        _budgets(provider.gateway, [], "一", then=ConnectionError("down")),
+        _budgets(provider.gateway, seen, then=ValueError("stop")),
+    )
+    with pytest.raises(Exception):  # noqa: B017 - Celery's retry, or the error itself
+        process_analysis_task.run(task_id=company_task.id)
+    assert _task(company_task).status == "retrying"
+    _run_to_the_end(company_task)
+    assert [calls for calls, _ in seen] == [9]
+
+
+def test_the_action_loop_enters_its_rerun_with_the_rounds_it_had(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """Seven of ten calls spent, three reserved: the rerun was refused at the door."""
+    _limit(company_task)
+    rounds = []
+
+    def attempt(then):
+        def run(*, stage_callback, **_kwargs):
+            stage_callback("planning", "planner_node")
+            with model_node_scope("action_loop"):
+                rounds.append(
+                    compute_action_loop_budget(max_rounds=7, max_total_tokens=16_000)
+                )
+                for index in range(7):
+                    provider.gateway.chat(f"第{index}轮")
+            raise then
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(ValueError("stop")))
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert rounds == [(7, 16_000)] * 2
+    assert len(provider.asked) == 7
+
+
+def test_a_rerun_sizes_its_calls_as_the_interrupted_run_did(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """#313: a later, larger answer must not refuse the work that got it."""
+    seen = []
+
+    def attempt(then):
+        def run(*, stage_callback, **_kwargs):
+            stage_callback("querying_data", "data_node")
+            with model_node_scope("data"):
+                for question in ("问", "改写"):
+                    provider.gateway.chat(question)
+                    seen.append(task_call_sizes()["data"].calls)
+            raise then
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(ValueError("stop")))
+    _crash(company_task)
+    _run_to_the_end(company_task)
+    assert seen == [1, 2] * 2
+    assert len(provider.asked) == 2
+
+
+def _sql(column: str) -> str:
+    return json.dumps(
+        {
+            "sql": f"SELECT 1 AS {column}",
+            "purpose": "销售额",
+            "query_contract": {
+                "required_concepts": ["销售额"],
+                "expected_columns": ["revenue"],
+                "result_kind": "aggregate",
+            },
+        }
+    )
+
+
+def test_a_rerun_keeps_the_rewritten_sql_it_already_paid_for(
+    monkeypatch,
+    company_task,  # noqa: F811
+    provider,
+):
+    """The real data agent: a first SQL without the agreed column, then its rewrite."""
+    # The first SQL, and just enough left to rewrite it once.
+    _limit(company_task, max_calls_per_node=3)
+    provider.replies.update({1: _sql("total"), 2: _sql("revenue")})
+    outputs = []
+
+    def attempt(rewritten):
+        def execute(input):
+            column = "revenue" if "revenue" in input.parameters["sql"] else "total"
+            if column == "revenue" and isinstance(rewritten, BaseException):
+                raise rewritten
+            return ToolOutput(success=True, data={"columns": [column], "rows": [(1,)]})
+
+        def run(*, stage_callback, **_kwargs):
+            stage_callback("querying_data", "data_node")
+            agent = DataAgent(
+                sql_generator=SQLGenerationService(provider.gateway),
+                sql_tool=SimpleNamespace(execute=execute),
+            )
+            with model_node_scope("data"):
+                outputs.append(
+                    agent.run(
+                        AgentInput(
+                            question="销售额",
+                            user_id=1,
+                            context={"plan": {"route": "data_only"}},
+                        )
+                    )
+                )
+                # The rewrite fits only because it is paid for.
+                assert not retry_round_fits({"data": 2}, 0)
+            raise ValueError("stop")
+
+        return run
+
+    _graph(monkeypatch, attempt(Killed()), attempt(None))
+    _crash(company_task)
+    _run_to_the_end(company_task)
+
+    assert len(provider.asked) == 2
+    assert outputs[0].success
+    assert outputs[0].evidence[0]["columns"] == ["revenue"]
