@@ -5,6 +5,7 @@ import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
 import {
   ReportView,
+  type ReportFeedbackSubmission,
   TASK_STATUS_META,
   TaskStatusBadge,
   budgetWaitLabel,
@@ -133,6 +134,9 @@ export function AssistantWorkspacePage({
   const [cancelBlockedTaskId, setCancelBlockedTaskId] = useState<number | null>(null);
   const [pollInterrupted, setPollInterrupted] = useState(false);
   const [pollRetryNonce, setPollRetryNonce] = useState(0);
+  const [feedbackByTaskId, setFeedbackByTaskId] = useState<
+    Record<number, ReportFeedbackSubmission>
+  >({});
   const [error, setError] = useState("");
 
   const handlePossibleAuthError = useCallback(
@@ -514,6 +518,25 @@ export function AssistantWorkspacePage({
     navigate("#/chat");
   }
 
+  async function handleReportFeedback(payload: ReportFeedbackSubmission) {
+    if (!conversation || !task) return;
+    const targetTaskId = task.id;
+    try {
+      const saved = await api.submitTaskFeedback(
+        conversation.id,
+        targetTaskId,
+        payload,
+      );
+      setFeedbackByTaskId((prev) => ({
+        ...prev,
+        [targetTaskId]: { kind: saved.kind, comment: saved.comment },
+      }));
+    } catch (reason) {
+      if (handlePossibleAuthError(reason)) return;
+      throw reason;
+    }
+  }
+
   const showCancel =
     canAnalyze && Boolean(task && CANCELLABLE_STATUSES.has(task.status));
   const showRetry =
@@ -759,7 +782,13 @@ export function AssistantWorkspacePage({
           )}
 
           {/* Security invariant: NEVER pass task.report_draft in the chat page. */}
-          <ReportView key={task?.id ?? "none"} task={task} report={task?.report ?? null} />
+          <ReportView
+            key={task?.id ?? "none"}
+            task={task}
+            report={task?.report ?? null}
+            submittedFeedback={task ? (feedbackByTaskId[task.id] ?? null) : null}
+            onSubmitFeedback={conversation && task ? handleReportFeedback : undefined}
+          />
 
           {canAnalyze ? (
             <form className="v3-chat-composer" onSubmit={handleSend}>

@@ -1,7 +1,7 @@
 /** Structured report & evidence panel with icon+text status badges and strict draft isolation. */
 
-import { useState } from "react";
-import type { DocumentCitation, Report, Task, TaskStatus, UnfinishedExplanation } from "../types";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import type { DocumentCitation, FeedbackKind, Report, Task, TaskStatus, UnfinishedExplanation } from "../types";
 
 /** The cited document as it was when retrieved: name, version, page, validity. */
 export function citationSource({ document_id, source }: DocumentCitation): string {
@@ -121,12 +121,223 @@ function UnfinishedNote({ note }: { note?: UnfinishedExplanation | null }) {
   );
 }
 
+const MAX_FEEDBACK_COMMENT_CHARS = 500;
+
+const FEEDBACK_ISSUE_OPTIONS: Array<{ value: Exclude<FeedbackKind, "useful">; label: string }> = [
+  { value: "wrong_number", label: "数字错误" },
+  { value: "wrong_citation", label: "引用错误" },
+  { value: "other", label: "其他问题" },
+];
+
+const FEEDBACK_KIND_LABELS: Record<FeedbackKind, string> = {
+  useful: "有用",
+  wrong_number: "有错 · 数字错误",
+  wrong_citation: "有错 · 引用错误",
+  other: "有错 · 其他问题",
+};
+
+export interface ReportFeedbackSubmission {
+  kind: FeedbackKind;
+  comment: string;
+}
+
+function ReportFeedbackBar({
+  submittedFeedback,
+  onSubmitFeedback,
+}: {
+  submittedFeedback?: ReportFeedbackSubmission | null;
+  onSubmitFeedback: (payload: ReportFeedbackSubmission) => Promise<void>;
+}) {
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueKind, setIssueKind] = useState<Exclude<FeedbackKind, "useful">>("wrong_number");
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [feedbackError, setFeedbackError] = useState("");
+  const wrongBtnRef = useRef<HTMLButtonElement | null>(null);
+  const firstOptionRef = useRef<HTMLInputElement | null>(null);
+  const returnFocusRef = useRef(false);
+  const formId = useId();
+  const commentId = useId();
+  const countId = useId();
+  const errorId = useId();
+
+  useEffect(() => {
+    if (issueOpen) {
+      firstOptionRef.current?.focus();
+    } else if (returnFocusRef.current) {
+      returnFocusRef.current = false;
+      wrongBtnRef.current?.focus();
+    }
+  }, [issueOpen]);
+
+  const commentLength = [...comment].length;
+  const commentTooLong = [...comment.trim()].length > MAX_FEEDBACK_COMMENT_CHARS;
+  const errorText = commentTooLong
+    ? `原因最多 ${MAX_FEEDBACK_COMMENT_CHARS} 字，当前 ${[...comment.trim()].length} 字。`
+    : feedbackError;
+  const describedBy = errorText ? `${countId} ${errorId}` : countId;
+
+  async function submit(payload: ReportFeedbackSubmission) {
+    setBusy(true);
+    setFeedbackError("");
+    try {
+      await onSubmitFeedback(payload);
+      setIssueOpen(false);
+      setComment("");
+    } catch (reason) {
+      setFeedbackError(reason instanceof Error ? reason.message : "反馈提交失败，请稍后重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function closeIssueForm() {
+    if (busy) return;
+    returnFocusRef.current = true;
+    setFeedbackError("");
+    setIssueOpen(false);
+  }
+
+  function handleIssueSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || commentTooLong) return;
+    void submit({ kind: issueKind, comment: comment.trim() });
+  }
+
+  if (submittedFeedback) {
+    return (
+      <section className="v3-report-feedback" aria-label="报告反馈">
+        <p className="v3-feedback-done" role="status">
+          {`已记录反馈：${FEEDBACK_KIND_LABELS[submittedFeedback.kind]}${submittedFeedback.comment ? `（${submittedFeedback.comment}）` : ""}`}
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className="v3-report-feedback" aria-label="报告反馈" aria-busy={busy}>
+      <div className="v3-report-feedback-actions">
+        <span className="v3-report-feedback-prompt">这份报告对你有帮助吗？</span>
+        <button
+          type="button"
+          className="v3-btn-secondary"
+          disabled={busy}
+          onClick={() => void submit({ kind: "useful", comment: "" })}
+        >
+          有用
+        </button>
+        <button
+          ref={wrongBtnRef}
+          type="button"
+          className="v3-btn-secondary"
+          aria-expanded={issueOpen}
+          aria-controls={issueOpen ? formId : undefined}
+          disabled={busy}
+          onClick={() => {
+            if (issueOpen) {
+              closeIssueForm();
+            } else {
+              setFeedbackError("");
+              setIssueOpen(true);
+            }
+          }}
+        >
+          有错
+        </button>
+      </div>
+
+      {issueOpen && (
+        <form
+          id={formId}
+          className="v3-report-feedback-form"
+          onSubmit={handleIssueSubmit}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeIssueForm();
+            }
+          }}
+        >
+          <fieldset className="v3-feedback-kinds" disabled={busy}>
+            <legend>错误类型</legend>
+            <div className="v3-feedback-kind-list">
+              {FEEDBACK_ISSUE_OPTIONS.map((opt, idx) => (
+                <label key={opt.value} className="v3-feedback-kind-option">
+                  <input
+                    ref={idx === 0 ? firstOptionRef : undefined}
+                    type="radio"
+                    name={`feedback-kind-${formId}`}
+                    value={opt.value}
+                    checked={issueKind === opt.value}
+                    onChange={() => setIssueKind(opt.value)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <label className="v3-feedback-comment-label" htmlFor={commentId}>
+            补充原因（可选，最多 {MAX_FEEDBACK_COMMENT_CHARS} 字）
+          </label>
+          <textarea
+            id={commentId}
+            className="v3-chat-textarea v3-feedback-textarea"
+            value={comment}
+            maxLength={MAX_FEEDBACK_COMMENT_CHARS}
+            disabled={busy}
+            aria-invalid={Boolean(errorText)}
+            aria-describedby={describedBy}
+            placeholder="例如：华东区 6 月销售额与台账不符，或未引用最新制度"
+            onChange={(event) => {
+              setComment(event.target.value);
+              if (feedbackError) setFeedbackError("");
+            }}
+          />
+          <div className="v3-feedback-form-foot">
+            <small id={countId} className="v3-feedback-count">
+              {commentLength} / {MAX_FEEDBACK_COMMENT_CHARS}
+            </small>
+            <div className="v3-feedback-form-btns">
+              <button
+                type="button"
+                className="v3-btn-secondary"
+                disabled={busy}
+                onClick={closeIssueForm}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="v3-btn-primary"
+                disabled={busy || commentTooLong}
+              >
+                {busy ? "提交中…" : "提交反馈"}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {errorText && (
+        <p id={errorId} className="v3-alert-error" role="alert">
+          {errorText}
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function ReportView({
   report,
   task,
+  submittedFeedback,
+  onSubmitFeedback,
 }: {
   report: Report | null;
   task: Task | null;
+  submittedFeedback?: ReportFeedbackSubmission | null;
+  onSubmitFeedback?: (payload: ReportFeedbackSubmission) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -240,6 +451,10 @@ export function ReportView({
   const reasonLabel = task.render_reason
     ? renderReasonLabels[task.render_reason]
     : undefined;
+  // task.review?.status === "rejected" already returned early above.
+  const canGiveFeedback =
+    Boolean(onSubmitFeedback) &&
+    (task.status === "completed" || task.status === "partial");
 
   if (
     task.render_mode === "answer" &&
@@ -271,6 +486,12 @@ export function ReportView({
             展开完整报告
           </button>
         </div>
+        {canGiveFeedback && onSubmitFeedback && (
+          <ReportFeedbackBar
+            submittedFeedback={submittedFeedback}
+            onSubmitFeedback={onSubmitFeedback}
+          />
+        )}
       </section>
     );
   }
@@ -482,6 +703,13 @@ export function ReportView({
           </ul>
         </section>
       ) : null}
+
+      {canGiveFeedback && onSubmitFeedback && (
+        <ReportFeedbackBar
+          submittedFeedback={submittedFeedback}
+          onSubmitFeedback={onSubmitFeedback}
+        />
+      )}
     </section>
   );
 }

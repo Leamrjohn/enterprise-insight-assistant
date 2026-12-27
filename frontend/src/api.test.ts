@@ -182,4 +182,33 @@ describe("ApiClient response and mutation contracts", () => {
       expect.objectContaining({ method: "POST" }),
     );
   });
+
+  it("submits report feedback to the conversation task feedback endpoint", async () => {
+    const payload = {
+      write_operation_id: 9,
+      feedback_id: 3,
+      task_id: 17,
+      kind: "wrong_number",
+      comment: "华东金额偏高",
+      status: "applied",
+    };
+    const fetchMock = mockFetch(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const api = new ApiClient("token");
+
+    await expect(
+      api.submitTaskFeedback(4, 17, { kind: "wrong_number", comment: "华东金额偏高" }),
+    ).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/conversations/4/tasks/17/feedback",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ kind: "wrong_number", comment: "华东金额偏高" }),
+      }),
+    );
+  });
 });

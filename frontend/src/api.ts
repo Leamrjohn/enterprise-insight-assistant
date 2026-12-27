@@ -1,4 +1,4 @@
-import type { AssistantDataSource, BudgetApproval, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, GlossaryKind, GlossaryStatus, GlossaryTerm, LangfuseStatus, LangfuseTraceDetail, LangfuseTraceList, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ModelSpend, ObservabilityTaskList, PlatformCompanies, PlatformEvals, PlatformOverview, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus, TaskTrace, WriteOperation, WriteOperationStatus } from "./types";
+import type { AssistantDataSource, BudgetApproval, OutputMode, ReviewPolicy, CompanyInvitation, CompanyMember, CompanyResources, Conversation, ConversationMessage, CoreMemoryBlock, CoreMemoryBlockKey, CreatedCompanyInvitation, CurrentCompany, CurrentUser, DataConnection, DataSource, DocumentChunk, DocumentItem, FeedbackKind, GlossaryKind, GlossaryStatus, GlossaryTerm, LangfuseStatus, LangfuseTraceDetail, LangfuseTraceList, MembershipApplication, MemoryAuditItem, MemoryItem, MemoryReviewDecision, ModelSpend, ObservabilityTaskList, PlatformCompanies, PlatformEvals, PlatformOverview, ReportFeedbackResponse, ReviewRequest, Snapshot, Task, TaskMetrics, TaskStatus, TaskTrace, WriteOperation, WriteOperationStatus } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api";
 
@@ -18,6 +18,9 @@ const messageMap: Record<string, string> = {
   "platform already has a company": "平台已完成首个公司初始化，请使用邀请码申请加入。",
   "application cannot be resubmitted with this invitation": "无法使用该邀请码重新提交申请；请确认邀请码属于原公司且仍可使用。",
   "invitation code is invalid or unavailable": "邀请码无效、已过期或使用次数已耗尽。",
+  "report is not ready for feedback": "当前报告尚未完成发布，暂不能提交反馈。",
+  "report feedback is not permitted": "当前无权对该报告提交反馈。",
+  "feedback could not be recorded": "反馈未能保存，请稍后重试。",
 };
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -132,6 +135,8 @@ export class ApiClient {
   extendTaskBudget = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/extend-budget`, { method: "POST" });
   declineTaskBudget = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/decline-budget`, { method: "POST" });
   retryTask = (conversationId: number, taskId: number) => this.request<{ task_id: number }>(`/conversations/${conversationId}/tasks/${taskId}/retry`, { method: "POST" });
+  submitTaskFeedback = (conversationId: number, taskId: number, payload: { kind: FeedbackKind; comment?: string }) =>
+    this.request<ReportFeedbackResponse>(`/conversations/${conversationId}/tasks/${taskId}/feedback`, { method: "POST", body: JSON.stringify(payload) });
   budgetApprovals = () => this.request<BudgetApproval[]>("/budget-approvals");
   approveBudget = (requestId: number) => this.request<{ task_id: number; status: string }>(`/budget-approvals/${requestId}/approve`, { method: "POST" });
   rejectBudget = (requestId: number) => this.request<{ task_id: number; status: string }>(`/budget-approvals/${requestId}/reject`, { method: "POST" });

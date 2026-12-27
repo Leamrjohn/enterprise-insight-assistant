@@ -115,3 +115,27 @@ class ConversationTaskRetryAccepted(BaseModel):
     task_id: int
     status: Literal["queued"]
     assistant_message: ConversationMessageOut
+
+
+FeedbackKind = Literal["useful", "wrong_number", "wrong_citation", "other"]
+
+
+class ReportFeedbackCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: FeedbackKind
+    comment: str = Field(default="", max_length=500)
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def clean_comment(cls, value: object) -> object:
+        return strip_invisible_if_str(value)
+
+
+class ReportFeedbackOut(BaseModel):
+    write_operation_id: int
+    feedback_id: int
+    task_id: int
+    kind: FeedbackKind
+    comment: str
+    status: str
