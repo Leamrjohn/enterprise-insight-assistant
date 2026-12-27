@@ -25,6 +25,7 @@ from scripts.evaluation.run_content_check_evaluation import (
     compare_heldout_runs,
     evaluate_dataset,
     load_fixture,
+    main,
     resolve_model_pricing,
     score_results,
 )
@@ -189,6 +190,44 @@ def test_budget_guard_charges_failed_calls_worst_case_and_persists_ledger(
     assert inner_ok.calls == 0
 
 
+def test_budget_guard_keeps_worst_case_when_interrupted_or_output_is_hidden(
+    tmp_path,
+) -> None:
+    def guard(
+        name: str, inner: ModelGateway, **kwargs
+    ) -> ContentCheckBudgetGuardGateway:
+        return ContentCheckBudgetGuardGateway(
+            inner,
+            prompt_price_per_1k=Decimal("0.0003"),
+            completion_price_per_1k=Decimal("0.0012"),
+            reserved_completion_tokens=1000,
+            max_calls=10,
+            max_cost=Decimal("0.90"),
+            ledger_path=tmp_path / name,
+            **kwargs,
+        )
+
+    reserved = Decimal("0.0012")
+    killed = guard("killed.json", _DummyGateway())
+    killed._inner.chat = lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        killed.chat("hello")
+    assert guard("killed.json", _DummyGateway()).estimated_cost >= reserved
+
+    hidden = guard("hidden.json", _DummyGateway(), hidden_output_possible=True)
+    hidden.chat("hello")
+    assert hidden.estimated_cost >= reserved
+
+    visible = guard("visible.json", _DummyGateway())
+    visible.chat("hello")
+    assert 0 < visible.estimated_cost < reserved
+
+
+def test_cli_refuses_to_raise_the_approved_cost_ceiling() -> None:
+    with pytest.raises(SystemExit):
+        main(["--mode", "local", "--max-cost", "0.91"])
+
+
 def test_resolve_model_pricing_requires_configured_matching_entry() -> None:
     unconfigured = Settings(
         app_env="test",
@@ -241,6 +280,15 @@ def test_resolve_model_pricing_requires_configured_matching_entry() -> None:
             }
         ],
     )
+    free = matched.model_copy(
+        update={
+            "model_price_table": [
+                {**matched.model_price_table[0], "completion_per_1k": "0"}
+            ]
+        }
+    )
+    with pytest.raises(ValueError, match="non-positive"):
+        resolve_model_pricing(free)
     assert resolve_model_pricing(matched) == (
         "deepseek",
         "deepseek-v4-flash",

@@ -49,6 +49,8 @@ DEFAULT_FIXTURE = (
     / "content_check_v1.json"
 )
 DEFAULT_CASSETTE_DIR = REPO_ROOT / "evaluation-runs" / "content_check_v1"
+# One ledger for every round, so a new --cassette-dir cannot restart from zero.
+DEFAULT_LEDGER_PATH = DEFAULT_CASSETTE_DIR / "spend_ledger.json"
 DEFAULT_CUMULATIVE_MAX_COST = Decimal("0.90")
 DEFAULT_MAX_CALLS = 1200
 
@@ -105,11 +107,11 @@ def resolve_model_pricing(settings: Settings) -> tuple[str, str, Decimal, Decima
             if (
                 not prompt_rate.is_finite()
                 or not completion_rate.is_finite()
-                or prompt_rate < 0
-                or completion_rate < 0
+                or prompt_rate <= 0
+                or completion_rate <= 0
             ):
                 raise ValueError(
-                    f"Invalid negative/non-finite price for {provider}:{model_name}"
+                    f"Invalid non-positive/non-finite price for {provider}:{model_name}"
                 )
             return provider, model_name, prompt_rate, completion_rate
     raise ValueError(
@@ -150,8 +152,11 @@ class ContentCheckBudgetGuardGateway(ModelGateway):
         max_calls: int,
         max_cost: Decimal,
         ledger_path: Path | None = None,
+        hidden_output_possible: bool = False,
     ) -> None:
         self._inner = inner
+        # Reasoning tokens are billed but absent from the text: keep the worst case.
+        self.hidden_output_possible = hidden_output_possible
         self.prompt_price_per_1k = prompt_price_per_1k
         self.completion_price_per_1k = completion_price_per_1k
         self.reserved_completion_tokens = max(1, int(reserved_completion_tokens))
@@ -208,22 +213,23 @@ class ContentCheckBudgetGuardGateway(ModelGateway):
                 f"next call could exceed cumulative ${self.max_cost} "
                 f"(spent ~${self.estimated_cost:.6f})"
             )
+        # Charge the worst case before sending: a failed or interrupted call may
+        # still be billed, and a killed process must not lose it.
         self.calls += 1
         self.run_calls += 1
-        try:
-            response = self._inner.chat(
-                prompt, system_prompt, json_mode=json_mode, **kwargs
-            )
-        except Exception:
-            # Failed calls (e.g. read timeouts or disconnects) may still have billed.
-            self.estimated_cost += worst_case
-            self.run_estimated_cost += worst_case
-            self._persist_ledger()
-            raise
-        actual_cost = self._cost(prompt_tokens, self._inner.count_tokens(response))
-        self.estimated_cost += actual_cost
-        self.run_estimated_cost += actual_cost
+        self.estimated_cost += worst_case
+        self.run_estimated_cost += worst_case
         self._persist_ledger()
+        response = self._inner.chat(
+            prompt, system_prompt, json_mode=json_mode, **kwargs
+        )
+        if not self.hidden_output_possible:
+            unused = worst_case - self._cost(
+                prompt_tokens, self._inner.count_tokens(response)
+            )
+            self.estimated_cost -= unused
+            self.run_estimated_cost -= unused
+            self._persist_ledger()
         return response
 
     def chat_with_tools(
@@ -564,8 +570,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cassette-dir", type=Path, default=DEFAULT_CASSETTE_DIR)
     parser.add_argument("--max-cost", type=Decimal, default=DEFAULT_CUMULATIVE_MAX_COST)
     parser.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
-    parser.add_argument("--ledger-path", type=Path, default=None)
+    parser.add_argument("--ledger-path", type=Path, default=DEFAULT_LEDGER_PATH)
     args = parser.parse_args(argv)
+    if not 0 < args.max_cost <= DEFAULT_CUMULATIVE_MAX_COST:
+        parser.error(f"--max-cost must be within (0, {DEFAULT_CUMULATIVE_MAX_COST}]")
 
     fixture = load_fixture(args.fixture)
     prompt_version = get_prompt_registry().version_of("content_check.system")
@@ -584,7 +592,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         model_label = f"{provider}:{model_name}"
         real_gateway = build_real_gateway(settings)
-        ledger_path = args.ledger_path or (args.cassette_dir / "spend_ledger.json")
         guard = ContentCheckBudgetGuardGateway(
             real_gateway,
             prompt_price_per_1k=prompt_rate,
@@ -592,7 +599,9 @@ def main(argv: list[str] | None = None) -> int:
             reserved_completion_tokens=settings.llm_max_output_tokens,
             max_calls=args.max_calls,
             max_cost=args.max_cost,
-            ledger_path=ledger_path,
+            ledger_path=args.ledger_path,
+            # Only DeepSeek's JSON mode turns reasoning off.
+            hidden_output_possible=provider != "deepseek",
         )
         gateway = RecordReplayGateway(args.cassette_dir, mode="record", inner=guard)
 
