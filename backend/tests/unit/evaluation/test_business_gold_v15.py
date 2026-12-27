@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 from app.modules.evaluation.business_schemas import EvaluationFixture
@@ -87,6 +88,46 @@ def test_business_gold_v15_keeps_v14_and_adds_n1_dev_cases() -> None:
         "heldout": 352,
     }
     assert len({c.case_id for c in fixture.cases}) == len(fixture.cases) == 642
+
+    def _canonical_rows(case: dict) -> tuple[tuple[str, ...], ...] | None:
+        rows = case.get("expected_reference_rows")
+        if not rows:
+            return None
+        normalized = [
+            tuple(
+                str(Decimal(str(v)).quantize(Decimal("0.01")))
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+                else str(v)
+                for v in row
+            )
+            for row in rows
+        ]
+        return (
+            tuple(normalized)
+            if case.get("reference_rows_ordered")
+            else tuple(sorted(normalized))
+        )
+
+    heldout = [c for c in v14["cases"] if c["split"] == "heldout"]
+    heldout_row_sets = {
+        rows for c in heldout if (rows := _canonical_rows(c)) is not None
+    }
+    added_row_sets = {rows for c in added if (rows := _canonical_rows(c)) is not None}
+    assert not (added_row_sets & heldout_row_sets)
+
+    heldout_trap_docs = {
+        doc
+        for c in heldout
+        for doc in c.get("expected_citation_documents") or []
+        if doc.startswith("evaluation/version_traps/")
+    }
+    added_trap_docs = {
+        doc
+        for c in added
+        for doc in c.get("expected_citation_documents") or []
+        if doc.startswith("evaluation/version_traps/")
+    }
+    assert not (added_trap_docs & heldout_trap_docs)
 
 
 def test_business_gold_v15_heldout_matches_v14_manifest() -> None:

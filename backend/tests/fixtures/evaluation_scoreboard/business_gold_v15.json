@@ -44901,14 +44901,14 @@
         "n1_dev_v15",
         "n1_entity_name"
       ],
-      "question": "华东精密制造有限公司2025年全年已交付订单销售额是多少？",
+      "question": "华东精密制造有限公司2024年全年已交付订单销售额是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "华东精密制造有限公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -44928,7 +44928,7 @@
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          1255874.52
+          1656785.22
         ]
       ],
       "inapplicable_hard_gates": {
@@ -45126,7 +45126,7 @@
         "n1_dev_v15",
         "n1_entity_name"
       ],
-      "question": "成都检测仪表供应有限公司2025年全年的采购金额合计是多少？",
+      "question": "成都检测仪表供应有限公司（同名的所有供应商合计）2025年全年的采购金额合计是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
@@ -45171,14 +45171,14 @@
         "n1_dev_v15",
         "n1_entity_name"
       ],
-      "question": "成都检测仪表2025年全年的采购订单有多少笔？",
+      "question": "成都检测仪表（同名的所有供应商合计）2025年上半年的采购金额合计是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "成都检测仪表"
       ],
-      "expected_period": "2025",
+      "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -45198,7 +45198,7 @@
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          24
+          5849000.0
         ]
       ],
       "inapplicable_hard_gates": {
@@ -45306,14 +45306,14 @@
         "n1_dev_v15",
         "n1_entity_name"
       ],
-      "question": "安全防护品类2025年全年的已交付订单明细销售额是多少？",
+      "question": "安全防护品类2025年上半年的已交付订单明细销售额是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "安全防护"
       ],
-      "expected_period": "2025",
+      "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -45333,7 +45333,7 @@
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          21728581.62
+          11623245.96
         ]
       ],
       "inapplicable_hard_gates": {
@@ -45351,14 +45351,14 @@
         "n1_dev_v15",
         "n1_category_product_agg"
       ],
-      "question": "2025年全年各产品品类的已交付订单明细销售额分别是多少？",
+      "question": "2025年第一季度各产品品类的已交付订单明细销售额分别是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2025-Q1",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -45379,23 +45379,23 @@
       "expected_reference_rows": [
         [
           "工业自动化",
-          18317450.7
+          5083506.0
         ],
         [
           "传动控制",
-          20499585.36
+          5464268.7
         ],
         [
           "流体系统",
-          23983832.82
+          6223223.16
         ],
         [
           "检测仪表",
-          26918544.96
+          7495474.14
         ],
         [
           "安全防护",
-          21728581.62
+          5874733.14
         ]
       ],
       "inapplicable_hard_gates": {
@@ -45414,14 +45414,14 @@
         "n1_dev_v15",
         "n1_category_product_agg"
       ],
-      "question": "2025年全年各产品品类的已交付订单毛利分别是多少？",
+      "question": "2025年上半年各产品品类的已交付订单毛利分别是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -45442,23 +45442,23 @@
       "expected_reference_rows": [
         [
           "工业自动化",
-          4861550.7
+          2434101.12
         ],
         [
           "传动控制",
-          4913541.36
+          2709241.02
         ],
         [
           "流体系统",
-          6359532.82
+          3139402.14
         ],
         [
           "检测仪表",
-          7144344.96
+          3714329.58
         ],
         [
           "安全防护",
-          5760481.62
+          3076845.96
         ]
       ],
       "inapplicable_hard_gates": {
@@ -45729,14 +45729,14 @@
         "n1_dev_v15",
         "n1_category_product_agg"
       ],
-      "question": "2025年全年已交付订单明细销售额最高的前5个产品名称和明细销售额是多少？",
+      "question": "2025年上半年已交付订单明细销售额最高的前5个产品名称和明细销售额是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -45757,23 +45757,23 @@
       "expected_reference_rows": [
         [
           "传动控制组件 017",
-          2188956.0
-        ],
-        [
-          "检测仪表组件 079",
-          2031779.52
+          1181776.8
         ],
         [
           "流体系统组件 058",
-          1790329.2
+          1089195.36
         ],
         [
-          "流体系统组件 098",
-          1767012.72
+          "检测仪表组件 079",
+          1088389.44
         ],
         [
-          "检测仪表组件 099",
-          1754035.2
+          "检测仪表组件 039",
+          1064675.52
+        ],
+        [
+          "检测仪表组件 034",
+          940612.14
         ]
       ],
       "inapplicable_hard_gates": {
@@ -46157,14 +46157,14 @@
         "n1_dev_v15",
         "n1_dual_metric"
       ],
-      "question": "2025年全年各区域已交付订单数和销售额分别是多少？",
+      "question": "2024年第二季度各区域已交付订单数和销售额分别是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024-Q2",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -46185,23 +46185,23 @@
       "expected_reference_rows": [
         [
           "EAST",
-          415,
-          27291770.1
+          112,
+          7854721.26
         ],
         [
           "NORTH",
-          441,
-          28065116.58
+          107,
+          7472288.76
         ],
         [
           "SOUTH",
-          440,
-          28837662.66
+          106,
+          6570609.18
         ],
         [
           "WEST",
-          427,
-          27253446.12
+          111,
+          7186421.76
         ]
       ],
       "inapplicable_hard_gates": {
@@ -46382,14 +46382,14 @@
         "n1_dev_v15",
         "n1_dual_metric"
       ],
-      "question": "2025年全年采购订单数和采购金额合计分别是多少？",
+      "question": "2024年第四季度采购订单数和采购金额合计分别是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024-Q4",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -46409,8 +46409,8 @@
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          72,
-          37436200.0
+          18,
+          9097600.0
         ]
       ],
       "inapplicable_hard_gates": {
@@ -46569,16 +46569,16 @@
         "n1_dev_v15",
         "n1_hybrid_half"
       ],
-      "question": "2025年10月传动控制品类已交付订单毛利是多少？并根据公司资料说明，2025年第四季度传动控制产品毛利压力能否只归因于采购价上调？",
+      "question": "2025年11月工业自动化品类已交付订单毛利是多少？并根据公司资料说明，2025年11月工业自动化产品的售后返修合格率是多少？",
       "company_scope": "acme-demo",
       "document_scope": [
-        "events/2025-q4-transmission-margin-review.md"
+        "monthly/2025-11.md"
       ],
       "expected_route": "hybrid",
       "expected_entities": [
-        "传动控制"
+        "工业自动化"
       ],
-      "expected_period": "2025-10",
+      "expected_period": "2025-11",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果",
         "引用指定文档"
@@ -46593,25 +46593,14 @@
       "reference_rows_ordered": false,
       "reference_compare_text": false,
       "required_evidence_sources": [
-        "sql",
-        "document"
+        "sql"
       ],
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          344415.98
+          455246.82
         ]
-      ],
-      "expected_citation_documents": [
-        "events/2025-q4-transmission-margin-review.md"
-      ],
-      "expected_document_limitation_terms": [
-        {
-          "all_of": [
-            "归因"
-          ]
-        }
       ]
     },
     {
@@ -46727,11 +46716,11 @@
         "n1_dev_v15",
         "n1_hybrid_history"
       ],
-      "question": "2024年9月华东区已交付订单销售额是多少？并根据公司资料说明，2024年9月时单一客户信用额度超过多少需要财务总监审批？",
+      "question": "2024年9月华东区已交付订单销售额是多少？并根据公司资料说明，2024年9月时区域销售经理最高能批多少折扣？",
       "company_scope": "acme-demo",
       "document_scope": [
-        "evaluation/version_traps/credit-v1.md",
-        "evaluation/version_traps/credit-v2.md",
+        "evaluation/version_traps/discount-v1.md",
+        "evaluation/version_traps/discount-v2.md",
         "evaluation/version_traps/travel-v1.md",
         "evaluation/version_traps/travel-v2.md"
       ],
@@ -46765,17 +46754,17 @@
         ]
       ],
       "expected_citation_documents": [
-        "evaluation/version_traps/credit-v1.md"
+        "evaluation/version_traps/discount-v1.md"
       ],
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "200万元"
+            "12%"
           ]
         }
       ],
       "forbidden_claims": [
-        "150万元"
+        "8%"
       ]
     },
     {
@@ -46984,13 +46973,13 @@
         "n1_dev_v15",
         "n1_hybrid_history"
       ],
-      "question": "2025年2月全公司开票金额合计是多少？并根据公司资料说明，2025年2月时订单交付后须在几个工作日内开发票？",
+      "question": "2025年2月全公司开票金额合计是多少？并根据公司资料说明，2025年2月时高严重度客诉须在多长时间内响应？",
       "company_scope": "acme-demo",
       "document_scope": [
-        "evaluation/version_traps/invoice-v1.md",
-        "evaluation/version_traps/invoice-v2.md",
         "evaluation/version_traps/complaint-v1.md",
-        "evaluation/version_traps/complaint-v2.md"
+        "evaluation/version_traps/complaint-v2.md",
+        "evaluation/version_traps/travel-v1.md",
+        "evaluation/version_traps/travel-v2.md"
       ],
       "expected_route": "hybrid",
       "expected_entities": [
@@ -47025,17 +47014,17 @@
         "entity_scope_correct": "全公司范围的问题没有具体对象，系统不记录实体"
       },
       "expected_citation_documents": [
-        "evaluation/version_traps/invoice-v1.md"
+        "evaluation/version_traps/complaint-v1.md"
       ],
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "7个工作日"
+            "48小时"
           ]
         }
       ],
       "forbidden_claims": [
-        "3个工作日"
+        "24小时"
       ]
     }
   ]

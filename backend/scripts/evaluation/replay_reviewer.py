@@ -11,7 +11,7 @@ showing whether each task's evidence is complete and where it was dropped.
 Never writes to the database and never calls a live model.  Note that
 ``inference_writer_enabled`` is kept off during offline replay.
 
-Run from the repository root (or backend/):
+Run from backend/:
     python -m scripts.evaluation.replay_reviewer --since 2026-12-13
 """
 
@@ -518,10 +518,6 @@ def replay_task(
         stored_review=parsed_sem,
         stored_error=stored_sem_err if isinstance(stored_sem_err, str) else None,
     )
-    if (
-        semantic_review_enabled and fake_reviewer is None
-    ):  # pragma: no cover - defensive
-        raise ReplaySemanticReviewError("semantic_review_enabled without fake reviewer")
 
     validator = (
         citation_validator_factory(
