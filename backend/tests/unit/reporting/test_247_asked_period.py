@@ -445,7 +445,7 @@ def _dated_evidence(
         (
             "discount-v1",
             "根据公司资料，2024年10月时，区域销售经理最高能批多少折扣？",
-            "2024年10月时，区域销售经理可批准的最高折扣为12%。",
+            "根据2024版销售折扣权限规定（自2024年1月起执行），区域销售经理可批准的最高折扣为12%，超过部分须报销售总监。因此2024年10月时，区域销售经理最高能批准12%的折扣。",
         ),
         (
             "credit-v1",
@@ -500,8 +500,10 @@ def test_n5_duration_three_months_and_yearless_since_do_not_block(
 ) -> None:
     monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
     for content in (
-        "自2025年1月1日起执行，连续3个月内受理工单31张",
+        "自2025年1月1日起执行，3个月内受理工单31张",
+        "自2025年1月1日起执行，连续三个月受理工单31张",
         "7月起受理工单31张",
+        "金额2000元，受理工单31张",
     ):
         assert validate_numbers(
             "2025年10月受理工单31张",
@@ -636,20 +638,38 @@ def test_n5_requires_all_evidences_to_cover_the_asked_period(
     asked = "2024年6月时，出差住宿费每晚报销上限是多少？"
     assert (
         validate_numbers(
-            "2024年6月上限520元", None, knowledge_evidences=[v1, v2], asked=asked
+            "2024年6月时，上限为450元", None, knowledge_evidences=[v1], asked=asked
+        )[0]
+        is True
+    )
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为520元", None, knowledge_evidences=[v1, v2], asked=asked
         )[0]
         is False
     )
     assert (
         validate_numbers(
-            "2024年6月上限700元", None, knowledge_evidences=[v1, undated], asked=asked
+            "2024年6月时，上限为700元",
+            None,
+            knowledge_evidences=[v1, undated],
+            asked=asked,
+        )[0]
+        is False
+    )
+    assert (
+        validate_numbers(
+            "2024年6月时，上限为450元",
+            None,
+            knowledge_evidences=[v1, v2],
+            asked=asked,
         )[0]
         is False
     )
     # No cited document at all
     assert (
         validate_numbers(
-            "2024年6月上限450元", None, knowledge_evidences=[], asked=asked
+            "2024年6月时，上限为450元", None, knowledge_evidences=[], asked=asked
         )[0]
         is False
     )
@@ -702,11 +722,62 @@ def test_n5_does_not_vouch_when_data_result_has_evidence(
         ("上年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
         ("上月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
         ("本月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("7 月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("七 月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "第 3 季度受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "3 季度受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("2025Q3受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("25Q3受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("2025H1受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("H1受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "2024财年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "FY2024受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "2024 全年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "二〇二四年受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("202507受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        (
+            "20250731受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        (
+            "2025 / 7受理工单31张",
+            "2025年10月受理工单多少张？",
+            "2025年10月受理工单31张",
+        ),
+        ("当月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("当年受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
+        ("７月受理工单31张", "2025年10月受理工单多少张？", "2025年10月受理工单31张"),
     ],
 )
 def test_n5_passage_naming_another_period_does_not_vouch(
     monkeypatch: pytest.MonkeyPatch, content: str, asked: str, answer: str
 ) -> None:
+    # Known limit of _OTHER: abbreviated forms like "24年" or "上周" are not caught.
     monkeypatch.setattr(asked_period_module, "business_today", lambda: _N5_TODAY)
     assert (
         validate_numbers(

@@ -50,26 +50,15 @@ _AFTER = re.compile(
 # the first hyphen as a minus sign.
 _NAMED_MONTH = re.compile(r"(?<!\d)20\d{2}-(?:0[1-9]|1[0-2])(?![-\d])")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_FULL_PERIOD = re.compile(
-    r"(?<![\d.,A-Za-z_])20\d{2}\s*年"
-    r"(?:\s*\d{1,2}\s*月份?(?:\s*\d{1,2}\s*[日号])?"
-    r"|\s*第?[一二三四]季度|[上下]半年)?"
-    r"|(?<![\d.])20\d{2}(?P<sep>[-/.])(?:0?[1-9]|1[0-2])"
-    r"(?:(?P=sep)(?:0?[1-9]|[12]\d|3[01]))?(?![\d/.])"
+_START = re.compile(
+    r"(?:20\d{2}\s*年|20\d{2}-\d{2}(?:-\d{2})?|\d{1,2}\s*月)(?:\s*\d{1,2}\s*月)?(?:\s*\d{1,2}\s*[日号])?起"
 )
-_YEARLESS_PERIOD = re.compile(
-    r"(?<![\d.])(?:1[0-2]|0?[1-9])月份?"
-    r"|(?<![一二两三四五六七八九十])(?:十[一二]?|[一二三四五六七八九])月份?"
-    r"|(?:第?[一二三四1-4]|[上下本前当]个?)季度"
-    r"|[上下]半年"
-    r"|(?<![A-Za-z0-9])[Qq][1-4](?![A-Za-z0-9])"
-    r"|(?:去|今|前|本|上)年"
-    r"|(?<![以线])上个?月(?![度报活均])|本月(?![活均])"
+# shortcut: "24年" and "上周" are not matched; extend if such wording appears.
+_OTHER = re.compile(
+    r"(?<!\d)20[12]\d(?!\s*版)|二[〇零○]|\d\s*月|(?<!个)[一二三四五六七八九十]\s*月"
+    r"|季度|[上下]半年|(?<![A-Za-z])[QqHh][1-4](?![A-Za-z0-9])"
+    r"|[去今前本上当明]年|[上本当]个?月"
 )
-
-
-class _OtherPeriodFound(Exception):
-    pass
 
 
 def _parse_iso_date(value: object) -> date | None:
@@ -101,19 +90,7 @@ def _evidence_covers_period(evidence: object, period: Period, today: date) -> bo
 
 
 def _has_other_period(text: str) -> bool:
-    def strip_full(match: re.Match[str]) -> str:
-        if not text.startswith("起", match.end()):
-            raise _OtherPeriodFound
-        return " "
-
-    try:
-        stripped = _FULL_PERIOD.sub(strip_full, text)
-    except _OtherPeriodFound:
-        return True
-    return any(
-        not stripped.startswith("起", match.end())
-        for match in _YEARLESS_PERIOD.finditer(stripped)
-    )
+    return _OTHER.search(_START.sub(" ", text)) is not None
 
 
 def _period(text: str) -> Period | None:
