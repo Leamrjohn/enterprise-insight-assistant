@@ -204,6 +204,10 @@ COMMENTS = {
             "(decoupled from MEMORY_SOFT_DELETE_RETENTION_DAYS physical purge)."
         ),
     ],
+    "CONTENT_CHECK_MODE": [
+        "任务发布后是否异步检测提问与 rag_search 片段的提示词注入和违规内容；默认 off（关闭），shadow 为只记录不拦截",
+        "回退步骤：先设 CONTENT_CHECK_MODE=off 并重启 → 等 content_check.requested 事件清空 → 再从 .env 删掉该行 → 再退代码",
+    ],
 }
 
 # Data-source credentials are read by the names DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST

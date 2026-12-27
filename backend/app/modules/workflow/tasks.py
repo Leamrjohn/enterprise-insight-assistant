@@ -90,6 +90,7 @@ from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.runtime.writes.suspicions import open_suspicions
 from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.delivery.outbox import (
+    create_content_check_event,
     create_conversation_summary_event,
     create_memory_embedding_event,
 )
@@ -891,6 +892,26 @@ def _queue_summary(db, record: AnalysisTask) -> None:
         logger.exception("Task %s published without its summary event", record.id)
 
 
+def _queue_content_check(db, record: AnalysisTask) -> None:
+    """Request post-task content check in the publishing transaction."""
+    if get_settings().content_check_mode == "off":
+        return
+    if getattr(record, "company_id", None) is None:
+        return
+    if "content_check_max_calls" not in (record.model_budget_snapshot or {}):
+        return
+    db.flush()
+    try:
+        with db.begin_nested():
+            create_content_check_event(db, task_id=record.id)
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
+    except Exception as exc:
+        if is_transient_database_error(exc):
+            raise
+        logger.exception("Task %s published without its content check event", record.id)
+
+
 def _save_coverage(
     db,
     record: AnalysisTask,
@@ -1259,6 +1280,7 @@ def _save_workflow_result(
     )
     if task_status != "failed" and not held:
         _queue_summary(db, record)
+    _queue_content_check(db, record)
     db.commit()
 
 

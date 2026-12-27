@@ -58,3 +58,5 @@ class FeatureFlags(ConfigDomain):
     # Whether history is cut by tokens alone and, when every message left out is in the
     # summary, the Planner is told nothing is missing (issue #302).
     complete_history_window_enabled: bool = False
+    # Post-task prompt-injection & unsafe-content check (off: disabled; shadow: log-only).
+    content_check_mode: Literal["off", "shadow"] = "off"

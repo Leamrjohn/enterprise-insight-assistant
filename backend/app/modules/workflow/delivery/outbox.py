@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 ANALYSIS_TASK_CREATED = "analysis_task.created"
 CONVERSATION_SUMMARY_REQUESTED = "conversation.summary_requested"
 MEMORY_EMBEDDING_REQUESTED = "memory.embedding_requested"
+CONTENT_CHECK_REQUESTED = "content_check.requested"
 PUBLISH_LEASE_SECONDS = 30
 DELIVERY_LEASE_SECONDS = 120
 # A follow-up job that crashes this many times is dropped, with this error code.
@@ -27,6 +28,7 @@ MAX_FOLLOW_UP_RUNS = 3
 _FOLLOW_UP_EXHAUSTED = {
     CONVERSATION_SUMMARY_REQUESTED: "summary_runs_exhausted",
     MEMORY_EMBEDDING_REQUESTED: "memory_embedding_runs_exhausted",
+    CONTENT_CHECK_REQUESTED: "content_check_runs_exhausted",
 }
 
 
@@ -75,6 +77,11 @@ def create_memory_embedding_event(db: Session, *, task_id: int) -> None:
     _create_follow_up_event(db, task_id=task_id, event_type=MEMORY_EMBEDDING_REQUESTED)
 
 
+def create_content_check_event(db: Session, *, task_id: int) -> None:
+    """Request post-task content check in the transaction that publishes the task."""
+    _create_follow_up_event(db, task_id=task_id, event_type=CONTENT_CHECK_REQUESTED)
+
+
 def request_missing_memory_vector(db: Session, memory: AnalysisMemory) -> None:
     """#365: the worker skips a memory that is not active and settles its event,
     so ask again, in the same transaction, when one is made active without a vector.
@@ -105,6 +112,7 @@ def publish_analysis_task_event(
     enqueue_task = enqueue
     if enqueue_task is None:
         # Import lazily to avoid a service <-> Celery module import cycle.
+        from app.modules.workflow.content_check_tasks import check_task_content
         from app.modules.workflow.memory_tasks import embed_report_memory
         from app.modules.workflow.summary_tasks import summarize_conversation
         from app.modules.workflow.tasks import process_analysis_task
@@ -113,6 +121,7 @@ def publish_analysis_task_event(
             ANALYSIS_TASK_CREATED: process_analysis_task,
             CONVERSATION_SUMMARY_REQUESTED: summarize_conversation,
             MEMORY_EMBEDDING_REQUESTED: embed_report_memory,
+            CONTENT_CHECK_REQUESTED: check_task_content,
         }[event.event_type]
 
         def _enqueue(value: int) -> object:
@@ -386,6 +395,7 @@ def claim_follow_up_event(db: Session, *, task_id: int, event_type: str) -> str 
     worker was in is settled here: the task's own recovery ended with its
     publication.
     """
+    from app.modules.runtime.context.policies.content_check import CONTENT_CHECK
     from app.modules.runtime.context.policies.summary import SUMMARY
     from app.modules.runtime.model_governance import mark_interrupted_calls_unknown
     from app.modules.workflow.models import AnalysisTask
@@ -415,9 +425,13 @@ def claim_follow_up_event(db: Session, *, task_id: int, event_type: str) -> str 
     ):
         db.rollback()
         return None
-    # Only this event's lease ended: a summary of the same task may still be running.
+    # Only this event's lease ended: a summary or content check of the same task may still be running.
     if event_type == CONVERSATION_SUMMARY_REQUESTED:
         mark_interrupted_calls_unknown(db, task=task, now=now, node_name=SUMMARY.node)
+    elif event_type == CONTENT_CHECK_REQUESTED:
+        mark_interrupted_calls_unknown(
+            db, task=task, now=now, node_name=CONTENT_CHECK.node
+        )
     runs = event.payload.get("runs", 0)
     event.publish_execution_id = None
     if runs >= MAX_FOLLOW_UP_RUNS:

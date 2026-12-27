@@ -18,6 +18,7 @@ from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.context.manifest import ContextManifest
+from app.modules.runtime.context.policies.content_check import CONTENT_CHECK
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.context.policies.summary import SUMMARY
@@ -60,6 +61,7 @@ OWN_ALLOWANCES = {
         "unfinished_explanation_max_calls",
         "unfinished explanation budget",
     ),
+    CONTENT_CHECK.node: ("content_check_max_calls", "content check budget"),
 }
 
 # W4-4 (#325): nodes whose tokens also come from a dedicated pool outside
@@ -69,6 +71,10 @@ OWN_TOKEN_ALLOWANCES = {
     UNFINISHED_EXPLANATION.node: (
         "unfinished_explanation_max_tokens",
         "unfinished explanation token budget",
+    ),
+    CONTENT_CHECK.node: (
+        "content_check_max_tokens",
+        "content check token budget",
     ),
 }
 
@@ -1097,6 +1103,9 @@ def _idempotency_key(
 ) -> str | None:
     """W4-1: this request of this step, named the same in every attempt."""
     if request_identity is None or not hasattr(scope.db, "query"):
+        return None
+    if scope.node_name == CONTENT_CHECK.node:
+        # A key would also store its reply, which may echo the text it inspected.
         return None
     step = open_step(scope.db, attempt_id=scope.attempt.id)
     if step is None:

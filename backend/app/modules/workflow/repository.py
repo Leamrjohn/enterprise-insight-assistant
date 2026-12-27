@@ -141,6 +141,7 @@ def create_task(
             summary=settings.conversation_summary_mode != "off"
             and context_snapshot is not None,
             unfinished_explanation=settings.unfinished_explanation_enabled,
+            content_check=settings.content_check_mode != "off",
         ),
     )
     db.add(record)

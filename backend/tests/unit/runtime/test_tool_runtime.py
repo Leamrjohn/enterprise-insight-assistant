@@ -945,16 +945,19 @@ def test_service_and_in_process_return_the_same_result(db_session, monkeypatch) 
     server, _ran = _service(
         db_session, run=lambda arguments: tool.execute(ToolInput(parameters=arguments))
     )
-    runtime, _attempt, company = _runtime(db_session, tool_server=server)
+    runtime, attempt, company = _runtime(db_session, tool_server=server)
 
     in_process = runtime.execute(tool, _search(company))
-    _turn_service_on(monkeypatch)
+    _turn_service_on(monkeypatch, content_check_mode="shadow")
     via_service = runtime.execute(_FakeRagTool(), _search(company))
 
     assert in_process.success and via_service.success
     assert via_service.data == in_process.data
     assert via_service.evidence == in_process.evidence
     assert [call.parameters for call in tool.inputs] == [tool.inputs[0].parameters] * 2
+    off, shadow = _records(db_session, attempt)
+    assert "chunk_ids" not in off.metadata_json
+    assert shadow.metadata_json["chunk_ids"] == [7]
 
 
 def test_service_down_fails_clearly_and_never_falls_back(
