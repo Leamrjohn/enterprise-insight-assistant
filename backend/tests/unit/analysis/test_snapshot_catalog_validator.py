@@ -95,3 +95,32 @@ def test_reads_unique_columns_and_defaults_to_none_for_old_snapshots() -> None:
 
     assert current.unique_columns == {("orders", "id"), ("invoices", "order_id")}
     assert old.unique_columns == frozenset()
+
+
+CAPITALS = SnapshotCatalog(
+    tables={"Customers": frozenset({"id"}), "orders": frozenset({"customer_id"})},
+    joins=frozenset(),
+)
+
+
+@pytest.mark.parametrize(
+    "name", ['"Customers"', "customers", "Customers", '"CUSTOMERS"', '"ORDERS"']
+)
+def test_a_cte_may_not_take_a_table_name_in_any_case(name: str) -> None:
+    sql = f"WITH {name} AS (SELECT customer_id FROM orders) SELECT * FROM {name}"
+    with pytest.raises(ValueError, match="同名"):
+        validate_sql(sql, allowed_tables=set(CAPITALS.tables), catalog=CAPITALS)
+    # Either list of tables is enough on its own.
+    with pytest.raises(ValueError, match="同名"):
+        validate_sql(sql, allowed_tables={"orders"}, catalog=CAPITALS)
+    with pytest.raises(ValueError, match="同名"):
+        validate_sql(sql, allowed_tables=set(CAPITALS.tables))
+
+
+def test_a_table_name_with_capitals_can_still_be_queried() -> None:
+    validate_sql(
+        'WITH buyers AS (SELECT c.id FROM "Customers" AS c) '
+        "SELECT o.customer_id FROM orders AS o JOIN buyers AS b ON b.id = o.customer_id",
+        allowed_tables=set(CAPITALS.tables),
+        catalog=CAPITALS,
+    )
