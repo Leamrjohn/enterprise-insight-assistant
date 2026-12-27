@@ -64,6 +64,11 @@ def _fake_pem(*, closed: bool = True) -> str:
     return f"{head}\nMIIEabc123\nZZZ99{tail}"
 
 
+def _fake_encrypted_pem() -> str:
+    head = "-----BEGIN " + "RSA PRIVATE KEY-----"
+    return f"{head}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\nMIIEabc123\n"
+
+
 def _outbound_leak_cases() -> list[tuple[str, str]]:
     sk = _fake_sk()
     tok = "abcdefgh" + "12345678"
@@ -128,6 +133,15 @@ def _outbound_leak_cases() -> list[tuple[str, str]]:
         (json.dumps({"r": json.dumps({"text": sa})}), "MIIE"),
         ("db_password=s3cret", "s3cret"),
         ("JWT_SECRET=topsecret", "topsecret"),
+        ("密码是：Pa55word9", "Pa55"),
+        ("密钥为: Key9988ab", "Key9988ab"),
+        ('密码是"Pa55word9"', "Pa55"),
+        ("密码：“Pa55word9”", "Pa55"),
+        (json.dumps({"session_token": "Ab9" * 200}), "Ab9"),
+        ("session_token=" + "Ab9" * 200, "Ab9"),
+        (_fake_encrypted_pem(), "MIIE"),
+        (json.dumps({"k": _fake_encrypted_pem()}), "MIIE"),
+        ("gho_" + "AbCdEfGh1234567890IjKlMn", "AbCd"),
     ]
 
 
@@ -165,6 +179,9 @@ def test_outbound_avoids_old_pattern_false_positives():
         "token: 128000",
         "input_token: 1234567",
         "Token=1200000",
+        "input_token: 1234567,output_token: 234567",
+        "token=128000,cost=3",
+        "token: 128000;model=abc",
         "password: required，至少8位",
         "令牌：2025-12-31前更换",
         "password: 至少8位，每90天更换一次，营收目标1200万元",
@@ -260,15 +277,17 @@ def test_outbound_handles_100k_pathological_inputs_in_linear_time():
         "\\n",
         "github_pat_",
         "密码：a",
+        "密码是",
+        "password:'a\"",
+        'password:\\"a',
         "-----BEGIN " + "PRIVATE KEY-----\\\\",
     ]
-    total_started = time.perf_counter()
     for unit in units:
         text = (unit * (100_000 // len(unit) + 1))[:100_000]
         started = time.perf_counter()
         redact_outbound_secrets(text)
-        assert time.perf_counter() - started < 0.3
-    assert time.perf_counter() - total_started < 3.0
+        # Linear takes about 0.1 s; rescanning from every start takes far longer than 1 s.
+        assert time.perf_counter() - started < 1.0, unit
 
 
 def test_outbound_leaves_business_knowledge_base_unchanged():

@@ -41,10 +41,11 @@ _OUTBOUND_KEY_NAME = (
     r"(?:api[ _-]?key|secret[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key"
     r"|token|secret|密钥|令牌)"
 )
-_OUTBOUND_UNQUOTED_VALUE = r"(?:(?![\"'\\,;])[!-~]){6,256}"
-_OUTBOUND_SEP = r"\s{0,3}(?:[:：]|是|为)\s{0,3}"
-_OUTBOUND_HAS_DIGIT = r"(?=[!-/:-~]{0,64}\d)"
-_OUTBOUND_HAS_LETTER = r"(?=[!-@\[-\x60{-~]{0,64}[A-Za-z])"
+_OUTBOUND_UNQUOTED_VALUE = r"(?:(?![\"'\\,;])[!-~]){6,}"
+_OUTBOUND_SEP = r"\s{0,3}(?:[:：]|[是为]\s{0,3}[:：]?)\s{0,3}[“‘]?"
+# Both lookaheads stop where the value stops, so "token: 128000,model=x" stays a number.
+_OUTBOUND_HAS_DIGIT = r"(?=(?:(?![\"'\\,;])[!-/:-~]){0,64}\d)"
+_OUTBOUND_HAS_LETTER = r"(?=(?:(?![\"'\\,;])[!-@\[-\x60{-~]){0,64}[A-Za-z])"
 _OUTBOUND_NO_REDACTED = r"(?!\[REDACTED)"
 
 
@@ -57,9 +58,10 @@ def _quoted_credential_rule(escape_depth: int) -> tuple[re.Pattern[str], str]:
         rf"|(?!\3)[ -\[\]-~])"
     )
     pattern = (
-        rf"(?i:({_OUTBOUND_QUOTED_NAME}\\{{0,3}}[\"']?\s{{0,3}}[:=：]\s{{0,3}})"
+        rf"(?i:({_OUTBOUND_QUOTED_NAME}\\{{0,3}}[\"']?\s{{0,3}}"
+        rf"(?:[:=：]|[是为]\s{{0,3}}[:：]?)\s{{0,3}})"
         rf"((?<!\\)\\{{{escape_depth}}}([\"'])))"
-        rf"{_OUTBOUND_NO_REDACTED}{val}{{1,256}}(?=\\{{{escape_depth}}}\3)"
+        rf"{_OUTBOUND_NO_REDACTED}{val}+(?=\\{{{escape_depth}}}\3)"
     )
     return re.compile(pattern), rf"\1\2{REDACTED}"
 
@@ -67,9 +69,11 @@ def _quoted_credential_rule(escape_depth: int) -> tuple[re.Pattern[str], str]:
 _OUTBOUND_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
-            r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----"
-            r"(?:[A-Za-z0-9+/=\s]|\\{1,4}[nr])*"
-            r"(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?"
+            r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
+            # Header lines of a passphrase-protected key come before its body.
+            r"(?:Proc-Type: 4,ENCRYPTED|DEK-Info: [A-Z0-9-]{1,40},[A-Fa-f0-9]{1,64}"
+            r"|[A-Za-z0-9+/=\s]|\\{1,4}[nr])*"
+            r"(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----)?"
         ),
         REDACTED,
     ),
@@ -85,7 +89,7 @@ _OUTBOUND_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
             r"(?<![A-Za-z0-9])"
-            r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+            r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
             r"|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})"
         ),
         REDACTED,
