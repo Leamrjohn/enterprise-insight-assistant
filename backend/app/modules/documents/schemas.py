@@ -1,13 +1,15 @@
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from app.core.text import strip_invisible_if_str
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
+_StripInvisible = BeforeValidator(strip_invisible_if_str)
 NonBlankStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 # The widths of the documents table; the content limit is far above real use.
-DocumentName = Annotated[str, Field(max_length=255)]
-DocumentSource = Annotated[str, Field(max_length=500)]
-DocumentContent = Annotated[NonBlankStr, Field(max_length=500_000)]
+DocumentName = Annotated[str, Field(max_length=255), _StripInvisible]
+DocumentSource = Annotated[str, Field(max_length=500), _StripInvisible]
+DocumentContent = Annotated[NonBlankStr, Field(max_length=500_000), _StripInvisible]
 DocumentMinViewRole = Annotated[str, Field(pattern="^(any|admin|owner)$")]
 
 

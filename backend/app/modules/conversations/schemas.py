@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
+from app.core.text import strip_invisible_if_str
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MessageRole = Literal["user", "assistant"]
@@ -35,6 +36,11 @@ class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     data_source_id: int | None = Field(default=None, gt=0)
 
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, value: object) -> object:
+        return strip_invisible_if_str(value)
+
 
 class ConversationMessageCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -44,6 +50,11 @@ class ConversationMessageCreate(BaseModel):
     artifact_version_ids: list[int] = Field(default_factory=list, max_length=20)
     # Decision 57: the user's own "deep analysis" switch for this question.
     analysis_depth: Literal["point", "diagnostic"] = "point"
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def clean_content(cls, value: object) -> object:
+        return strip_invisible_if_str(value)
 
     @field_validator("artifact_version_ids")
     @classmethod
