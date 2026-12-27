@@ -7,6 +7,7 @@
 4. 控制发送给模型的数据（脱敏、权限检查）
 """
 
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -16,11 +17,88 @@ from celery.exceptions import SoftTimeLimitExceeded
 from openai import APIConnectionError, OpenAI
 
 from app.core.exceptions import PermanentModelError
+from app.core.redaction import redact_outbound_secrets_with_count
+
+_logger = logging.getLogger(__name__)
+
+
+def _redact_content(content: Any) -> tuple[Any, int]:
+    if isinstance(content, str):
+        return redact_outbound_secrets_with_count(content)
+    if not isinstance(content, list):
+        return content, 0
+    total = 0
+    new_parts: list[Any] | None = None
+    for index, part in enumerate(content):
+        if (
+            isinstance(part, dict)
+            and part.get("type") == "text"
+            and isinstance(part.get("text"), str)
+        ):
+            masked_text, n = redact_outbound_secrets_with_count(part["text"])
+            if n:
+                if new_parts is None:
+                    new_parts = list(content)
+                new_parts[index] = {**part, "text": masked_text}
+                total += n
+    return (new_parts if new_parts is not None else content), total
+
+
+def _redact_tool_calls(tool_calls: Any) -> tuple[Any, int]:
+    if not isinstance(tool_calls, list):
+        return tool_calls, 0
+    total = 0
+    new_calls: list[Any] | None = None
+    for index, call in enumerate(tool_calls):
+        if not isinstance(call, dict):
+            continue
+        func = call.get("function")
+        if isinstance(func, dict) and isinstance(func.get("arguments"), str):
+            masked_args, n = redact_outbound_secrets_with_count(func["arguments"])
+            if n:
+                if new_calls is None:
+                    new_calls = list(tool_calls)
+                new_calls[index] = {
+                    **call,
+                    "function": {**func, "arguments": masked_args},
+                }
+                total += n
+    return (new_calls if new_calls is not None else tool_calls), total
+
+
+def _redact_messages(messages: list[Any]) -> tuple[list[Any], int]:
+    total = 0
+    new_messages: list[Any] | None = None
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            continue
+        new_content, n_content = _redact_content(message.get("content"))
+        new_calls, n_calls = _redact_tool_calls(message.get("tool_calls"))
+        if n_content or n_calls:
+            if new_messages is None:
+                new_messages = list(messages)
+            copied = dict(message)
+            if n_content:
+                copied["content"] = new_content
+            if n_calls:
+                copied["tool_calls"] = new_calls
+            new_messages[index] = copied
+            total += n_content + n_calls
+    return (new_messages if new_messages is not None else messages), total
 
 
 def create_completion(client: OpenAI, **request: Any) -> Any:
     """W0-4: the SDK reports whatever interrupts a request, the task's time limit
     included, as a connection error; give the limit back instead of retrying."""
+    messages = request.get("messages")
+    if isinstance(messages, list):
+        redacted_messages, redacted_count = _redact_messages(messages)
+        if redacted_count:
+            request = {**request, "messages": redacted_messages}
+            _logger.info(
+                "Redacted %d outbound secret(s) from model request",
+                redacted_count,
+            )
     try:
         return client.chat.completions.create(**request)
     except APIConnectionError as error:
