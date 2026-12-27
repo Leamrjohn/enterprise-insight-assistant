@@ -1,5 +1,5 @@
 """W2-3: a cause may rest on facts alone, stays when no review took place (marked so),
-and takes its directions with it when it is removed."""
+and takes the directions that rest on it with it when it is removed."""
 
 import pytest
 from app.core.exceptions import PermanentModelError
@@ -13,6 +13,7 @@ from app.modules.reporting.schemas import (
 )
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
 from app.modules.reporting.validation import validate_report
+from app.modules.reviews.service import human_review_reason
 from app.tool_service.history import _render
 from pydantic import ValidationError
 
@@ -181,10 +182,18 @@ def test_a_direction_may_speak_of_unified_costs():
     Recommendation.model_validate(_direction(1, action="统一成本口径后再比较"))
 
 
-def test_a_report_with_directions_always_has_a_hypothesis():
-    # Strict review looks at the hypotheses, so a direction alone would skip it.
-    with pytest.raises(ValueError):
-        validate_report(_report([], [_direction(1)]))
+@pytest.mark.parametrize(
+    ("policy", "reason"),
+    [("strict", "review_policy_strict"), ("auto", None), ("off", None)],
+)
+def test_a_direction_alone_is_held_by_strict_review_too(policy, reason):
+    report = validate_report(_report([], [_direction(1)]))
+    assert reason == human_review_reason(
+        report,
+        review_policy=policy,
+        render_mode="answer",
+        suspected_data_present=False,
+    )
 
 
 def test_removing_a_hypothesis_removes_what_rests_on_it():
@@ -205,7 +214,7 @@ def test_removing_a_hypothesis_removes_what_rests_on_it():
     ]
     validate_report(left.model_dump(mode="json"))
     none = report.model_copy(update=with_hypotheses(report, []))
-    assert none.recommendations == []
+    assert [item.recommendation_id for item in none.recommendations] == ["direction-1"]
     validate_report(none.model_dump(mode="json"))
 
 

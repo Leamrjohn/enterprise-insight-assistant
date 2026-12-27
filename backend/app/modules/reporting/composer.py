@@ -158,7 +158,6 @@ def with_hypotheses(
             item
             for item in report.recommendations
             if set(item.basis_hypothesis_ids) <= kept
-            and (kept or item.kind != "direction")
         ],
     }
 
@@ -472,6 +471,8 @@ def summary_text(
     document_findings: list[DocumentFinding],
     hypotheses: list[Hypothesis],
     limitations: list[Limitation],
+    *,
+    directions: bool = False,
 ) -> str:
     if not (facts or document_findings or hypotheses):
         return "未获得可确认的证据，无法形成答案。"
@@ -483,4 +484,6 @@ def summary_text(
         return "已确认经营数据事实；文档提供了待进一步核验的可能原因。"
     if document_findings:
         return "已确认可引用的文档事实；未将其扩大为未经证实的因果结论。"
+    if directions:
+        return "已确认经营数据事实；原因还没有资料依据，已列出待验证方向。"
     return "已确认经营数据事实；本次未进入原因归因范围。"

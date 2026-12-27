@@ -415,7 +415,6 @@ def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> Agen
             InferenceReview.model_validate(item)
             for item in review.get("inference_reviews") or []
         ],
-        documents_contradicted=review.get("hypothesis_verdict") == "contradicted",
     )
     # Their references and numbers were checked one by one against what each cites
     # (attach_inferences); the text before them passed the checks above.
@@ -530,7 +529,7 @@ class ReviewerAgent(Agent):
             )
             return None
         proposed = attach_inferences(report, draft, figures)
-        return proposed if proposed.hypotheses else None
+        return proposed if proposed.hypotheses or proposed.recommendations else None
 
     def _review(
         self,

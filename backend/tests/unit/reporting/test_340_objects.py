@@ -164,13 +164,21 @@ def test_rows_written_by_code_are_never_refused():
 
 def test_an_inference_with_a_misplaced_figure_is_dropped():
     data = {"status": "ready", "evidence": [{"columns": COLUMNS, "rows": ROWS}]}
-    report = compose_report(data_result=data, knowledge_result={}, route="data_only")
+    knowledge = {
+        "status": "ready",
+        "answer": "部分客户流失。",
+        "evidences": [{"chunk_id": 7, "document_id": 1, "content": "部分客户流失。"}],
+    }
+    report = compose_report(
+        data_result=data, knowledge_result=knowledge, route="hybrid"
+    )
 
     def kept(reasoning):
         cause = {
             "statement": "可能与客户流失有关",
             "reasoning": reasoning,
             "fact_ids": ["fact-1", "fact-2"],
+            "citation_chunk_ids": [7],
         }
         draft = InferenceDraft(hypotheses=[cause])
         return attach_inferences(report, draft).hypotheses
