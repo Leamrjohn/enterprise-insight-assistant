@@ -28,7 +28,7 @@ SENSITIVE_PATTERN = re.compile(
     # ASCII values only, so prose after the name ("密码：错误") stays readable; without
     # a colon or equals sign the value must hold a digit.
     r"|(?:密码|口令)\\*[\"']?\s{0,3}(?:[是为]?\s{0,3}[:：=]\s{0,3}"
-    r"(?:\"[^\"]*\"|'[^']*'|[“‘]?[!-~]+)"
+    r"(?:\"[^\"]*\"|'[^']*'|“[^”]*”|[“‘]?[!-~]+)"
     r"|[是为]\s{0,3}[“‘]?(?=[!-~]*\d)[!-~]{6,})"
     # Credentials inside connection URLs (postgresql://user:pw@host, redis://:pw@host).
     r"|\b[a-z][a-z0-9+.-]*://[^\s:@/]*:[^\s@/]+@"
@@ -53,9 +53,14 @@ _NATIONAL_ID = re.compile(
 
 
 def _mask_bank_card(match: re.Match[str]) -> str:
-    digits = [int(char) for char in reversed(match[0]) if char.isdigit()]
-    total = sum(digits[::2]) + sum(sum(divmod(2 * d, 10)) for d in digits[1::2])
-    return match[0] if total % 10 else REDACTED
+    text = match[0]
+    # A spaced last group of three may be another number (a status code, an amount).
+    for end in (len(text), len(text) - 4):
+        digits = [int(char) for char in reversed(text[:end]) if char.isdigit()]
+        total = sum(digits[::2]) + sum(sum(divmod(2 * d, 10)) for d in digits[1::2])
+        if len(digits) >= 16 and total % 10 == 0:
+            return REDACTED + text[end:]
+    return text
 
 
 def _mask_national_id(match: re.Match[str]) -> str:

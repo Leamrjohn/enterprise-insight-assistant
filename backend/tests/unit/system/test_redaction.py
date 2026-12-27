@@ -66,6 +66,9 @@ FAKE_ID_X = next(
         ("卡号6222020000000000018，已登记", f"卡号{REDACTED}，已登记"),
         ("card 6222 0200 0000 0000 018 ok", f"card {REDACTED} ok"),
         ("card 4111-1111-1111-1111.", f"card {REDACTED}."),
+        ("card=6222020123456789 200 OK", f"card={REDACTED} 200 OK"),
+        ("card 6222 0201 2345 6789 200 OK", f"card {REDACTED} 200 OK"),
+        ("密码：“abc 123”，已更新", f"{REDACTED}，已更新"),
         ("密码: abc12345", REDACTED),
         ("数据库密码：Pa55word!9，已更新", f"数据库{REDACTED}，已更新"),
         ("口令为：abcdefgh 后面", f"{REDACTED} 后面"),
@@ -111,7 +114,7 @@ def test_keeps_ordinary_long_numbers_and_password_prose(text):
 
 
 @pytest.mark.parametrize(
-    "unit", ["密码", "密码：", "密码是", '密码:"', "密码 ", "6222 ", "4111"]
+    "unit", ["密码", "密码：", "密码是", '密码:"', "密码 ", "密码：“", "6222 ", "4111"]
 )
 def test_new_log_rules_run_in_linear_time(unit):
     started = time.perf_counter()
