@@ -421,6 +421,20 @@ def planner_context(
     ), build.manifest
 
 
+def _validation_error_details(error: ValidationError) -> tuple[set[str], list[str]]:
+    """Return error field paths and safe descriptions without echoing raw values."""
+    locations: set[str] = set()
+    descriptions: list[str] = []
+    for item in error.errors(include_input=False, include_context=False)[:5]:
+        loc = ".".join(map(str, item["loc"])) if item["loc"] else ""
+        if item["loc"]:
+            locations.add(str(item["loc"][0]))
+        if loc:
+            locations.add(loc)
+        descriptions.append(f"{loc}: {item['msg']}" if loc else str(item["msg"]))
+    return locations, descriptions
+
+
 def build_planning_repair_prompt(
     question: str,
     conversation_context: dict | None,
@@ -443,23 +457,40 @@ def build_planning_repair_prompt(
     except json.JSONDecodeError:
         pass
 
-    error_messages = " ".join(str(detail.get("msg", "")) for detail in error.errors())
+    error_locations, error_descriptions = _validation_error_details(error)
+    error_messages = " ".join(
+        str(detail.get("msg", ""))
+        for detail in error.errors(include_input=False, include_context=False)
+    )
     if action == "needs_clarification" and (
-        "clarification_question" in error_messages
-        or "needs_clarification requires" in error_messages
+        "clarification_question" in error_locations
+        or "clarification_question" in error_messages
     ):
         repair_policy = (
             "你已选择 needs_clarification。现在必须补全 clarification_question，"
-            "用一句具体问题要求用户补充缺失的指标、时间、区域或对象。"
+            "用一句具体问题要求用户补充缺失的指标、时间、区域或对象；"
+            '并确保 clarification 填好 {"missing_slots":["time_range"],"examples":["例如：2026年6月"]}。'
+        )
+    elif action == "needs_clarification" and (
+        "clarification" in error_locations
+        or "needs_clarification requires clarification" in error_messages
+    ):
+        repair_policy = (
+            "你已选择 needs_clarification。现在必须补全有效的 clarification，"
+            '格式为 {"missing_slots":["time_range"],"examples":["例如：2026年6月"]}；'
+            "missing_slots 只能使用 metric、time_range、comparison_period、"
+            "region、customer、product、object，至少 1 项且最多 3 项，examples 最多 3 项。"
         )
     elif action == "analyze" and (
-        "route" in error_messages or "analyze action requires" in error_messages
+        "route" in error_locations or "analyze action requires route" in error_messages
     ):
         repair_policy = (
             "你已选择 analyze。现在必须补全 route，并只选择 data_only、"
             "knowledge_only 或 hybrid 之一。"
         )
-    elif action == "analyze" and "resolved_question" in error_messages:
+    elif action == "analyze" and (
+        "resolved_question" in error_locations or "resolved_question" in error_messages
+    ):
         repair_policy = (
             "你已选择 analyze。现在必须补全 resolved_question，"
             "它必须是可脱离历史独立理解的完整问题。"
@@ -475,7 +506,7 @@ def build_planning_repair_prompt(
             "不能携带 data_only、knowledge_only 或 hybrid。"
         )
     elif action in {"direct_response", "scope_exit", "refuse"} and (
-        "response_message" in error_messages
+        "response_message" in error_locations
         or "requires response_message" in error_messages
     ):
         repair_policy = (
@@ -486,6 +517,12 @@ def build_planning_repair_prompt(
         repair_policy = (
             "上一次输出不符合 JSON 契约。请检查字段、null 值和 action/route 的组合。"
         )
+
+    error_summary = (
+        f"校验失败原因：{'；'.join(error_descriptions)}。\n"
+        if error_descriptions
+        else ""
+    )
 
     context_json = (
         json.dumps(conversation_context, ensure_ascii=False)
@@ -506,6 +543,7 @@ def build_planning_repair_prompt(
     )
     return (
         f"{repair_policy}\n"
+        f"{error_summary}"
         "重新输出完整的九字段 JSON 对象（包括 clarification、intent 和 evaluation_scope）；不要解释，不要 Markdown。\n"
         f"<question>\n{inside_tag('question', question)}\n</question>\n"
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"

@@ -112,7 +112,7 @@ class PlannerDecision(BaseModel):
         )
     )
     route: AnalysisRoute | None = Field(
-        ...,
+        default=None,
         description=(
             "分析证据路线；仅 analyze 可选择 data_only、knowledge_only 或 hybrid，"
             "供工作流选择业务 Agent。"
@@ -124,14 +124,14 @@ class PlannerDecision(BaseModel):
         description="分类的内部理由，用于终态记录和排查，不作为经营结论。",
     )
     clarification_question: str | None = Field(
-        ...,
+        default=None,
         max_length=300,
         description=(
             "仅 needs_clarification 使用的具体追问；工作流将其返回给用户以补齐分析条件。"
         ),
     )
     response_message: str | None = Field(
-        ...,
+        default=None,
         # A model call returns at most llm_max_output_tokens (1024): about this many
         # Chinese characters and the other fields.
         max_length=1000,
@@ -141,7 +141,7 @@ class PlannerDecision(BaseModel):
         ),
     )
     resolved_question: str | None = Field(
-        ...,
+        default=None,
         min_length=1,
         max_length=1000,
         description=(
