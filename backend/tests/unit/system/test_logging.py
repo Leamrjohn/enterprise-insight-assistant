@@ -151,6 +151,15 @@ def _isolated_root_logging(monkeypatch):
     saved_level = root.level
     monkeypatch.setattr(app_logging, "_logging_configured", False)
     root.handlers.clear()
+    # Alembic's fileConfig in the test setup disables loggers created before it.
+    for name in (
+        "app.tool_service.server",
+        "app.modules.observability.metrics_exporter",
+        "mcp.server",
+        "uvicorn.error",
+        "uvicorn.access",
+    ):
+        monkeypatch.setattr(logging.getLogger(name), "disabled", False)
     try:
         yield root
     finally:
