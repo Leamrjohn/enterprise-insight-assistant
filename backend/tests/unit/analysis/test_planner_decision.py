@@ -150,3 +150,14 @@ def test_omitted_action_required_fields_still_fail_validation(
 ) -> None:
     with pytest.raises(ValidationError, match=match):
         PlannerDecision.model_validate(payload)
+
+
+def test_the_schema_still_asks_the_model_for_every_nullable_field() -> None:
+    assert PlannerDecision.model_json_schema()["required"] == [
+        "action",
+        "route",
+        "reason",
+        "clarification_question",
+        "response_message",
+        "resolved_question",
+    ]

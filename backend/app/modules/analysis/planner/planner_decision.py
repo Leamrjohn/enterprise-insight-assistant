@@ -104,6 +104,14 @@ def route_over_points(decision: "PlannerDecision") -> "PlannerDecision":
     return decision.model_copy(update={"route": "hybrid"})
 
 
+_NULLABLE_FIELDS = (
+    "route",
+    "clarification_question",
+    "response_message",
+    "resolved_question",
+)
+
+
 class PlannerDecision(BaseModel):
     action: PlanAction = Field(
         description=(
@@ -112,7 +120,7 @@ class PlannerDecision(BaseModel):
         )
     )
     route: AnalysisRoute | None = Field(
-        default=None,
+        ...,
         description=(
             "分析证据路线；仅 analyze 可选择 data_only、knowledge_only 或 hybrid，"
             "供工作流选择业务 Agent。"
@@ -124,14 +132,14 @@ class PlannerDecision(BaseModel):
         description="分类的内部理由，用于终态记录和排查，不作为经营结论。",
     )
     clarification_question: str | None = Field(
-        default=None,
+        ...,
         max_length=300,
         description=(
             "仅 needs_clarification 使用的具体追问；工作流将其返回给用户以补齐分析条件。"
         ),
     )
     response_message: str | None = Field(
-        default=None,
+        ...,
         # A model call returns at most llm_max_output_tokens (1024): about this many
         # Chinese characters and the other fields.
         max_length=1000,
@@ -141,7 +149,7 @@ class PlannerDecision(BaseModel):
         ),
     )
     resolved_question: str | None = Field(
-        default=None,
+        ...,
         min_length=1,
         max_length=1000,
         description=(
@@ -180,6 +188,18 @@ class PlannerDecision(BaseModel):
     points: SkipJsonSchema[list[PlanPoint]] = Field(
         default_factory=list, max_length=5, exclude=True
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _omitted_fields_are_null(cls, data: object) -> object:
+        """#461: validate_action_contract still rejects a field the action needs.
+
+        Not field defaults: those would drop the fields from ``required`` in the
+        submit_plan schema, and the model must keep being asked for them.
+        """
+        if not isinstance(data, dict):
+            return data
+        return {**dict.fromkeys(_NULLABLE_FIELDS), **data}
 
     @field_validator("points", mode="wrap")
     @classmethod
