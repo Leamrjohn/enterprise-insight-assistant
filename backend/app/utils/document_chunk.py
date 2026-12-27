@@ -293,7 +293,8 @@ def chunk_text_for_strategy(content: str, strategy: str) -> list[ChunkText]:
     raise ValueError(f"unsupported chunk strategy: {strategy}")
 
 
-_BINARY_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# 与 file 命令的文本字符表一致：制表符、换页符、ESC 等会出现在正常文本里，不算二进制。
+_BINARY_CONTROL_RE = re.compile(r"[\x00-\x06\x10-\x19\x1c-\x1f]")
 
 
 def read_utf8_text_file(file_path: Path) -> str:

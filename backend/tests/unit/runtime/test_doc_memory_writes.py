@@ -219,12 +219,18 @@ def test_ingest_rejects_unreadable_files_without_leaving_rows_or_copies(
         assert list(world["upload_dir"].iterdir()) == []
 
 
-def test_ingest_accepts_utf8_bom_markdown(world):
-    (world["import_dir"] / "带BOM.md").write_bytes(
-        "\ufeff# 差旅制度\n\n住宿标准每晚 500 元。".encode()
-    )
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\ufeff# 差旅制度\n\n住宿标准每晚 500 元。",
+        "项目\t金额\n\n\f第二页\v换行",
+    ],
+    ids=["bom", "tab_formfeed_vtab"],
+)
+def test_ingest_accepts_normal_utf8_text(world, text: str):
+    (world["import_dir"] / "正常.md").write_bytes(text.encode())
     operation = _approve(
-        world, _write(world, "doc_ingest", file_name="带BOM.md", min_view_role="any")
+        world, _write(world, "doc_ingest", file_name="正常.md", min_view_role="any")
     )
     assert operation.status == "applied"
 

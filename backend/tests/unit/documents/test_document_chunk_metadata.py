@@ -164,3 +164,13 @@ def test_chunk_file_rejects_unreadable_text_content(
 
     with pytest.raises(exc_type):
         chunk_file(source, include_metadata=True)
+
+
+def test_chunk_file_accepts_layout_control_characters(tmp_path) -> None:
+    source = tmp_path / "report.txt"
+    text = "第一页\t金额\n\n\f第二页\v换行\x1b[0m"
+    source.write_bytes(text.encode())
+
+    chunks = chunk_file(source)
+
+    assert chunks == ["第一页\t金额\n\n第二页\v换行\x1b[0m"]
