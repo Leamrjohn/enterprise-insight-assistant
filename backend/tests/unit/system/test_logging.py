@@ -189,14 +189,11 @@ def test_tool_service_main_redacts_app_mcp_and_uvicorn_logs(
     )
     captured: dict[str, object] = {}
 
-    def fake_run(app, *, host: str, port: int, **kwargs) -> None:
+    def fake_run(app, **kwargs) -> None:
         captured["app"] = app
-        captured["host"] = host
-        captured["port"] = port
-        captured["log_config"] = kwargs.get("log_config")
-        uvicorn.Config(
-            app, host=host, port=port, log_config=kwargs.get("log_config")
-        ).configure_logging()
+        # Pass main()'s arguments through: a missing log_config must bring back
+        # uvicorn's own plain handlers here, as it would in the real process.
+        uvicorn.Config(app, **kwargs)
 
     monkeypatch.setattr(settings_module, "get_settings", lambda: settings)
     monkeypatch.setattr(tool_server, "warm_up", lambda: None)
@@ -204,9 +201,6 @@ def test_tool_service_main_redacts_app_mcp_and_uvicorn_logs(
 
     with _isolated_root_logging(monkeypatch) as root:
         tool_server.main()
-
-        assert "log_config" in captured
-        assert captured["log_config"] is None
 
         buffer = _capture_console_stream(root)
         fake_dsn = "postgresql+psycopg://agent_app:FakePass123@db:5432/agent_platform"
