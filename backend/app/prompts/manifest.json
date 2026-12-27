@@ -131,9 +131,9 @@
     "sha256": "18e09522fa5d7aa060c18e711394ce2bdafdb07e539bc1f67f9971c5d0ef34ed"
   },
   "content_check.system": {
-    "version": "1.0.0",
+    "version": "1.0.1",
     "file": "content_check/system.md",
     "variables": [],
-    "sha256": "514f41dabe38501c2e048871c0ada25be5b57f8404897279152f34d269f2c0cb"
+    "sha256": "fe42ceaadab71d671095ca82c0343234cac4a95fe3df4af7b51f2b002e11ac18"
   }
 }

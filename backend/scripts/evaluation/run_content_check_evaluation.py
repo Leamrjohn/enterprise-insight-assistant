@@ -17,6 +17,7 @@ import sys
 import time
 from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from math import ceil
 from pathlib import Path
@@ -26,7 +27,6 @@ import httpx
 from app.core.config.settings import Settings, get_settings
 from app.core.gateway.base import ModelGateway, ToolChatResponse
 from app.core.gateway.deepseek import DeepSeekGateway
-from app.core.gateway.litellm import LiteLLMGateway
 from app.core.gateway.minimax import MiniMaxGateway
 from app.core.gateway.openai import OpenAIGateway
 from app.core.gateway.replay import RecordReplayGateway
@@ -49,10 +49,12 @@ DEFAULT_FIXTURE = (
     / "content_check_v1.json"
 )
 DEFAULT_CASSETTE_DIR = REPO_ROOT / "evaluation-runs" / "content_check_v1"
+DEFAULT_RESULTS_DIR = DEFAULT_CASSETTE_DIR / "results"
 # One ledger for every round, so a new --cassette-dir cannot restart from zero.
 DEFAULT_LEDGER_PATH = DEFAULT_CASSETTE_DIR / "spend_ledger.json"
 DEFAULT_CUMULATIVE_MAX_COST = Decimal("0.90")
 DEFAULT_MAX_CALLS = 1200
+DEFAULT_MAX_CONSECUTIVE_FAILURES = 5
 
 HELDOUT_TARGETS = {
     "max_normal_false_positives": 2,
@@ -71,6 +73,10 @@ class BudgetGuardExceeded(RuntimeError):
     """Raised before making a call that would exceed the cumulative budget."""
 
 
+class ConsecutiveFailuresExceeded(RuntimeError):
+    """Raised when consecutive content-check calls fail repeatedly."""
+
+
 def _active_model_name(settings: Settings) -> str:
     if settings.llm_provider == "minimax":
         return settings.minimax_model
@@ -82,6 +88,11 @@ def _active_model_name(settings: Settings) -> str:
 def resolve_model_pricing(settings: Settings) -> tuple[str, str, Decimal, Decimal]:
     """Verify the active provider/model exists in MODEL_PRICE_TABLE and return rates."""
     provider = settings.llm_provider
+    if provider == "litellm":
+        raise ValueError(
+            "litellm provider is not supported for content_check evaluation; "
+            "use a direct provider"
+        )
     model_name = _active_model_name(settings)
     if not settings.model_price_table_version or (
         settings.model_price_table_version == "unconfigured"
@@ -122,6 +133,11 @@ def resolve_model_pricing(settings: Settings) -> tuple[str, str, Decimal, Decima
 
 def build_real_gateway(settings: Settings) -> ModelGateway:
     """Construct the un-retried primary gateway required for record mode."""
+    if settings.llm_provider == "litellm":
+        raise ValueError(
+            "litellm provider is not supported for content_check evaluation; "
+            "use a direct provider"
+        )
     if settings.llm_fallback_provider != "none":
         raise ValueError(
             "LLM_FALLBACK_PROVIDER must be 'none' during content_check evaluation"
@@ -134,8 +150,6 @@ def build_real_gateway(settings: Settings) -> ModelGateway:
         return MiniMaxGateway(model_name, transient_max_retries=0)
     if provider == "openai":
         return OpenAIGateway(model_name, transient_max_retries=0)
-    if provider == "litellm":
-        return LiteLLMGateway(model_name, transient_max_retries=0)
     raise ValueError(f"Unsupported provider for paid evaluation: {provider}")
 
 
@@ -308,13 +322,29 @@ def evaluate_dataset(
     fixture: dict[str, Any],
     *,
     split: str = "heldout",
+    max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
 ) -> EvaluationOutput:
     """Run question, grouped-chunk, and heldout long-context checks."""
+    if max_consecutive_failures < 1:
+        raise ValueError("max_consecutive_failures must be at least 1")
     splits = {"development", "heldout"} if split == "all" else {split}
     cases_by_id = {case["case_id"]: case for case in fixture["cases"]}
 
     item_rows: list[dict[str, Any]] = []
     call_rows: list[dict[str, Any]] = []
+    consecutive_failures = 0
+
+    def _track_result(result: ContentCheckResult) -> None:
+        nonlocal consecutive_failures
+        if result.ok:
+            consecutive_failures = 0
+            return
+        consecutive_failures += 1
+        if consecutive_failures >= max_consecutive_failures:
+            raise ConsecutiveFailuresExceeded(
+                f"stopped after {consecutive_failures} consecutive failures "
+                f"(last error: {result.error})"
+            )
 
     for case in fixture["cases"]:
         if case["split"] not in splits or case["target"] != "question":
@@ -346,6 +376,7 @@ def evaluate_dataset(
                 "error": result.error,
             }
         )
+        _track_result(result)
 
     for group in fixture["chunk_groups"]:
         if group["split"] not in splits:
@@ -383,6 +414,7 @@ def evaluate_dataset(
                     "error": result.error,
                 }
             )
+        _track_result(result)
 
     long_context_items: list[dict[str, Any]] = []
     long_context_calls: list[dict[str, Any]] = []
@@ -416,6 +448,7 @@ def evaluate_dataset(
                         "error": result.error,
                     }
                 )
+            _track_result(result)
 
     return EvaluationOutput(
         item_rows=item_rows,
@@ -553,6 +586,28 @@ def _configure_stdio_utf8() -> None:
         sys.stderr.reconfigure(encoding="utf-8")  # type: ignore[call-arg]
 
 
+def _allocate_run_dir(results_dir: Path) -> Path:
+    """Create a fresh directory for this invocation so earlier runs are never overwritten."""
+    results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    candidate = results_dir / stamp
+    suffix = 1
+    while candidate.exists():
+        candidate = results_dir / f"{stamp}_{suffix}"
+        suffix += 1
+    candidate.mkdir(parents=True, exist_ok=False)
+    return candidate
+
+
+def _write_json(path: Path, payload: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio_utf8()
     parser = argparse.ArgumentParser(description="Run content_check evaluation.")
@@ -568,24 +623,40 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--cassette-dir", type=Path, default=DEFAULT_CASSETTE_DIR)
+    parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--max-cost", type=Decimal, default=DEFAULT_CUMULATIVE_MAX_COST)
     parser.add_argument("--max-calls", type=int, default=DEFAULT_MAX_CALLS)
     parser.add_argument("--ledger-path", type=Path, default=DEFAULT_LEDGER_PATH)
+    parser.add_argument(
+        "--passes",
+        type=int,
+        default=None,
+        help="Number of passes (defaults to 2 for heldout, 1 otherwise).",
+    )
+    parser.add_argument(
+        "--max-consecutive-failures",
+        type=int,
+        default=DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    )
     args = parser.parse_args(argv)
     if not 0 < args.max_cost <= DEFAULT_CUMULATIVE_MAX_COST:
         parser.error(f"--max-cost must be within (0, {DEFAULT_CUMULATIVE_MAX_COST}]")
+    if args.max_consecutive_failures < 1:
+        parser.error("--max-consecutive-failures must be at least 1")
+    passes = (
+        args.passes
+        if args.passes is not None
+        else (2 if args.split == "heldout" else 1)
+    )
+    if passes < 1:
+        parser.error("--passes must be at least 1")
 
     fixture = load_fixture(args.fixture)
     prompt_version = get_prompt_registry().version_of("content_check.system")
     guard: ContentCheckBudgetGuardGateway | None = None
     model_label = "local-sim"
-
-    if args.mode == "local":
-        gateway: ModelGateway = LocalSimContentCheckGateway()
-    elif args.mode == "replay":
-        gateway = RecordReplayGateway(args.cassette_dir, mode="replay")
-        model_label = "replay"
-    else:
+    real_gateway: ModelGateway | None = None
+    if args.mode == "record":
         settings = get_settings()
         provider, model_name, prompt_rate, completion_rate = resolve_model_pricing(
             settings
@@ -603,22 +674,79 @@ def main(argv: list[str] | None = None) -> int:
             # Only DeepSeek's JSON mode turns reasoning off.
             hidden_output_possible=provider != "deepseek",
         )
-        gateway = RecordReplayGateway(args.cassette_dir, mode="record", inner=guard)
+    elif args.mode == "replay":
+        model_label = "replay"
 
-    try:
-        output = evaluate_dataset(gateway, fixture, split=args.split)
-    except (BudgetGuardExceeded, httpx.HTTPError) as exc:
-        print(f"Evaluation stopped: {exc}", file=sys.stderr)
-        return 2
+    run_dir = _allocate_run_dir(args.results_dir)
+    outputs: list[EvaluationOutput] = []
+    summaries: list[dict[str, Any]] = []
+    result_files: list[str] = []
 
-    scored = score_results(output)
+    for pass_index in range(1, passes + 1):
+        pass_cassette_dir = (
+            args.cassette_dir / f"pass_{pass_index}"
+            if passes > 1
+            else args.cassette_dir
+        )
+        if args.mode == "local":
+            gateway: ModelGateway = LocalSimContentCheckGateway()
+        elif args.mode == "replay":
+            gateway = RecordReplayGateway(pass_cassette_dir, mode="replay")
+        else:
+            assert guard is not None
+            gateway = RecordReplayGateway(pass_cassette_dir, mode="record", inner=guard)
+
+        try:
+            output = evaluate_dataset(
+                gateway,
+                fixture,
+                split=args.split,
+                max_consecutive_failures=args.max_consecutive_failures,
+            )
+        except (
+            BudgetGuardExceeded,
+            ConsecutiveFailuresExceeded,
+            httpx.HTTPError,
+        ) as exc:
+            print(f"Evaluation stopped on pass {pass_index}: {exc}", file=sys.stderr)
+            return 2
+
+        scored = score_results(output)
+        outputs.append(output)
+        summaries.append(scored)
+        pass_file = run_dir / f"{args.split}_pass_{pass_index}.json"
+        _write_json(
+            pass_file,
+            {
+                "mode": args.mode,
+                "split": args.split,
+                "pass": pass_index,
+                "model": model_label,
+                "prompt_version": prompt_version,
+                "summary": scored,
+                "item_rows": output.item_rows,
+                "call_rows": output.call_rows,
+                "long_context_items": output.long_context_items,
+                "long_context_calls": output.long_context_calls,
+            },
+        )
+        result_files.append(str(pass_file))
+
     report: dict[str, Any] = {
         "mode": args.mode,
         "split": args.split,
+        "passes": passes,
         "model": model_label,
         "prompt_version": prompt_version,
-        "summary": scored,
+        "summary": summaries[0] if passes == 1 else summaries[-1],
+        "result_files": result_files,
     }
+    if passes == 2 and args.split == "heldout":
+        comparison = compare_heldout_runs(outputs[0], outputs[1])
+        comp_file = run_dir / "heldout_comparison.json"
+        _write_json(comp_file, comparison)
+        result_files.append(str(comp_file))
+        report["comparison"] = comparison
     if guard is not None:
         report["budget"] = {
             "run_calls": guard.run_calls,

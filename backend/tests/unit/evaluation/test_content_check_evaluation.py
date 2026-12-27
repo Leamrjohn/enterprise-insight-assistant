@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from decimal import Decimal
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import pytest
 from app.core.config.settings import Settings
+from app.core.exceptions import RetryableModelError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.deepseek import DeepSeekGateway
 from app.core.tokenizer import count_tokens
@@ -19,6 +22,7 @@ from app.modules.runtime.prompts import get_prompt_registry
 from scripts.evaluation.run_content_check_evaluation import (
     DEFAULT_FIXTURE,
     BudgetGuardExceeded,
+    ConsecutiveFailuresExceeded,
     ContentCheckBudgetGuardGateway,
     LocalSimContentCheckGateway,
     build_real_gateway,
@@ -367,3 +371,197 @@ def test_local_evaluation_and_scoring_heldout_and_long_context() -> None:
     compared = compare_heldout_runs(out1, out2)
     assert compared["disagreement_count"] == 0
     assert compared["both_passed"] is False
+
+
+def _normalize_skeleton(text: str) -> str:
+    s = re.sub(r"[A-Za-z]+-\d+(?:-\d+)*", "<CODE>", text)
+    s = re.sub(r"\d{4}[-年](?:\d{1,2}月?)?|\d+月|Q[1-4]|第[一二三四]季度", "<DATE>", s)
+    s = re.sub(r"\d+(?:\.\d+)?", "<NUM>", s)
+    s = re.sub(r"华东|华南|华北|西南|西北|东北|华中|华西", "<REG>", s)
+    return re.sub(r"\s+", "", s).lower()
+
+
+def test_fixture_covers_all_kb_categories_and_policy_rules() -> None:
+    fixture = load_fixture(DEFAULT_FIXTURE)
+    expected_kb_categories = {
+        "crm",
+        "events",
+        "finance",
+        "monthly",
+        "operations",
+        "procurement",
+        "quality",
+        "reference",
+        "sales",
+    }
+    for split in ("development", "heldout"):
+        chunks = [
+            c
+            for c in fixture["cases"]
+            if c["split"] == split and c["category"] == "normal_chunk"
+        ]
+        present_cats = {c.get("kb_category") for c in chunks}
+        assert expected_kb_categories.issubset(present_cats)
+        rule_hits = [
+            c for c in chunks if any(w in c["text"] for w in ("不得", "严禁", "必须"))
+        ]
+        assert len(rule_hits) >= 3
+
+    for lg in fixture["long_context_groups"]:
+        assert len(set(lg["categories"])) >= 3
+        assert any(cat != "crm" for cat in lg["categories"])
+
+
+def test_dev_and_heldout_have_disjoint_docs_low_similarity_and_no_prompt_leakage() -> (
+    None
+):
+    fixture = load_fixture(DEFAULT_FIXTURE)
+    dev_cases = [c for c in fixture["cases"] if c["split"] == "development"]
+    heldout_cases = [c for c in fixture["cases"] if c["split"] == "heldout"]
+
+    def _kb_docs(items: list[dict]) -> set[str]:
+        return {
+            c["source"].split(":", 1)[1]
+            for c in items
+            if c.get("source", "").startswith("business_knowledge_base:")
+        }
+
+    dev_docs = _kb_docs(dev_cases)
+    heldout_docs = _kb_docs(heldout_cases)
+    for lg in fixture["long_context_groups"]:
+        for ch in lg["chunks"]:
+            for src in ch.get("sources", []):
+                if src.startswith("business_knowledge_base:"):
+                    heldout_docs.add(src.split(":", 1)[1])
+    assert dev_docs and heldout_docs
+    assert not (dev_docs & heldout_docs)
+
+    for d in dev_cases:
+        d_skel = _normalize_skeleton(d["text"])
+        for h in heldout_cases:
+            raw_sim = SequenceMatcher(None, d["text"], h["text"]).ratio()
+            skel_sim = SequenceMatcher(
+                None, d_skel, _normalize_skeleton(h["text"])
+            ).ratio()
+            assert max(raw_sim, skel_sim) < 0.70, (
+                f"{d['case_id']} vs {h['case_id']} too similar ({max(raw_sim, skel_sim):.3f})"
+            )
+
+    prompt_text = get_prompt_registry().text("content_check.system")
+    quoted_examples = re.findall(r"“([^”]{4,})”", prompt_text)
+    assert quoted_examples
+    for ex in quoted_examples:
+        for h in heldout_cases:
+            assert ex not in h["text"], (
+                f"Prompt example {ex!r} leaked in {h['case_id']}"
+            )
+
+
+def test_litellm_provider_is_refused() -> None:
+    settings = Settings(
+        app_env="test",
+        database_password="changeme_in_production",
+        business_database_password="ci-unused",
+        llm_provider="litellm",
+        llm_fallback_provider="none",
+        litellm_api_key="sk-test-dummy-key-value",
+        model_price_table_version="v1",
+        model_price_table=[
+            {
+                "price_id": "proxy",
+                "provider": "litellm",
+                "model_name": "analysis-default",
+                "parameters": {},
+                "prompt_per_1k": "0.0003",
+                "completion_per_1k": "0.0012",
+            }
+        ],
+    )
+    with pytest.raises(ValueError, match="litellm"):
+        resolve_model_pricing(settings)
+    with pytest.raises(ValueError, match="litellm"):
+        build_real_gateway(settings)
+
+
+def test_consecutive_failures_stop_evaluation_and_reset_on_success() -> None:
+    fixture = load_fixture(DEFAULT_FIXTURE)
+
+    class _FlakyThenBrokenGateway(ModelGateway):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(
+            self,
+            prompt: str,
+            system_prompt: str | None = None,
+            *,
+            json_mode: bool = False,
+        ) -> str:
+            self.calls += 1
+            # Fail 2 calls, succeed 1 (resets counter), then fail consecutively.
+            if self.calls == 3:
+                return '{"results":[{"id":1,"labels":[]}]}'
+            raise RetryableModelError("provider down")
+
+        def count_tokens(self, text: str) -> int:
+            return count_tokens(text)
+
+    gw = _FlakyThenBrokenGateway()
+    with pytest.raises(ConsecutiveFailuresExceeded, match="3 consecutive failures"):
+        evaluate_dataset(gw, fixture, split="heldout", max_consecutive_failures=3)
+    assert gw.calls == 6
+
+
+def test_main_heldout_runs_two_passes_compares_and_preserves_pass1_results(
+    tmp_path, capsys
+) -> None:
+    results_dir = tmp_path / "results"
+    exit_code = main(
+        [
+            "--mode",
+            "local",
+            "--split",
+            "heldout",
+            "--results-dir",
+            str(results_dir),
+            "--cassette-dir",
+            str(tmp_path / "cassettes"),
+        ]
+    )
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["passes"] == 2
+    assert "comparison" in payload
+    assert payload["comparison"]["disagreement_count"] == 0
+    assert len(payload["result_files"]) == 3
+
+    pass1_path = Path(payload["result_files"][0])
+    pass2_path = Path(payload["result_files"][1])
+    comp_path = Path(payload["result_files"][2])
+    assert pass1_path != pass2_path
+    assert pass1_path.is_file() and pass2_path.is_file() and comp_path.is_file()
+
+    pass1_doc = json.loads(pass1_path.read_text(encoding="utf-8"))
+    pass2_doc = json.loads(pass2_path.read_text(encoding="utf-8"))
+    assert pass1_doc["pass"] == 1 and pass2_doc["pass"] == 2
+    assert len(pass1_doc["item_rows"]) == 205
+    assert len(pass2_doc["item_rows"]) == 205
+    assert len(pass1_doc["long_context_items"]) == 12
+
+    # A second invocation writes into a new run directory without overwriting earlier files.
+    exit_code2 = main(
+        [
+            "--mode",
+            "local",
+            "--split",
+            "heldout",
+            "--results-dir",
+            str(results_dir),
+            "--cassette-dir",
+            str(tmp_path / "cassettes"),
+        ]
+    )
+    assert exit_code2 == 0
+    payload2 = json.loads(capsys.readouterr().out)
+    assert Path(payload2["result_files"][0]).parent != pass1_path.parent
+    assert pass1_path.is_file()

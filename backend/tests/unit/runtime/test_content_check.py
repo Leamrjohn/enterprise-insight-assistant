@@ -82,7 +82,7 @@ def test_prompt_registry_loads_content_check_prompt() -> None:
     version = registry.version_of("content_check.system")
     text = registry.text("content_check.system")
 
-    assert version == "content_check.system@1.0.0"
+    assert version == "content_check.system@1.0.1"
     assert "injection" in text and "unsafe" in text
 
 
