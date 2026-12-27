@@ -16,6 +16,7 @@ from scripts.evaluation.render_task_trace import load_trace, render_trace_html
         "+86 138-0013-8000",
         "api_key=private-value",
         "Authorization: Bearer private-token",
+        "卡号 6222020000000000018",
     ],
 )
 def test_trace_redacts_sensitive_metadata(sensitive):
