@@ -10,8 +10,13 @@ from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting import reviewer_agent
 from app.modules.reporting.composer import compose_report
-from app.modules.reporting.inference import InferenceDraft, attach_inferences
+from app.modules.reporting.inference import (
+    InferenceDraft,
+    attach_inferences,
+    lacks_an_asked_month,
+)
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import ConfirmedFact
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import human_review_reason
@@ -165,6 +170,52 @@ def test_the_flag_off_changes_no_call_and_no_answer():
     # And a question that asks for no cause is the same with the flag on.
     point = _run(plain, depth="point")
     assert [call[0] for call in point.calls] == [system]
+
+
+@pytest.mark.parametrize(("start", "calls"), [("2025-05-01", 2), ("2025-04-01", 1)])
+def test_nothing_is_written_when_a_month_in_the_range_has_no_records(start, calls):
+    # #444: asked about June against April, the model explained a fall from May.
+    data = {
+        "status": "ready",
+        "evidence": [
+            {
+                "sql": "SELECT to_char(r.return_date, 'YYYY-MM') AS month,"
+                " SUM(r.refund_amount) AS refund FROM returns r"
+                f" WHERE r.return_date >= '{start}' AND r.return_date < '2025-07-01'"
+                " GROUP BY 1",
+                "columns": ["月份", "退款金额"],
+                "rows": [["2025-05", 65901], ["2025-06", 13563]],
+            }
+        ],
+    }
+    responses = [_draft(directions=[]), _review(_judge("inference-1"))][-calls:]
+    run = _run(*responses, data=data)
+    assert len(run.calls) == calls
+    assert run.report.recommendations == []
+
+
+@pytest.mark.parametrize(
+    ("question", "statements", "lacks"),
+    [
+        # The SQL was too complex for code to see which months it covers.
+        ("2025年6月和4月相比", ["月份为2025年6月，退款金额为135.00"], True),
+        ("2025年6月和4月相比", ["月份为2025-05", "月份为2025-06"], True),
+        ("2025年6月和4月相比", ["2025年4月为0", "2025-06-01为135"], False),
+        ("2025年12月比11月", ["月份为2025-11", "月份为2025-12"], False),
+        ("2025年上半年各月", ["月份为2025-01"], False),
+        # No month named, or only something that looks like one.
+        ("2025年8月为什么下降", ["华东区销售额为1847604.72"], False),
+        ("2025年8月为什么下降", ["单号为2025-0812"], False),
+    ],
+)
+def test_a_month_asked_about_but_not_in_the_results(question, statements, lacks):
+    facts = [
+        ConfirmedFact(
+            fact_id=f"fact-{index}", statement=text, data_evidence_ids=["data-1"]
+        )
+        for index, text in enumerate(statements, start=1)
+    ]
+    assert lacks_an_asked_month(question, facts) is lacks
 
 
 def test_the_review_sees_the_report_without_what_was_proposed():

@@ -5,8 +5,10 @@ of what is left, only what the evidence review lets through is published.
 """
 
 import logging
+import re
 from typing import Any
 
+from app.modules.analysis.metrics.derived import NO_RECORDS
 from app.modules.reporting.citation_patterns import has_citation
 from app.modules.reporting.composer import (
     summary_text,
@@ -17,6 +19,7 @@ from app.modules.reporting.object_check import misplaced_figures
 from app.modules.reporting.placeholders import Figures, check_text, read_quantities
 from app.modules.reporting.schemas import (
     QUANTITY,
+    ConfirmedFact,
     FinalAnalysisReport,
     Hypothesis,
     Recommendation,
@@ -28,6 +31,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 logger = logging.getLogger(__name__)
 
 MAX_ITEMS = 3
+_ASKED_MONTH = re.compile(r"(?<!\d)(1[0-2]|0?[1-9])\s*月")
+_DATED_MONTH = re.compile(r"(?<!\d)20\d\d[-年](1[0-2]|0?[1-9])(?!\d)")
 
 
 class _Draft(BaseModel):
@@ -53,6 +58,23 @@ class InferenceDraft(BaseModel):
     # Items are checked one by one, so one bad item does not cost the others.
     hypotheses: list[Any] = Field(default_factory=list)
     directions: list[Any] = Field(default_factory=list)
+
+
+def lacks_an_asked_month(question: str, facts: list[ConfirmedFact]) -> bool:
+    """Whether the results leave out a month the question may be about (#444).
+
+    The months left do not say which way things went, so there is nothing to explain.
+    Results that name no month cannot be told.
+    """
+    if any(
+        fact.fact_id.startswith(DERIVED_FACT_PREFIX) and NO_RECORDS in fact.statement
+        for fact in facts
+    ):
+        return True
+    dated = {int(n) for f in facts for n in _DATED_MONTH.findall(f.statement)}
+    return bool(dated) and not dated.issuperset(
+        int(month) for month in _ASKED_MONTH.findall(question)
+    )
 
 
 def attach_inferences(
