@@ -126,6 +126,42 @@ def test_passages_keep_paragraph_numbers_and_every_line_of_the_body() -> None:
     assert "第二段内容。" in chunks[-1].content
 
 
+def test_document_name_stands_in_for_a_missing_title_only() -> None:
+    untitled = "第一条 适用范围。\n\n" + "三类城市 304 80 40\n" * 40
+    chunks = chunk_text_with_passages(untitled, document_name="差旅费报销管理办法")
+    assert len(chunks) > 2
+    assert all(chunk.content.startswith("差旅费报销管理办法\n") for chunk in chunks)
+
+    # Subheadings without an H1 keep the document name as the top-level title.
+    subheaded = "## 住宿标准\n\n每晚 500 元。"
+    assert chunk_text_with_passages(subheaded, document_name="差旅制度") == [
+        ChunkText("差旅制度｜住宿标准\n每晚 500 元。", 2, 2)
+    ]
+
+    # A title anywhere, even after a preamble, leaves the result unchanged.
+    titled = "前言内容。\n\n# 差旅制度\n\n住宿标准每晚 500 元。"
+    assert chunk_text_with_passages(
+        titled, document_name="文件名"
+    ) == chunk_text_with_passages(titled)
+
+
+def test_a_passage_never_spans_two_pages() -> None:
+    content = "合同 HT-001 第一页\n\n第一页末\n\n第三页"
+
+    chunks = chunk_text_with_passages(content, pages=[1, 1, 3])
+
+    assert chunks == [
+        ChunkText("HT-001\n合同 HT-001 第一页\n第一页末", 1, 2, 1),
+        ChunkText("HT-001\n第三页", 3, 3, 3),
+    ]
+
+
+@pytest.mark.parametrize("bad_pages", [[], [1], [1, 2, 3], [0, 1], [-1, 1]])
+def test_passage_chunking_rejects_mismatched_or_non_positive_pages(bad_pages) -> None:
+    with pytest.raises(ValueError):
+        chunk_text_with_passages("第一段\n\n第二段", pages=bad_pages)
+
+
 def test_empty_text_has_no_passages_and_the_strategy_is_registered() -> None:
     assert chunk_text_with_passages(" \n\n ") == []
     assert chunk_text_for_strategy("# 题\n\n内容。", PASSAGE_CHUNK_STRATEGY)
@@ -198,15 +234,20 @@ def _make_multipage_pdf(tmp_path, pages: list[str | None]):
     return out
 
 
-def test_extract_pdf_pages_text_joins_pages_with_blank_line_without_headings(
+def test_extract_pdf_pages_text_keeps_blank_pages_so_page_numbers_hold(
     tmp_path,
 ) -> None:
     pdf_path = _make_multipage_pdf(tmp_path, ["First page", None, "Third page"])
 
     extracted = extract_pdf_pages_text(pdf_path)
 
-    assert extracted == "First page\n\nThird page"
-    assert "# page:" not in extracted
+    assert extracted == ["First page", "", "Third page"]
+    assert extract_pdf_text(pdf_path) == "First page\n\nThird page"
+    chunks = chunk_file(pdf_path, include_metadata=True)
+    assert chunks == [
+        ChunkText("First page", 1, 1, 1),
+        ChunkText("Third page", 2, 2, 3),
+    ]
 
 
 def test_extract_pdf_text_and_chunk_file_support_real_pdf_and_legacy_text_pdf(
@@ -217,7 +258,11 @@ def test_extract_pdf_text_and_chunk_file_support_real_pdf_and_legacy_text_pdf(
     extracted = extract_pdf_text(pdf_path)
     assert extracted == "Quarterly revenue\n\nNet margin"
     chunks = chunk_file(pdf_path, include_metadata=True)
-    assert chunks == [ChunkText("Quarterly revenue\n\nNet margin", 1, 2)]
+    assert chunks == [
+        ChunkText("Quarterly revenue", 1, 1, 1),
+        ChunkText("Net margin", 2, 2, 2),
+    ]
+    assert chunk_file(pdf_path) == ["Quarterly revenue", "Net margin"]
 
     legacy_pdf = tmp_path / "legacy.pdf"
     legacy_pdf.write_text("旧制度第一段\n\n旧制度第二段", encoding="utf-8")

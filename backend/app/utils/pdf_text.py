@@ -11,6 +11,8 @@ PDF_MAGIC = b"%PDF-"
 PDF_MAX_PAGES = 500
 PDF_MAX_EXTRACTED_CHARS = 10_000_000
 PDF_EXTRACT_TIMEOUT_SECONDS = 60
+# Separates pages in the child process's output, as pdftotext does.
+PAGE_BREAK = "\f"
 
 _KNOWN_ERROR_CODES = frozenset(
     {
@@ -87,8 +89,8 @@ def extract_pdf_pages_text(
     *,
     max_pages: int = PDF_MAX_PAGES,
     max_chars: int = PDF_MAX_EXTRACTED_CHARS,
-) -> str:
-    """Extract non-empty PDF page text layers joined by blank lines, in-process."""
+) -> list[str]:
+    """Extract every PDF page's text layer in-process; a page without text is ""."""
     with file_path.open("rb") as source:
         reader, _ = open_pdf(source, max_pages=max_pages)
         pages: list[str] = []
@@ -96,13 +98,14 @@ def extract_pdf_pages_text(
         for page in reader.pages:
             text = extract_page_text(page)
             if not text.strip():
+                pages.append("")
                 continue
-            added = len(text) + (2 if pages else 0)
+            added = len(text) + (2 if total_chars else 0)
             total_chars += added
             if total_chars > max_chars:
                 raise PdfTextError("pdf_text_budget_exceeded")
-            pages.append(text)
-    return "\n\n".join(pages)
+            pages.append(text.replace(PAGE_BREAK, "\n"))
+    return pages
 
 
 def extract_pdf_text(
@@ -110,7 +113,20 @@ def extract_pdf_text(
     *,
     timeout_seconds: float = PDF_EXTRACT_TIMEOUT_SECONDS,
 ) -> str:
-    """Extract PDF text in an isolated subprocess with a hard wall-clock timeout."""
+    """The text of every non-empty PDF page, joined by blank lines."""
+    pages = extract_pdf_pages(file_path, timeout_seconds=timeout_seconds)
+    return "\n\n".join(page for page in pages if page)
+
+
+def extract_pdf_pages(
+    file_path: Path,
+    *,
+    timeout_seconds: float = PDF_EXTRACT_TIMEOUT_SECONDS,
+) -> list[str]:
+    """Extract each page's text in an isolated subprocess with a hard timeout.
+
+    Pages without text stay in the list as "", so index + 1 is the page number.
+    """
     from app.utils.document_chunk import _BINARY_CONTROL_RE
 
     try:
@@ -141,7 +157,7 @@ def extract_pdf_text(
         raise PdfTextError("pdf_binary_control_chars")
     if not text.strip():
         raise PdfTextError("pdf_no_text")
-    return text
+    return text.split(PAGE_BREAK)
 
 
 def _main(argv: list[str]) -> int:
@@ -150,7 +166,7 @@ def _main(argv: list[str]) -> int:
         sys.stderr.buffer.write(b"pdf_structure_invalid\n")
         return 1
     try:
-        text = extract_pdf_pages_text(Path(argv[1]))
+        text = PAGE_BREAK.join(extract_pdf_pages_text(Path(argv[1])))
     except PdfTextError as exc:
         sys.stderr.flush()
         sys.stderr.buffer.write(f"{exc.reason}\n".encode())

@@ -5,6 +5,8 @@ from app.db.session import set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.ingestion import passage_records, process_document_chunks
 from app.modules.documents.models import Documents
+from app.modules.documents.search_tokens import jieba_tokens
+from app.modules.documents.vector_repository import search_keyword_chunks
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.utils.document_chunk import (
@@ -13,7 +15,9 @@ from app.utils.document_chunk import (
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
 )
+from pypdf import PdfWriter
 from sqlalchemy.orm import Session
+from tests.unit.input_artifacts.test_parser import _write_text_pdf
 
 
 def _create_pending_document(db: Session, user: User, suffix: str) -> Documents:
@@ -47,6 +51,20 @@ def _create_pending_document(db: Session, user: User, suffix: str) -> Documents:
     return document
 
 
+def _write_pages(path, pages: list[str | None]) -> None:
+    """A real PDF with one page per item; None is a page without text."""
+    writer = PdfWriter()
+    for text in pages:
+        if text is None:
+            writer.add_blank_page(width=612, height=792)
+            continue
+        one_page = path.with_suffix(".page")
+        _write_text_pdf(one_page, text)
+        writer.append(one_page)
+    with path.open("wb") as target:
+        writer.write(target)
+
+
 def test_process_document_chunks_saves_embeddings_for_every_chunk_strategy(
     db_session: Session,
     test_user: User,
@@ -56,7 +74,7 @@ def test_process_document_chunks_saves_embeddings_for_every_chunk_strategy(
     chunk_texts = ["first chunk", "second chunk"]
     indexed_texts = [
         *chunk_texts,
-        "first chunk\nsecond chunk",
+        "report-success\nfirst chunk\nsecond chunk",
         "first chunk\n\nsecond chunk",
     ]
     embeddings = [[0.1] * 384, [0.2] * 384, [0.3] * 384, [0.6] * 384]
@@ -108,6 +126,143 @@ def test_process_document_chunks_saves_embeddings_for_every_chunk_strategy(
         (1, 2),
         (1, 2),
     ]
+
+
+def test_later_pdf_pages_are_found_by_a_word_only_in_the_document_name(
+    db_session: Session, test_user: User, tmp_path, monkeypatch
+) -> None:
+    document = _create_pending_document(db_session, test_user, "pdf")
+    document.name = "差旅费报销管理办法.pdf"
+    document.file_path = "policy.pdf"
+    document.file_type = ".pdf"
+    db_session.flush()
+    _write_pages(tmp_path / "policy.pdf", ["Travel allowance", None, "Tier three 304"])
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
+    )
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
+    )
+
+    rows = search_keyword_chunks(
+        db_session,
+        jieba_tokens("差旅"),
+        [0.1] * 384,
+        document.company_id,
+        chunk_strategy=PASSAGE_CHUNK_STRATEGY,
+    )
+
+    assert sorted((row["page_number"], row["content"]) for row in rows) == [
+        (1, "差旅费报销管理办法\nTravel allowance"),
+        (3, "差旅费报销管理办法\nTier three 304"),
+    ]
+
+
+def test_pdf_page_number_reaches_rag_tool_and_report_citations(
+    db_session: Session, test_user: User, tmp_path, monkeypatch
+) -> None:
+    from app.modules.analysis.agent_protocol import AgentInput
+    from app.modules.analysis.tool_protocol import ToolInput
+    from app.modules.knowledge import tool as rag_module
+    from app.modules.knowledge.agent import KnowledgeAgent
+    from app.modules.knowledge.schemas import RetrievalBrief
+    from app.modules.reporting.composer import compose_report
+
+    class FakeEmbedder:
+        def embed(self, _text: str) -> list[float]:
+            return [0.1] * 384
+
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    class FakeReranker:
+        def score(self, _question: str, passages: list[str]) -> list[float]:
+            return [0.9 if "304" in passage else 0.1 for passage in passages]
+
+    def savepoint_session() -> Session:
+        return Session(
+            bind=db_session.connection(), join_transaction_mode="create_savepoint"
+        )
+
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbedder
+    )
+    monkeypatch.setattr(rag_module, "LocalEmbeddingProvider", FakeEmbedder)
+    monkeypatch.setattr(rag_module, "SessionLocal", savepoint_session)
+
+    document = _create_pending_document(db_session, test_user, "pdf-cite")
+    document.name = "差旅费报销管理办法.pdf"
+    document.file_path = "policy-cite.pdf"
+    document.file_type = ".pdf"
+    db_session.commit()
+    _write_pages(
+        tmp_path / "policy-cite.pdf", ["Travel allowance", None, "Tier three 304"]
+    )
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
+    )
+
+    found = rag_module.RAGTool(reranker=FakeReranker()).execute(
+        ToolInput(
+            parameters={
+                "question": "差旅三类标准是多少",
+                "company_id": document.company_id,
+                "document_ids": [document.id],
+            }
+        )
+    )
+    assert found.success and found.data["status"] == "ready"
+    evidences = found.data["evidences"]
+    assert len(evidences) == 1
+    assert evidences[0]["page_number"] == 3
+    assert evidences[0]["source"]["page_number"] == 3
+    assert evidences[0]["source"]["document_name"] == "差旅费报销管理办法.pdf"
+
+    # Both the direct action-loop path (raw evidences) and KnowledgeAgent keep source.page_number.
+    cited = (
+        KnowledgeAgent(support_check=False)
+        ._cited_output(
+            input=AgentInput(question="差旅三类标准是多少", user_id=1, context={}),
+            gateway=None,
+            answer="三类标准为304。",
+            cited_chunk_ids=[evidences[0]["chunk_id"]],
+            evidences=evidences,
+            validity_window=[],
+            brief=RetrievalBrief(question="差旅三类标准是多少"),
+            attempts={},
+        )
+        .evidence
+    )
+    for route, route_evidences in (("hybrid", evidences), ("knowledge_only", cited)):
+        report = compose_report(
+            route=route,
+            data_result={
+                "status": "ready" if route == "hybrid" else "not_run",
+                "evidence": [{"purpose": "查询", "columns": ["c"], "rows": [[1]]}]
+                if route == "hybrid"
+                else [],
+            },
+            knowledge_result={
+                "status": "ready",
+                "answer": "三类标准为304。",
+                "evidences": route_evidences,
+            },
+        )
+        assert report.document_citations[0].source is not None
+        assert report.document_citations[0].source.page_number == 3
+        assert (
+            report.document_citations[0].source.document_name
+            == "差旅费报销管理办法.pdf"
+        )
 
 
 def test_passage_records_fall_back_when_a_document_has_only_a_heading() -> None:
@@ -204,7 +359,7 @@ def test_process_manual_document_replaces_stale_chunks_atomically(
         def embed_batch(self, texts: list[str]) -> list[list[float]]:
             assert texts == [
                 "new first paragraph\n\nnew second paragraph",
-                "new first paragraph\nnew second paragraph",
+                "manual-note\nnew first paragraph\nnew second paragraph",
                 "new first paragraph\n\nnew second paragraph",
             ]
             return [[0.4] * 384, [0.6] * 384, [0.5] * 384]
@@ -235,7 +390,7 @@ def test_process_manual_document_replaces_stale_chunks_atomically(
     ]
     assert [chunk.content for chunk in chunks] == [
         "new first paragraph\n\nnew second paragraph",
-        "new first paragraph\nnew second paragraph",
+        "manual-note\nnew first paragraph\nnew second paragraph",
         "new first paragraph\n\nnew second paragraph",
     ]
     assert chunks[0].embedding[0] == pytest.approx(0.4)
@@ -331,7 +486,8 @@ def test_process_document_chunks_strips_invisible_chars_and_drops_empty_chunks(
     assert result.content == "2025年7月\n销售额"
     assert recorded_chunks == [
         "2025年7月\n销售额",
-        "2025年7月\n销售额",
+        # No file_type on this row, so the name is used as it stands.
+        "report.txt\n2025年7月\n销售额",
         "2025年7月\n销售额",
     ]
 
@@ -377,19 +533,17 @@ def test_process_document_chunks_indexes_imported_pdf_file(
 ) -> None:
     from datetime import UTC, datetime
 
-    from tests.unit.input_artifacts.test_parser import _write_text_pdf
-
     uploads = tmp_path / "uploads"
     uploads.mkdir(parents=True)
     pdf_path = uploads / "policy.pdf"
-    _write_text_pdf(pdf_path, "Travel allowance is 500")
+    _write_pages(pdf_path, ["Travel allowance is 500", None, "Tier three hotel 304"])
 
     now = datetime.now(UTC)
     document = Documents(
         id=3,
         uploaded_by_user_id=1,
         company_id=1,
-        name="policy.pdf",
+        name="Travel\u200b Policy.PDF",
         content=None,
         source="import",
         file_path="uploads/policy.pdf",
@@ -398,7 +552,7 @@ def test_process_document_chunks_indexes_imported_pdf_file(
         updated_at=now,
     )
     fake_db = _FakeSession(document)
-    recorded: list[tuple[str, str]] = []
+    recorded: list[tuple[str, str, int | None]] = []
 
     class FakeEmbeddingProvider:
         def embed_batch(self, texts: list[str]) -> list[list[float]]:
@@ -417,7 +571,9 @@ def test_process_document_chunks_indexes_imported_pdf_file(
     monkeypatch.setattr(
         document_ingestion_service,
         "add_chunk",
-        lambda **kwargs: recorded.append((kwargs["chunk_strategy"], kwargs["content"])),
+        lambda **kwargs: recorded.append(
+            (kwargs["chunk_strategy"], kwargs["content"], kwargs["page_number"])
+        ),
     )
 
     settings = get_settings().model_copy(update={"storage_dir": tmp_path})
@@ -429,10 +585,66 @@ def test_process_document_chunks_indexes_imported_pdf_file(
     )
 
     assert result.status == "completed"
-    assert result.content == "Travel allowance is 500"
-    assert [strategy for strategy, _ in recorded] == [
-        PARAGRAPH_CHUNK_STRATEGY,
-        PASSAGE_CHUNK_STRATEGY,
-        SLIDING_WINDOW_CHUNK_STRATEGY,
+    full_text = "Travel allowance is 500\n\nTier three hotel 304"
+    assert result.content == full_text
+    assert recorded == [
+        (PARAGRAPH_CHUNK_STRATEGY, "Travel allowance is 500", 1),
+        (PARAGRAPH_CHUNK_STRATEGY, "Tier three hotel 304", 3),
+        (PASSAGE_CHUNK_STRATEGY, "Travel Policy\nTravel allowance is 500", 1),
+        (PASSAGE_CHUNK_STRATEGY, "Travel Policy\nTier three hotel 304", 3),
+        (SLIDING_WINDOW_CHUNK_STRATEGY, full_text, None),
     ]
-    assert all("Travel allowance is 500" in content for _, content in recorded)
+
+
+def test_pages_stay_right_when_cleaning_drops_a_paragraph(monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    document = Documents(
+        id=4,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="制度.pdf",
+        file_path="uploads/a.pdf",
+        file_type=".pdf",
+        status="processing",
+        updated_at=now,
+    )
+    recorded: list[tuple[str, int | None]] = []
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.2] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "chunk_file",
+        lambda _, **__: [
+            ChunkText("甲\n\n\u200b", 1, 2, 1),
+            ChunkText("乙", 3, 3, 2),
+        ],
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "_still_this_version", lambda *_: True
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "add_chunk",
+        lambda **kwargs: (
+            recorded.append((kwargs["content"], kwargs["page_number"]))
+            if kwargs["chunk_strategy"] == PASSAGE_CHUNK_STRATEGY
+            else None
+        ),
+    )
+
+    process_document_chunks(
+        db=_FakeSession(document),  # type: ignore[arg-type]
+        document=document,
+        settings=get_settings(),
+        claimed_version=now,
+    )
+
+    assert recorded == [("制度\n甲", 1), ("制度\n乙", 2)]
