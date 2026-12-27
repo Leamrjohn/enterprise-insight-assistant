@@ -359,6 +359,11 @@ def available_metrics(
             and question is not None
             and not asks_current_balance(question)
         )
+        and not (
+            definition.listed_for
+            and question is not None
+            and definition.listed_for not in question
+        )
         and (
             catalog is None
             or all(

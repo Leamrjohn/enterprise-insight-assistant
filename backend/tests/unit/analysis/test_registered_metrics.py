@@ -465,7 +465,16 @@ def test_blank_avg_metric_is_no_records_only_when_its_column_cannot_be_blank() -
         assert assessment.status == status
 
 
-def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
+@pytest.mark.parametrize(
+    "question",
+    [
+        "2025年第三季度已交付订单中，各产品品类的销售数量和退货金额分别是多少？",
+        "2025年全年各产品品类的采购明细金额分别是多少？",
+    ],
+)
+def test_expanded_metric_catalog_fits_sql_and_review_context_budgets(
+    question: str,
+) -> None:
     from typing import get_args
 
     from app.modules.analysis.data.query_contract import ClarificationSlot
@@ -483,14 +492,13 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
     from app.modules.runtime.context.policies.review import REVIEW_PLAN, REVIEW_SQL
     from app.modules.runtime.context.policies.sql import SQL
     from app.modules.runtime.prompts import get_prompt_registry
-    from tests.unit.analysis.test_metric_validation import DEMO_CATALOG
 
-    question = "2025年第三季度已交付订单中，各产品品类的销售数量和退货金额分别是多少？"
+    catalog = _purchase_item_catalog()
 
     sql_build = build_context(
         SQL,
         {
-            "system": build_sql_generation_system_prompt(DEMO_CATALOG),
+            "system": build_sql_generation_system_prompt(catalog, question=question),
             "question": question,
         },
     )
@@ -515,9 +523,11 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
                 "reason": "经营数据查询",
             },
             "current_scope": "仅当前登录公司的已授权数据源和文档",
-            "schema_snapshot": _catalog_payload(DEMO_CATALOG),
-            "registered_metrics": metric_contract_lines(DEMO_CATALOG, brief=True),
-            "filter_value_definitions": _filter_values(DEMO_CATALOG, None),
+            "schema_snapshot": _catalog_payload(catalog),
+            "registered_metrics": metric_contract_lines(
+                catalog, brief=True, question=question
+            ),
+            "filter_value_definitions": _filter_values(catalog, None),
         },
     )
     assert plan_build.fits is True, (
@@ -537,11 +547,347 @@ def test_expanded_metric_catalog_fits_sql_and_review_context_budgets() -> None:
                 "sql": "SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.status='delivered'",
                 "purpose": "查询销售额",
             },
-            "schema_snapshot": _catalog_payload(DEMO_CATALOG),
-            "registered_metrics": metric_contract_lines(DEMO_CATALOG),
-            "filter_value_definitions": _filter_values(DEMO_CATALOG, None),
+            "schema_snapshot": _catalog_payload(catalog),
+            "registered_metrics": metric_contract_lines(catalog, question=question),
+            "filter_value_definitions": _filter_values(catalog, None),
         },
     )
     assert review_sql_build.fits is True, (
         f"review_sql/2 over budget: {review_sql_build.tokens} > {REVIEW_SQL.available_tokens}"
     )
+
+
+def _purchase_item_catalog():
+    from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+    from tests.unit.analysis.test_metric_validation import DEMO_CATALOG
+
+    tables = dict(DEMO_CATALOG.tables)
+    tables.update(
+        {
+            "purchase_orders": frozenset(
+                {"id", "supplier_id", "order_date", "status", "total_cost"}
+            ),
+            "purchase_order_items": frozenset(
+                {
+                    "id",
+                    "purchase_order_id",
+                    "product_id",
+                    "quantity",
+                    "unit_cost",
+                    "line_cost",
+                }
+            ),
+            "products": DEMO_CATALOG.tables["products"]
+            | frozenset({"sku", "name", "category_id", "supplier_id"}),
+            "product_categories": frozenset({"id", "name"}),
+            "suppliers": frozenset({"id", "supplier_code", "name"}),
+        }
+    )
+    joins = DEMO_CATALOG.joins | frozenset(
+        {
+            ("purchase_order_items", "purchase_order_id", "purchase_orders", "id"),
+            ("purchase_order_items", "product_id", "products", "id"),
+            ("products", "category_id", "product_categories", "id"),
+            ("purchase_orders", "supplier_id", "suppliers", "id"),
+        }
+    )
+    unique_columns = DEMO_CATALOG.unique_columns | frozenset(
+        {
+            ("purchase_orders", "id"),
+            ("purchase_order_items", "id"),
+            ("product_categories", "id"),
+            ("suppliers", "id"),
+        }
+    )
+    return SnapshotCatalog(tables=tables, joins=joins, unique_columns=unique_columns)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        (
+            'SELECT pc.name AS "产品品类", SUM(poi.line_cost) AS "采购明细金额"'
+            " FROM purchase_order_items poi"
+            " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+            " JOIN products p ON p.id = poi.product_id"
+            " JOIN product_categories pc ON pc.id = p.category_id"
+            " WHERE po.order_date >= DATE '2025-01-01'"
+            " AND po.order_date < DATE '2026-01-01'"
+            " GROUP BY pc.name"
+        ),
+        (
+            'SELECT s.supplier_code AS "供应商", SUM(poi.line_cost) AS "采购明细金额"'
+            " FROM purchase_order_items poi"
+            " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+            " JOIN suppliers s ON s.id = po.supplier_id"
+            " WHERE po.order_date >= DATE '2025-01-01'"
+            " AND po.order_date < DATE '2026-01-01'"
+            " GROUP BY s.supplier_code"
+        ),
+    ],
+    ids=["by_category", "by_supplier"],
+)
+def test_purchase_order_item_amount_accepts_category_and_supplier_queries(
+    sql: str,
+) -> None:
+    assessment = assess_metric_query(
+        sql,
+        _contract("purchase_order_item_amount/v1", "purchase_orders.order_date"),
+        catalog=_purchase_item_catalog(),
+    )
+    assert assessment.status == "supported", assessment.reason
+
+
+@pytest.mark.parametrize(
+    ("metric_ref", "bad_sql", "expected_fragment"),
+    [
+        (
+            "purchase_order_item_amount/v1",
+            (
+                'SELECT pc.name, SUM(poi.line_cost) AS "采购明细金额"'
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " JOIN products p ON p.id = poi.product_id"
+                " JOIN product_categories pc ON pc.id = p.category_id"
+                " JOIN inventory_movements im ON im.product_id = p.id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+                " GROUP BY pc.name"
+            ),
+            "重复计算",
+        ),
+        (
+            "purchase_order_item_amount/v1",
+            (
+                "SELECT COALESCE(SUM(poi.line_cost), 0)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_item_amount/v1",
+            (
+                "SELECT SUM(poi.line_cost) * 2"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_item_amount/v1",
+            (
+                "SELECT SUM(poi.line_cost * 2)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_item_amount/v1",
+            (
+                "SELECT SUM(poi.quantity * poi.unit_cost)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_item_amount/v1",
+            (
+                "SELECT SUM(poi.line_cost)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_amount/v1",
+            (
+                "SELECT SUM(poi.line_cost)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            None,
+        ),
+        (
+            "purchase_order_amount/v1",
+            (
+                "SELECT pc.name, SUM(po.total_cost)"
+                " FROM purchase_orders po"
+                " JOIN purchase_order_items poi ON poi.purchase_order_id = po.id"
+                " JOIN products p ON p.id = poi.product_id"
+                " JOIN product_categories pc ON pc.id = p.category_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+                " GROUP BY pc.name"
+            ),
+            "重复计算",
+        ),
+        (
+            "purchase_order_amount/v1,purchase_order_item_amount/v1",
+            (
+                "SELECT SUM(po.total_cost), SUM(poi.line_cost)"
+                " FROM purchase_order_items poi"
+                " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+                " WHERE po.order_date >= DATE '2025-01-01'"
+            ),
+            "重复计算",
+        ),
+    ],
+    ids=[
+        "fan_out_join",
+        "coalesce_zero",
+        "times_two_outer",
+        "times_two_inner",
+        "qty_times_unit_cost",
+        "missing_time_column",
+        "wrong_old_metric_ref",
+        "total_cost_joined_with_items",
+        "two_metrics_same_select_fan_out",
+    ],
+)
+def test_purchase_order_item_amount_still_blocks_invalid_queries(
+    metric_ref: str, bad_sql: str, expected_fragment: str | None
+) -> None:
+    assessment = assess_metric_query(
+        bad_sql,
+        _contract(metric_ref, "purchase_orders.order_date"),
+        catalog=_purchase_item_catalog(),
+    )
+    assert assessment.status == "insufficient", assessment.reason
+    if expected_fragment is not None:
+        assert expected_fragment in assessment.reason
+
+
+def test_purchase_order_item_amount_listed_only_when_purchase_is_asked_or_unfiltered() -> (
+    None
+):
+    import json
+
+    from app.modules.analysis.data.sql_candidate import SQLCandidate
+    from app.modules.analysis.data.sql_generation import (
+        SQLGenerationService,
+        available_metrics,
+        build_sql_generation_system_prompt,
+        metric_contract_lines,
+    )
+    from app.modules.analysis.data.tool_agent import build_data_tool_prompt
+    from app.modules.analysis.metrics.metric_catalog import METRIC_DEFINITIONS
+    from app.modules.analysis.planner.capability import capability_cards
+    from app.modules.reporting.semantic_review_service import SemanticReviewService
+    from app.tool_service.lookups import metric_lookup
+
+    catalog = _purchase_item_catalog()
+    purchase_q = "2025年全年各产品品类的采购明细金额分别是多少"
+    unrelated_q = "2025年8月华东区销售额是多少"
+    synonym_q = "2025年全年进货明细金额分别是多少"
+
+    # Question containing "采购" lists it everywhere.
+    assert any(
+        m.reference == "purchase_order_item_amount/v1"
+        for m in available_metrics(catalog, purchase_q)
+    )
+    assert "purchase_order_item_amount/v1" in build_sql_generation_system_prompt(
+        catalog, question=purchase_q
+    )
+    assert "purchase_order_item_amount/v1" in build_data_tool_prompt(
+        catalog, question=purchase_q
+    )
+    cards = capability_cards(purchase_q, catalog=catalog, document_ids=None)
+    assert "采购明细金额" in cards[0]["can_answer"]
+
+    # question=None lists all metrics including lookups.
+    assert any(
+        m.reference == "purchase_order_item_amount/v1"
+        for m in available_metrics(catalog, None)
+    )
+    lookup_refs = [
+        item["reference"]
+        for item in metric_lookup(None, catalog)({"name": None})["metrics"]
+    ]
+    assert "purchase_order_item_amount/v1" in lookup_refs
+
+    # Without "采购", neither unrelated nor synonym questions list it.
+    for q in (unrelated_q, synonym_q):
+        assert all(
+            m.reference != "purchase_order_item_amount/v1"
+            for m in available_metrics(catalog, q)
+        )
+        assert not any(
+            "purchase_order_item_amount/v1" in line
+            for line in metric_contract_lines(catalog, question=q)
+        )
+
+    # Byte-for-byte prompt invariance when "采购" is absent.
+    class _Stop(Exception):
+        pass
+
+    class _Capture:
+        def __init__(self) -> None:
+            self.sent = ""
+
+        def chat(self, **kwargs):
+            self.sent = json.dumps(kwargs, ensure_ascii=False, default=str)
+            raise _Stop
+
+    def _capture_prompts(q: str) -> tuple[str, str, str, str]:
+        sql_prompt = build_sql_generation_system_prompt(catalog, question=q)
+        tool_prompt = build_data_tool_prompt(catalog, question=q)
+
+        gw_sql = _Capture()
+        with pytest.raises(_Stop):
+            SQLGenerationService(gw_sql, catalog=catalog).generate(q)
+
+        gw_rev = _Capture()
+        with pytest.raises(_Stop):
+            SemanticReviewService(gateway=gw_rev).review_sql(
+                question=q,
+                plan={"action": "analyze", "route": "data_only", "reason": "查数"},
+                candidate=SQLCandidate(
+                    sql="SELECT SUM(o.total_amount) FROM sales_orders o",
+                    purpose="销售额",
+                ),
+                catalog=catalog,
+            )
+        return sql_prompt, tool_prompt, gw_sql.sent, gw_rev.sent
+
+    snapshot = dict(METRIC_DEFINITIONS)
+    try:
+        with_metric = _capture_prompts(unrelated_q)
+        del METRIC_DEFINITIONS["purchase_order_item_amount/v1"]
+        without_metric = _capture_prompts(unrelated_q)
+    finally:
+        METRIC_DEFINITIONS.clear()
+        METRIC_DEFINITIONS.update(snapshot)
+    assert with_metric == without_metric
+
+
+def test_purchase_order_item_amount_still_refused_without_ref_when_relaxed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "metric_gate_relaxed_enabled", True)
+    contract = QueryContract.model_validate(
+        {
+            "required_concepts": ["采购明细金额"],
+            "expected_columns": ["采购明细金额"],
+            "result_kind": "aggregate",
+            "metric_definition_ref": None,
+            "time_scope_column": "purchase_orders.order_date",
+        }
+    )
+    sql = (
+        'SELECT SUM(poi.line_cost) AS "金额"'
+        " FROM purchase_order_items poi"
+        " JOIN purchase_orders po ON po.id = poi.purchase_order_id"
+        " WHERE po.order_date >= DATE '2025-01-01'"
+        " AND po.order_date < DATE '2026-01-01'"
+    )
+    assessment = assess_metric_query(sql, contract, catalog=_purchase_item_catalog())
+    assert assessment.status == "insufficient", assessment.reason
+    assert "purchase_order_item_amount/v1" in assessment.reason

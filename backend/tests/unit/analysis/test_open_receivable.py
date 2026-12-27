@@ -206,7 +206,10 @@ def test_the_metric_is_listed_only_for_a_current_balance(question, listed):
         lines = metric_contract_lines(None, brief=brief, question=question)
         # Last, so every other question keeps the same prompt prefix.
         assert "open_receivable/v1" in every[-1]
-        assert lines == (every if listed else every[:-1])
+        without_listed_for = [
+            line for line in every if "purchase_order_item_amount/v1" not in line
+        ]
+        assert lines == (without_listed_for if listed else without_listed_for[:-1])
 
 
 class _Stop(Exception):
