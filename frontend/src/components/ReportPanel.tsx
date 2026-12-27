@@ -97,6 +97,7 @@ const reviewReasonNotices: Record<string, string> = {
 const defaultReviewNotice =
   "草稿包含需要人工确认的因果假设，尚未作为正式结论发布。管理员可在“审批中心”处理。";
 
+// Keep it outside role="alert" / "status": a screen reader reads those in one go (#325).
 function UnfinishedNote({ note }: { note?: UnfinishedExplanation | null }) {
   if (!note) return null;
   const parts: Array<[string, string[]]> = [
@@ -161,13 +162,15 @@ export function ReportView({
 
   if (task.review?.status === "rejected") {
     return (
-      <section className="v3-report-card v3-report-rejected" role="status">
-        <div className="v3-report-head">
-          <p className="v3-eyebrow-dark">审核未通过</p>
-          <TaskStatusBadge status={task.status} />
+      <section className="v3-report-card v3-report-rejected">
+        <div className="v3-report-announce" role="status">
+          <div className="v3-report-head">
+            <p className="v3-eyebrow-dark">审核未通过</p>
+            <TaskStatusBadge status={task.status} />
+          </div>
+          <h3>报告未发布</h3>
+          <p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p>
         </div>
-        <h3>报告未发布</h3>
-        <p>驳回理由：{task.review.decision_note || "审核人没有填写理由。"}</p>
         <UnfinishedNote note={note} />
       </section>
     );
@@ -189,17 +192,18 @@ export function ReportView({
 
   if ((task.status === "failed" || task.status === "cancelled") && !report) {
     return (
-      <section className="v3-report-card v3-report-error" role="alert">
-        <div className="v3-report-head">
-          <p className="v3-eyebrow-dark">{meta.label}</p>
-          <TaskStatusBadge status={task.status} />
+      <section className="v3-report-card v3-report-error">
+        <div className="v3-report-announce" role="alert">
+          <div className="v3-report-head">
+            <p className="v3-eyebrow-dark">{meta.label}</p>
+            <TaskStatusBadge status={task.status} />
+          </div>
+          <h3>{task.error_message || "本次分析没有生成报告"}</h3>
+          {!note && (
+            <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
+          )}
         </div>
-        <h3>{task.error_message || "本次分析没有生成报告"}</h3>
-        {note ? (
-          <UnfinishedNote note={note} />
-        ) : (
-          <p>{(task.status === "failed" && task.assistant_content !== task.error_message && task.assistant_content) || "请检查数据源快照、文档范围或稍后重新发起分析。"}</p>
-        )}
+        <UnfinishedNote note={note} />
       </section>
     );
   }

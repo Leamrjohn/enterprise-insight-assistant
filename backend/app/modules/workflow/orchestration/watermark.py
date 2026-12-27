@@ -1,9 +1,10 @@
 """W3-8 (decisions 19, 61): how far the business data reached when a task read it.
 
 Read before the data, so the date in the report is never later than its figures.
-A continued task reuses figures an earlier attempt read; the worker then reads the
-watermark again and the report says whether the data changed.  Only the newest date
-and the row count are compared: a value edited in place is not noticed.
+A continued task and an approved draft carry figures an earlier attempt read; the
+worker then reads the watermark again and the report says whether the data changed.
+Only the newest date and the row count are compared: a value edited in place is not
+noticed.
 """
 
 from typing import Any
@@ -82,8 +83,8 @@ def watermark_limitations(
             {
                 "code": "data_changed",
                 "message": (
-                    f"分析中断后继续时，经营数据已有更新：{_labels(changed)}。"
-                    "本报告用的是中断前查到的数字，可能不是最新。"
+                    f"查出这些数字之后，经营数据又有更新：{_labels(changed)}。"
+                    "本报告用的是更新前查到的数字，可能不是最新。"
                 ),
                 "next_step": "需要最新数字时，请重新提问。",
             }
@@ -93,7 +94,7 @@ def watermark_limitations(
             {
                 "code": "data_not_rechecked",
                 "message": (
-                    f"本报告用的是分析中断前查到的数字；{_labels(unknown)}"
+                    f"本报告用的是较早查到的数字；{_labels(unknown)}"
                     "数据之后有没有更新，未能确认。"
                 ),
                 "next_step": "需要最新数字时，请重新提问。",

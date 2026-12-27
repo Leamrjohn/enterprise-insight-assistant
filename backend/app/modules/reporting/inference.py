@@ -14,6 +14,7 @@ from app.modules.reporting.composer import (
     with_hypotheses,
 )
 from app.modules.reporting.numeric_validation import numbers_backed_by
+from app.modules.reporting.object_check import misplaced_figures
 from app.modules.reporting.placeholders import Figures, check_text, read_quantities
 from app.modules.reporting.schemas import (
     QUANTITY,
@@ -22,6 +23,7 @@ from app.modules.reporting.schemas import (
     Recommendation,
 )
 from app.modules.reporting.semantic_review import InferenceReview
+from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,13 @@ def attach_inferences(
             sources += own.values.values()
         text = f"{item.statement} {item.reasoning}"
         if has_citation(text) or not _numbers_backed(text, sources):
+            continue
+        computed = [
+            facts[fact_id]
+            for fact_id in item.fact_ids
+            if fact_id.startswith(DERIVED_FACT_PREFIX)
+        ]
+        if misplaced_figures(text, report.data_evidence, [*passages, *computed]):
             continue
         hypothesis_id = f"inference-{len(hypotheses) + 1}"
         if item.ref:

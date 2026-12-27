@@ -113,6 +113,7 @@ class _Number(NamedTuple):
     percent: bool
     unit: str
     measure: str  # what is counted: "成", "月", "元"; "" when none is written
+    start: int = 0  # where it stands in the text
 
 
 class _Source(NamedTuple):
@@ -232,7 +233,14 @@ def _read_numbers(text: str) -> list[_Number]:
         unit = match["unit"] or (match["letter"] or "").upper()
         measure = _measure(text, match) or _range_measure(text, match.end())
         numbers.append(
-            _Number(shown, _scale(match), bool(match["percent"]), unit, measure)
+            _Number(
+                shown,
+                _scale(match),
+                bool(match["percent"]),
+                unit,
+                measure,
+                match.start(),
+            )
         )
     return numbers
 
@@ -424,6 +432,15 @@ def _check_numbers(
     if answer_numbers and not source_values:
         return False, ["数据源中没有数值，无法校验答案中的数字"]
 
+    # chinese_figures builds on this module
+    from app.modules.reporting.chinese_figures import (
+        states_fall,
+        told_as_falls,
+        without_rises,
+    )
+
+    falls = without_rises(source_values, evidences)
+    falls += told_as_falls(source_values, evidences)
     mismatches = [
         f"答案提及 {number.shown}{'%' if number.percent else ''}"
         f"{number.unit}"
@@ -433,7 +450,12 @@ def _check_numbers(
             number,
             # A data column may already be in 千元, so 千 only matches text
             # quoted from documents (提前-3).
-            document_values if number.unit == "千" else source_values,
+            document_values
+            if number.unit == "千"
+            # #436: the source of 下降31.2% is -31.2, not a rise of 31.2
+            else falls
+            if states_fall(text, number.start)
+            else source_values,
         )
     ]
     mismatches += [

@@ -387,3 +387,117 @@ def test_a_stop_during_the_check_reaches_the_worker(monkeypatch, stop):
     with pytest.raises(type(stop)):
         _notes(monkeypatch, measured=_raises(stop), rollbacks=rollbacks)
     assert rollbacks == []
+
+
+# --- a draft that waited for approval (#317) --------------------------------------------
+
+AS_OF = {"code": "data_as_of", "message": "截至", "next_step": "重新提问"}
+HELD = {"attempt_id": 1, "tables": {"sales_orders": ORDERS}}
+CHANGED = {"sales_orders": {**ORDERS, "rows": 11}}
+
+
+@pytest.fixture
+def publish(monkeypatch):
+    """Publish an approved draft; the report it would store, or None if it did not."""
+
+    def run(now, *, limitations=(AS_OF,), cancelled=False, held_before=False, **data):
+        stored = []
+
+        def measured(_tools):
+            if isinstance(now, Exception):
+                raise now
+            return now
+
+        def finish(_db, **kwargs):
+            stored.append(kwargs["result_data"])
+            return False  # what follows needs a database
+
+        monkeypatch.setattr(analysis_tasks, "measure", measured)
+        monkeypatch.setattr(analysis_tasks, "redis_breaker_store", lambda: None)
+        monkeypatch.setattr(
+            analysis_tasks, "_frozen_allowed_chunk_ids", lambda *_a, **_k: set()
+        )
+        monkeypatch.setattr(analysis_tasks, "_stop_if_cancelled", lambda *_a: cancelled)
+        monkeypatch.setattr(analysis_tasks, "finish_execution", finish)
+        draft = {
+            "executive_summary": "销售额为 100。",
+            "confirmed_facts": [
+                {
+                    "fact_id": "f",
+                    "statement": "销售额为 100。",
+                    "data_evidence_ids": ["d"],
+                }
+            ],
+            "data_evidence": [
+                {"evidence_id": "d", "purpose": "销售额", "rows": [[100]]}
+            ],
+            "limitations": list(limitations),
+        }
+        record = SimpleNamespace(
+            id=7,
+            company_id=1,
+            result_data={
+                "report_draft": draft,
+                "data_result": SOLD,
+                **({} if held_before else {analysis_tasks.HELD_WATERMARK_KEY: HELD}),
+                **data,
+            },
+        )
+        execution = SimpleNamespace(attempt=SimpleNamespace(id=2, task_id=7))
+        db = SimpleNamespace(rollback=lambda: None)
+        analysis_tasks._publish_approved_draft(db, record, execution)
+        if not stored:
+            return None
+        assert analysis_tasks.HELD_WATERMARK_KEY not in stored[0]
+        assert stored[0]["answer_result"]["kind"] == "full_answer"
+        return stored[0]["report"]
+
+    return run
+
+
+def test_data_that_changed_while_the_draft_waited_is_named(publish):
+    unchanged = publish({"sales_orders": dict(ORDERS)})
+    changed = publish(CHANGED)
+
+    assert unchanged["limitations"] == [AS_OF]
+    assert changed["limitations"][0] == AS_OF
+    (note,) = changed["limitations"][1:]
+    assert note["code"] == "data_changed"
+    assert "销售订单" in note["message"]
+    # Nothing the reviewer approved is touched.
+    assert {**changed, "limitations": []} == {**unchanged, "limitations": []}
+
+
+@pytest.mark.parametrize(
+    "now",
+    # A time limit too: raised further, it would end the approved task as failed.
+    [{}, RuntimeError("audit row"), SoftTimeLimitExceeded()],
+)
+def test_a_draft_that_cannot_be_checked_is_published_and_says_so(publish, now):
+    assert _codes(publish(now)["limitations"]) == ["data_as_of", "data_not_rechecked"]
+
+
+def test_a_stop_while_the_draft_is_checked_publishes_nothing(publish):
+    # The worker retries a lost database; the draft is still there.
+    lost = OperationalError("", {}, Exception(), connection_invalidated=True)
+    with pytest.raises(OperationalError):
+        publish(lost)
+    assert publish(CHANGED, cancelled=True) is None
+
+
+def test_a_draft_without_a_watermark_is_published_as_it_was(publish):
+    never = AssertionError("read again")
+    key = analysis_tasks.HELD_WATERMARK_KEY
+    assert publish(never, **{key: None})["limitations"] == [AS_OF]
+    assert publish(never, data_result=None)["limitations"] == [AS_OF]
+
+
+def test_a_draft_held_before_watermarks_were_kept_is_not_called_unchanged(publish):
+    report = publish({"sales_orders": ORDERS}, held_before=True)
+    assert _codes(report["limitations"]) == ["data_as_of", "data_not_rechecked"]
+
+
+def test_a_note_the_draft_already_has_is_not_repeated(publish):
+    (_, note) = publish(CHANGED)["limitations"]
+    again = publish(CHANGED, limitations=(AS_OF, note))
+    assert again["limitations"] == [AS_OF, note]
