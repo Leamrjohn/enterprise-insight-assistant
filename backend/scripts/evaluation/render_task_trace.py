@@ -9,7 +9,7 @@ from decimal import Decimal
 from html import escape
 from pathlib import Path
 
-from app.core.redaction import SENSITIVE_PATTERN
+from app.core.redaction import redact_text
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
@@ -31,8 +31,6 @@ _SAFE_CLARIFICATION_SLOTS = frozenset(
     }
 )
 
-_SENSITIVE_METADATA = SENSITIVE_PATTERN
-
 
 def _timestamp(value: datetime | None) -> str:
     return value.isoformat() if value is not None else "-"
@@ -43,7 +41,7 @@ def _text(value: object) -> str:
         return "-"
     text = str(value)
     # Drop the whole cell so credential suffixes cannot survive partial masking.
-    if _SENSITIVE_METADATA.search(text):
+    if redact_text(text) != text:
         return "[REDACTED]"
     return escape(text)
 
