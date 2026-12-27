@@ -26,6 +26,7 @@ MONTHLY = (
     " GROUP BY 1 ORDER BY 1"
 )
 MONTHS = [["2025-07", 200], ["2025-08", 250], ["2025-09", 150]]
+JULY_AUGUST = MONTHLY.replace("2025-10-01", "2025-09-01")
 
 
 def _derive(sql, rows, today=TODAY):
@@ -44,17 +45,81 @@ def test_months_get_changes_that_name_both_ends():
         "销售额：2025-09 比 2025-08 减少 100，降幅 40.00%。",
         "销售额：2025-09 比 2025-07 减少 50，降幅 25.00%。",
     ]
-    assert _derive(MONTHLY, [["2025-07", 0], ["2025-08", 5]]) == [
+    assert _derive(JULY_AUGUST, [["2025-07", 0], ["2025-08", 5]]) == [
         "销售额：2025-08 比 2025-07 增加 5。"
     ]
 
 
 def test_date_trunc_months_are_read_as_months():
-    sql = MONTHLY.replace(
+    sql = JULY_AUGUST.replace(
         "to_char(o.order_date, 'YYYY-MM')", "date_trunc('month', o.order_date)::date"
     )
     rows = [["2025-07-01", 200], ["2025-08-01", 250]]
     assert _derive(sql, rows) == ["销售额：2025-08 比 2025-07 增加 50，增幅 25.00%。"]
+
+
+def _no_records(months):
+    return [
+        f"查询范围内，{months} 没有符合条件的记录（也可能是数据还没录入），所以不计算月份之间的变化。"
+    ]
+
+
+HALF_YEAR = "o.order_date >= DATE '2025-04-01' AND o.order_date < DATE '2025-10-01'"
+IN_MONTHLY = "o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-10-01'"
+
+
+@pytest.mark.parametrize(
+    ("period", "rows", "missing"),
+    [
+        # #444: asked about June against April, which had no refunds at all.
+        (IN_MONTHLY, MONTHS[1:], "2025-07"),
+        (IN_MONTHLY, MONTHS[:2], "2025-09"),
+        (IN_MONTHLY, [MONTHS[0], MONTHS[2]], "2025-08"),
+        (IN_MONTHLY, MONTHS[2:], "2025-07、2025-08"),
+        (HALF_YEAR, [MONTHS[0], MONTHS[2]], "2025-04、2025-05、2025-06、2025-08"),
+        ("o.order_date BETWEEN '2025-07-01' AND '2025-09-30'", MONTHS[:2], "2025-09"),
+        ("o.order_date >= '2025-07-01'", MONTHS[::2], "2025-08"),
+        (f"o.order_date < '2025-09-01' AND {IN_MONTHLY}", MONTHS[:1], "2025-08"),
+        (
+            "o.order_date BETWEEN '2024-12-01' AND '2025-01-31'",
+            [["2025-01", 5]],
+            "2024-12",
+        ),
+    ],
+)
+def test_a_month_without_records_is_named_and_no_other_takes_its_place(
+    period, rows, missing
+):
+    sql = MONTHLY.replace(IN_MONTHLY, period)
+    assert _derive(sql, rows) == _no_records(missing)
+
+
+def test_the_current_month_counts_as_missing_and_later_ones_do_not():
+    rows, today = MONTHS[:2], date(2025, 9, 15)
+    year = MONTHLY.replace("2025-10-01", "2026-01-01")
+    assert _derive(MONTHLY, rows, today) == _no_records("2025-09")
+    assert _derive(year, rows, today) == _no_records("2025-09")
+
+
+def test_without_an_end_only_gaps_before_the_last_month_count():
+    sql = MONTHLY.replace(" AND o.order_date < DATE '2025-10-01'", "")
+    assert _derive(sql, MONTHS) == _derive(MONTHLY, MONTHS)
+
+
+def test_a_long_list_of_missing_months_is_cut():
+    [text] = _derive(MONTHLY.replace("2025-07-01", "1970-01-01"), MONTHS)
+    assert "1970-12 等月份 没有" in text and "1971" not in text
+
+
+def test_one_month_asked_about_and_returned_derives_nothing():
+    july = MONTHLY.replace("2025-10-01", "2025-08-01")
+    assert _derive(july, MONTHS[:1]) == []
+    assert _derive(MONTHLY, []) == []
+
+
+def test_a_length_in_a_cast_is_not_read_as_a_date():
+    sql = MONTHLY.replace("DATE '2025-10-01'", "CAST('2025-10-01' AS varchar(10))")
+    assert _derive(sql, MONTHS) == []
 
 
 @pytest.mark.parametrize(
@@ -202,6 +267,22 @@ def test_derived_facts_are_published_in_the_report_and_the_answer():
     ]
     answer = _format_data_result(data)
     assert all(fact.statement in answer for fact in report.confirmed_facts[3:])
+    assert _check(answer, data)
+
+
+def test_a_missing_month_is_stated_in_the_report_and_the_answer(monkeypatch):
+    monkeypatch.setattr(facts_module, "business_today", lambda: TODAY)
+    data = {
+        "status": "ready",
+        "evidence": [
+            {"sql": MONTHLY, "columns": ["月份", "销售额"], "rows": MONTHS[1:]}
+        ],
+    }
+    report = compose_report(data_result=data, knowledge_result={}, route="data_only")
+    [statement] = _no_records("2025-07")
+    assert report.confirmed_facts[-1].statement == statement
+    answer = _format_data_result(data)
+    assert statement in answer and "降幅" not in answer
     assert _check(answer, data)
 
 

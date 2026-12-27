@@ -44,7 +44,7 @@ def derive_statements(
     today: date,
 ) -> list[str]:
     """What code can state about a whole result; [] whenever that is unclear."""
-    if len(rows) < 2:
+    if not rows:
         return []
     try:
         query = sqlglot.parse_one(sql or "", read="postgres")
@@ -69,18 +69,28 @@ def derive_statements(
         return []  # grouped by something finer than what is shown
     shown = query.expressions[key].unalias()
     months: list[str] | None = None
+    statements: list[str] = []
     if not isinstance(shown, exp.Column):
         date_column = _month_of(shown)
         months = [name[:7] for name in names]
-        if (
-            date_column is None
-            or not all(_MONTH.fullmatch(month) for month in months)
-            or not _whole_months(query, date_column, max(months), today)
-        ):
+        if date_column is None or not all(map(_MONTH.fullmatch, months)):
             return []
-    elif any(_decimal(name) is not None or _LIKE_A_DATE.match(name) for name in names):
+        covered = _months_covered(query, date_column, max(months), today)
+        if not covered:
+            return []
+        # GROUP BY lists no month without records.  The question may be about that
+        # month, so the others are not compared in its place (#444).
+        missing = [month for month in covered if month not in months]
+        if missing:
+            listed = "、".join(missing[:12]) + (" 等月份" if missing[12:] else "")
+            absent = f"{listed} 没有符合条件的记录（也可能是数据还没录入）"
+            return [f"查询范围内，{absent}，所以不计算月份之间的变化。"]
+    if len(rows) < 2:
+        return []
+    if months is None and any(
+        _decimal(name) is not None or _LIKE_A_DATE.match(name) for name in names
+    ):
         return []  # days, quarters, month numbers: a period, not a category
-    statements: list[str] = []
     for index, projection in enumerate(query.expressions):
         aggregate = _bare_aggregate(projection)
         if index == key or aggregate is None:
@@ -156,36 +166,53 @@ def _month_of(shown: exp.Expression) -> exp.Column | None:
     return node.this if isinstance(node.this, exp.Column) else None
 
 
-def _whole_months(
+def _months_covered(
     query: exp.Select, column: exp.Column, last: str, today: date
-) -> bool:
-    """Whether every month in the result covers all its days.
+) -> list[str]:
+    """The months the conditions cover: to the current one, or the last one listed.
 
-    Data that arrives late cannot be seen from here; that needs a watermark.
+    [] if a month in the result may be cut short.  Data that arrives late cannot be
+    seen from here; that needs a watermark.
     """
-    year, month = int(last[:4]), int(last[5:7])
-    if date(year, month, monthrange(year, month)[1]) >= today:
-        return False
-    starts = False
+    this_month = today.year * 12 + today.month - 1
+    if _month_number(last) >= this_month:
+        return []
+    starts: list[int] = []
+    ends: list[int] = []  # the first month no longer covered
     for condition in (query.args.get("where"), *query.find_all(exp.Join)):
         for node in condition.walk() if condition is not None else ():
             if not isinstance(node, _PLAIN_CONDITION):
-                return False
+                return []
             if isinstance(node, _BOUNDS):
                 if not _bounds_whole_months(node, column):
-                    return False
-                starts = starts or isinstance(node, (exp.GTE, exp.Between))
+                    return []
+                edges = [
+                    _month_number(edge.name)
+                    for edge in node.find_all(exp.Literal)
+                    if _DAY.fullmatch(edge.name)
+                ]
+                if isinstance(node, (exp.GTE, exp.Between)):
+                    starts.append(min(edges))
+                if not isinstance(node, exp.GTE):
+                    ends.append(max(edges) + (not isinstance(node, exp.LT)))
             elif isinstance(node, (exp.EQ, exp.In)):
                 # Single days picked out, however they are written.
                 if column in node.find_all(exp.Column):
-                    return False
+                    return []
             elif (
                 isinstance(node, exp.Literal)
                 and _LIKE_A_DATE.match(node.name)
                 and node.find_ancestor(*_BOUNDS) is None
             ):
-                return False
-    return starts
+                return []
+    if not starts:
+        return []
+    end = min(*ends, this_month + 1) if ends else _month_number(last) + 1
+    return [f"{n // 12}-{n % 12 + 1:02d}" for n in range(max(starts), end)]
+
+
+def _month_number(text: str) -> int:
+    return int(text[:4]) * 12 + int(text[5:7]) - 1
 
 
 def _bounds_whole_months(node: exp.Expression, column: exp.Column) -> bool:
