@@ -11,6 +11,7 @@ savepoint back and names the reason on the row.
 """
 
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import event
@@ -23,7 +24,8 @@ from app.core.exceptions import (
     InvalidDocumentNameError,
     UnsupportedDocumentTypeError,
 )
-from app.core.settings import get_settings
+from app.core.settings import Settings, get_settings
+from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
@@ -34,6 +36,7 @@ from app.modules.documents.repository import (
 )
 from app.modules.documents.storage import save_document_file
 from app.modules.documents.versioning import register_document_version
+from app.modules.input_artifacts.processing.scanner import ClamDScanner, ScanResult
 from app.modules.memory.core_blocks import (
     CoreMemoryError,
     apply_core_memory_edit,
@@ -70,6 +73,7 @@ from app.modules.workflow.delivery.outbox import (
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.history import report_readable_by
 from app.utils.document_chunk import read_utf8_text_file
+from app.utils.pdf_text import PdfTextError, extract_pdf_text
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -215,6 +219,19 @@ def _clear_pending_indexing(session: Session) -> None:
         session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
+_PDF_INVALID_REASONS = frozenset(
+    {"pdf_page_budget_exceeded", "pdf_text_budget_exceeded", "pdf_timeout"}
+)
+
+
+def _scan_imported_pdf(file_path: Path, settings: Settings) -> ScanResult:
+    return ClamDScanner(
+        host=settings.input_artifact_clamd_host,
+        port=settings.input_artifact_clamd_port,
+        timeout_seconds=settings.input_artifact_clamd_timeout_seconds,
+    ).scan_file(file_path)
+
+
 def _imported_document(
     db: Session,
     operation: WriteOperation,
@@ -222,7 +239,7 @@ def _imported_document(
     file_name: str,
     min_view_role: str,
     name: str | None = None,
-) -> Documents:
+) -> tuple[Documents, Path]:
     """Copy one file from the company's import folder into a pending document."""
     settings = get_settings()
     folder = (settings.storage_dir / "import" / str(operation.company_id)).resolve()
@@ -242,33 +259,52 @@ def _imported_document(
         UnsupportedDocumentTypeError,
     ) as error:
         raise service.WriteRejected("import_file_invalid") from error
+    copied_path = stored.absolute_path
     try:
         if stored.extension == ".pdf":
-            raise ValueError("PDF import is not supported")
-        content = read_utf8_text_file(stored.absolute_path)
-        if not content.strip():
-            raise ValueError("imported file has no extractable text")
-    except (UnicodeDecodeError, ValueError) as error:
-        stored.absolute_path.unlink(missing_ok=True)
-        raise service.WriteRejected("import_file_not_text") from error
-    if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
-        stored.absolute_path.unlink(missing_ok=True)
-        raise service.WriteRejected("document_duplicate")
-    document = add_uploaded_document(
-        db,
-        uploaded_by_user_id=operation.actor_id,
-        company_id=operation.company_id,
-        name=name or stored.original_name,
-        file_path=stored.relative_path,
-        file_type=stored.extension,
-        file_size=stored.size_bytes,
-        sha256=stored.sha256,
-    )
-    document.source = "import"
-    document.min_view_role = min_view_role
-    db.flush()
-    _index_after_commit(db, document)
-    return document
+            scan = _scan_imported_pdf(copied_path, settings)
+            if scan.disposition != "clean":
+                code = (
+                    "import_file_malware_detected"
+                    if scan.disposition == "rejected"
+                    else "import_scanner_unavailable"
+                )
+                raise service.WriteRejected(code)
+            try:
+                content = extract_pdf_text(copied_path)
+            except PdfTextError as error:
+                code = (
+                    "import_file_invalid"
+                    if error.reason in _PDF_INVALID_REASONS
+                    else "import_file_not_text"
+                )
+                raise service.WriteRejected(code) from error
+        else:
+            try:
+                content = read_utf8_text_file(copied_path)
+            except (UnicodeDecodeError, ValueError) as error:
+                raise service.WriteRejected("import_file_not_text") from error
+        if not strip_invisible_chars(content).strip():
+            raise service.WriteRejected("import_file_not_text")
+        if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
+            raise service.WriteRejected("document_duplicate")
+        document = add_uploaded_document(
+            db,
+            uploaded_by_user_id=operation.actor_id,
+            company_id=operation.company_id,
+            name=name or stored.original_name,
+            file_path=stored.relative_path,
+            file_type=stored.extension,
+            file_size=stored.size_bytes,
+            sha256=stored.sha256,
+        )
+        document.source = "import"
+        document.min_view_role = min_view_role
+        db.flush()
+    except Exception:
+        copied_path.unlink(missing_ok=True)
+        raise
+    return document, copied_path
 
 
 def _plain(value: Any) -> Any:
@@ -285,7 +321,7 @@ def _restore(document: Documents, saved: dict[str, Any]) -> None:
 def ingest_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     min_view_role = operation.arguments.get("min_view_role") or "any"
     _check_visibility(db, operation, min_view_role)
-    document = _imported_document(
+    document, _ = _imported_document(
         db,
         operation,
         file_name=operation.arguments["file_name"],
@@ -293,6 +329,7 @@ def ingest_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     )
     # N-1: what undo compares against, so it never retires an edited document.
     written = {field: _plain(getattr(document, field)) for field in _DOCUMENT_FIELDS}
+    _index_after_commit(db, document)
     return {"document_id": document.id, "written": written}
 
 
@@ -345,6 +382,7 @@ def _new_version(
     replaced.update(
         {field: _plain(getattr(latest, field)) for field in _VERSION_FIELDS}
     )
+    copied_path: Path | None = None
     try:
         if document.version_group is None:
             register_document_version(
@@ -358,13 +396,6 @@ def _new_version(
                 applies_to=document.applies_to,
             )
         assert latest.version_number is not None and latest.effective_from is not None
-        new = _imported_document(
-            db,
-            operation,
-            file_name=arguments["file_name"],
-            min_view_role=arguments.get("min_view_role") or document.min_view_role,
-            name=arguments.get("name") or document.name,
-        )
         starts = (
             date.fromisoformat(arguments["effective_from"])
             if arguments.get("effective_from")
@@ -372,22 +403,39 @@ def _new_version(
                 datetime.now(UTC).date(), latest.effective_from + timedelta(days=1)
             )
         )
+        ends = (
+            date.fromisoformat(arguments["effective_to"])
+            if arguments.get("effective_to")
+            else None
+        )
+        if starts <= latest.effective_from or (ends is not None and starts > ends):
+            raise ValueError("document version dates are invalid")
+        new, copied_path = _imported_document(
+            db,
+            operation,
+            file_name=arguments["file_name"],
+            min_view_role=arguments.get("min_view_role") or document.min_view_role,
+            name=arguments.get("name") or document.name,
+        )
         register_document_version(
             db,
             document=new,
             version_group=latest.version_group or f"doc-{document.id}",
             version_number=latest.version_number + 1,
             effective_from=starts,
-            effective_to=(
-                date.fromisoformat(arguments["effective_to"])
-                if arguments.get("effective_to")
-                else None
-            ),
+            effective_to=ends,
             document_kind=arguments.get("document_kind") or document.document_kind,
             applies_to=arguments.get("applies_to") or document.applies_to,
         )
     except ValueError as error:
+        if copied_path is not None:
+            copied_path.unlink(missing_ok=True)
         raise service.WriteRejected("document_version_invalid") from error
+    except Exception:
+        if copied_path is not None:
+            copied_path.unlink(missing_ok=True)
+        raise
+    _index_after_commit(db, new)
     return {"document_id": new.id, "replaces": replaced}
 
 

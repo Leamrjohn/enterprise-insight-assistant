@@ -2,6 +2,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.utils.pdf_text import extract_pdf_text, is_pdf_file_header
+
 PARAGRAPH_CHUNK_STRATEGY = "paragraph_v1"
 SLIDING_WINDOW_CHUNK_STRATEGY = "sliding_window_v1"
 PASSAGE_CHUNK_STRATEGY = "passage_v1"
@@ -311,7 +313,10 @@ def chunk_file(
     file_path: Path, *, include_metadata: bool = False
 ) -> list[str] | list[ChunkText]:
     """读取文件并分块。"""
-    content = read_utf8_text_file(file_path)
+    if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
+        content = extract_pdf_text(file_path)
+    else:
+        content = read_utf8_text_file(file_path)
     if not include_metadata:
         return chunk_text(content)
     return chunk_text_with_metadata(content)
