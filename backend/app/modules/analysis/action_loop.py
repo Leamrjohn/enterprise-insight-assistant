@@ -92,6 +92,12 @@ AnalysisDepth = Literal["point", "diagnostic"]
 DirectAction = Literal["direct_response", "scope_exit", "needs_clarification", "refuse"]
 
 ACTION_LOOP_CATALOG_VERSION = "action-loop-tools/v1"
+# #305: a reply written as text is a draft; the tools' own checks decide on it.
+_SUBMIT_DRAFT = (
+    "上面这段文字没有用工具提交，不会发给用户。请改用工具：问题要经营数据或公司资料才能回答时，"
+    "先查询，再用 finish_analysis 提交；查不到就用 report_insufficient；"
+    "只是问候、需要反问用户或超出范围时，用 finish_direct 提交。"
+)
 _DOC_LOOKUP_TOOLS = frozenset({"doc_list", "doc_read", "doc_version_diff"})
 
 
@@ -342,6 +348,7 @@ class _ActionLoopSession:
         # W3-4: a reply sent back once for stating a figure.
         self.held_direct: FinishDirectArgs | None = None
         self.insufficient: ReportInsufficientArgs | None = None
+        self.text_sent_back = False
 
     def _reviewer(self) -> SemanticReviewService:
         if self._semantic_reviewer is None:
@@ -619,6 +626,19 @@ class _ActionLoopSession:
         self.insufficient = args
         return ToolReply({"accepted": True}, "finish")
 
+    def answered_in_text(self, text: str) -> str | None:
+        """#305: ask once for a submission; after a lookup the text ends the loop."""
+        if (
+            self.text_sent_back
+            or self.sql_attempts
+            or self.searches
+            or not text.strip()
+            or not runtime_settings().direct_reply_check_enabled
+        ):
+            return None
+        self.text_sent_back = True
+        return _SUBMIT_DRAFT
+
 
 def _history_texts(context: dict[str, Any] | None) -> list[str]:
     """N-15: "那 8 月呢？" names no table; the conditions still in force and the
@@ -775,6 +795,7 @@ class ActionLoopAgent:
             clock=self._clock,
             sleep=self._sleep,
             cancel_check=cancel_check,
+            on_text=session.answered_in_text,
         )
         telemetry = {
             "catalog_version": ACTION_LOOP_CATALOG_VERSION,
@@ -788,6 +809,7 @@ class ActionLoopAgent:
             "searches": session.searches,
             "semantic_review_attempts": session.semantic_review_attempts,
             "trace": loop.trace,
+            **({"text_sent_back": True} if session.text_sent_back else {}),
             **(
                 {"unindexed_document_ids": sorted(session.unindexed)}
                 if session.unindexed

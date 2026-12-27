@@ -33,8 +33,9 @@ class FeatureFlags(ConfigDomain):
     # check says which point each sentence answers (issue #299).
     knowledge_by_point_enabled: bool = False
     # Whether a direct reply that states a figure or conclusion is planned again or
-    # replaced, a declined question is told what can be asked (W3-4), and code answers
-    # "你能做什么" from the sources the task may use (issue #305).
+    # replaced, a declined question is told what can be asked (W3-4), code answers
+    # "你能做什么" from the sources the task may use, and the action loop sends a text
+    # reply back once to be submitted through a tool (issue #305).
     direct_reply_check_enabled: bool = False
     # Whether a question that is only partly clear gets its clear part answered and one
     # question back about the rest (issue #305).

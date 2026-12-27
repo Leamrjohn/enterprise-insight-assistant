@@ -20,7 +20,7 @@ def _claim(db, task):
     return execution
 
 
-def _finished(db, user, name, *, policy, reason, review_status):
+def _finished(db, user, name, *, policy, reason, review_status, **state_changes):
     """The same complete report, saved under a review policy; approved if held."""
     company = Company(name=name, review_policy=policy)
     db.add(company)
@@ -49,6 +49,7 @@ def _finished(db, user, name, *, policy, reason, review_status):
         "data_result": DATA,
         "terminal_result": {"outcome": "completed", "reason": reason},
         "review_result": {"review_status": review_status, "report": dict(REPORT)},
+        **state_changes,
     }
     analysis_tasks._save_workflow_result(db, execution.task, execution, state)
     db.refresh(task)
@@ -111,3 +112,32 @@ def test_approval_records_the_answer_it_would_have_had_without_review(
     assert remembered is (answer[0] == "full_answer")
     if policy == "strict":  # the record still says a person approved it
         assert task.result_data["publication"]["reason_code"] == "human_review_approved"
+
+
+def test_data_that_changed_while_the_draft_waited_is_named_in_the_report(
+    db_session, test_user, monkeypatch
+) -> None:
+    """#317: saved, held, approved and published for real; only the reading is faked."""
+    then = {"sales_orders": {"latest": "2025-12-26", "rows": 10}}
+    since = {"sales_orders": {"latest": "2025-12-26", "rows": 11}}
+    readings = iter([then, since])  # when the draft is held, when it is published
+    monkeypatch.setattr(analysis_tasks, "measure", lambda _tools: next(readings))
+    sold = {**DATA["evidence"][0], "sql": "SELECT SUM(total_amount) FROM sales_orders"}
+
+    task, _ = _finished(
+        db_session,
+        test_user,
+        "317",
+        policy="strict",
+        reason=None,
+        review_status="completed",
+        data_result={**DATA, "evidence": [sold]},
+        data_watermark={"attempt_id": 0, "tables": then},  # no real attempt has id 0
+    )
+
+    assert [item["code"] for item in task.result_data["report"]["limitations"]] == [
+        "data_as_of",
+        "data_changed",
+    ]
+    assert task.answer_result["kind"] == "full_answer"  # a note, not a gap
+    assert analysis_tasks.HELD_WATERMARK_KEY not in task.result_data
