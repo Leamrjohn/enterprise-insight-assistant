@@ -25,6 +25,7 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import Settings, get_settings
+from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
@@ -270,7 +271,7 @@ def _imported_document(
                 )
                 raise service.WriteRejected(code)
             try:
-                extract_pdf_text(copied_path)
+                content = extract_pdf_text(copied_path)
             except PdfTextError as error:
                 code = (
                     "import_file_invalid"
@@ -281,10 +282,10 @@ def _imported_document(
         else:
             try:
                 content = read_utf8_text_file(copied_path)
-                if not content.strip():
-                    raise ValueError("imported file has no extractable text")
             except (UnicodeDecodeError, ValueError) as error:
                 raise service.WriteRejected("import_file_not_text") from error
+        if not strip_invisible_chars(content).strip():
+            raise service.WriteRejected("import_file_not_text")
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
             raise service.WriteRejected("document_duplicate")
         document = add_uploaded_document(
