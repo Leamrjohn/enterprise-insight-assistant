@@ -43,6 +43,7 @@
 - 现象：平台库数据卷剩余空间不到 2 GiB，持续 5 分钟。
 - 影响：写满后数据库停止写入；剩余低于准入下限（默认 512 MiB）时新任务会被拒绝。
 - 第一步：运行 `docker system df -v`（只读）看哪个卷在变大。不要用 `prune` 或删除卷。
+- 注意：关掉容量准入（`ANALYSIS_TASK_CAPACITY_ADMISSION_ENABLED=false`）后导出器不读剩余空间，这条告警和 `database-volume-signal-down` 都不会触发，也不会提示它们失效了。
 - 确认恢复：剩余空间回到 2 GiB 以上。
 
 ## database-volume-signal-down
@@ -66,5 +67,6 @@
 ## checkpoint-overdue
 - 现象：超过 15 分钟没有完成 checkpoint（把内存数据落盘的动作），但数据库一直在写。
 - 影响：WAL 日志堆积占磁盘，崩溃后恢复变慢。
-- 第一步：查磁盘余量和 `agent-platform-postgres` 日志里 `checkpoint` 的行。
+- 多久告警：从上一次成功的 checkpoint 开始算，至少约 30 分钟（age 超过 15 分钟，再持续 15 分钟）；这期间写入的 WAL 不到 16 MiB 时更晚。
+- 第一步：查磁盘余量和 `agent-platform-postgres` 日志里 `checkpoint` 的行。服务端日志不写 ERROR，checkpoint 失败时可能只看到 `checkpoint starting`，后面没有 `checkpoint complete`。
 - 确认恢复：`agent_db_checkpoint_age_seconds` 回到几分钟以内。

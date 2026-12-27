@@ -1,10 +1,11 @@
 """W3-2: a retry round is sized by what this task's own calls really took."""
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 from app.core.settings import get_settings
-from app.modules.runtime.model_governance import model_call_scope
+from app.modules.runtime.model_governance import extra_calls_fit, model_call_scope
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.orchestration.nodes.smart_router import smart_router_node
 from app.modules.workflow.repository import create_task
@@ -48,7 +49,8 @@ def replan_needs(db_session, test_user, monkeypatch):
         "max_output_tokens": OUTPUT,
     }
 
-    def retries(left: int, **state) -> bool:
+    @contextmanager
+    def left_with(left: int):
         task.model_budget_snapshot = {
             "max_calls": 50,
             "max_calls_per_node": 50,
@@ -61,6 +63,10 @@ def replan_needs(db_session, test_user, monkeypatch):
             attempt=SimpleNamespace(id=1),  # type: ignore[arg-type]
             node_name="workflow",
         ):
+            yield
+
+    def retries(left: int, **state) -> bool:
+        with left_with(left):
             result = smart_router_node(
                 {  # type: ignore[typeddict-item]
                     "plan": {"route": "data_only"},
@@ -76,7 +82,7 @@ def replan_needs(db_session, test_user, monkeypatch):
     def exactly(tokens: int, **state) -> bool:
         return retries(tokens, **state) and not retries(tokens - 1, **state)
 
-    return SimpleNamespace(task=task, exactly=exactly)
+    return SimpleNamespace(task=task, exactly=exactly, left_with=left_with)
 
 
 def test_off_keeps_the_table(db_session, replan_needs, monkeypatch) -> None:
@@ -164,3 +170,17 @@ def test_a_knowledge_retry_plans_nothing_again(replan_needs) -> None:
 def test_the_last_call_must_fit_as_reserved(db_session, replan_needs) -> None:
     _call(db_session, replan_needs.task, "planner", 2800, unused=2000)
     assert replan_needs.exactly(UNMEASURED_REPLAN - OUTPUT + 2000)
+
+
+@pytest.mark.parametrize("on, needs", [(False, 8000), (True, 2 * 6000 + 3200 + OUTPUT)])
+def test_an_extra_call_in_a_large_task_leaves_room_for_the_review(
+    db_session, replan_needs, monkeypatch, on, needs
+) -> None:
+    monkeypatch.setattr(get_settings(), "retry_estimate_from_usage_enabled", on)
+    _call(db_session, replan_needs.task, "data", 6000)
+
+    def fits(left: int) -> bool:
+        with replan_needs.left_with(left):
+            return extra_calls_fit({"data": 2, "reviewer": 1}, 8000)
+
+    assert fits(needs) and not fits(needs - 1)

@@ -42,6 +42,8 @@ class MetricQueryAssessment:
     undeclared: frozenset[str] = frozenset()
     # W2-0: a column shows the metric in another unit; its name says which.
     converted: bool = False
+    # The SQL cannot even be tokenized: never run it, whichever gates are on.
+    unreadable: bool = False
 
     @property
     def usable(self) -> bool:
@@ -414,12 +416,13 @@ def _assess_one_metric(
         )
     try:
         statements = sqlglot.parse(sql, read="postgres")
-    except (ParseError, RecursionError):
+    except (SqlglotError, RecursionError) as error:
         return MetricQueryAssessment(
             status="irrelevant",
             reason="无法从候选 SQL 提取指标血缘。",
             definition=definition,
             lineage_columns=(),
+            unreadable=not isinstance(error, (ParseError, RecursionError)),
         )
     if len(statements) != 1 or not isinstance(statements[0], exp.Select):
         return MetricQueryAssessment(

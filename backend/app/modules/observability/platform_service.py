@@ -48,6 +48,15 @@ logger = logging.getLogger(__name__)
 
 _TRACE_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 _LANGFUSE_TIMEOUT_SECONDS = 3.0
+# The exporter also reads database health, which the overview does not show (#415).
+_OVERVIEW_QUERIES = (
+    "tasks_inflight",
+    "outbox_unclaimed",
+    "leases_expired",
+    "tasks_stranded",
+    "billing",
+    "reserved_billing_stale",
+)
 
 _ro_engine_lock = threading.Lock()
 _ro_engine: Engine | None = None
@@ -75,7 +84,9 @@ def _cost_str(value: object) -> str:
 def get_platform_overview(
     conn: Connection, *, heartbeat_dir: Path | None = None
 ) -> PlatformOverviewOut:
-    results = {name: list(conn.execute(query).all()) for name, query in QUERIES.items()}
+    results = {
+        name: list(conn.execute(QUERIES[name]).all()) for name in _OVERVIEW_QUERIES
+    }
     hb_dir = heartbeat_dir if heartbeat_dir is not None else HEARTBEAT_DIR
     now = time.time()
     heartbeats: list[HeartbeatStatusOut] = []

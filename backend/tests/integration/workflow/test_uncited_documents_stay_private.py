@@ -494,7 +494,7 @@ def test_an_answer_kept_without_a_finished_review_stays_closed(world, documents)
 def test_a_cause_written_from_the_whole_answer_stays_closed(
     world, documents, monkeypatch
 ):
-    monkeypatch.setattr(reviewer_agent, "retry_round_fits", lambda *_a: True)
+    monkeypatch.setattr(reviewer_agent, "extra_calls_fit", lambda *_a: True)
     shared, secret = documents
     written = {
         "hypotheses": [
