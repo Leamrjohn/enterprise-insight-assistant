@@ -139,6 +139,7 @@ export class ApiClient {
   approveReview = (requestId: number, note?: string) => this.request<{ task_id: number; status: string; review_status: string }>(`/review-requests/${requestId}/approve`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   rejectReview = (requestId: number, note?: string) => this.request<{ task_id: number; status: string; review_status: string }>(`/review-requests/${requestId}/reject`, { method: "POST", body: JSON.stringify({ note: note || null }) });
   coreMemoryBlocks = () => this.request<CoreMemoryBlock[]>("/memories/core-blocks");
+  coreMemoryStatus = () => this.request<{ used_for_analysis: boolean }>("/memories/core-blocks/status");
   coreMemoryBlock = (blockKey: CoreMemoryBlockKey) => this.request<CoreMemoryBlock>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`);
   updateCoreMemoryBlock = (blockKey: CoreMemoryBlockKey, content: string) => this.request<CoreMemoryBlock>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`, { method: "PATCH", body: JSON.stringify({ content }) });
   deleteCoreMemoryBlock = (blockKey: CoreMemoryBlockKey) => this.request<{ deleted: boolean; block_key: string }>(`/memories/core-blocks/${encodeURIComponent(blockKey)}`, { method: "DELETE" });

@@ -452,6 +452,24 @@ def test_memory_forget_scrubs_write_operation_plaintext_while_keeping_undo(
     assert memory is not None and memory.status == "active"
 
 
+@pytest.mark.parametrize(
+    ("mode", "used"), [("off", False), ("shadow", False), ("enforce", True)]
+)
+def test_core_blocks_status_says_whether_saved_blocks_reach_analysis(
+    world, api, monkeypatch, mode, used
+) -> None:
+    from app.modules.memory import api as memory_api
+
+    monkeypatch.setattr(
+        memory_api,
+        "get_settings",
+        lambda: SimpleNamespace(memory_core_blocks_mode=mode),
+    )
+    response = api(world.analyst).get("/memories/core-blocks/status")
+    assert response.status_code == 200
+    assert response.json() == {"used_for_analysis": used}
+
+
 def test_core_blocks_api_owner_crud_isolation_and_delete_scrub(world, api) -> None:
     # Empty initially and invalid block_key returns 404.
     analyst_client = api(world.analyst)

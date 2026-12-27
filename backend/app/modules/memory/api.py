@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
+from app.core.settings import get_settings
 from app.db.session import get_db
 from app.modules.memory.core_blocks import (
     CoreMemoryError,
@@ -157,6 +158,22 @@ def _visible_memory(
 
 
 # --- P3-2: user-scoped core memory blocks (owner-only, cross-tenant/user 404)
+
+
+class CoreMemoryStatusOut(BaseModel):
+    # Only "enforce" feeds the saved blocks to the Planner; off and shadow do not.
+    used_for_analysis: bool
+
+
+@router.get("/memories/core-blocks/status", response_model=CoreMemoryStatusOut)
+def core_blocks_status(
+    context: CurrentCompanyContext = Depends(get_current_company_context),
+):
+    # Describes new tasks: a task keeps the mode frozen when it was created.
+    # Declared before "/{block_key}" so "status" is not read as a block key.
+    return CoreMemoryStatusOut(
+        used_for_analysis=get_settings().memory_core_blocks_mode == "enforce"
+    )
 
 
 @router.get("/memories/core-blocks", response_model=list[CoreMemoryBlockOut])

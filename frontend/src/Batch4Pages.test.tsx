@@ -272,6 +272,24 @@ describe("DocumentsWorkspacePage (Batch 4)", () => {
 });
 
 describe("MemoryGlossaryPage (Batch 4)", () => {
+  it("shows the core-memory notice only when the feature is off", async () => {
+    const make = (used: boolean) =>
+      ({
+        coreMemoryBlocks: vi.fn().mockResolvedValue([]),
+        coreMemoryStatus: vi.fn().mockResolvedValue({ used_for_analysis: used }),
+      }) as unknown as ApiClient;
+    const notice = "核心记忆功能未启用，保存的内容不影响分析。";
+
+    render(<MemoryGlossaryPage api={make(false)} user={makeUser("viewer")} />);
+    await waitFor(() => expect(screen.getByText(notice)).toBeTruthy());
+
+    cleanup();
+    const on = make(true);
+    render(<MemoryGlossaryPage api={on} user={makeUser("viewer")} />);
+    await waitFor(() => expect(on.coreMemoryStatus).toHaveBeenCalled());
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
   it("allows viewer core-block edit and approved glossary view only; allows admin glossary retire with confirm", async () => {
     const updateCoreMemoryBlock = vi.fn().mockResolvedValue({
       id: 1,
@@ -317,6 +335,7 @@ describe("MemoryGlossaryPage (Batch 4)", () => {
 
     const api = {
       coreMemoryBlocks: vi.fn().mockResolvedValue([]),
+      coreMemoryStatus: vi.fn().mockResolvedValue({ used_for_analysis: true }),
       updateCoreMemoryBlock,
       deleteCoreMemoryBlock: vi.fn().mockResolvedValue({ deleted: true, block_key: "user_preferences" }),
       memories: vi.fn().mockResolvedValue([sampleMem]),
