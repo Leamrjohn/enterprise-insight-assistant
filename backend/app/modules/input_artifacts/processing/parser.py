@@ -8,6 +8,7 @@ from typing import Literal
 from zipfile import BadZipFile, ZipFile
 
 from app.modules.input_artifacts.processing.image_ocr import ImageOcrResult
+from app.utils.pdf_text import PdfTextError, extract_page_text, open_pdf
 
 _TEXT_CHUNK_SIZE = 64 * 1024
 _PARSER_NAME = "builtin-text-csv"
@@ -353,26 +354,12 @@ def _parse_pdf(
 ) -> ParsedInputArtifact:
     """Extract text layers and OCR only pages without one, under bounded budgets."""
     _validate_pdf_limits(limits)
-    with source_path.open("rb") as source:
-        magic = source.read(5)
-    if magic != b"%PDF-":
-        raise InputArtifactParseError("pdf_magic_invalid")
-    try:
-        from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
-        from pypdf import PdfReader
-        from pypdf import __version__ as pypdf_version
-        from pypdf.errors import DependencyError, PyPdfError
-    except ImportError as exc:
-        raise InputArtifactParseError("parser_dependency_unavailable") from exc
+    from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
 
     try:
         with source_path.open("rb") as source:
-            reader = PdfReader(source, strict=True)
-            if reader.is_encrypted:
-                raise InputArtifactParseError("pdf_encrypted")
+            reader, pypdf_version = open_pdf(source, max_pages=limits.max_pages)
             page_count = len(reader.pages)
-            if page_count > limits.max_pages:
-                raise InputArtifactParseError("pdf_page_budget_exceeded")
             counter = _CharacterBudget(limits.max_extracted_text_chars)
             page_manifests: list[dict[str, int | str | float | None]] = []
             ocr_page_count = 0
@@ -381,7 +368,7 @@ def _parse_pdf(
             try:
                 with output_path.open("w", encoding="utf-8", newline="") as target:
                     for page_number, page in enumerate(reader.pages, start=1):
-                        text = page.extract_text() or ""
+                        text = extract_page_text(page)
                         if not text.strip():
                             if (
                                 page_renderer is not None
@@ -465,13 +452,12 @@ def _parse_pdf(
                 raise
     except InputArtifactParseError:
         raise
+    # PdfTextError subclasses ValueError, so map it before the generic ValueError fallback.
+    except PdfTextError as exc:
+        raise InputArtifactParseError(exc.reason) from exc
     except PdfPageRenderError as exc:
         raise InputArtifactParseError(exc.error_code) from exc
-    # Neither DependencyError (e.g. Brotli) nor NotImplementedError is a PyPdfError.
-    except DependencyError as exc:
-        raise InputArtifactParseError("parser_dependency_unavailable") from exc
-    # PyPdfError also covers LimitReachedError, raised for resource-exhaustion PDFs.
-    except (PyPdfError, NotImplementedError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         raise InputArtifactParseError("pdf_structure_invalid") from exc
 
     final_empty_page_count = sum(

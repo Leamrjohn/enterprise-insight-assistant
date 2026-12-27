@@ -1,4 +1,8 @@
+import subprocess
+import time
+
 import pytest
+from app.utils import pdf_text
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
@@ -7,6 +11,9 @@ from app.utils.document_chunk import (
     chunk_text_for_strategy,
     chunk_text_with_passages,
 )
+from app.utils.pdf_text import PdfTextError, extract_pdf_pages_text, extract_pdf_text
+from pypdf import PdfWriter
+from tests.unit.input_artifacts.test_parser import _write_text_pdf
 
 
 def test_chunk_file_preserves_paragraph_ranges(tmp_path) -> None:
@@ -174,3 +181,116 @@ def test_chunk_file_accepts_layout_control_characters(tmp_path) -> None:
     chunks = chunk_file(source)
 
     assert chunks == ["第一页\t金额\n\n第二页\v换行\x1b[0m"]
+
+
+def _make_multipage_pdf(tmp_path, pages: list[str | None]):
+    writer = PdfWriter()
+    for index, text in enumerate(pages):
+        if text is None:
+            writer.add_blank_page(width=612, height=792)
+            continue
+        page_path = tmp_path / f"page-{index}.pdf"
+        _write_text_pdf(page_path, text)
+        writer.append(page_path)
+    out = tmp_path / "multi.pdf"
+    with out.open("wb") as target:
+        writer.write(target)
+    return out
+
+
+def test_extract_pdf_pages_text_joins_pages_with_blank_line_without_headings(
+    tmp_path,
+) -> None:
+    pdf_path = _make_multipage_pdf(tmp_path, ["First page", None, "Third page"])
+
+    extracted = extract_pdf_pages_text(pdf_path)
+
+    assert extracted == "First page\n\nThird page"
+    assert "# page:" not in extracted
+
+
+def test_extract_pdf_text_and_chunk_file_support_real_pdf_and_legacy_text_pdf(
+    tmp_path,
+) -> None:
+    pdf_path = _make_multipage_pdf(tmp_path, ["Quarterly revenue", "Net margin"])
+
+    extracted = extract_pdf_text(pdf_path)
+    assert extracted == "Quarterly revenue\n\nNet margin"
+    chunks = chunk_file(pdf_path, include_metadata=True)
+    assert chunks == [ChunkText("Quarterly revenue\n\nNet margin", 1, 2)]
+
+    legacy_pdf = tmp_path / "legacy.pdf"
+    legacy_pdf.write_text("旧制度第一段\n\n旧制度第二段", encoding="utf-8")
+    assert chunk_file(legacy_pdf, include_metadata=True) == [
+        ChunkText("旧制度第一段\n\n旧制度第二段", 1, 2)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("limits", "reason"),
+    [
+        ({"max_pages": 1}, "pdf_page_budget_exceeded"),
+        # "First" + blank line + "Third" is 12 characters.
+        ({"max_chars": 11}, "pdf_text_budget_exceeded"),
+    ],
+)
+def test_extract_pdf_pages_text_enforces_page_and_text_budgets(
+    tmp_path, limits: dict[str, int], reason: str
+) -> None:
+    pdf_path = _make_multipage_pdf(tmp_path, ["First", "Third"])
+
+    assert extract_pdf_pages_text(pdf_path, max_pages=2, max_chars=12)
+    with pytest.raises(PdfTextError, match=reason):
+        extract_pdf_pages_text(pdf_path, **limits)
+
+
+def test_extract_pdf_text_kills_timed_out_subprocess(tmp_path, monkeypatch) -> None:
+    # A real child that would outlive the limit: run() returns only once it is dead.
+    started = tmp_path / "started"
+    slow_child = tmp_path / "slow_child.py"
+    slow_child.write_text(
+        "import pathlib, sys, time\n"
+        "pathlib.Path(sys.argv[1]).touch()\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pdf_text, "__file__", str(slow_child))
+
+    begin = time.monotonic()
+    with pytest.raises(PdfTextError, match="pdf_timeout"):
+        extract_pdf_text(started, timeout_seconds=5)
+
+    assert started.exists()
+    assert time.monotonic() - begin < 30
+
+
+def test_extract_pdf_text_reads_last_stderr_line_and_rejects_control_chars(
+    tmp_path, monkeypatch
+) -> None:
+    pdf_path = _make_multipage_pdf(tmp_path, ["Hello"])
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(
+            args=[],
+            returncode=1,
+            stdout=b"",
+            stderr=b"WARNING: pypdf noise\npdf_encrypted\n",
+        ),
+    )
+    with pytest.raises(PdfTextError, match="pdf_encrypted"):
+        extract_pdf_text(pdf_path)
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess(
+            args=[],
+            returncode=0,
+            stdout=b"hello\x00world",
+            stderr=b"",
+        ),
+    )
+    with pytest.raises(PdfTextError, match="pdf_binary_control_chars"):
+        extract_pdf_text(pdf_path)

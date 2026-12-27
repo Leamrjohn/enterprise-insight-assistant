@@ -333,7 +333,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
             purpose="把本公司导入目录里的一个文件登记为新文档，确认后切块、建索引。",
             when_to_use="用户要求导入、收录某个已放进导入目录的文件时。",
             when_not_to_use="文件不在导入目录时；不要猜文件名。",
-            example={"file_name": "2026年报销制度.docx", "min_view_role": "any"},
+            example={"file_name": "2026年报销制度.pdf", "min_view_role": "any"},
             common_errors=("带上路径", "编造文件名"),
         ),
     ),

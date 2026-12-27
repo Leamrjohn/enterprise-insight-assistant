@@ -53,6 +53,8 @@ def register_document_version(
 
     if later:
         effective_to = _dated(later[0])[1] - timedelta(days=1)
+    if effective_to is not None and effective_from > effective_to:
+        raise ValueError("document effective range is invalid")
     document.version_group = version_group
     document.version_number = version_number
     document.effective_from = effective_from
