@@ -6,8 +6,6 @@ import json
 import pytest
 from app.modules.analysis.data.sql_candidate import SQLCandidate
 from app.modules.knowledge import tool_agent
-from app.modules.knowledge.rag import support
-from app.modules.knowledge.rag.engine import build_prompt
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.runtime.prompts import (
     PROMPTS_DIR,
@@ -19,13 +17,11 @@ from app.modules.runtime.prompts import (
 # sha256 of each system prompt rendered by the code before G1 moved it into
 # app/prompts/ (extracted from commit eec2f6f).  A changed prompt needs a new
 # version in manifest.json, not a new value here; such a prompt leaves this
-# list (planner.system 1.1.0, C10; review.evidence_system 1.1.0, P0.5).
+# list (planner.system 1.1.0, C10; review.evidence_system 1.1.0, P0.5;
+# knowledge.answer_system 1.1.0, knowledge.support_system 1.1.0,
+# review.plan_system 1.2.0).
 BEFORE_G1 = {
     "knowledge_tool": "ec4ba6ad6f22fd41d9893660986ecb0ae32e293576e3a2c96b4ccc065e9e8f4c",
-    "support_with_facts": "a58971ef1996f3e7493707d5b34309b35a406463d0b00cabefe1de3e112b84ec",
-    "support_without_facts": "174f25831b32acef989d1144526528c5ffb3916c4c320ad04012484df6217dfe",
-    "answer": "834ce729fc5b02852a9b32a441e7c51b3ff2dd5c79b97c8ea87d37b8b81517a8",
-    "review_plan": "33058b5165064711940dd2bba68bdd26094e2220811d9f33c6b150261b386b94",
     "review_sql": "ee56307d94373ae1610ea810a48ffc703e8ff58f91909f5624d90014d8196835",
 }
 
@@ -57,12 +53,6 @@ def test_node_prompts_are_byte_identical_to_before_g1(monkeypatch):
     candidate = SQLCandidate(sql="SELECT 1", purpose="test")
     rendered = {
         "knowledge_tool": tool_agent.SYSTEM_PROMPT,
-        "support_with_facts": support._system_prompt(True),
-        "support_without_facts": support._system_prompt(False),
-        "answer": build_prompt("问题", [])[0],
-        "review_plan": _review_system_prompt(
-            monkeypatch, "review_plan", question="q", proposed_plan=plan, catalog=None
-        ),
         "review_sql": _review_system_prompt(
             monkeypatch,
             "review_sql",

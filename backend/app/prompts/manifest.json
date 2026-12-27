@@ -12,10 +12,10 @@
     "sha256": "a77614859648de872318b4d5fc643d513c5a967077af34cd2dcdf4ad5d28d83c"
   },
   "knowledge.answer_system": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "knowledge/answer_system.md",
     "variables": [],
-    "sha256": "834ce729fc5b02852a9b32a441e7c51b3ff2dd5c79b97c8ea87d37b8b81517a8"
+    "sha256": "3d2ba1873f0d01135727d45bad77e0afdf9a59a1ec4db423efc9c92f72ae421c"
   },
   "knowledge.tool_system": {
     "version": "1.0.0",
@@ -24,12 +24,12 @@
     "sha256": "ec4ba6ad6f22fd41d9893660986ecb0ae32e293576e3a2c96b4ccc065e9e8f4c"
   },
   "knowledge.support_system": {
-    "version": "1.0.0",
+    "version": "1.1.0",
     "file": "knowledge/support_system.md",
     "variables": [
       "data_fact_option"
     ],
-    "sha256": "5418ff67b99546168bdf62c91c0724bc514e17b0f5cb5c1d55766df906604491"
+    "sha256": "ec2759f9ccb89b60e3e752c0b74e897d64da0062de871b7e4616d7698c758bb1"
   },
   "knowledge.support_data_fact_option": {
     "version": "1.0.0",
@@ -62,14 +62,14 @@
     "sha256": "5824055c8b814672a93df3f82f56c12015ff8c0d9585071971f6a6cf37440ccb"
   },
   "review.plan_system": {
-    "version": "1.1.0",
+    "version": "1.2.0",
     "file": "review/plan_system.md",
     "variables": [
       "clarification_slots",
       "document_note",
       "other_tables_note"
     ],
-    "sha256": "4df916f23758b6cfebec858861351f7405714dee4f163cd8e0841b8dabdecbe7"
+    "sha256": "041075ea1137505eea76332ddb9dcec7aece09ba75b32bd3ea15d1ae1029cb18"
   },
   "review.sql_system": {
     "version": "1.0.0",
