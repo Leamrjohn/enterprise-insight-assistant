@@ -19,6 +19,7 @@ import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from app.core.logging import configure_logging
 from app.core.settings import get_settings
 from app.db.engine import create_value_free_engine
 from app.modules.observability.repository import database_volume_available_bytes
@@ -261,7 +262,7 @@ class PlatformCollector(Collector):
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    configure_logging(get_settings())
     heartbeat_dir = Path(os.environ.get("AGENT_HEARTBEAT_DIR", "/heartbeat"))
     REGISTRY.register(PlatformCollector(read_only_engine(), heartbeat_dir))
     start_http_server(EXPORTER_PORT)
