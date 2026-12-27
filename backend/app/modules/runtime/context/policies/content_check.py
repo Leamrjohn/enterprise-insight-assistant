@@ -1,4 +1,4 @@
-"""What the post-task content check may see (plan-moderation.md)."""
+"""What the post-task content check may see."""
 
 from app.modules.runtime.context.engine import ContextPolicy, SectionRule
 

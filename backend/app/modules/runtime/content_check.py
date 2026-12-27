@@ -1,4 +1,4 @@
-"""Post-task prompt-injection and unsafe-content classifier (step 1: core logic)."""
+"""Post-task prompt-injection and unsafe-content classifier."""
 
 from __future__ import annotations
 

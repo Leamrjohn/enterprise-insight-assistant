@@ -1104,6 +1104,9 @@ def _idempotency_key(
     """W4-1: this request of this step, named the same in every attempt."""
     if request_identity is None or not hasattr(scope.db, "query"):
         return None
+    if scope.node_name == CONTENT_CHECK.node:
+        # A key would also store its reply, which may echo the text it inspected.
+        return None
     step = open_step(scope.db, attempt_id=scope.attempt.id)
     if step is None:
         return None

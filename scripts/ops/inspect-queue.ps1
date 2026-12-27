@@ -44,6 +44,10 @@ SELECT 'memory_embedding_outbox:' || status || ':' || count(*)
 FROM analysis_task_outbox_events
 WHERE event_type = 'memory.embedding_requested' GROUP BY status
 UNION ALL
+SELECT 'content_check_outbox:' || status || ':' || count(*)
+FROM analysis_task_outbox_events
+WHERE event_type = 'content_check.requested' GROUP BY status
+UNION ALL
 SELECT 'analysis_outbox_overdue_broker_accepted:' || count(*)
 FROM analysis_task_outbox_events
 WHERE event_type = 'analysis_task.created'

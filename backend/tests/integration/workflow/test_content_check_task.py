@@ -31,6 +31,7 @@ from app.modules.runtime.model_governance import (
 from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.runtime.tool_runtime import ToolRuntime, ToolRuntimeContext
 from app.modules.workflow import content_check_tasks
+from app.modules.workflow.audit.events import append_workflow_event
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.audit.tool_call import ToolCallRecord
@@ -69,6 +70,7 @@ class _FakeContentCheckGateway:
             model_name=settings.llm_model,
             estimated_prompt_tokens=10,
             reserved_completion_tokens=10,
+            request_identity=["fake"],  # as the real gateways do
         )
         self.prompts.append(prompt)
         self.kwargs_seen.append({"json_mode": json_mode, **kwargs})
@@ -648,6 +650,31 @@ def test_content_check_failures_are_fail_open_and_isolated(
     assert events3[1].details["missing_count"] == 1
 
 
+def test_reply_that_echoes_the_text_is_not_kept_when_a_step_was_left_open(
+    db_session, test_user
+) -> None:
+    secret = "SECRET_QUESTION_DELTA_666"
+    company, task, attempt = _setup_company_task(db_session, test_user, question=secret)
+    # W0-4: a task stopped inside a step publishes what it kept; the step stays open.
+    append_workflow_event(
+        db_session,
+        attempt=attempt,
+        company_id=company.id,
+        event_type="stage_started",
+        details={"step_id": "knowledge#1"},
+    )
+    db_session.flush()
+
+    status = content_check_tasks.run_content_check(
+        db_session, task.id, _FakeContentCheckGateway([f"echo {secret}"])
+    )
+
+    assert status == "invalid_output"
+    call = db_session.query(ModelCallRecord).filter_by(task_id=task.id).one()
+    assert call.billing_status == "settled"
+    assert call.recorded_output is None
+
+
 def test_dedicated_allowance_isolated_from_task_budget_and_observation(
     db_session, test_user
 ) -> None:
@@ -782,6 +809,8 @@ def test_outbox_exhaustion_and_mid_queue_off_switch(
         raise RuntimeError("boom")
 
     monkeypatch.setattr(content_check_tasks, "run_content_check", crash)
+    # The real one is cached for the whole process and would leak into later tests.
+    monkeypatch.setattr(content_check_tasks, "get_model_gateway", lambda: None)
     for _ in range(3):
         with pytest.raises(RuntimeError):
             content_check_tasks.check_task_content.run(task_id=task.id)
