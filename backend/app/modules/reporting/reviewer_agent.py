@@ -1,6 +1,7 @@
 """Reviewer Agent —— 检查数据一致性和建议合理性，不替代确定性校验器"""
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -29,6 +30,7 @@ from app.modules.reporting.composer import (
     compose_report,
     every_result_empty,
     keep_unverified_hypothesis,
+    summary_text,
     with_hypotheses,
 )
 from app.modules.reporting.coverage import calculate_coverage
@@ -44,6 +46,7 @@ from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.qualification import resolve_references
 from app.modules.reporting.schema_validation import validate_schema
 from app.modules.reporting.schemas import (
+    DataEvidence,
     DocumentQualification,
     FinalAnalysisReport,
     Hypothesis,
@@ -306,27 +309,72 @@ def _semantic_limitations(review: object) -> list[Limitation]:
     return limitations
 
 
+# N4: strip only explicit year/month/day/quarter markers before checking
+# whether a partial document answer introduces unbacked business figures.
+_EXPLICIT_DATE = re.compile(
+    r"(?<![\d.,])(?:20\d{2}[-/]\d{1,2}(?:[-/]\d{1,2})?(?!\d)"
+    r"|(?:20\d{2}|\d{1,2})\s*(?:年|月份?|[日号]|季度?))"
+)
+
+
+def _knowledge_figures_backed_by_data(
+    *,
+    knowledge_answer: object,
+    data_result: dict,
+    data_evidence: list[DataEvidence],
+) -> bool:
+    if not isinstance(knowledge_answer, str) or not knowledge_answer.strip():
+        return False
+    stripped = _EXPLICIT_DATE.sub(" ", knowledge_answer)
+    numbers_valid, _ = validate_numbers(
+        stripped,
+        data_result,
+        knowledge_evidences=[],
+        asked="",
+    )
+    if not numbers_valid:
+        return False
+    return not misplaced_figures(knowledge_answer, data_evidence, [])
+
+
 def _supported_document_chunks(
     *,
     plan: dict,
     semantic_review: EvidenceSemanticReview | None,
     retrieved_chunk_ids: set[int],
     has_data: bool,
+    has_confirmed_facts: bool,
+    support_checked: bool,
+    data_result: dict,
+    data_evidence: list[DataEvidence],
+    knowledge_answer: object,
 ) -> set[int] | None:
     if semantic_review is None:
         return None
     supported = set(semantic_review.supported_document_chunk_ids)
-    # A mixed question whose data is missing keeps its document half when the
-    # review confirmed every cited chunk and no cause is being inferred.
-    if not _is_document_question(plan) and (
-        has_data
-        or plan.get("route") != "hybrid"
+    if not supported or not supported.issubset(retrieved_chunk_ids):
+        return None
+    if _is_document_question(plan):
+        return supported
+    if (
+        plan.get("route") != "hybrid"
         or semantic_review.verdict != "partial"
-        or semantic_review.hypothesis_verdict != "none"
         or supported != retrieved_chunk_ids
     ):
         return None
-    if not supported or not supported.issubset(retrieved_chunk_ids):
+    if not has_data:
+        return supported if semantic_review.hypothesis_verdict == "none" else None
+    if (
+        not has_confirmed_facts
+        or semantic_review.hypothesis_verdict not in {"none", "weak"}
+        or not support_checked
+        or bool(semantic_review.contradicted_answer_refs)
+        or not _knowledge_figures_backed_by_data(
+            knowledge_answer=knowledge_answer,
+            data_result=data_result,
+            data_evidence=data_evidence,
+        )
+    ):
         return None
     return supported
 
@@ -409,6 +457,8 @@ def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> Agen
     ):
         return output
     review = metadata.get("semantic_review") or {}
+    if review.get("verdict") == "partial" and report.document_citations:
+        return output
     added = add_inferences(
         report,
         proposed,
@@ -659,6 +709,13 @@ class ReviewerAgent(Agent):
             semantic_review=semantic_review,
             retrieved_chunk_ids=set(citation_chunk_ids),
             has_data=bool(data_summary),
+            has_confirmed_facts=bool(report.confirmed_facts),
+            support_checked=bool(
+                (knowledge_result.get("attempts") or {}).get("support_checked")
+            ),
+            data_result=data_result,
+            data_evidence=report.data_evidence,
+            knowledge_answer=knowledge_answer,
         )
         if supported_document_chunk_ids is not None:
             document_qualifications = _verbatim_document_qualifications(
@@ -957,11 +1014,26 @@ class ReviewerAgent(Agent):
                 ],
             )
         if data_summary and knowledge_answer and citation_chunk_ids:
-            report = apply_reviewed_hypothesis(
-                report,
-                semantic_review=semantic_review,
-                knowledge_answer=knowledge_answer,
+            review_partial = (
+                semantic_review is not None and semantic_review.verdict == "partial"
             )
+            if not review_partial:
+                report = apply_reviewed_hypothesis(
+                    report,
+                    semantic_review=semantic_review,
+                    knowledge_answer=knowledge_answer,
+                )
+            else:
+                report = report.model_copy(
+                    update={
+                        "executive_summary": summary_text(
+                            report.confirmed_facts,
+                            report.document_findings,
+                            report.hypotheses,
+                            report.limitations,
+                        )
+                    }
+                )
             citations_text = " ".join(
                 f"[引用:{chunk_id}]" for chunk_id in citation_chunk_ids
             )
@@ -971,9 +1043,14 @@ class ReviewerAgent(Agent):
                     f"文档引用：{citations_text}"
                 )
             else:
+                document_prefix = (
+                    "文档说明（尚未由当前经营数据验证）："
+                    if review_partial
+                    else "文档说明："
+                )
                 answer = (
                     f"{data_summary}\n"
-                    f"文档说明：{knowledge_answer}\n"
+                    f"{document_prefix}{knowledge_answer}\n"
                     f"文档引用：{citations_text}"
                 )
             valid, validation = _validate_final_answer(
@@ -1003,19 +1080,20 @@ class ReviewerAgent(Agent):
                 )
                 answer = _validated_failure_answer(data_summary, input, data_result)
 
+            partial_status = bool(incomplete_reason) or review_partial
             return AgentOutput(
                 success=True,
                 answer=answer,
                 evidence=[
                     _review_metadata(
                         report,
-                        review_status="partial" if incomplete_reason else "complete",
+                        review_status="partial" if partial_status else "complete",
                         data_available=True,
                         knowledge_available=True,
                         citation_chunk_ids=citation_chunk_ids,
                         limitations=(
                             [limitation.message for limitation in report.limitations]
-                            if incomplete_reason
+                            if partial_status
                             else []
                         ),
                         answer_validation=validation,
