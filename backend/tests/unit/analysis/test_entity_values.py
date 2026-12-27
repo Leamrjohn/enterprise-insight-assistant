@@ -10,8 +10,12 @@ from app.core.config.flags import FeatureFlags
 from app.core.settings import get_settings
 from app.modules.analysis.catalog import schema_discovery
 from app.modules.analysis.catalog.entity_values import (
+    AmbiguousEntityMatch,
+    ShortNameMatch,
     entity_value_instruction,
     match_entity_values,
+    planner_entity_instruction,
+    resolve_entity_values,
 )
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_generation import SQLGenerationService
@@ -237,3 +241,144 @@ def test_values_do_not_change_the_schema_fingerprint(monkeypatch) -> None:
     assert one["entity_values"] == {"customers.name": ["客户A"]}
     assert two["entity_values"] == {"customers.name": ["客户A", "客户B"]}
     assert one_fingerprint == two_fingerprint
+
+
+def test_resolve_entity_values_expands_unique_short_names_and_suppresses_inner_exact() -> (
+    None
+):
+    catalog = _catalog(
+        {
+            "customers.name": ["华东精密制造有限公司", "华南新能源客户002"],
+            "cost_centers.department": ["市场"],
+        }
+    )
+    # Add regions/categories via raw snapshot to match production catalog layout.
+    full_catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {
+                **_TABLES,
+                "regions": [{"name": "name"}],
+                "suppliers": [{"name": "name"}],
+                "product_categories": [{"name": "name"}],
+            },
+            "entity_values": {
+                "regions.name": ["华东", "华南"],
+                "customers.name": ["华东精密制造有限公司"],
+                "suppliers.name": ["成都检测仪表供应有限公司"],
+                "product_categories.name": ["检测仪表"],
+            },
+        }
+    )
+
+    customer_grounding = resolve_entity_values(
+        full_catalog, "华东精密2025年上半年已交付订单有多少笔？"
+    )
+    assert customer_grounding.exact == ()
+    assert customer_grounding.short_matches == (
+        ShortNameMatch(
+            alias="华东精密",
+            column="customers.name",
+            value="华东精密制造有限公司",
+        ),
+    )
+    assert customer_grounding.ambiguous == ()
+
+    supplier_grounding = resolve_entity_values(
+        full_catalog,
+        "成都检测仪表（同名的所有供应商合计）2025年上半年的采购金额合计是多少？",
+    )
+    assert supplier_grounding.exact == ()
+    assert supplier_grounding.short_matches == (
+        ShortNameMatch(
+            alias="成都检测仪表",
+            column="suppliers.name",
+            value="成都检测仪表供应有限公司",
+        ),
+    )
+    assert supplier_grounding.ambiguous == ()
+    assert catalog is not None
+
+
+def test_resolve_entity_values_marks_ambiguous_short_names_without_guessing() -> None:
+    catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {**_TABLES, "regions": [{"name": "name"}]},
+            "entity_values": {
+                "regions.name": ["华东"],
+                "customers.name": ["华东精密制造有限公司", "华东精密仪器有限公司"],
+                "customers.industry": ["医疗器械"],
+            },
+        }
+    )
+
+    grounding = resolve_entity_values(catalog, "华东精密2025年销售额是多少？")
+    assert grounding.exact == ()
+    assert grounding.short_matches == ()
+    assert grounding.ambiguous == (
+        AmbiguousEntityMatch(
+            alias="华东精密",
+            columns=("customers.name",),
+            candidates=("华东精密仪器有限公司", "华东精密制造有限公司"),
+        ),
+    )
+
+    # Full name or exact region+industry aggregate must not trigger ambiguity.
+    exact_full = resolve_entity_values(catalog, "华东精密制造有限公司2025年销售额")
+    assert exact_full.exact == (("customers.name", "华东精密制造有限公司"),)
+    assert exact_full.ambiguous == ()
+
+    region_only = resolve_entity_values(catalog, "华东区2025年销售额")
+    assert region_only.exact == (("regions.name", "华东"),)
+    assert region_only.ambiguous == ()
+
+    industry_aggregate = resolve_entity_values(
+        SnapshotCatalog.from_snapshot(
+            {
+                "tables": {**_TABLES, "regions": [{"name": "name"}]},
+                "entity_values": {
+                    "regions.name": ["华东"],
+                    "customers.industry": ["医疗器械"],
+                    "customers.name": ["华东医疗器械客户009", "华东医疗器械客户033"],
+                },
+            }
+        ),
+        "华东医疗器械客户2025年销售额",
+    )
+    assert industry_aggregate.exact == (
+        ("regions.name", "华东"),
+        ("customers.industry", "医疗器械"),
+    )
+    assert industry_aggregate.ambiguous == ()
+
+
+def test_resolve_entity_values_keeps_separate_region_outside_full_name() -> None:
+    catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {**_TABLES, "regions": [{"name": "name"}]},
+            "entity_values": {
+                "regions.name": ["华东"],
+                "customers.name": ["华东医疗器械客户009"],
+            },
+        }
+    )
+
+    grounding = resolve_entity_values(
+        catalog, "华东医疗器械客户009和华东区的销售额对比"
+    )
+    assert grounding.exact == (
+        ("customers.name", "华东医疗器械客户009"),
+        ("regions.name", "华东"),
+    )
+    assert "完整匹配" in planner_entity_instruction(grounding)
+
+
+def test_sql_prompt_grounds_unique_short_name_when_enabled(monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "sql_entity_grounding_enabled", True)
+    response = '{"sql":"SELECT 1","purpose":"查询客户订单笔数"}'
+    catalog = _catalog({"customers.name": ["华东精密制造有限公司"]})
+    gateway = FakeGateway(response)
+
+    SQLGenerationService(gateway=gateway, catalog=catalog).generate(
+        "华东精密2025年上半年已交付订单有多少笔？"
+    )
+    assert '- customers.name = "华东精密制造有限公司"' in (gateway.prompt or "")

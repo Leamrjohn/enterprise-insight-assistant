@@ -9,6 +9,7 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
+from app.modules.analysis.catalog.entity_values import resolve_entity_values
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.planner.assumptions import (
     assumed_quarter,
@@ -315,9 +316,11 @@ def _planner_node(state: WorkflowState) -> NodeStep:
     # shortcut: the tool route plans without cards, its submit_plan has no points;
     # add both when that route leaves its allowlist.
     capabilities = [] if use_tools else _capabilities(state)
+    grounding = resolve_entity_values(_data_catalog(state), state["question"])
     memory = planning_context(state)
     context = {
         "conversation_context": _with_today(memory.conversation_context),
+        **({"entity_grounding": grounding} if not grounding.is_empty else {}),
         **(
             {"history_summary": memory.history_summary}
             if memory.history_summary

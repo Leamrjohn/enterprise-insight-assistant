@@ -48,6 +48,8 @@ def planning_kwargs(input: AgentInput) -> dict:
         kwargs["history_summary"] = input.context["history_summary"]
     if input.context.get("capabilities"):
         kwargs["capabilities"] = input.context["capabilities"]
+    if input.context.get("entity_grounding") is not None:
+        kwargs["entity_grounding"] = input.context["entity_grounding"]
     return kwargs
 
 

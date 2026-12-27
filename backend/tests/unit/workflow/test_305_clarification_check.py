@@ -303,3 +303,32 @@ def test_a_partly_answered_question_says_what_is_there(terminal) -> None:
 def test_otherwise_the_question_stays_as_it_was(terminal, question, on) -> None:
     plan = _ask("region", "time_range")
     assert terminal(plan, on, question=question) == planner._terminal(plan)
+
+
+def test_ambiguous_short_name_is_never_treated_as_given(monkeypatch) -> None:
+    ambiguous_snapshot = {
+        **SNAPSHOT,
+        "entity_values": {
+            **ENTITY_VALUES,
+            "customers.name": ["华东精密制造有限公司", "华东精密仪器有限公司"],
+        },
+    }
+    ambiguous_catalog = SnapshotCatalog.from_snapshot(ambiguous_snapshot)
+    question = "华东精密2025年销售额是多少？"
+    assert "customer" not in given_slots(question, ambiguous_catalog)
+    assert "region" not in given_slots(question, ambiguous_catalog)
+    assert not nothing_is_missing(question, ["customer"], ambiguous_catalog)
+    assert nothing_is_missing(question, ["customer"], CATALOG)
+
+    # End-to-end planner_node passes entity_grounding into context for ambiguous/short names.
+    captured: list[dict] = []
+
+    class FakePlanner:
+        def run(self, input):
+            captured.append(input.context)
+            return AgentOutput(success=True, plan=_ask("customer"), attempts={})
+
+    monkeypatch.setattr(planner, "PlannerAgent", FakePlanner)
+    planner.planner_node(_state(question=question, schema_catalog=ambiguous_snapshot))
+    assert captured and "entity_grounding" in captured[0]
+    assert captured[0]["entity_grounding"].ambiguous[0].alias == "华东精密"

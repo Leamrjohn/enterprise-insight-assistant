@@ -9,7 +9,7 @@ from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.modules.analysis.catalog.entity_values import (
     entity_value_instruction,
-    match_entity_values,
+    resolve_entity_values,
 )
 from app.modules.analysis.catalog.schema_selection import (
     narrow_catalog,
@@ -503,8 +503,12 @@ class SQLGenerationService:
         scope_instruction += suspected_data_instruction(suspected_data)
         # Off by default: the block changes prompts, so recorded replays would miss.
         if runtime_settings().sql_entity_grounding_enabled:
+            grounding = resolve_entity_values(self._catalog, question)
             scope_instruction += entity_value_instruction(
-                match_entity_values(self._catalog, question)
+                [
+                    *grounding.exact,
+                    *((short.column, short.value) for short in grounding.short_matches),
+                ]
             )
 
         if repair_detail:

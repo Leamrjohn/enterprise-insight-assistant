@@ -13,6 +13,14 @@ from app.core.exceptions import RetryableModelError, StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
+from app.modules.analysis.catalog.entity_values import (
+    EntityGrounding,
+    planner_entity_instruction,
+)
+from app.modules.analysis.data.query_contract import (
+    ClarificationSlot,
+    ClarificationSpec,
+)
 from app.modules.analysis.planner.period import (
     NO_PERIOD_RULE,
     PERIOD_FORMAT,
@@ -341,8 +349,106 @@ _SECTIONS = {
 }
 
 
+_AGGREGATE_ALL_HINT = re.compile(r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个")
+_SLOT_BY_COLUMN: dict[str, ClarificationSlot] = {
+    "customers.name": "customer",
+    "customers.customer_code": "customer",
+    "regions.name": "region",
+    "products.name": "product",
+    "product_categories.name": "product",
+}
+
+
+def _strip_entity_suffix(entity: str) -> str:
+    stripped = entity.strip()
+    for suffix in ("品类", "区"):
+        if stripped.endswith(suffix) and len(stripped) > len(suffix) + 1:
+            return stripped[: -len(suffix)]
+    return stripped
+
+
+def ground_plan_entities(
+    question: str,
+    decision: PlannerDecision,
+    grounding: EntityGrounding | None,
+) -> PlannerDecision:
+    """Keep matched entity names intact, expand unique short names, and ask on ambiguity."""
+    if grounding is None or grounding.is_empty or decision.action != "analyze":
+        return decision
+    if grounding.ambiguous and not _AGGREGATE_ALL_HINT.search(question):
+        amb = grounding.ambiguous[0]
+        slot: ClarificationSlot = "object"
+        for col in amb.columns:
+            if col in _SLOT_BY_COLUMN:
+                slot = _SLOT_BY_COLUMN[col]
+                break
+        ask = (
+            f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
+            "请问您具体要分析哪一个？"
+        )[:300]
+        return type(decision)(
+            action="needs_clarification",
+            route=None,
+            reason=f"简称“{amb.alias}”对应多个数据库对象，需要用户确认。",
+            clarification_question=ask,
+            response_message=None,
+            resolved_question=None,
+            clarification=ClarificationSpec(
+                missing_slots=[slot],
+                examples=list(amb.candidates[:3]),
+            ),
+            intent=None,
+            evaluation_scope=None,
+            requested_output_mode=decision.requested_output_mode,
+        )
+
+    updates: dict[str, object] = {}
+    resolved = decision.resolved_question
+    if resolved and grounding.short_matches:
+        for short in grounding.short_matches:
+            if short.alias in resolved and short.value not in resolved:
+                resolved = resolved.replace(short.alias, short.value)
+        if resolved != decision.resolved_question:
+            updates["resolved_question"] = resolved[:1000]
+
+    scope = decision.evaluation_scope
+    if scope is not None:
+        short_map = {short.alias: short.value for short in grounding.short_matches}
+        independent = {val for _, val in grounding.exact} | set(short_map.values())
+        full_names = sorted(independent, key=len, reverse=True)
+        grounded_entities: list[str] = []
+        for raw_entity in scope.entities:
+            entity = short_map.get(raw_entity.strip(), raw_entity.strip())
+            if not entity:
+                continue
+            base = _strip_entity_suffix(entity)
+            if len(base) >= 2 and entity not in independent and base not in independent:
+                parent = next(
+                    (full for full in full_names if entity in full or base in full),
+                    None,
+                )
+                if parent is not None:
+                    entity = parent
+            if entity not in grounded_entities:
+                grounded_entities.append(entity)
+        if not grounded_entities and grounding.short_matches:
+            grounded_entities = list(
+                dict.fromkeys(short.value for short in grounding.short_matches)
+            )
+        if grounded_entities[:8] != scope.entities:
+            updates["evaluation_scope"] = scope.model_copy(
+                update={"entities": grounded_entities[:8]}
+            )
+
+    return decision.model_copy(update=updates) if updates else decision
+
+
 def finalize_decision(
-    question: str, decision: PlannerDecision, *, points_asked: bool = False
+    question: str,
+    decision: PlannerDecision,
+    *,
+    points_asked: bool = False,
+    entity_grounding: EntityGrounding | None = None,
 ) -> PlannerDecision:
     """The corrections every validated decision gets, on any planning route."""
     decision = _canonical_symmetric_month_scope(question, decision)
@@ -350,7 +456,8 @@ def finalize_decision(
         decision = route_over_points(decision)
     elif decision.points:  # nobody asked, so nothing may follow from them
         decision = decision.model_copy(update={"points": []})
-    return enforce_explicit_document_evidence_contract(question, decision)
+    decision = enforce_explicit_document_evidence_contract(question, decision)
+    return ground_plan_entities(question, decision, entity_grounding)
 
 
 CONTEXT_TOO_LONG_TEXT = "问题或对话太长，请缩小范围后再问。"
@@ -547,12 +654,17 @@ class PlanningService:
         return self._gateway
 
     def prepare(
-        self, question: str, **context
+        self,
+        question: str,
+        *,
+        entity_grounding: EntityGrounding | None = None,
+        **context,
     ) -> tuple[str, str, ContextManifest | None]:
         """T11e: the system and user prompts and the manifest decide() sends, or
         ContextBudgetExceeded."""
         given = PlannerInputs(*(context.get(name) for name in PlannerInputs._fields))
         inputs, manifest, prompt = self._prepare(question, given)
+        prompt += planner_entity_instruction(entity_grounding)
         system_prompt = build_planning_system_prompt(
             _history_complete(inputs.conversation_context)
         )
@@ -576,6 +688,7 @@ class PlanningService:
         history_summary: list[str] | None = None,
         core_memory: str | None = None,
         capabilities: list[dict] | None = None,
+        entity_grounding: EntityGrounding | None = None,
     ) -> PlannerDecision:
         self.model_attempts = 0
         inputs, manifest, prompt = self._prepare(
@@ -610,7 +723,8 @@ class PlanningService:
         # add it there when that route leaves its allowlist.
         partial = runtime_settings().partial_clarification_enabled
         decision_type = PartialDecision if partial else PlannerDecision
-        note = UNCLEAR_PART_NOTE if partial else ""
+        entity_note = planner_entity_instruction(entity_grounding)
+        note = (UNCLEAR_PART_NOTE if partial else "") + entity_note
         prompt += note
 
         last_failure: ValidationError | RetryableModelError | None = None
@@ -690,7 +804,10 @@ class PlanningService:
             try:
                 decision = decision_type.model_validate_json(raw_output)
                 return finalize_decision(
-                    question, decision, points_asked=bool(capabilities)
+                    question,
+                    decision,
+                    points_asked=bool(capabilities),
+                    entity_grounding=entity_grounding,
                 )
             except ValidationError as error:
                 last_failure = error
