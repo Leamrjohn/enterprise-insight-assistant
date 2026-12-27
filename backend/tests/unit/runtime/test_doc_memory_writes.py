@@ -1,6 +1,8 @@
 """T11d: document and memory writes through the T13 framework."""
 
 from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 from app.core.settings import get_settings
@@ -9,6 +11,7 @@ from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.vector_repository import search_similar_chunks
 from app.modules.identity.models import User
+from app.modules.input_artifacts.processing.scanner import ScanResult
 from app.modules.memory.models import AnalysisMemory
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.tools.authorization import documents_still_visible
@@ -18,7 +21,31 @@ from app.modules.workflow.delivery.outbox import MEMORY_EMBEDDING_REQUESTED
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import writes
+from app.utils.pdf_text import PdfTextError
+from pypdf import PdfWriter
+from tests.unit.input_artifacts.test_parser import _write_text_pdf
 from tests.unit.memory.test_memory_lifecycle import _report
+
+
+def _pdf_bytes(*pages: str | None, password: str | None = None) -> bytes:
+    writer = PdfWriter()
+    for text in pages:
+        if text is None:
+            writer.add_blank_page(width=612, height=792)
+            continue
+        tmp = writer
+        # Build a one-page PDF with Helvetica text via _write_text_pdf helper shape.
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            page_path = Path(directory) / "page.pdf"
+            _write_text_pdf(page_path, text)
+            tmp.append(page_path)
+    if password is not None:
+        writer.encrypt(password)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
 
 
 @pytest.fixture
@@ -29,6 +56,11 @@ def world(db_session, tmp_path, monkeypatch):
     indexed: list[int] = []
     monkeypatch.setattr(
         writes, "_enqueue_indexing", lambda doc, _company: indexed.append(doc)
+    )
+    monkeypatch.setattr(
+        writes,
+        "_scan_imported_pdf",
+        lambda _path, _settings: ScanResult("clean"),
     )
     analyst = User(name="t11d-analyst", api_key="t11d-analyst-key")
     admin = User(name="t11d-admin", api_key="t11d-admin-key")
@@ -351,6 +383,250 @@ def test_update_of_versioned_document_to_unreadable_file_keeps_current_version_v
         valid_between=(today, today),
     )
     assert [hit["document_id"] for hit in hits] == [v2.id]
+
+
+def test_ingest_and_update_accept_text_pdf_including_partial_scan(world):
+    (world["import_dir"] / "制度.pdf").write_bytes(_pdf_bytes("Travel policy"))
+    ingested = _approve(
+        world, _write(world, "doc_ingest", file_name="制度.pdf", min_view_role="any")
+    )
+    world["db"].commit()
+    first = world["db"].get(Documents, ingested.result["document_id"])
+    assert ingested.status == "applied"
+    assert first is not None and first.file_type == ".pdf"
+    assert world["indexed"] == [first.id]
+
+    (world["import_dir"] / "新版.pdf").write_bytes(_pdf_bytes(None, "Updated policy"))
+    updated = _approve(
+        world,
+        _write(world, "doc_update", document_id=first.id, file_name="新版.pdf"),
+    )
+    world["db"].commit()
+    second = world["db"].get(Documents, updated.result["document_id"])
+    assert updated.status == "applied"
+    assert second is not None and second.version_number == 2
+    assert world["indexed"] == [first.id, second.id]
+
+
+def test_ingest_rejects_scanned_encrypted_and_control_char_pdfs(world, monkeypatch):
+    for name, raw in (
+        ("scan.pdf", _pdf_bytes(None)),
+        ("locked.pdf", _pdf_bytes("Secret", password="pw")),
+    ):
+        (world["import_dir"] / name).write_bytes(raw)
+        before = world["db"].query(Documents).count()
+        op = _approve(
+            world, _write(world, "doc_ingest", file_name=name, min_view_role="any")
+        )
+        world["db"].commit()
+        assert (op.status, op.error_code) == ("failed", "import_file_not_text")
+        assert world["db"].query(Documents).count() == before
+        assert world["indexed"] == []
+        assert list(world["upload_dir"].iterdir()) == []
+
+    (world["import_dir"] / "nul.pdf").write_bytes(_pdf_bytes("ok"))
+    monkeypatch.setattr(
+        writes,
+        "extract_pdf_text",
+        lambda _path: (_ for _ in ()).throw(PdfTextError("pdf_binary_control_chars")),
+    )
+    op = _approve(
+        world, _write(world, "doc_ingest", file_name="nul.pdf", min_view_role="any")
+    )
+    world["db"].commit()
+    assert (op.status, op.error_code) == ("failed", "import_file_not_text")
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["pdf_page_budget_exceeded", "pdf_text_budget_exceeded", "pdf_timeout"],
+)
+def test_ingest_maps_pdf_limits_and_timeout_to_invalid(world, monkeypatch, reason: str):
+    (world["import_dir"] / "big.pdf").write_bytes(_pdf_bytes("Page 1"))
+    monkeypatch.setattr(
+        writes,
+        "extract_pdf_text",
+        lambda _path: (_ for _ in ()).throw(PdfTextError(reason)),
+    )
+    before = world["db"].query(Documents).count()
+    op = _approve(
+        world, _write(world, "doc_ingest", file_name="big.pdf", min_view_role="any")
+    )
+    world["db"].commit()
+
+    assert (op.status, op.error_code) == ("failed", "import_file_invalid")
+    assert world["db"].query(Documents).count() == before
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("disposition", "reason_code", "expected_error"),
+    [
+        ("rejected", "malware_detected", "import_file_malware_detected"),
+        ("failed", "scanner_unavailable", "import_scanner_unavailable"),
+    ],
+)
+def test_pdf_scan_rejection_or_failure_skips_parsing_and_leaves_nothing(
+    world, monkeypatch, disposition: str, reason_code: str, expected_error: str
+):
+    (world["import_dir"] / "virus.pdf").write_bytes(_pdf_bytes("Payload"))
+    parsed_calls: list[Path] = []
+    monkeypatch.setattr(
+        writes,
+        "_scan_imported_pdf",
+        lambda _path, _settings: ScanResult(disposition, reason_code),  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(
+        writes,
+        "extract_pdf_text",
+        lambda path: parsed_calls.append(path) or "",
+    )
+    before = world["db"].query(Documents).count()
+
+    op = _approve(
+        world, _write(world, "doc_ingest", file_name="virus.pdf", min_view_role="any")
+    )
+    world["db"].commit()
+
+    assert (op.status, op.error_code) == ("failed", expected_error)
+    assert parsed_calls == []
+    assert world["db"].query(Documents).count() == before
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+def test_txt_import_still_succeeds_when_clamd_is_unavailable(world, monkeypatch):
+    def broken_clamd(*_args, **_kwargs):
+        raise AssertionError("clamd must not be called for non-pdf files")
+
+    monkeypatch.setattr(writes, "_scan_imported_pdf", broken_clamd)
+    op = _approve(
+        world, _write(world, "doc_ingest", file_name="新制度.txt", min_view_role="any")
+    )
+    assert op.status == "applied"
+
+
+def test_scan_imported_pdf_wires_clamd_settings(tmp_path, monkeypatch):
+    captured: dict[str, object] = {}
+
+    class FakeScanner:
+        def __init__(self, *, host: str, port: int, timeout_seconds: int) -> None:
+            captured["init"] = (host, port, timeout_seconds)
+
+        def scan_file(self, path: Path) -> ScanResult:
+            captured["path"] = path
+            return ScanResult("clean")
+
+    monkeypatch.setattr(writes, "ClamDScanner", FakeScanner)
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+    settings = get_settings()
+
+    result = writes._scan_imported_pdf(pdf_path, settings)
+
+    assert result == ScanResult("clean")
+    assert captured == {
+        "init": (
+            settings.input_artifact_clamd_host,
+            settings.input_artifact_clamd_port,
+            settings.input_artifact_clamd_timeout_seconds,
+        ),
+        "path": pdf_path,
+    }
+
+
+def _snapshot_fields(doc: Documents) -> tuple:
+    return (
+        doc.version_group,
+        doc.version_number,
+        doc.effective_from,
+        doc.effective_to,
+        doc.superseded_by_document_id,
+        doc.status,
+        doc.retired_at,
+        doc.name,
+        doc.min_view_role,
+        doc.document_kind,
+        doc.applies_to,
+    )
+
+
+@pytest.mark.parametrize(
+    ("effective_from", "effective_to"),
+    [
+        ("2026-05-01", None),
+        ("2026-12-31", "2026-12-01"),
+    ],
+)
+def test_version_invalid_dates_leave_no_file_or_pending_index_and_keep_old(
+    world, effective_from: str, effective_to: str | None
+):
+    db = world["db"]
+    own = world["own"]
+    own.effective_from = date(2026, 6, 1)
+    own.document_kind = "制度"
+    own.applies_to = "全员"
+    db.flush()
+    before_fields = _snapshot_fields(own)
+    before_count = db.query(Documents).count()
+
+    args = {
+        "document_id": own.id,
+        "file_name": "新制度.txt",
+        "effective_from": effective_from,
+    }
+    if effective_to is not None:
+        args["effective_to"] = effective_to
+    op = _approve(world, _write(world, "doc_update", **args))
+    db.commit()
+
+    assert (op.status, op.error_code) == ("failed", "document_version_invalid")
+    assert db.query(Documents).count() == before_count
+    assert _snapshot_fields(own) == before_fields
+    assert world["indexed"] == []
+    assert not world["upload_dir"].exists() or list(world["upload_dir"].iterdir()) == []
+
+
+def test_new_version_unexpected_error_cleans_copied_file_and_skips_indexing(
+    world, monkeypatch
+):
+    db = world["db"]
+    own = world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields = _snapshot_fields(own)
+    before_count = db.query(Documents).count()
+    calls = 0
+
+    def fail_on_new_version(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("boom after copy")
+        from app.modules.documents.versioning import register_document_version
+
+        return register_document_version(*args, **kwargs)
+
+    monkeypatch.setattr(writes, "register_document_version", fail_on_new_version)
+    op = _approve(
+        world,
+        _write(
+            world,
+            "doc_update",
+            document_id=own.id,
+            file_name="新制度.txt",
+            effective_from="2026-07-01",
+        ),
+    )
+    db.commit()
+
+    assert (op.status, op.error_code) == ("failed", "write_apply_failed")
+    assert db.query(Documents).count() == before_count
+    assert _snapshot_fields(own) == before_fields
+    assert world["indexed"] == []
+    assert not world["upload_dir"].exists() or list(world["upload_dir"].iterdir()) == []
 
 
 def test_metadata_update_and_its_undo(world):

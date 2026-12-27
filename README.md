@@ -13,7 +13,7 @@
 以下是实现构成，不代表各项已通过完整生产级门禁；当前进度和缺口见 [完整改造计划](docs/plan/complete_plan_2026-11-07.md)。
 
 - 公司级身份与权限：JWT 登录、成员角色、资源隔离和管理审批。
-- 文档知识库：TXT、Markdown、PDF 上传，异步解析、分块、向量化和 pgvector 检索。
+- 文档知识库：支持手工录入文本或通过平台导入目录导入 TXT、Markdown、PDF（文件上传入口暂未开放；部分页为扫描件但整份仍有文字的 PDF 仅提取有文字页，纯扫描件当场拒绝），异步解析、分块、向量化和 pgvector 检索。
 - 受控经营查询：Schema 快照、查询契约、`pglast`（PostgreSQL 官方语法）AST 校验、只读事务和结果约束。
 - Agent 工作流：Planner → Data / Knowledge → Reviewer，支持条件路由、澄清和证据不足分支。
 - 可信报告：事实、假设、建议、数据证据、文档引用和限制分别建模并交叉校验。
@@ -167,7 +167,7 @@ docker compose config --quiet
 ## 主要 API
 
 - `/auth/*`：登录、当前用户、密码和成员申请。
-- `/documents/*`：文档上传、编辑、处理状态和分块查询。
+- `/documents/*`：文档列表、手工录入与分块查询（文件上传入口当前冻结）。
 - `/conversations/*`：会话、消息、分析任务创建与结果读取。
 - 任务操作位于会话主链；旧 `/tasks/*` 路由当前未在 `backend/app/api/router.py` 挂载。
 - 附件输入接口由 `input_artifacts` 模块提供，实际路径以 OpenAPI 为准。
