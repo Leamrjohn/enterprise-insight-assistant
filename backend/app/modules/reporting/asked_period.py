@@ -7,6 +7,7 @@ name that month.  Otherwise a figure of 2024 could be published as one of 2025.
 """
 
 import re
+from collections.abc import Sequence
 from datetime import date, timedelta
 
 import sqlglot
@@ -15,7 +16,7 @@ from app.modules.analysis.metrics.metric_validation import (
     _select_table_aliases,
 )
 from app.modules.analysis.metrics.unregistered import _TIME_COLUMNS, _conjuncts
-from app.modules.knowledge.rag.validity import explicit_periods
+from app.modules.knowledge.rag.validity import business_today, explicit_periods
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -48,6 +49,71 @@ _AFTER = re.compile(
 # "客服月度分析-2025-05" names a month, "2025-05-12" a day.  The number check reads
 # the first hyphen as a minus sign.
 _NAMED_MONTH = re.compile(r"(?<!\d)20\d{2}-(?:0[1-9]|1[0-2])(?![-\d])")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_FULL_PERIOD = re.compile(
+    r"(?<![\d.,A-Za-z_])20\d{2}\s*年"
+    r"(?:\s*\d{1,2}\s*月份?(?:\s*\d{1,2}\s*[日号])?"
+    r"|\s*第?[一二三四]季度|[上下]半年)?"
+    r"|(?<![\d.])20\d{2}(?P<sep>[-/.])(?:0?[1-9]|1[0-2])"
+    r"(?:(?P=sep)(?:0?[1-9]|[12]\d|3[01]))?(?![\d/.])"
+)
+_YEARLESS_PERIOD = re.compile(
+    r"(?<![\d.])(?:1[0-2]|0?[1-9])月份?"
+    r"|(?<![一二两三四五六七八九十])(?:十[一二]?|[一二三四五六七八九])月份?"
+    r"|(?:第?[一二三四1-4]|[上下本前当]个?)季度"
+    r"|[上下]半年"
+    r"|(?<![A-Za-z0-9])[Qq][1-4](?![A-Za-z0-9])"
+    r"|(?:去|今|前|本|上)年"
+    r"|(?<![以线])上个?月(?![度报活均])|本月(?![活均])"
+)
+
+
+class _OtherPeriodFound(Exception):
+    pass
+
+
+def _parse_iso_date(value: object) -> date | None:
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _evidence_covers_period(evidence: object, period: Period, today: date) -> bool:
+    if not isinstance(evidence, dict):
+        return False
+    if "effective_from" not in evidence or "effective_to" not in evidence:
+        return False
+    starts = _parse_iso_date(evidence["effective_from"])
+    if starts is None:
+        return False
+    raw_end = evidence["effective_to"]
+    if raw_end is None:
+        ends = today
+    else:
+        parsed_end = _parse_iso_date(raw_end)
+        if parsed_end is None:
+            return False
+        ends = min(parsed_end, today)
+    return starts <= ends and starts <= period[0] and period[1] <= ends
+
+
+def _has_other_period(text: str) -> bool:
+    def strip_full(match: re.Match[str]) -> str:
+        if not text.startswith("起", match.end()):
+            raise _OtherPeriodFound
+        return " "
+
+    try:
+        stripped = _FULL_PERIOD.sub(strip_full, text)
+    except _OtherPeriodFound:
+        return True
+    return any(
+        not stripped.startswith("起", match.end())
+        for match in _YEARLESS_PERIOD.finditer(stripped)
+    )
 
 
 def _period(text: str) -> Period | None:
@@ -152,22 +218,48 @@ def _day(node: exp.Expression) -> date:
 
 
 def without_asked_periods(
-    answer: str, asked: str, data_result: dict | None, documents: list[str]
+    answer: str,
+    asked: str,
+    data_result: dict | None,
+    documents: list[str],
+    *,
+    knowledge_evidences: Sequence[object] | None = None,
+    today: date | None = None,
 ) -> tuple[str, list[str]]:
     """Answer and passages without the periods the user named and the evidence covers.
 
     A month a passage names goes from both: its "05" must not vouch for "5 张".
     """
-    named = {_period(match[0]) for match in _PERIOD.finditer(asked)} - {None}
+    named: set[Period] = {
+        period
+        for match in _PERIOD.finditer(asked)
+        if (period := _period(match[0])) is not None
+    }
+    data_evidences = (data_result or {}).get("evidence") or []
     backed = {
         queried_period(
             evidence.get("sql"),
             (evidence.get("metric_assessment") or {}).get("time_column"),
         )
-        for evidence in (data_result or {}).get("evidence", [])
+        for evidence in data_evidences
         if isinstance(evidence, dict)
     } | {_period(month) for text in documents for month in _NAMED_MONTH.findall(text)}
     allowed = named & backed
+    evidences = list(knowledge_evidences or ())
+    if (
+        not data_evidences
+        and evidences
+        and not any(_has_other_period(text) for text in documents)
+    ):
+        resolved_today = business_today() if today is None else today
+        allowed |= {
+            period
+            for period in named
+            if all(
+                _evidence_covers_period(evidence, period, resolved_today)
+                for evidence in evidences
+            )
+        }
 
     def replace(match: re.Match[str]) -> str:
         start, end = match.span()
