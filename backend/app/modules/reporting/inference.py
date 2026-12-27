@@ -1,7 +1,7 @@
 """W2-3: the causes and open questions a model writes about facts code has stated.
 
-The model only proposes.  Code checks every reference and number, gives the ids, and
-caps how well supported a cause may be called; the evidence review can only lower it.
+The model only proposes.  Code checks every reference and number and gives the ids;
+of what is left, only what the evidence review lets through is published.
 """
 
 import logging
@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 logger = logging.getLogger(__name__)
 
 MAX_ITEMS = 3
-_LEVELS = ("low", "medium", "high")
 
 
 class _Draft(BaseModel):
@@ -214,16 +213,14 @@ def add_inferences(
     hypotheses: list[Hypothesis] = []
     for item in proposed.hypotheses:
         review = judged.get(item.hypothesis_id)
-        if review is not None and review.verdict in ("supported", "weak"):
-            limits = [review.support_level]
-            if review.verdict == "weak":
-                limits.append("medium")
+        # "weak" means other causes explain it as well: that is still a guess (#290).
+        if review is not None and review.verdict == "supported":
             hypotheses.append(
                 item.model_copy(
                     update={
                         "unverified": False,
                         "verdict": review.verdict,
-                        "support_level": min(limits, key=_LEVELS.index),
+                        "support_level": review.support_level,
                     }
                 )
             )
@@ -231,7 +228,7 @@ def add_inferences(
         item
         for item in proposed.recommendations
         if (review := judged.get(item.recommendation_id)) is not None
-        and review.verdict in ("supported", "weak")
+        and review.verdict == "supported"
     ]
     # A direction never stands on a removed cause.
     kept = with_hypotheses(

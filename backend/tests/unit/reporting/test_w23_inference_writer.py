@@ -264,7 +264,7 @@ def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
         _draft([CAUSE, second], [DIRECTION, {**DIRECTION, "basis": ["H2"]}]),
         _review(
             _judge("inference-1", "contradicted"),
-            _judge("inference-2", "weak"),
+            _judge("inference-2", level="medium"),
             _judge("direction-1"),
             _judge("direction-2"),
         ),
@@ -278,7 +278,8 @@ def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
     assert run.report.complete
 
 
-@pytest.mark.parametrize("verdict", ["irrelevant", "contradicted"])
+# "weak": other causes explain it as well, so it is still a guess (#290).
+@pytest.mark.parametrize("verdict", ["weak", "irrelevant", "contradicted"])
 def test_a_refused_cause_is_dropped_without_a_word(verdict):
     run = _run(_draft(), _review(_judge("inference-1", verdict)))
     without = _run(_review(), enabled=False)
@@ -354,7 +355,10 @@ def test_figures_alone_leave_only_what_to_check_and_the_summary_says_so():
     assert "原因还没有资料依据，已列出待验证方向" in run.report.executive_summary
 
 
-@pytest.mark.parametrize("reviews", [[], [_judge("direction-1", "irrelevant")]])
+@pytest.mark.parametrize(
+    "reviews",
+    [[], [_judge("direction-1", "irrelevant")], [_judge("direction-1", "weak")]],
+)
 def test_a_direction_alone_needs_the_review_to_find_it_relevant(reviews):
     run = _run(_draft([UNCITED]), _review(*reviews))
     without = _run(_review(), enabled=False)
