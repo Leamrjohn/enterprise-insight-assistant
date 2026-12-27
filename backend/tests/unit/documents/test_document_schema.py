@@ -49,7 +49,13 @@ def test_document_input_strips_invisible_chars_and_preserves_formatting(model):
 @pytest.mark.parametrize("model", [DocumentCreate, DocumentUpdate])
 @pytest.mark.parametrize(
     "blank_content",
-    ["\u200b", "\ufeff\x00\u202e\u2060", " \u200b\n\t "],
+    [
+        "\u200b",
+        "\ufeff\x00\u202e\u2060",
+        "\u3164\u2800\uffa0\u115f\u1160\u034f",
+        " \u200b\n\t ",
+        " \x0b\x0c\x85 ",
+    ],
 )
 def test_document_content_cannot_be_only_invisible_chars(model, blank_content):
     with pytest.raises(ValidationError):

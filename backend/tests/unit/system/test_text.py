@@ -1,15 +1,25 @@
 from app.core.text import strip_invisible_chars
 
 
-def test_strip_invisible_chars_removes_control_zero_width_bom_and_bidi() -> None:
+def test_strip_invisible_chars_removes_invisible_and_preserves_zwj_emojis() -> None:
     dirty = (
         "\ufeff2025\u200b年\u200c7\u200d月\u2060"
-        "销售额\x00\x08\x0b\x1f\x7f\x9f"
-        "\u00ad\u200e\u200f\u202a\u202e\u2066\u2069\U000e0020"
+        "销售额\x00\x08\x0e\x1f\x7f\x84\x86\x9f"
+        "\u00ad\u034f\u061c\u115f\u1160\u180e"
+        "\u200e\u200f\u202a\u202e\u2066\u2069"
+        "\u2800\u3164\uffa0\ufff9\ufffb\U000e0020"
     )
     assert strip_invisible_chars(dirty) == "2025年7月销售额"
+    assert strip_invisible_chars("👩\u200d7") == "👩7"
+    assert strip_invisible_chars("👨‍👩‍👧 👩‍💻 🏳️‍🌈") == "👨‍👩‍👧 👩‍💻 🏳️‍🌈"
 
 
-def test_strip_invisible_chars_preserves_newlines_tabs_fullwidth_and_currency() -> None:
-    text = "第一行\t数据，\n第二行\r\n全角１２３（万元）：￥100、$200、€300！"
+def test_strip_invisible_chars_turns_line_break_controls_into_newlines() -> None:
+    assert strip_invisible_chars("销售额 7\x0b8 月") == "销售额 7\n8 月"
+    assert strip_invisible_chars("销售额 7\x0c8 月") == "销售额 7\n8 月"
+    assert strip_invisible_chars("销售额 7\x858 月") == "销售额 7\n8 月"
+
+
+def test_strip_invisible_chars_preserves_formatting_fullwidth_currency_and_vs() -> None:
+    text = "第一行\t数据，\n第二行\r\n全角１２３（万元）：￥100、$200、€300！☺\ufe0e ☺\ufe0f 边\U000e0100"
     assert strip_invisible_chars(text) == text

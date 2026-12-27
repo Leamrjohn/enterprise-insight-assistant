@@ -92,6 +92,7 @@ def test_message_output_rejects_unknown_role_or_status(field: str, value: str) -
     "question",
     [
         "2025年\u200b7月销售额是多少",
+        "2025年\u200d7月销售额是多少",
         "2025\u200b年\u200b7\u200b月销售额是多少",
         "\ufeff2025\u200c年\u200d7\u2060月\u202e销售额是多少",
     ],
@@ -104,6 +105,15 @@ def test_question_strips_invisible_chars_before_period_recognition(
     assert explicit_periods(msg.content, date(2025, 12, 1)) == [
         (date(2025, 7, 1), date(2025, 7, 31))
     ]
+
+
+def test_question_preserves_line_break_separation_emoji_zwj_and_vs() -> None:
+    for sep in ("\x0b", "\x0c", "\x85"):
+        msg = ConversationMessageCreate(content=f"销售额 7{sep}8 月")
+        assert msg.content == "销售额 7\n8 月"
+
+    emojis = "👨‍👩‍👧 👩‍💻 🏳️‍🌈 ☺\ufe0e ☺\ufe0f 边\U000e0100"
+    assert ConversationMessageCreate(content=emojis).content == emojis
 
 
 def test_question_and_title_strip_nul_and_preserve_newlines_and_fullwidth() -> None:
@@ -124,7 +134,13 @@ def test_invisible_chars_do_not_count_toward_length_limits() -> None:
 
 @pytest.mark.parametrize(
     "invisible_only",
-    ["\u200b", "\ufeff\x00\u200d\u2060\u202e", " \u200b\n\t "],
+    [
+        "\u200b",
+        "\ufeff\x00\u200d\u2060\u202e",
+        "\u3164\u2800\uffa0\u115f\u1160\u034f",
+        " \u200b\n\t ",
+        " \x0b\x0c\x85 ",
+    ],
 )
 def test_only_invisible_chars_rejected_by_schemas_and_returns_422(
     invisible_only: str,

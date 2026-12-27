@@ -241,3 +241,135 @@ def test_process_manual_document_replaces_stale_chunks_atomically(
     assert chunks[0].embedding[0] == pytest.approx(0.4)
     assert chunks[1].embedding[0] == pytest.approx(0.6)
     assert chunks[2].embedding[0] == pytest.approx(0.5)
+
+
+class _FakeQuery:
+    def filter(self, *_args, **_kwargs):
+        return self
+
+    def delete(self, **_kwargs):
+        return 0
+
+
+class _FakeSession:
+    def __init__(self, doc: Documents) -> None:
+        self.doc = doc
+        self.added: list[dict] = []
+
+    def commit(self) -> None:
+        pass
+
+    def refresh(self, _obj) -> None:
+        pass
+
+    def rollback(self) -> None:
+        pass
+
+    def get(self, _model, _doc_id: int) -> Documents:
+        return self.doc
+
+    def query(self, _model) -> _FakeQuery:
+        return _FakeQuery()
+
+
+def test_process_document_chunks_strips_invisible_chars_and_drops_empty_chunks(
+    monkeypatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from app.core.exceptions import EmptyDocumentError
+
+    assert EmptyDocumentError is not None
+    now = datetime.now(UTC)
+    document = Documents(
+        id=1,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="report.txt",
+        content=None,
+        source="upload",
+        file_path="uploads/report.txt",
+        status="processing",
+        updated_at=now,
+    )
+    fake_db = _FakeSession(document)
+    recorded_chunks: list[str] = []
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "chunk_file",
+        lambda _, **__: [
+            ChunkText("\u200b\u3164\x00", 1, 1),
+            ChunkText("2025年\u200b7月\x0b销售额", 2, 2),
+        ],
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "LocalEmbeddingProvider",
+        FakeEmbeddingProvider,
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "_still_this_version",
+        lambda _db, _doc_id, _ver: True,
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "add_chunk",
+        lambda **kwargs: recorded_chunks.append(kwargs["content"]),
+    )
+
+    result = process_document_chunks(
+        db=fake_db,  # type: ignore[arg-type]
+        document=document,
+        settings=get_settings(),
+        claimed_version=now,
+    )
+
+    assert result.status == "completed"
+    assert result.content == "2025年7月\n销售额"
+    assert recorded_chunks == [
+        "2025年7月\n销售额",
+        "2025年7月\n销售额",
+        "2025年7月\n销售额",
+    ]
+
+
+def test_process_document_chunks_raises_empty_error_when_all_chunks_invisible(
+    monkeypatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from app.core.exceptions import EmptyDocumentError
+
+    now = datetime.now(UTC)
+    document = Documents(
+        id=2,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="blank.txt",
+        content="\u200b\u3164\n\n\u2800\uffa0\x00",
+        source="manual",
+        status="processing",
+        updated_at=now,
+    )
+    fake_db = _FakeSession(document)
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "_still_this_version",
+        lambda _db, _doc_id, _ver: True,
+    )
+
+    with pytest.raises(EmptyDocumentError, match="no extractable text"):
+        process_document_chunks(
+            db=fake_db,  # type: ignore[arg-type]
+            document=document,
+            settings=get_settings(),
+            claimed_version=now,
+        )
+
+    assert document.status == "failed"
