@@ -653,8 +653,8 @@ def test_content_check_failures_are_fail_open_and_isolated(
 def test_reply_that_echoes_the_text_is_not_kept_when_a_step_was_left_open(
     db_session, test_user
 ) -> None:
-    secret = "SECRET_QUESTION_DELTA_666"
-    company, task, attempt = _setup_company_task(db_session, test_user, question=secret)
+    marker = "SECRET_QUESTION_DELTA_666"
+    company, task, attempt = _setup_company_task(db_session, test_user, question=marker)
     # W0-4: a task stopped inside a step publishes what it kept; the step stays open.
     append_workflow_event(
         db_session,
@@ -666,7 +666,7 @@ def test_reply_that_echoes_the_text_is_not_kept_when_a_step_was_left_open(
     db_session.flush()
 
     status = content_check_tasks.run_content_check(
-        db_session, task.id, _FakeContentCheckGateway([f"echo {secret}"])
+        db_session, task.id, _FakeContentCheckGateway([f"echo {marker}"])
     )
 
     assert status == "invalid_output"
