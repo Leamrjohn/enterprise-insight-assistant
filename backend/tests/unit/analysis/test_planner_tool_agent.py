@@ -151,3 +151,21 @@ def test_a_plan_written_as_text_passes_the_same_checks_in_one_call():
     assert output.plan["route"] == "data_only"
     assert "switched_to_fixed" not in output.attempts
     assert gateway.chat_outputs == []  # the fixed route never ran
+
+
+def test_submit_plan_accepts_needs_clarification_without_inapplicable_null_fields():
+    clarify = {
+        "action": "needs_clarification",
+        "reason": "缺少时间范围",
+        "clarification_question": "请问您要查询哪个月份的销售额？",
+        "clarification": {"missing_slots": ["time_range"], "examples": []},
+    }
+    gateway = _Scripted([_call("submit_plan", clarify)])
+
+    output = _run(_agent(gateway))
+
+    assert output.success
+    assert output.plan is not None
+    assert output.plan["action"] == "needs_clarification"
+    assert output.plan["response_message"] is None
+    assert output.attempts["tool_loop"]["rounds"] == 1
