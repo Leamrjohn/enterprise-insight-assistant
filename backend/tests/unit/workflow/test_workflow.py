@@ -451,6 +451,49 @@ def test_planner_semantic_review_stops_analysis_without_structured_intent(
     assert ended["retryable"] is False
 
 
+def test_planner_semantic_review_reapplies_entity_grounding(monkeypatch) -> None:
+    class FakeSemanticReviewService:
+        model_attempts = 1
+
+        def review_plan(self, **kwargs):
+            return PlannerDecision(
+                action="analyze",
+                route="data_only",
+                reason="复核重新拆开了客户名。",
+                clarification_question=None,
+                response_message=None,
+                resolved_question="华东医疗器械客户009在2025年第三季度已交付订单有多少笔？",
+                intent={
+                    "kind": "business_metric",
+                    "required_capabilities": ["已交付订单数"],
+                },
+                evaluation_scope={
+                    "entities": ["华东", "医疗器械客户009"],
+                    "period": "2025-Q3",
+                },
+            )
+
+    monkeypatch.setattr(
+        workflow_nodes.planner, "SemanticReviewService", FakeSemanticReviewService
+    )
+
+    result = workflow_nodes.planner_semantic_review_node(
+        {
+            "question": "华东医疗器械客户009在2025年第三季度已交付订单有多少笔？",
+            "semantic_review_enabled": True,
+            "business_data_source": object(),
+            "schema_catalog": {
+                "tables": {"customers": [{"name": "id"}, {"name": "name"}]},
+                "entity_values": {"customers.name": ["华东医疗器械客户009"]},
+            },
+            "plan": {"action": "analyze", "route": "data_only"},
+            "planner_result": {"attempts": {"model_attempts": 1}},
+        }
+    )
+
+    assert result["plan"]["evaluation_scope"]["entities"] == ["华东医疗器械客户009"]
+
+
 def test_planner_semantic_review_keeps_its_hybrid_for_document_evidence(
     monkeypatch,
 ) -> None:

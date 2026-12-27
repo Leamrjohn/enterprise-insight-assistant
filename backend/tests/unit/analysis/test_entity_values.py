@@ -319,6 +319,7 @@ def test_resolve_entity_values_marks_ambiguous_short_names_without_guessing() ->
             alias="华东精密",
             columns=("customers.name",),
             candidates=("华东精密仪器有限公司", "华东精密制造有限公司"),
+            total_count=2,
         ),
     )
 
@@ -349,6 +350,69 @@ def test_resolve_entity_values_marks_ambiguous_short_names_without_guessing() ->
         ("customers.industry", "医疗器械"),
     )
     assert industry_aggregate.ambiguous == ()
+
+
+def test_resolve_entity_values_ignores_ordinary_words_and_repeated_categories() -> None:
+    catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {
+                **_TABLES,
+                "cost_centers": [{"name": "id"}, {"name": "name"}],
+                "products": [{"name": "id"}, {"name": "name"}],
+                "product_categories": [{"name": "id"}, {"name": "name"}],
+            },
+            "entity_values": {
+                "cost_centers.name": ["客户成功", "供应链与运营"],
+                "product_categories.name": ["工业自动化", "流体系统"],
+                "products.name": [
+                    "工业自动化组件 001",
+                    "流体系统组件 028",
+                    "流体系统组件 029",
+                ],
+                "customers.name": [
+                    *(f"华东医疗器械客户{i:03d}" for i in range(1, 8)),
+                ],
+            },
+        }
+    )
+
+    for plain in (
+        "2025年客户成本是多少？",
+        "2025年客户成交笔数是多少？",
+        "2025年供应链成本为什么上升？",
+    ):
+        assert resolve_entity_values(catalog, plain).is_empty
+
+    # Repeated category (n1-hyb-half-03) and generic product term (n1-hyb-half-02 / qr-0028).
+    repeated = resolve_entity_values(
+        catalog,
+        "2025年11月工业自动化品类已交付订单毛利是多少？"
+        "并根据公司资料说明，2025年11月工业自动化产品的售后返修合格率是多少？",
+    )
+    assert repeated.exact == (("product_categories.name", "工业自动化"),)
+    assert repeated.short_matches == ()
+    assert repeated.ambiguous == ()
+
+    generic_product = resolve_entity_values(
+        catalog,
+        "2025年5月流体系统品类的退款金额合计是多少？"
+        "并根据公司资料说明，2025年5月流体系统组件退货在哪个城市仓库完成质检？",
+    )
+    assert generic_product.exact == (("product_categories.name", "流体系统"),)
+    assert generic_product.short_matches == ()
+    assert generic_product.ambiguous == ()
+
+    doc_product = resolve_entity_values(
+        catalog, "根据公司资料，流体系统组件028质量事件退了多少款？"
+    )
+    assert doc_product.exact == (("product_categories.name", "流体系统"),)
+    assert doc_product.ambiguous == ()
+
+    many = resolve_entity_values(catalog, "华东医疗2025年销售额")
+    assert len(many.ambiguous) == 1
+    assert many.ambiguous[0].total_count == 7
+    assert len(many.ambiguous[0].candidates) == 5
+    assert "匹配 7 个候选（前 5 个" in planner_entity_instruction(many)
 
 
 def test_resolve_entity_values_keeps_separate_region_outside_full_name() -> None:

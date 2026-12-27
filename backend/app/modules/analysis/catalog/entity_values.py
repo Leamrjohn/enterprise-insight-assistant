@@ -20,14 +20,7 @@ MAX_VALUE_CHARS = 120
 _MIN_SHORT_NAME_LEN = 3
 _MAX_AMBIGUOUS_CANDIDATES = 5
 _ASCII_WORD = r"[A-Za-z0-9_]"
-_SHORT_NAME_COLUMNS = frozenset(
-    {
-        "customers.name",
-        "suppliers.name",
-        "products.name",
-        "cost_centers.name",
-    }
-)
+_SHORT_NAME_COLUMNS = frozenset({"customers.name", "suppliers.name"})
 _GENERIC_ENTITY_SUFFIXES = frozenset(
     {
         "有限公司",
@@ -39,16 +32,8 @@ _GENERIC_ENTITY_SUFFIXES = frozenset(
         "公司",
         "客户",
         "供应商",
-        "产品",
-        "品类",
-        "区域",
-        "地区",
         "行业",
-        "部门",
-        "中心",
         "区",
-        "部",
-        "类",
     }
 )
 
@@ -69,6 +54,7 @@ class AmbiguousEntityMatch:
     alias: str
     columns: tuple[str, ...]
     candidates: tuple[str, ...]
+    total_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -116,9 +102,9 @@ def _inside_any(span: tuple[int, int], outer_spans: list[tuple[int, int]]) -> bo
 
 def _exact_span_matches(
     catalog: SnapshotCatalog | None, text: str
-) -> list[tuple[tuple[int, int], str, str]]:
+) -> tuple[list[tuple[tuple[int, int], str, str]], list[tuple[int, int]]]:
     if catalog is None or not catalog.entity_values:
-        return []
+        return [], []
     candidates: list[tuple[tuple[int, int], str, str]] = []
     for column, raw in catalog.entity_values:
         value = _clean(raw)
@@ -128,21 +114,22 @@ def _exact_span_matches(
             candidates.append((span, column, value))
     candidates.sort(key=lambda item: (-(item[0][1] - item[0][0]), item[0][0]))
     chosen: list[tuple[tuple[int, int], str, str]] = []
+    kept_spans: list[tuple[int, int]] = []
     seen_pairs: set[tuple[str, str]] = set()
     for span, column, value in candidates:
         # A value inside a longer match is part of that name, not its own filter;
-        # a separate occurrence outside longer matches or another column is kept.
-        if any(
-            start <= span[0] and span[1] <= end and span != (start, end)
-            for (start, end), _, _ in chosen
-        ):
+        # every non-contained occurrence is kept in kept_spans so repeated mentions
+        # (e.g. a category named twice) are not treated as short-name prefixes.
+        if _inside_any(span, kept_spans):
             continue
-        if (column, value) not in seen_pairs:
+        if (column, value) in seen_pairs:
+            kept_spans.append(span)
+            continue
+        if len(chosen) < MAX_MATCHES:
             chosen.append((span, column, value))
             seen_pairs.add((column, value))
-        if len(chosen) == MAX_MATCHES:
-            break
-    return sorted(chosen)
+            kept_spans.append(span)
+    return sorted(chosen), sorted(kept_spans)
 
 
 def _has_substantial_uncovered(
@@ -231,7 +218,8 @@ def match_entity_values(
     catalog: SnapshotCatalog | None, text: str
 ) -> list[tuple[str, str]]:
     """("table.column", value) pairs found in text: longest matches kept, in text order."""
-    return [(column, value) for _, column, value in _exact_span_matches(catalog, text)]
+    exact_matches, _ = _exact_span_matches(catalog, text)
+    return [(column, value) for _, column, value in exact_matches]
 
 
 def resolve_entity_values(
@@ -240,8 +228,7 @@ def resolve_entity_values(
     """Resolve exact matches, unique short names, and ambiguous short names in text."""
     if catalog is None or not catalog.entity_values or not text:
         return EntityGrounding()
-    exact_matches = _exact_span_matches(catalog, text)
-    exact_spans = [span for span, _, _ in exact_matches]
+    exact_matches, exact_spans = _exact_span_matches(catalog, text)
     short_aliases = _short_name_spans(catalog, text, exact_spans)
     if not short_aliases:
         return EntityGrounding(
@@ -278,6 +265,7 @@ def resolve_entity_values(
                     alias=alias,
                     columns=cols,
                     candidates=vals[:_MAX_AMBIGUOUS_CANDIDATES],
+                    total_count=len(vals),
                 )
             )
         if len(short_matches) + len(ambiguous) >= MAX_MATCHES:
@@ -326,11 +314,19 @@ def planner_entity_instruction(grounding: EntityGrounding | None) -> str:
             f"唯一对应 {short.column} = {json.dumps(short.value, ensure_ascii=False)}"
         )
     for amb in grounding.ambiguous:
-        lines.append(
-            f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
-            f"匹配多个候选（{', '.join(amb.columns)}）："
-            f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
-        )
+        total = amb.total_count or len(amb.candidates)
+        if total > len(amb.candidates):
+            lines.append(
+                f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
+                f"匹配 {total} 个候选（前 {len(amb.candidates)} 个，{', '.join(amb.columns)}）："
+                f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
+            )
+        else:
+            lines.append(
+                f"- 简称 {json.dumps(amb.alias, ensure_ascii=False)} -> "
+                f"匹配多个候选（{', '.join(amb.columns)}）："
+                f"{json.dumps(list(amb.candidates), ensure_ascii=False)}"
+            )
     rules: list[str] = []
     if grounding.exact:
         rules.append(

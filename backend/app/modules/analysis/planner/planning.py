@@ -349,7 +349,9 @@ _SECTIONS = {
 }
 
 
-_AGGREGATE_ALL_HINT = re.compile(r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个")
+_AGGREGATE_ALL_HINT = re.compile(
+    r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个|合计|汇总|总计|都|两家|多家|几类"
+)
 _SLOT_BY_COLUMN: dict[str, ClarificationSlot] = {
     "customers.name": "customer",
     "customers.customer_code": "customer",
@@ -367,6 +369,31 @@ def _strip_entity_suffix(entity: str) -> str:
     return stripped
 
 
+def _collapse_split_entities(entities: list[str], full_names: set[str]) -> list[str]:
+    """Merge adjacent split fragments only when joining them equals a grounded full name."""
+    result: list[str] = []
+    index = 0
+    while index < len(entities):
+        merged: str | None = None
+        end = index + 1
+        for stop in range(len(entities), index + 1, -1):
+            raw_joined = "".join(entities[index:stop])
+            if raw_joined in full_names:
+                merged, end = raw_joined, stop
+                break
+            stripped_joined = "".join(
+                _strip_entity_suffix(part) for part in entities[index:stop]
+            )
+            if stripped_joined in full_names:
+                merged, end = stripped_joined, stop
+                break
+        chosen = merged if merged is not None else entities[index]
+        if chosen not in result:
+            result.append(chosen)
+        index = end
+    return result
+
+
 def ground_plan_entities(
     question: str,
     decision: PlannerDecision,
@@ -382,10 +409,17 @@ def ground_plan_entities(
             if col in _SLOT_BY_COLUMN:
                 slot = _SLOT_BY_COLUMN[col]
                 break
-        ask = (
-            f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
-            "请问您具体要分析哪一个？"
-        )[:300]
+        total = amb.total_count or len(amb.candidates)
+        if total > len(amb.candidates):
+            ask = (
+                f"您提到的“{amb.alias}”对应 {total} 个对象"
+                f"（如{'、'.join(amb.candidates)}等），请问您具体要分析哪一个？"
+            )[:300]
+        else:
+            ask = (
+                f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
+                "请问您具体要分析哪一个？"
+            )[:300]
         return type(decision)(
             action="needs_clarification",
             route=None,
@@ -402,45 +436,24 @@ def ground_plan_entities(
             requested_output_mode=decision.requested_output_mode,
         )
 
-    updates: dict[str, object] = {}
-    resolved = decision.resolved_question
-    if resolved and grounding.short_matches:
-        for short in grounding.short_matches:
-            if short.alias in resolved and short.value not in resolved:
-                resolved = resolved.replace(short.alias, short.value)
-        if resolved != decision.resolved_question:
-            updates["resolved_question"] = resolved[:1000]
-
     scope = decision.evaluation_scope
-    if scope is not None:
-        short_map = {short.alias: short.value for short in grounding.short_matches}
-        independent = {val for _, val in grounding.exact} | set(short_map.values())
-        full_names = sorted(independent, key=len, reverse=True)
-        grounded_entities: list[str] = []
-        for raw_entity in scope.entities:
-            entity = short_map.get(raw_entity.strip(), raw_entity.strip())
-            if not entity:
-                continue
-            base = _strip_entity_suffix(entity)
-            if len(base) >= 2 and entity not in independent and base not in independent:
-                parent = next(
-                    (full for full in full_names if entity in full or base in full),
-                    None,
-                )
-                if parent is not None:
-                    entity = parent
-            if entity not in grounded_entities:
-                grounded_entities.append(entity)
-        if not grounded_entities and grounding.short_matches:
-            grounded_entities = list(
-                dict.fromkeys(short.value for short in grounding.short_matches)
-            )
-        if grounded_entities[:8] != scope.entities:
-            updates["evaluation_scope"] = scope.model_copy(
-                update={"entities": grounded_entities[:8]}
-            )
-
-    return decision.model_copy(update=updates) if updates else decision
+    if scope is None:
+        return decision
+    short_map = {short.alias: short.value for short in grounding.short_matches}
+    full_names = {val for _, val in grounding.exact} | set(short_map.values())
+    mapped = [
+        short_map.get(raw_entity.strip(), raw_entity.strip())
+        for raw_entity in scope.entities
+        if raw_entity.strip()
+    ]
+    grounded_entities = _collapse_split_entities(mapped, full_names)[:8]
+    if grounded_entities == scope.entities:
+        return decision
+    return decision.model_copy(
+        update={
+            "evaluation_scope": scope.model_copy(update={"entities": grounded_entities})
+        }
+    )
 
 
 def finalize_decision(

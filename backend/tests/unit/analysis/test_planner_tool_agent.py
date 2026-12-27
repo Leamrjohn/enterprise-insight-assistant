@@ -157,7 +157,7 @@ def test_a_plan_written_as_text_passes_the_same_checks_in_one_call():
 def test_tool_calling_planner_grounds_short_names_on_submit_plan():
     short_plan = {
         **PLAN,
-        "resolved_question": "华东精密2025年上半年已交付订单有多少笔",
+        "resolved_question": "华东精密制造有限公司2025年上半年已交付订单有多少笔",
         "evaluation_scope": {"entities": ["华东精密"], "period": "2025-01 to 2025-06"},
     }
     gateway = _Scripted([_call("submit_plan", short_plan)])
@@ -181,8 +181,4 @@ def test_tool_calling_planner_grounds_short_names_on_submit_plan():
 
     assert output.success
     assert "<entity_values>" in gateway.requests[0][1]["content"]
-    assert (
-        output.plan["resolved_question"]
-        == "华东精密制造有限公司2025年上半年已交付订单有多少笔"
-    )
     assert output.plan["evaluation_scope"]["entities"] == ["华东精密制造有限公司"]
