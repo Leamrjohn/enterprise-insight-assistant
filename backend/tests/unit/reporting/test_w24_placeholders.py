@@ -237,9 +237,10 @@ def _attach(**cause):
     )
     item = {
         "ref": "H1",
-        "statement": "渠道费用上调",
+        "statement": "可能与渠道费用上调有关",
         "reasoning": "两者同期",
         "fact_ids": ["fact-1"],
+        "citation_chunk_ids": [7],
         **cause,
     }
     draft = InferenceDraft.model_validate_json(json.dumps({"hypotheses": [item]}))
@@ -247,14 +248,14 @@ def _attach(**cause):
 
 
 def test_a_cause_points_only_at_the_facts_it_cites():
-    [cause] = _attach(statement="占比为{{fact-1.3}}，或与渠道有关")
-    assert cause.statement == "占比为35%，或与渠道有关"
+    [cause] = _attach(statement="占比为{{fact-1.3}}，可能与渠道有关")
+    assert cause.statement == "占比为35%，可能与渠道有关"
     assert _attach(statement="销售额为{{fact-2.1}}") == []
     assert _attach(statement="销售额为1280000") == []  # written, not pointed at
-    assert _attach(statement="2025年3月偏高", reasoning="同期")
+    assert _attach(statement="2025年3月可能偏高", reasoning="同期")
 
 
 def test_a_cause_copies_the_passage_it_cites():
-    assert _attach(statement="费用上调三成", citation_chunk_ids=[7])
+    assert _attach(statement="费用可能上调三成")
     assert not _attach(statement="费用上调三成")
-    assert not _attach(statement="费用上调四成", citation_chunk_ids=[7])
+    assert not _attach(statement="费用可能上调四成")

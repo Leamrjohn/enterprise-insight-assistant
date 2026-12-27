@@ -36,6 +36,7 @@ from app.modules.reporting.inference import (
     add_inferences,
     attach_inferences,
     inferences_for_review,
+    lacks_an_asked_month,
 )
 from app.modules.reporting.numeric_validation import validate_numbers
 from app.modules.reporting.object_check import misplaced_figures
@@ -415,7 +416,6 @@ def _with_inferences(output: AgentOutput, proposed: FinalAnalysisReport) -> Agen
             InferenceReview.model_validate(item)
             for item in review.get("inference_reviews") or []
         ],
-        documents_contradicted=review.get("hypothesis_verdict") == "contradicted",
     )
     # Their references and numbers were checked one by one against what each cites
     # (attach_inferences); the text before them passed the checks above.
@@ -493,6 +493,7 @@ class ReviewerAgent(Agent):
             or plan.get("analysis_depth") != "diagnostic"
             or _is_document_question(plan)
             or not report.confirmed_facts
+            or lacks_an_asked_month(input.question, report.confirmed_facts)
             or _unsupported_claim_reason(input.context.get("data_result") or {})
             # This call, the review and its one repair; tokens at the p90 per call
             # (TOKENS_PER_CALL in model_governance).  The review matters more.
@@ -530,7 +531,7 @@ class ReviewerAgent(Agent):
             )
             return None
         proposed = attach_inferences(report, draft, figures)
-        return proposed if proposed.hypotheses else None
+        return proposed if proposed.hypotheses or proposed.recommendations else None
 
     def _review(
         self,

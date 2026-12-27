@@ -33,6 +33,7 @@ _MONTH = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _LIKE_A_DATE = re.compile(r"\d{4}\D?\d{2}")
 _CENT = Decimal("0.01")
+NO_RECORDS = "没有符合条件的记录"
 
 
 def derive_statements(
@@ -83,7 +84,7 @@ def derive_statements(
         missing = [month for month in covered if month not in months]
         if missing:
             listed = "、".join(missing[:12]) + (" 等月份" if missing[12:] else "")
-            absent = f"{listed} 没有符合条件的记录（也可能是数据还没录入）"
+            absent = f"{listed} {NO_RECORDS}（也可能是数据还没录入）"
             return [f"查询范围内，{absent}，所以不计算月份之间的变化。"]
     if len(rows) < 2:
         return []

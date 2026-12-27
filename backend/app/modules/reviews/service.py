@@ -44,7 +44,7 @@ def human_review_reason(
 ) -> str | None:
     """P0.5 review policy; code decides, never the Reviewer model.
 
-    off: never. strict: any hypothesis or formal report. auto (default, and any
+    off: never. strict: any hypothesis, direction or formal report. auto (default, and any
     unknown value): only a formal report built on data marked as suspected.
     A hypothesis alone no longer waits for review; it is published labelled
     "待核验" with its support level.
@@ -55,7 +55,9 @@ def human_review_reason(
     if review_policy == "off":
         return None
     if review_policy == "strict" and (
-        bool(report.hypotheses) or render_mode == "report"
+        bool(report.hypotheses)
+        or any(item.kind == "direction" for item in report.recommendations)
+        or render_mode == "report"
     ):
         return "review_policy_strict"
     if suspected_data_present and render_mode == "report":

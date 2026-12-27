@@ -297,12 +297,6 @@ class FinalAnalysisReport(BaseModel):
             for qualification in finding.qualifications:
                 if not set(qualification.citation_chunk_ids).issubset(citation_ids):
                     raise ValueError("文档限定语必须关联已有文档引用")
-        if not self.hypotheses and any(
-            item.kind == "direction" for item in self.recommendations
-        ):
-            # Strict review holds a report for its hypotheses, so a direction
-            # never travels without one.
-            raise ValueError("待验证方向必须和推断一起出现")
         for recommendation in self.recommendations:
             if not set(recommendation.basis_fact_ids).issubset(fact_ids):
                 raise ValueError("建议关联了不存在的事实")

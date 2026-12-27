@@ -11,7 +11,12 @@ from app.modules.analysis.planner import planning
 from app.modules.reporting import semantic_review_service
 from app.modules.workflow.orchestration import graph
 from app.modules.workflow.orchestration.nodes import planner, reviewer
-from tests.unit.reporting.test_w23_inference_writer import BOTH_FINE, DATA, _draft
+from tests.unit.reporting.test_w23_inference_writer import (
+    BOTH_FINE,
+    DATA,
+    UNCITED,
+    _draft,
+)
 from tests.unit.workflow.test_worker_terminal_result import (
     FakeDb,
     FakeTaskRecord,
@@ -138,16 +143,16 @@ SUPPORTED = {
 }
 
 
-def test_a_why_question_gets_its_causes_and_a_report(monkeypatch, switch) -> None:
+def test_a_why_question_gets_what_to_check_and_a_report(monkeypatch, switch) -> None:
     switch(True, inference=True)
-    saved, gateway = _run(monkeypatch, _plan(), _plan(), _draft(), BOTH_FINE)
+    saved, gateway = _run(monkeypatch, _plan(), _plan(), _draft([UNCITED]), BOTH_FINE)
     assert (saved["render_mode"], saved["render_reason"]) == (
         "report",
         "auto_diagnostic",
     )
-    assert [h["hypothesis_id"] for h in saved["report"]["hypotheses"]] == [
-        "inference-1"
-    ]
+    # Only figures were read, so nothing says why: no cause, only what to check.
+    assert saved["report"]["hypotheses"] == []
+    assert [r["kind"] for r in saved["report"]["recommendations"]] == ["direction"]
     # The plan review reads the same plan as with the switch off.
     proposed = json.loads(gateway.prompts[1])["proposed_plan"]
     assert proposed["analysis_depth"] == "point"

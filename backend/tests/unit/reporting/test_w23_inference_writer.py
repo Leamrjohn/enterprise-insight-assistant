@@ -10,8 +10,13 @@ from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import AgentInput
 from app.modules.reporting import reviewer_agent
 from app.modules.reporting.composer import compose_report
-from app.modules.reporting.inference import InferenceDraft, attach_inferences
+from app.modules.reporting.inference import (
+    InferenceDraft,
+    attach_inferences,
+    lacks_an_asked_month,
+)
 from app.modules.reporting.reviewer_agent import ReviewerAgent
+from app.modules.reporting.schemas import ConfirmedFact
 from app.modules.reporting.semantic_review_service import SemanticReviewService
 from app.modules.reporting.validation import validate_report
 from app.modules.reviews.service import human_review_reason
@@ -38,9 +43,10 @@ KNOWLEDGE = {
 SILENT = {"status": "insufficient_evidence", "answer": "", "evidences": []}
 CAUSE = {
     "ref": "H1",
-    "statement": "华东对少数客户依赖较高",
+    "statement": "华东可能对少数客户依赖较高",
     "reasoning": "华东销售额 300.5 明显高于其他区域",
     "fact_ids": ["fact-1"],
+    "citation_chunk_ids": [42],
 }
 DIRECTION = {
     "action": "核对华东大客户的采购变化",
@@ -85,8 +91,8 @@ class _Gateway:
 def _run(
     *responses,
     enabled=True,
-    route="data_only",
-    knowledge=None,
+    route="hybrid",
+    knowledge=KNOWLEDGE,
     depth="diagnostic",
     data=DATA,
 ):
@@ -103,7 +109,7 @@ def _run(
                 "inference_writer_enabled": enabled,
                 "plan": {"route": route, "analysis_depth": depth},
                 "data_result": data,
-                "knowledge_result": knowledge or {},
+                "knowledge_result": knowledge,
             },
         )
     )
@@ -120,19 +126,14 @@ def test_a_reviewed_cause_and_its_direction_are_published():
     [cause] = run.report.hypotheses
     assert (cause.hypothesis_id, cause.basis, cause.unverified) == (
         "inference-1",
-        "data",
+        "data_document",
         False,
     )
-    # The review said high; figures alone never carry a cause that far.
-    assert cause.support_level == "medium"
     [direction] = run.report.recommendations
     assert direction.kind == "direction"
     assert direction.basis_hypothesis_ids == ["inference-1"]
     assert run.report.complete
-    assert (
-        "可能原因（待核验，支持度：中，仅依据数据）：华东对少数客户依赖" in run.answer
-    )
-    assert "文档" not in run.report.executive_summary
+    assert "可能原因（待核验，支持度：高）：华东可能对少数客户依赖" in run.answer
     # A direction is only in the structured report.
     assert DIRECTION["action"] not in run.answer + run.report.executive_summary
     # Strict review still holds a report with causes.
@@ -149,7 +150,7 @@ def test_a_reviewed_cause_and_its_direction_are_published():
 
 def test_a_cause_that_cites_a_passage_may_be_well_supported():
     run = _run(
-        _draft([{**CAUSE, "citation_chunk_ids": [42]}]),
+        _draft(),
         _review(_judge("inference-1"), hypothesis_verdict="supported"),
         route="hybrid",
         knowledge=KNOWLEDGE,
@@ -169,6 +170,52 @@ def test_the_flag_off_changes_no_call_and_no_answer():
     # And a question that asks for no cause is the same with the flag on.
     point = _run(plain, depth="point")
     assert [call[0] for call in point.calls] == [system]
+
+
+@pytest.mark.parametrize(("start", "calls"), [("2025-05-01", 2), ("2025-04-01", 1)])
+def test_nothing_is_written_when_a_month_in_the_range_has_no_records(start, calls):
+    # #444: asked about June against April, the model explained a fall from May.
+    data = {
+        "status": "ready",
+        "evidence": [
+            {
+                "sql": "SELECT to_char(r.return_date, 'YYYY-MM') AS month,"
+                " SUM(r.refund_amount) AS refund FROM returns r"
+                f" WHERE r.return_date >= '{start}' AND r.return_date < '2025-07-01'"
+                " GROUP BY 1",
+                "columns": ["月份", "退款金额"],
+                "rows": [["2025-05", 65901], ["2025-06", 13563]],
+            }
+        ],
+    }
+    responses = [_draft(directions=[]), _review(_judge("inference-1"))][-calls:]
+    run = _run(*responses, data=data)
+    assert len(run.calls) == calls
+    assert run.report.recommendations == []
+
+
+@pytest.mark.parametrize(
+    ("question", "statements", "lacks"),
+    [
+        # The SQL was too complex for code to see which months it covers.
+        ("2025年6月和4月相比", ["月份为2025年6月，退款金额为135.00"], True),
+        ("2025年6月和4月相比", ["月份为2025-05", "月份为2025-06"], True),
+        ("2025年6月和4月相比", ["2025年4月为0", "2025-06-01为135"], False),
+        ("2025年12月比11月", ["月份为2025-11", "月份为2025-12"], False),
+        ("2025年上半年各月", ["月份为2025-01"], False),
+        # No month named, or only something that looks like one.
+        ("2025年8月为什么下降", ["华东区销售额为1847604.72"], False),
+        ("2025年8月为什么下降", ["单号为2025-0812"], False),
+    ],
+)
+def test_a_month_asked_about_but_not_in_the_results(question, statements, lacks):
+    facts = [
+        ConfirmedFact(
+            fact_id=f"fact-{index}", statement=text, data_evidence_ids=["data-1"]
+        )
+        for index, text in enumerate(statements, start=1)
+    ]
+    assert lacks_an_asked_month(question, facts) is lacks
 
 
 def test_the_review_sees_the_report_without_what_was_proposed():
@@ -239,7 +286,9 @@ def test_a_bad_cause_goes_alone_and_takes_its_direction(bad):
     ],
 )
 def test_a_bad_direction_costs_only_itself(bad):
-    report = compose_report(data_result=DATA, knowledge_result={}, route="data_only")
+    report = compose_report(
+        data_result=DATA, knowledge_result=KNOWLEDGE, route="hybrid"
+    )
     left = attach_inferences(
         report, InferenceDraft(**_draft(directions=[{**DIRECTION, **bad}, DIRECTION]))
     )
@@ -251,7 +300,9 @@ def test_a_bad_direction_costs_only_itself(bad):
     ["把各区域口径统一成含税后再比较", "比较各部分之间的单一元素成本"],
 )
 def test_a_direction_may_use_words_that_only_look_like_amounts(action):
-    report = compose_report(data_result=DATA, knowledge_result={}, route="data_only")
+    report = compose_report(
+        data_result=DATA, knowledge_result=KNOWLEDGE, route="hybrid"
+    )
     left = attach_inferences(
         report, InferenceDraft(**_draft(directions=[{**DIRECTION, "action": action}]))
     )
@@ -259,12 +310,12 @@ def test_a_direction_may_use_words_that_only_look_like_amounts(action):
 
 
 def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
-    second = {**CAUSE, "ref": "H2", "statement": "华东客户更多"}
+    second = {**CAUSE, "ref": "H2", "statement": "华东客户可能更多"}
     run = _run(
         _draft([CAUSE, second], [DIRECTION, {**DIRECTION, "basis": ["H2"]}]),
         _review(
             _judge("inference-1", "contradicted"),
-            _judge("inference-2", "weak"),
+            _judge("inference-2", level="medium"),
             _judge("direction-1"),
             _judge("direction-2"),
         ),
@@ -278,7 +329,8 @@ def test_a_contradicted_cause_goes_with_what_rests_on_it_and_the_data_stays():
     assert run.report.complete
 
 
-@pytest.mark.parametrize("verdict", ["irrelevant", "contradicted"])
+# "weak": other causes explain it as well, so it is still a guess (#290).
+@pytest.mark.parametrize("verdict", ["weak", "irrelevant", "contradicted"])
 def test_a_refused_cause_is_dropped_without_a_word(verdict):
     run = _run(_draft(), _review(_judge("inference-1", verdict)))
     without = _run(_review(), enabled=False)
@@ -295,15 +347,16 @@ def test_a_refused_cause_is_dropped_without_a_word(verdict):
         _review({"id": "inference-1", "verdict": "partly"}, "x"),
     ],
 )
-def test_a_cause_nobody_judged_stays_marked_and_directions_go(second):
+def test_what_nobody_judged_is_dropped_without_a_word(second):
+    # Only the review can tell whether the passage states the cause.
     run = _run(_draft(), second)
-    [cause] = run.report.hypotheses
-    assert (cause.unverified, cause.support_level) == (True, "low")
+    # A review that failed leaves the document's own cause, marked so, as before.
+    assert not any(
+        item.hypothesis_id.startswith("inference-") for item in run.report.hypotheses
+    )
     assert run.report.recommendations == []
-    assert not run.report.complete
-    codes = [item.code for item in run.report.limitations]
-    assert codes.count("hypothesis_unverified") == 1
-    assert "可能原因（未核验，仅依据数据）：" in run.answer
+    assert CAUSE["statement"] not in run.answer
+    assert run.report.confirmed_facts and "300.5" in run.answer
 
 
 def test_a_spent_budget_still_stops_a_task_with_the_flag_off():
@@ -317,11 +370,55 @@ def test_the_writer_waits_when_the_budget_only_covers_the_review(monkeypatch):
     assert len(run.calls) == 1 and run.report.hypotheses == []
 
 
-def test_silent_documents_still_leave_a_cause_from_the_figures():
-    run = _run(_draft(), BOTH_FINE, route="hybrid", knowledge=SILENT)
+UNCITED = {**CAUSE, "citation_chunk_ids": []}
+
+
+@pytest.mark.parametrize(
+    "guess",
+    [UNCITED, {**CAUSE, "statement": "对少数客户依赖较高造成华东销售额变化"}],
+)
+def test_a_guess_is_not_published_and_what_to_check_about_it_is(guess):
+    # #290: no passage behind it, or written as if it were proven.
+    run = _run(_draft([guess]), _review(_judge("direction-1")))
+    assert run.report.hypotheses == []
+    [direction] = run.report.recommendations
+    assert direction.basis_fact_ids == ["fact-1"]
+    assert direction.basis_hypothesis_ids == []
+    assert guess["statement"] not in run.answer + str(run.report)
+    # The review never saw the guess either.
+    assert [item["id"] for item in run.calls[1][1]["inferences"]] == ["direction-1"]
+
+
+def test_silent_documents_leave_only_what_to_check():
+    run = _run(_draft([UNCITED]), _review(_judge("direction-1")), knowledge=SILENT)
     assert "无法根据现有文档说明原因" in run.answer
-    assert "仅依据数据）：" in run.answer
-    assert len(run.report.hypotheses) == 1
+    assert run.report.hypotheses == [] and len(run.report.recommendations) == 1
+
+
+def test_figures_alone_leave_only_what_to_check_and_the_summary_says_so():
+    run = _run(
+        _draft([UNCITED]),
+        _review(_judge("direction-1")),
+        route="data_only",
+        knowledge={},
+    )
+    assert run.report.complete and len(run.report.recommendations) == 1
+    assert "原因还没有资料依据，已列出待验证方向" in run.report.executive_summary
+
+
+@pytest.mark.parametrize(
+    "reviews",
+    [[], [_judge("direction-1", "irrelevant")], [_judge("direction-1", "weak")]],
+)
+def test_a_direction_alone_needs_the_review_to_find_it_relevant(reviews):
+    run = _run(_draft([UNCITED]), _review(*reviews))
+    without = _run(_review(), enabled=False)
+    assert (run.answer, run.report) == (without.answer, without.report)
+
+
+def test_no_direction_alone_stays_when_its_passages_are_no_longer_cited():
+    run = _run(_draft([UNCITED]), _review(_judge("direction-1"), verdict="partial"))
+    assert run.report.document_citations == [] == run.report.recommendations
 
 
 def test_no_cause_stays_when_the_report_stops_citing_what_the_writer_read():
@@ -337,14 +434,11 @@ def test_no_cause_stays_when_the_report_stops_citing_what_the_writer_read():
     assert run.report.hypotheses == [] and CAUSE["statement"] not in run.answer
 
 
-def test_an_unreviewed_document_cause_and_a_written_one_share_one_limitation():
+def test_an_unreviewed_document_cause_stays_marked_and_a_written_one_goes():
     run = _run(
         _draft(), PermanentModelError("down"), route="hybrid", knowledge=KNOWLEDGE
     )
-    assert [item.hypothesis_id for item in run.report.hypotheses] == [
-        "hypothesis-1",
-        "inference-1",
-    ]
+    assert [item.hypothesis_id for item in run.report.hypotheses] == ["hypothesis-1"]
     codes = [item.code for item in run.report.limitations]
     assert codes.count("hypothesis_unverified") == 1
 
@@ -359,20 +453,19 @@ def test_a_chinese_amount_may_repeat_what_its_passage_says():
     report = compose_report(
         data_result=DATA, knowledge_result=knowledge, route="hybrid"
     )
-    cause = {**CAUSE, "reasoning": "重点客户约占三成", "citation_chunk_ids": [42]}
+    cause = {**CAUSE, "reasoning": "重点客户约占三成"}
     assert attach_inferences(report, InferenceDraft(hypotheses=[cause])).hypotheses
 
 
 def test_a_cause_from_refuted_documents_does_not_come_back_unjudged():
-    cited = {**CAUSE, "citation_chunk_ids": [42]}
     run = _run(
-        _draft([cited, {**CAUSE, "ref": "H2"}]),
+        _draft(),
         _review(hypothesis_verdict="contradicted", contradicted_answer_refs=["A2"]),
         route="hybrid",
         knowledge={**KNOWLEDGE, "answer": "合同已到期。销售额因此上升。"},
     )
     assert run.report.document_citations
-    assert [item.basis for item in run.report.hypotheses] == ["data"]
+    assert run.report.hypotheses == []
 
 
 @pytest.mark.parametrize("mode", ["off", "shadow", "enforce"])
