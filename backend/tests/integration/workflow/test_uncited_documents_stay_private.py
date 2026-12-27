@@ -525,6 +525,32 @@ def test_a_cause_written_from_the_whole_answer_stays_closed(
     assert not world.readable(task, world.colleague)
 
 
+def test_a_partial_mixed_review_that_keeps_citations_still_hides_uncited_secrets(
+    world, documents
+):
+    shared, secret = documents
+    task = world.save(
+        _answer(shared),
+        review={
+            **_review("partial"),
+            "supported_document_chunk_ids": [shared["chunk_id"]],
+        },
+        scope=[shared, secret],
+        reads=[world.searched(shared, secret)],
+        policy="off",
+        data=FACTS,
+        kind="cause",
+    )
+    report = task.result_data["report"]
+    assert [item["chunk_id"] for item in report["document_citations"]] == [
+        shared["chunk_id"]
+    ]
+    assert SECRET in str(report)
+
+    assert world.readable(task, world.asker)
+    assert not world.readable(task, world.colleague)
+
+
 def test_a_report_drawn_from_an_older_report_keeps_its_limits(world, documents):
     shared, secret = documents
     old = world.save(

@@ -63,6 +63,9 @@ def test_the_data_side_still_answers(reviewer):
     report = FinalAnalysisReport.model_validate(result.evidence[0]["report"])
     assert report.confirmed_facts
     assert not report.complete and report.limitations
+    if reviewer is _partial:
+        # N4: _hybrid_knowledge_result has no support_checked, so partial keeps dropping it.
+        assert not report.document_findings and not report.document_citations
 
 
 def test_a_document_question_is_answered_as_partial_when_review_is_off():
