@@ -30,7 +30,11 @@ def test_the_switch_is_off_by_default() -> None:
 
 def test_each_segment_adds_the_original_budget_once() -> None:
     original = configured_model_budget(
-        Settings(), state_extract=True, summary=True, unfinished_explanation=True
+        Settings(),
+        state_extract=True,
+        summary=True,
+        unfinished_explanation=True,
+        content_check=True,
     )
     task = SimpleNamespace(
         id=1,
@@ -63,6 +67,8 @@ def test_each_segment_adds_the_original_budget_once() -> None:
             "summary_max_calls",
             "unfinished_explanation_max_calls",
             "unfinished_explanation_max_tokens",
+            "content_check_max_calls",
+            "content_check_max_tokens",
         ):
             assert budget[key] == original[key], key
         assert task.tool_budget_snapshot == {

@@ -18,6 +18,7 @@ from app.core.settings import MAX_LLM_TIMEOUT_SECONDS, get_settings
 from app.db.clock import database_now
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.context.manifest import ContextManifest
+from app.modules.runtime.context.policies.content_check import CONTENT_CHECK
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_NODE
 from app.modules.runtime.context.policies.state_extract import STATE_EXTRACT
 from app.modules.runtime.context.policies.summary import SUMMARY
@@ -60,6 +61,7 @@ OWN_ALLOWANCES = {
         "unfinished_explanation_max_calls",
         "unfinished explanation budget",
     ),
+    CONTENT_CHECK.node: ("content_check_max_calls", "content check budget"),
 }
 
 # W4-4 (#325): nodes whose tokens also come from a dedicated pool outside
@@ -69,6 +71,10 @@ OWN_TOKEN_ALLOWANCES = {
     UNFINISHED_EXPLANATION.node: (
         "unfinished_explanation_max_tokens",
         "unfinished explanation token budget",
+    ),
+    CONTENT_CHECK.node: (
+        "content_check_max_tokens",
+        "content check token budget",
     ),
 }
 

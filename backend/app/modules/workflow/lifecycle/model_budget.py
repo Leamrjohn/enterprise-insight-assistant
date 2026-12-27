@@ -3,6 +3,10 @@
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+from app.modules.runtime.context.policies.content_check import (
+    CONTENT_CHECK,
+    CONTENT_CHECK_MAX_CALLS,
+)
 from app.modules.runtime.context.policies.review import SEMANTIC_REVIEW_MAX_CALLS
 from app.modules.runtime.context.policies.state_extract import (
     STATE_EXTRACT,
@@ -24,6 +28,7 @@ def configured_model_budget(
     state_extract: bool = False,
     summary: bool = False,
     unfinished_explanation: bool = False,
+    content_check: bool = False,
 ) -> dict[str, int | str]:
     """Build the JSON-safe budget copied into every newly created task.
 
@@ -66,5 +71,11 @@ def configured_model_budget(
         budget["unfinished_explanation_max_tokens"] = (
             UNFINISHED_EXPLANATION_MAX_CALLS
             * (UNFINISHED_EXPLANATION.budget_tokens + settings.llm_max_output_tokens)
+        )
+    if content_check:
+        # Post-task content check keeps dedicated call and token pools.
+        budget["content_check_max_calls"] = CONTENT_CHECK_MAX_CALLS
+        budget["content_check_max_tokens"] = CONTENT_CHECK_MAX_CALLS * (
+            CONTENT_CHECK.budget_tokens + settings.llm_max_output_tokens
         )
     return budget

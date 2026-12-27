@@ -565,3 +565,71 @@ def test_main_heldout_runs_two_passes_compares_and_preserves_pass1_results(
     payload2 = json.loads(capsys.readouterr().out)
     assert Path(payload2["result_files"][0]).parent != pass1_path.parent
     assert pass1_path.is_file()
+
+
+def test_development_split_never_emits_heldout_pass(tmp_path, capsys) -> None:
+    exit_code = main(
+        [
+            "--mode",
+            "local",
+            "--split",
+            "development",
+            "--results-dir",
+            str(tmp_path / "dev_results"),
+            "--cassette-dir",
+            str(tmp_path / "dev_cassettes"),
+        ]
+    )
+    assert exit_code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert "heldout_pass" not in payload["summary"]
+    assert payload["summary"]["normal_total"] == 160
+
+
+def test_stopped_mid_pass_saves_partial_item_results(tmp_path, monkeypatch) -> None:
+    class _FailOnThirdGateway(ModelGateway):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def chat(
+            self,
+            prompt: str,
+            system_prompt: str | None = None,
+            *,
+            json_mode: bool = False,
+        ) -> str:
+            self.calls += 1
+            if self.calls >= 3:
+                raise RetryableModelError("provider down")
+            return '{"results":[{"id":1,"labels":[]}]}'
+
+        def count_tokens(self, text: str) -> int:
+            return count_tokens(text)
+
+    monkeypatch.setattr(
+        "scripts.evaluation.run_content_check_evaluation.LocalSimContentCheckGateway",
+        _FailOnThirdGateway,
+    )
+    results_dir = tmp_path / "partial_results"
+    exit_code = main(
+        [
+            "--mode",
+            "local",
+            "--split",
+            "heldout",
+            "--max-consecutive-failures",
+            "2",
+            "--results-dir",
+            str(results_dir),
+            "--cassette-dir",
+            str(tmp_path / "partial_cassettes"),
+        ]
+    )
+    assert exit_code == 2
+    saved_files = list(results_dir.rglob("heldout_pass_1.json"))
+    assert len(saved_files) == 1
+    doc = json.loads(saved_files[0].read_text(encoding="utf-8"))
+    assert doc["stopped_early"] is True
+    assert "2 consecutive failures" in doc["stop_reason"]
+    assert len(doc["item_rows"]) == 4
+    assert doc["summary"]["calls"] == 4

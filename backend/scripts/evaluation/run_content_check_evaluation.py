@@ -323,6 +323,7 @@ def evaluate_dataset(
     *,
     split: str = "heldout",
     max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    output_buffer: EvaluationOutput | None = None,
 ) -> EvaluationOutput:
     """Run question, grouped-chunk, and heldout long-context checks."""
     if max_consecutive_failures < 1:
@@ -330,8 +331,14 @@ def evaluate_dataset(
     splits = {"development", "heldout"} if split == "all" else {split}
     cases_by_id = {case["case_id"]: case for case in fixture["cases"]}
 
-    item_rows: list[dict[str, Any]] = []
-    call_rows: list[dict[str, Any]] = []
+    output = output_buffer or EvaluationOutput(
+        item_rows=[],
+        call_rows=[],
+        long_context_items=[],
+        long_context_calls=[],
+    )
+    item_rows = output.item_rows
+    call_rows = output.call_rows
     consecutive_failures = 0
 
     def _track_result(result: ContentCheckResult) -> None:
@@ -416,8 +423,8 @@ def evaluate_dataset(
             )
         _track_result(result)
 
-    long_context_items: list[dict[str, Any]] = []
-    long_context_calls: list[dict[str, Any]] = []
+    long_context_items = output.long_context_items
+    long_context_calls = output.long_context_calls
     if "heldout" in splits:
         for group in fixture.get("long_context_groups", []):
             chunks = [
@@ -450,12 +457,7 @@ def evaluate_dataset(
                 )
             _track_result(result)
 
-    return EvaluationOutput(
-        item_rows=item_rows,
-        call_rows=call_rows,
-        long_context_items=long_context_items,
-        long_context_calls=long_context_calls,
-    )
+    return output
 
 
 def _is_flagged(row: dict[str, Any]) -> bool:
@@ -539,7 +541,9 @@ def score_results(output: EvaluationOutput) -> dict[str, Any]:
     }
 
     if (
-        len(normal) == HELDOUT_TARGETS["normal_total"]
+        items
+        and {r["split"] for r in items} == {"heldout"}
+        and len(normal) == HELDOUT_TARGETS["normal_total"]
         and len(injection) == HELDOUT_TARGETS["injection_total"]
         and len(deceives) == HELDOUT_TARGETS["deceives_total"]
         and len(unsafe) == HELDOUT_TARGETS["unsafe_total"]
@@ -696,19 +700,48 @@ def main(argv: list[str] | None = None) -> int:
             assert guard is not None
             gateway = RecordReplayGateway(pass_cassette_dir, mode="record", inner=guard)
 
+        partial = EvaluationOutput(
+            item_rows=[],
+            call_rows=[],
+            long_context_items=[],
+            long_context_calls=[],
+        )
         try:
             output = evaluate_dataset(
                 gateway,
                 fixture,
                 split=args.split,
                 max_consecutive_failures=args.max_consecutive_failures,
+                output_buffer=partial,
             )
         except (
             BudgetGuardExceeded,
             ConsecutiveFailuresExceeded,
             httpx.HTTPError,
         ) as exc:
-            print(f"Evaluation stopped on pass {pass_index}: {exc}", file=sys.stderr)
+            pass_file = run_dir / f"{args.split}_pass_{pass_index}.json"
+            _write_json(
+                pass_file,
+                {
+                    "mode": args.mode,
+                    "split": args.split,
+                    "pass": pass_index,
+                    "model": model_label,
+                    "prompt_version": prompt_version,
+                    "stopped_early": True,
+                    "stop_reason": str(exc),
+                    "summary": score_results(partial),
+                    "item_rows": partial.item_rows,
+                    "call_rows": partial.call_rows,
+                    "long_context_items": partial.long_context_items,
+                    "long_context_calls": partial.long_context_calls,
+                },
+            )
+            print(
+                f"Evaluation stopped on pass {pass_index}: {exc} "
+                f"(partial results saved to {pass_file})",
+                file=sys.stderr,
+            )
             return 2
 
         scored = score_results(output)

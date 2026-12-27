@@ -11,6 +11,7 @@ from app.core import tracing
 from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
 from app.modules.organizations.models import CompanyMember
+from app.modules.runtime.content_check import dedupe_chunk_ids
 from app.modules.runtime.model_governance import (
     ExecutionLeaseLost,
     ModelBudgetExceeded,
@@ -103,6 +104,25 @@ def call_service(
         repairable=reply.repairable,
         model_feedback=reply.model_feedback,
     )
+
+
+def _rag_chunk_ids_metadata(tool_name: str, data: object) -> dict[str, list[int]]:
+    """Save deduplicated retrieved chunk IDs in retrieval order for content_check."""
+    if tool_name != "rag_search" or runtime_settings().content_check_mode == "off":
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    evidences = data.get("evidences")
+    if not isinstance(evidences, list):
+        return {}
+    ids = dedupe_chunk_ids(
+        entry["chunk_id"]
+        for entry in evidences
+        if isinstance(entry, dict)
+        and isinstance(entry.get("chunk_id"), int)
+        and not isinstance(entry.get("chunk_id"), bool)
+    )
+    return {"chunk_ids": ids} if ids else {}
 
 
 @dataclass(frozen=True)
@@ -839,6 +859,11 @@ class ToolRuntime:
                 metadata_json={
                     **{k: v for k, v in details.items() if k != "duration_ms"},
                     **(sources_read(tool.name, result.data) if result.success else {}),
+                    **(
+                        _rag_chunk_ids_metadata(tool.name, result.data)
+                        if result.success
+                        else {}
+                    ),
                 },
             )
         )
