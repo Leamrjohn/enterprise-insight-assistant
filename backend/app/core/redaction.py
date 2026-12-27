@@ -28,7 +28,7 @@ SENSITIVE_PATTERN = re.compile(
     # ASCII values only, so prose after the name ("密码：错误") stays readable; without
     # a colon or equals sign the value must hold a digit.
     r"|(?:密码|口令)\\*[\"']?\s{0,3}(?:[是为]?\s{0,3}[:：=]\s{0,3}"
-    r"(?:\"[^\"]*\"|'[^']*'|“[^”]*”|[“‘]?[!-~]+)"
+    r"(?:\"[^\"]*\"|'[^']*'|“[^”]{0,200}”|[“‘]?[!-~]+)"
     r"|[是为]\s{0,3}[“‘]?(?=[!-~]*\d)[!-~]{6,})"
     # Credentials inside connection URLs (postgresql://user:pw@host, redis://:pw@host).
     r"|\b[a-z][a-z0-9+.-]*://[^\s:@/]*:[^\s@/]+@"
