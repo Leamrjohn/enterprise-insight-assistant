@@ -30,7 +30,7 @@
 | 问题 | 依据 | 实际后果 |
 |---|---|---|
 | 无 API 版本 | 路由直接 `/conversations`（`api/router.py`） | 改接口就可能破坏前端和调用方 |
-| 发消息没有幂等键 | `ConversationMessageCreate` 只有 `content`（`schemas.py:28`） | 网络重试或双击可能建两个任务、花两份钱 |
+| 发消息幂等键已补齐，重试仍缺 | `POST /conversations/{id}/messages` 已支持 `Idempotency-Key`（`conversations/api.py`、`api.ts:132`）；`retry` 接口尚未支持 | 提问防重已生效，任务重试接口仍有双击建重任务风险 |
 | 轮询固定频率 | `App.tsx:116` | 任务多时压力大；用户看不到中间进度细节 |
 | 错误结构不统一 | `detail` 和 `message` 都有（`api.ts:53`） | 前端要兼容多种格式，靠文本映射翻译 |
 | 列表无分页 | `/conversations` 返回列表（`api.py:166`） | 数据多了变慢 |
@@ -78,32 +78,38 @@
 ### 2.3 发消息幂等
 
 ```text
-请求头 Idempotency-Key: <前端生成的 UUID>
+请求头 Idempotency-Key: <前端生成的 UUID，1..128 字符；旧客户端可省略>
 
 处理：
-1 查 (company_id, user_id, key) 是否存在
-2 存在且内容哈希相同 → 返回原来的任务（200）
-3 存在但内容不同 → 409
-4 不存在 → 和任务、Outbox 同一事务写入
+0 若带了 Idempotency-Key：事务开头先按 (company_id, user_id, key) 哈希取 pg_advisory_xact_lock
+1 查 (company_id, user_id, key) 是否存在且未过期（expires_at > now()）
+2 存在且请求指纹（含 conversation_id 与请求参数）相同 → 直接返回原来的任务（200 OK，跳过准入检查与 Outbox 重发）
+3 存在但内容不同（含跨会话复用同键） → 409（code: idempotency_key_conflict）
+4 不存在（或已过期原地更新） → 准入检查后与任务、消息、Outbox 同一事务写入（202 Accepted），唯一约束兜底
 ```
 
 ```sql
-CREATE TABLE idempotency_keys (
-  company_id integer NOT NULL,
-  user_id integer NOT NULL,
-  key varchar(64) NOT NULL,
-  request_hash varchar(64) NOT NULL,
+CREATE TABLE conversation_message_idempotency_records (
+  id integer PRIMARY KEY,
+  company_id integer NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id integer NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  idempotency_key varchar(128) NOT NULL,
+  request_fingerprint varchar(64) NOT NULL,
   task_id integer NOT NULL REFERENCES analysis_tasks(id) ON DELETE CASCADE,
+  user_message_id integer NOT NULL REFERENCES conversation_messages(id) ON DELETE CASCADE,
+  assistant_message_id integer NOT NULL REFERENCES conversation_messages(id) ON DELETE CASCADE,
+  excluded_documents jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
-  PRIMARY KEY (company_id, user_id, key)
+  CONSTRAINT uq_conversation_message_idempotency_scope_key UNIQUE (company_id, user_id, idempotency_key)
 );
--- 开启并强制 RLS；定时清理（默认保留 24 小时）
+-- 开启并强制 RLS；读时按 expires_at > now() 判定有效
 ```
 
-**并发：** 依赖主键冲突判断，冲突的一方读取并返回已有任务。
+**并发：** 事务开头按作用域取 `pg_advisory_xact_lock` 串行化同键双击（防止在途名额仅剩 1 个时第二个请求先撞上 429），唯一约束 `uq_conversation_message_idempotency_scope_key` 兜底冲突并核对约束名后回滚重查。
 
-**重试接口也支持同样的键。** 没带键的旧客户端保持现有行为。
+**本次未做（需后续建 Issue 跟进）：** `retry` 重试接口暂未支持 `Idempotency-Key`；过期幂等记录的定期清理/归档任务本次未做（读时按 `expires_at > now()` 判定有效，清理归入批次 E 运维）。没带键的旧客户端保持现有行为。
 
 ### 2.4 进度推送
 
@@ -223,7 +229,7 @@ frontend/src/
 
 ```text
 前端  生成 Idempotency-Key，POST /api/v1/conversations/7/messages
-API   鉴权 → 限流 → 配额 → 幂等检查 → 写任务和 Outbox → 202 {task_id:1002}
+API   鉴权 → 限流 → 幂等检查（在准入前，事务开头先取顾问锁） → 准入/配额 → 写任务和 Outbox → 202 {task_id:1002}
 前端  显示“排队中”；轮询 1s
       网络中断 → 用同一个 Key 重发 → 得到同一个任务，不重复计费
       1s  排队中；3s 理解问题；6s 查询数据；10s 复核；11s 完成
@@ -237,7 +243,7 @@ API   鉴权 → 限流 → 配额 → 幂等检查 → 写任务和 Outbox → 
 
 | 场景 | 前端 | API |
 |---|---|---|
-| 网络中断 | 自动用同一个 Key 重试有限次 | 幂等返回 |
+| 网络中断 | 当前为手动重试：失败后重新点击时对同会话同内容沿用同一个 Key | 幂等返回（200） |
 | 401 | 刷新一次，再失败回登录，保留输入内容 | |
 | 403 | 提示无权限 | 写审计 |
 | 429 | 按 `Retry-After` 显示倒计时 | |
@@ -255,7 +261,7 @@ API   鉴权 → 限流 → 配额 → 幂等检查 → 写任务和 Outbox → 
 |---|---|
 | `API_V1_PREFIX` | `/api/v1` |
 | `API_LEGACY_ROUTES_ENABLED` | `true`，切换后 `false` |
-| `IDEMPOTENCY_TTL_HOURS` | 24 |
+| `IDEMPOTENCY_TTL_HOURS` | 24（归属 `AppConfig`，`backend/app/core/config/app.py`） |
 | `MESSAGE_MAX_CHARS` | 4000（初值，按上下文预算校准） |
 | `VITE_API_BASE` | 环境决定 |
 | `VITE_POLL_INTERVALS` | 代码常量 |

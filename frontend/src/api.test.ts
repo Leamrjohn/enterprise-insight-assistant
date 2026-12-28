@@ -211,4 +211,49 @@ describe("ApiClient response and mutation contracts", () => {
       }),
     );
   });
+
+  it("sends an automatic Idempotency-Key on sendMessage and accepts 200 replay", async () => {
+    const payload = {
+      task_id: 88,
+      status: "queued" as const,
+      user_message: {
+        id: 1,
+        role: "user" as const,
+        content: "华东销售额",
+        status: "completed" as const,
+        analysis_task_id: null,
+        created_at: "2026-12-28T00:00:00Z",
+        updated_at: "2026-12-28T00:00:00Z",
+      },
+      assistant_message: {
+        id: 2,
+        role: "assistant" as const,
+        content: null,
+        status: "queued" as const,
+        analysis_task_id: 88,
+        created_at: "2026-12-28T00:00:00Z",
+        updated_at: "2026-12-28T00:00:00Z",
+      },
+      excluded_documents: [],
+    };
+    const fetchMock = mockFetch(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json", "Idempotency-Replayed": "true" },
+      }),
+    );
+    vi.stubGlobal("crypto", {
+      randomUUID: () => "auto-msg-key-1",
+    });
+    const api = new ApiClient("token");
+
+    await expect(api.sendMessage(5, "华东销售额")).resolves.toEqual(payload);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/conversations/5/messages",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "Idempotency-Key": "auto-msg-key-1" }),
+      }),
+    );
+  });
 });

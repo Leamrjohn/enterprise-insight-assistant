@@ -4,6 +4,7 @@ from app.modules.conversations.models import (
     WAITING_FOR_USER,
     Conversation,
     ConversationMessage,
+    ConversationMessageIdempotencyRecord,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import Query, Session
@@ -165,3 +166,37 @@ def get_recent_context_messages(
         .all()
     )
     return list(reversed(messages))
+
+
+def get_message_idempotency_record(
+    db: Session,
+    *,
+    company_id: int,
+    user_id: int,
+    idempotency_key: str,
+) -> ConversationMessageIdempotencyRecord | None:
+    return (
+        db.query(ConversationMessageIdempotencyRecord)
+        .filter(
+            ConversationMessageIdempotencyRecord.company_id == company_id,
+            ConversationMessageIdempotencyRecord.user_id == user_id,
+            ConversationMessageIdempotencyRecord.idempotency_key == idempotency_key,
+        )
+        .one_or_none()
+    )
+
+
+def get_message_by_id(
+    db: Session,
+    *,
+    message_id: int,
+    conversation_id: int,
+) -> ConversationMessage | None:
+    return (
+        db.query(ConversationMessage)
+        .filter(
+            ConversationMessage.id == message_id,
+            ConversationMessage.conversation_id == conversation_id,
+        )
+        .one_or_none()
+    )

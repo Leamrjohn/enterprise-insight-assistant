@@ -3,9 +3,12 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
 from app.core.config.snapshot import runtime_settings
+from app.core.settings import get_settings
 from app.core.tokenizer import count_tokens
+from app.db.clock import database_now
 from app.db.session import set_tenant_scope
 from app.modules.analysis.planner.planning import (
     CONTEXT_TOO_LONG_TEXT,
@@ -13,13 +16,26 @@ from app.modules.analysis.planner.planning import (
     build_planning_system_prompt,
     planner_context,
 )
-from app.modules.conversations.models import Conversation, ConversationMessage
+from app.modules.conversations.idempotency import (
+    ConversationMessageIdempotencyConflictError,
+    acquire_idempotency_lock,
+    build_conversation_message_fingerprint,
+    is_idempotency_constraint_error,
+    normalize_idempotency_key,
+)
+from app.modules.conversations.models import (
+    Conversation,
+    ConversationMessage,
+    ConversationMessageIdempotencyRecord,
+)
 from app.modules.conversations.repository import (
     create_conversation,
     create_message,
     get_assistant_message_by_task_id,
     get_conversation_by_id,
     get_conversations,
+    get_message_by_id,
+    get_message_idempotency_record,
     get_messages,
     get_older_user_messages,
     get_recent_context_messages,
@@ -79,6 +95,7 @@ from app.modules.workflow.repository import (
     wrap_up_task,
 )
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 
@@ -89,6 +106,7 @@ class ConversationTaskBundle:
     user_message: ConversationMessage
     assistant_message: ConversationMessage
     excluded_documents: list[dict] = field(default_factory=list)
+    replayed: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,6 +257,94 @@ def _without_retired(
     return kept, [{"id": d.id, "name": d.name} for d in retired]
 
 
+def _as_utc(value: datetime) -> datetime:
+    return (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+
+
+def _replay_bundle_from_record(
+    db: Session,
+    *,
+    context: CurrentCompanyContext,
+    record: ConversationMessageIdempotencyRecord,
+    fingerprint: str,
+) -> ConversationTaskBundle:
+    if record.request_fingerprint != fingerprint:
+        raise ConversationMessageIdempotencyConflictError(
+            "幂等键已被不同消息内容使用。"
+        )
+    task = get_task_by_id(db, task_id=record.task_id, user_id=context.user.id)
+    user_message = get_message_by_id(
+        db, message_id=record.user_message_id, conversation_id=record.conversation_id
+    )
+    assistant_message = get_message_by_id(
+        db,
+        message_id=record.assistant_message_id,
+        conversation_id=record.conversation_id,
+    )
+    if (
+        task is None
+        or task.company_id != context.company.id
+        or user_message is None
+        or assistant_message is None
+    ):
+        raise RuntimeError("idempotency record references missing task or message")
+    return ConversationTaskBundle(
+        task=task,
+        outbox_event_id=0,
+        user_message=user_message,
+        assistant_message=assistant_message,
+        excluded_documents=list(record.excluded_documents or []),
+        replayed=True,
+    )
+
+
+def _upsert_message_idempotency_record(
+    db: Session,
+    *,
+    existing: ConversationMessageIdempotencyRecord | None,
+    company_id: int,
+    user_id: int,
+    conversation_id: int,
+    idempotency_key: str,
+    fingerprint: str,
+    task: AnalysisTask,
+    user_message: ConversationMessage,
+    assistant_message: ConversationMessage,
+    excluded_documents: list[dict],
+    now: datetime,
+) -> None:
+    expires_at = _as_utc(now) + timedelta(hours=get_settings().idempotency_ttl_hours)
+    if existing is not None:
+        existing.conversation_id = conversation_id
+        existing.request_fingerprint = fingerprint
+        existing.task_id = task.id
+        existing.user_message_id = user_message.id
+        existing.assistant_message_id = assistant_message.id
+        existing.excluded_documents = list(excluded_documents)
+        existing.created_at = _as_utc(now)
+        existing.expires_at = expires_at
+        return
+    db.add(
+        ConversationMessageIdempotencyRecord(
+            company_id=company_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
+            task_id=task.id,
+            user_message_id=user_message.id,
+            assistant_message_id=assistant_message.id,
+            excluded_documents=list(excluded_documents),
+            created_at=_as_utc(now),
+            expires_at=expires_at,
+        )
+    )
+
+
 def create_conversation_task_service(
     db: Session,
     *,
@@ -249,7 +355,49 @@ def create_conversation_task_service(
     artifact_version_ids: list[int] | None = None,
     analysis_depth: str = "point",
     request_id: str | None = None,
+    idempotency_key: str | None = None,
 ) -> ConversationTaskBundle | None:
+    normalized_key = normalize_idempotency_key(idempotency_key)
+    selected_artifact_input = list(artifact_version_ids or [])
+    fingerprint: str | None = None
+    existing_idempotency: ConversationMessageIdempotencyRecord | None = None
+    now: datetime | None = None
+
+    if normalized_key is not None:
+        fingerprint = build_conversation_message_fingerprint(
+            company_id=context.company.id,
+            user_id=context.user.id,
+            conversation_id=conversation_id,
+            content=content,
+            document_ids=document_ids,
+            artifact_version_ids=selected_artifact_input,
+            analysis_depth=analysis_depth,
+        )
+        # Lock before reading idempotency state or admitting tasks so concurrent
+        # double-clicks cannot falsely consume the last inflight admission slot.
+        acquire_idempotency_lock(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            idempotency_key=normalized_key,
+        )
+        existing_idempotency = get_message_idempotency_record(
+            db,
+            company_id=context.company.id,
+            user_id=context.user.id,
+            idempotency_key=normalized_key,
+        )
+        now = database_now(db)
+        if existing_idempotency is not None and _as_utc(
+            existing_idempotency.expires_at
+        ) > _as_utc(now):
+            return _replay_bundle_from_record(
+                db,
+                context=context,
+                record=existing_idempotency,
+                fingerprint=fingerprint,
+            )
+
     conversation = get_conversation_service(
         db,
         conversation_id=conversation_id,
@@ -403,7 +551,45 @@ def create_conversation_task_service(
             analysis_task_id=task.id,
         )
         touch_conversation(db, conversation_id=conversation.id)
-        db.commit()
+        if normalized_key is not None and fingerprint is not None:
+            _upsert_message_idempotency_record(
+                db,
+                existing=existing_idempotency,
+                company_id=context.company.id,
+                user_id=context.user.id,
+                conversation_id=conversation.id,
+                idempotency_key=normalized_key,
+                fingerprint=fingerprint,
+                task=task,
+                user_message=user_message,
+                assistant_message=assistant_message,
+                excluded_documents=excluded_documents,
+                now=now or database_now(db),
+            )
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            if (
+                normalized_key is not None
+                and fingerprint is not None
+                and is_idempotency_constraint_error(exc)
+            ):
+                db.rollback()
+                set_tenant_scope(db, context.company.id)
+                winner = get_message_idempotency_record(
+                    db,
+                    company_id=context.company.id,
+                    user_id=context.user.id,
+                    idempotency_key=normalized_key,
+                )
+                if winner is not None:
+                    return _replay_bundle_from_record(
+                        db,
+                        context=context,
+                        record=winner,
+                        fingerprint=fingerprint,
+                    )
+            raise
         for record in (task, user_message, assistant_message):
             db.refresh(record)
         return ConversationTaskBundle(

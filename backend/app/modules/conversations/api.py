@@ -1,7 +1,13 @@
 """Conversation HTTP API."""
 
+from typing import Annotated
+
 from app.core.exceptions import TaskAdmissionLimitError, TaskCapacityAdmissionError
 from app.db.session import get_db
+from app.modules.conversations.idempotency import (
+    ConversationMessageIdempotencyConflictError,
+    InvalidIdempotencyKeyError,
+)
 from app.modules.conversations.repository import get_assistant_message_by_task_id
 from app.modules.conversations.review_hold import held_messages, held_text
 from app.modules.conversations.schemas import (
@@ -47,11 +53,24 @@ from app.modules.workflow.schemas import (
     ConversationTaskOut,
     ConversationTaskReviewOut,
 )
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 router = APIRouter()
+
+
+def _error_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={"code": code, "message": message, "details": []},
+    )
 
 
 def _task_observability(db: Session, task) -> dict:
@@ -496,9 +515,11 @@ def create_conversation_message_endpoint(
     conversation_id: int,
     request_model: ConversationMessageCreate,
     request: Request,
+    response: Response,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     context: CurrentCompanyContext = Depends(require_analysis_permission),
     db: Session = Depends(get_db),
-):
+) -> ConversationMessageAccepted | JSONResponse:
     try:
         bundle = create_conversation_task_service(
             db,
@@ -509,6 +530,19 @@ def create_conversation_message_endpoint(
             artifact_version_ids=request_model.artifact_version_ids,
             analysis_depth=request_model.analysis_depth,
             request_id=request.state.request_id,
+            idempotency_key=idempotency_key,
+        )
+    except InvalidIdempotencyKeyError:
+        return _error_response(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="invalid_idempotency_key",
+            message="请求头 Idempotency-Key 无效，长度需在 1 到 128 个字符之间。",
+        )
+    except ConversationMessageIdempotencyConflictError:
+        return _error_response(
+            status_code=status.HTTP_409_CONFLICT,
+            code="idempotency_key_conflict",
+            message="幂等键已被不同消息内容使用。",
         )
     except (ConversationDocumentScopeError, ConversationInputArtifactScopeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -529,15 +563,23 @@ def create_conversation_message_endpoint(
     if bundle is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
-    publish_analysis_task_event(db, event_id=bundle.outbox_event_id)
+    assistant_message = ConversationMessageOut.model_validate(bundle.assistant_message)
+    if bundle.replayed:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotency-Replayed"] = "true"
+        hidden = held_messages(db, [bundle.assistant_message])
+        if bundle.assistant_message.id in hidden:
+            assistant_message = assistant_message.model_copy(
+                update={"content": hidden[bundle.assistant_message.id]}
+            )
+    else:
+        publish_analysis_task_event(db, event_id=bundle.outbox_event_id)
 
     return ConversationMessageAccepted(
         task_id=bundle.task.id,
         status="queued",
         user_message=ConversationMessageOut.model_validate(bundle.user_message),
-        assistant_message=ConversationMessageOut.model_validate(
-            bundle.assistant_message
-        ),
+        assistant_message=assistant_message,
         excluded_documents=[
             ExcludedDocument(**item) for item in bundle.excluded_documents
         ],

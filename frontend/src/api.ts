@@ -129,7 +129,18 @@ export class ApiClient {
   createConversation = (data_source_id: number, title?: string) => this.request<Conversation>("/conversations", { method: "POST", body: JSON.stringify({ data_source_id, title }) });
   messages = (conversationId: number, signal?: AbortSignal) => this.request<ConversationMessage[]>(`/conversations/${conversationId}/messages`, signal ? { signal } : {});
   // N-4: document_ids undefined = "whatever I may search now" (the user never changed the selection).
-  sendMessage = (conversationId: number, content: string, document_ids?: number[], analysis_depth?: "diagnostic") => this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage; excluded_documents?: { id: number; name: string }[] }>(`/conversations/${conversationId}/messages`, { method: "POST", body: JSON.stringify({ content, document_ids, analysis_depth }) });
+  sendMessage = (
+    conversationId: number,
+    content: string,
+    document_ids?: number[],
+    analysis_depth?: "diagnostic",
+    idempotencyKey: string = crypto.randomUUID(),
+  ) =>
+    this.request<{ task_id: number; status: "queued"; user_message: ConversationMessage; assistant_message: ConversationMessage; excluded_documents?: { id: number; name: string }[] }>(`/conversations/${conversationId}/messages`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ content, document_ids, analysis_depth }),
+    });
   task = (conversationId: number, taskId: number, signal?: AbortSignal) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}`, signal ? { signal } : {});
   cancelTask = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/cancel`, { method: "POST" });
   extendTaskBudget = (conversationId: number, taskId: number) => this.request<Task>(`/conversations/${conversationId}/tasks/${taskId}/extend-budget`, { method: "POST" });
