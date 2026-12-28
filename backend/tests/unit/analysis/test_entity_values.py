@@ -444,6 +444,65 @@ def test_resolve_entity_values_ignores_ordinary_words_and_repeated_categories() 
         assert resolve_entity_values(region_industry_catalog, place_q).is_empty
 
 
+def test_resolve_entity_values_never_substitutes_nonexistent_names() -> None:
+    catalog = SnapshotCatalog.from_snapshot(
+        {
+            "tables": {
+                **_TABLES,
+                "regions": [{"name": "name"}],
+                "suppliers": [{"name": "name"}],
+            },
+            "entity_values": {
+                "regions.name": ["华东"],
+                "customers.name": [
+                    "华东精密制造有限公司",
+                    "华东医疗器械客户009",
+                    "华东医疗器械客户025",
+                    "华东医疗器械客户309",
+                ],
+                "customers.industry": ["医疗器械"],
+                "suppliers.name": [
+                    "成都检测仪表供应有限公司",
+                    "苏州安全防护供应有限公司",
+                ],
+            },
+        }
+    )
+
+    # Nonexistent names with a matching prefix must not map to another company.
+    for nonexistent, expected_exact in (
+        (
+            "华东医疗器械客户300的销售额",
+            (("regions.name", "华东"), ("customers.industry", "医疗器械")),
+        ),
+        ("华东精密模具厂2025年销售额", (("regions.name", "华东"),)),
+        ("华东精密仪器有限公司2025年销售额", (("regions.name", "华东"),)),
+        ("成都检测设备有限公司2025年采购额", ()),
+        ("苏州安全费用是多少", ()),
+        ("成都检测费用是多少", ()),
+        ("华东精密费用为什么上涨", (("regions.name", "华东"),)),
+    ):
+        resolved = resolve_entity_values(catalog, nonexistent)
+        assert resolved.exact == expected_exact, nonexistent
+        assert resolved.short_matches == (), nonexistent
+        assert resolved.ambiguous == (), nonexistent
+
+    # Existing customer with a trailing number stays exact; valid short-name boundaries still expand.
+    exact_025 = resolve_entity_values(catalog, "华东医疗器械客户025的销售额")
+    assert exact_025.exact == (("customers.name", "华东医疗器械客户025"),)
+    assert exact_025.short_matches == ()
+
+    for valid_short_q in ("华东精密的回款", "华东精密上半年订单"):
+        resolved = resolve_entity_values(catalog, valid_short_q)
+        assert resolved.short_matches == (
+            ShortNameMatch(
+                alias="华东精密",
+                column="customers.name",
+                value="华东精密制造有限公司",
+            ),
+        )
+
+
 def test_resolve_entity_values_keeps_separate_region_outside_full_name() -> None:
     catalog = SnapshotCatalog.from_snapshot(
         {

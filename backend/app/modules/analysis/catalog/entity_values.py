@@ -21,6 +21,10 @@ _MIN_SHORT_NAME_LEN = 4
 _MAX_AMBIGUOUS_CANDIDATES = 5
 _ASCII_WORD = r"[A-Za-z0-9_]"
 _SHORT_NAME_COLUMNS = frozenset({"customers.name", "suppliers.name"})
+_SHORT_NAME_END = re.compile(
+    r"^(?:$|[\s，。！？；：、（）()【】《》“”\"'.,!?;:]"
+    r"|\d{4}年|[上下今去本近前的在和与跟及占]|公司|客户|供应商)"
+)
 _GENERIC_ENTITY_SUFFIXES = frozenset(
     {
         "有限公司",
@@ -200,6 +204,8 @@ def _short_name_spans(
             if span in seen_spans or _inside_any(span, exact_spans):
                 continue
             alias = text[pos : pos + k]
+            if alias[-1].isdigit() or not _SHORT_NAME_END.match(text[pos + k :]):
+                continue
             if not _has_substantial_uncovered(alias, span, exact_spans):
                 continue
             seen_spans.add(span)
