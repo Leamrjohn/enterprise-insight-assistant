@@ -11,6 +11,7 @@ from app.core.exceptions import (
     RetryableModelError,
     StructuredOutputError,
 )
+from app.core.redaction import redact_tool_error
 from app.core.settings import get_settings
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -280,7 +281,7 @@ class DataAgent(Agent):
                 return AgentOutput(
                     success=False,
                     attempts=attempts,
-                    error=f"无法生成受控 SQL: {error}",
+                    error=f"无法生成受控 SQL: {redact_tool_error(str(error))}",
                     error_code="sql_generation_permanent_error",
                 )
             except RetryableModelError:
@@ -385,7 +386,7 @@ class DataAgent(Agent):
                     return AgentOutput(
                         success=False,
                         attempts=attempts,
-                        error=f"SQL 语义复核未能完成: {error}",
+                        error=f"SQL 语义复核未能完成: {redact_tool_error(str(error))}",
                         error_code="sql_semantic_review_failed",
                     )
 
@@ -560,13 +561,13 @@ class DataAgent(Agent):
                     # Decision 33: without the database's reason the rewrite is blind.
                     # Not behind sql_repair_detail_enabled: this path is new, so no
                     # recorded replay has a prompt to miss.
-                    repair_detail = result.model_feedback
+                    repair_detail = redact_tool_error(result.model_feedback)
                 continue
 
             return AgentOutput(
                 success=False,
                 attempts=attempts,
-                error=result.error or "经营数据查询失败。",
+                error=redact_tool_error(result.error or "经营数据查询失败。"),
                 error_code=result.error_code,
                 evidence=[
                     {

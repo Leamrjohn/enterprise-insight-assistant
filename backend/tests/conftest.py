@@ -39,10 +39,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 def _reset_rate_limits() -> Generator[None, None, None]:
     """Failed logins from earlier tests (one shared client host) must not add up to a 429."""
     from app.core import middleware
+    from app.modules.runtime.tool_guard import reset_shared_tool_resilience
 
     middleware._rate_limit_store.clear()
     middleware._login_failure_store.clear()
+    reset_shared_tool_resilience()
     yield
+    reset_shared_tool_resilience()
 
 
 @pytest.fixture(scope="session")

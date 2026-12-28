@@ -20,6 +20,7 @@ from app.core.exceptions import (
 )
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
+from app.core.redaction import redact_tool_error, redact_tool_payload
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.catalog.schema_selection import select_tables
 from app.modules.analysis.catalog.semantic_catalog import (
@@ -65,6 +66,7 @@ from app.modules.runtime.tool_loop import (
 )
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
+from app.modules.runtime.tools.errors import classify_failure_category
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_ROWS_SHOWN = 5
@@ -336,7 +338,11 @@ class _DataToolSession:
                 "table_unknown",
             )
         return ToolReply(
-            {name: _table_detail(self._catalog, name) for name in args.tables}
+            {
+                "status": "ok",
+                **{name: _table_detail(self._catalog, name) for name in args.tables},
+            },
+            status="ok",
         )
 
     def _refuse(self, code: str, reason: str, **details) -> ToolReply:
@@ -402,7 +408,7 @@ class _DataToolSession:
         ) as error:
             return self._stop(
                 "sql_semantic_review_failed",
-                f"SQL 语义复核未能完成: {error}",
+                f"SQL 语义复核未能完成: {redact_tool_error(str(error))}",
                 candidate.sql,
                 candidate.purpose,
             )
@@ -444,14 +450,37 @@ class _DataToolSession:
 
     def _tool_failure(self, result: ToolOutput) -> ToolReply:
         code = result.error_code or "sql_execution_failed"
-        self.failure_reasons[code] = result.error or "经营数据查询失败。"
+        safe_error = redact_tool_error(result.error or "经营数据查询失败。")
+        self.failure_reasons[code] = safe_error
         outcome = outcome_of_failure(result)
-        detail = (
+        raw_detail = (
             result.model_feedback or result.error
             if outcome == "repairable"
             else result.error
         )
-        return ToolReply({"error": detail}, outcome, code)
+        detail = redact_tool_error(raw_detail) if raw_detail is not None else safe_error
+        category = (
+            "invalid_input"
+            if outcome == "repairable"
+            else classify_failure_category(code)
+        )
+        payload: dict[str, object] = {
+            "status": "failed",
+            "error": detail,
+            "error_code": code,
+            "retryable": False,
+            "failure_category": category,
+        }
+        if outcome == "repairable" and result.field_errors:
+            payload["field_errors"] = redact_tool_payload(result.field_errors)
+        return ToolReply(
+            payload,
+            outcome,
+            code,
+            status="failed",
+            retryable=False,
+            failure_category=category,
+        )
 
     def _tool_success(
         self, candidate: SQLCandidate, result: ToolOutput, metric_assessment
@@ -500,14 +529,23 @@ class _DataToolSession:
             # so another round to confirm a result would only cost tokens.
             self.final = self.output_for(evidence)
             return ToolReply(
-                {"evidence_id": evidence_id, **summarize_rows(columns, rows)}, "finish"
+                {
+                    "status": "ok",
+                    "evidence_id": evidence_id,
+                    **summarize_rows(columns, rows),
+                },
+                "finish",
+                status="ok",
             )
         return ToolReply(
             {
+                "status": "empty",
                 "evidence_id": evidence_id,
                 **summarize_rows(columns, rows),
-                "note": "查询没有结果。确认筛选值无误后用 submit_result 提交，否则修改查询。",
-            }
+                "note": "该条件下无数据（查询已成功执行，结果为空，请勿重试）。确认筛选值无误后用 submit_result 提交，否则修改查询。",
+            },
+            status="empty",
+            retryable=False,
         )
 
     def submit_result(self, args: SubmitResultArgs) -> ToolReply:

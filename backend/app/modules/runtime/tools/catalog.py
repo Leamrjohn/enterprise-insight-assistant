@@ -57,6 +57,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="rag_search",
         timeout_ms=15_000,
+        timeout_category="slow_read",
         max_result_tokens=8_000,
         contract_version="rag_search/v2",
         input_model=RAGSearchInputSchema,
@@ -69,6 +70,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="sql_query",
         timeout_ms=12_000,
+        timeout_category="slow_read",
         max_result_tokens=8_000,
         on_overflow="truncate_rows",
         contract_version="sql_query/v1",
@@ -82,6 +84,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="template_query",
         timeout_ms=12_000,
+        timeout_category="slow_read",
         max_result_tokens=8_000,
         on_overflow="truncate_rows",
         contract_version="template_query/v1",
@@ -95,6 +98,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     # T11a: lookups with model_text; the data model calls them itself.
     ToolDefinition(
         name="metric_lookup",
+        timeout_category="fast_read",
         contract_version="metric_lookup/v1",
         input_model=MetricLookupInputSchema,
         permission="data:catalog",
@@ -112,6 +116,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="dimension_list",
+        timeout_category="fast_read",
         contract_version="dimension_list/v1",
         input_model=DimensionListInputSchema,
         permission="data:catalog",
@@ -129,6 +134,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="data_freshness",
+        timeout_category="fast_read",
         contract_version="data_freshness/v1",
         input_model=DataFreshnessInputSchema,
         permission="data:catalog",
@@ -150,6 +156,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
         # Longer than its own time limit plus one last connection and statement, so a
         # slow business database never looks like an outage of the tool service.
         timeout_ms=15_000,
+        timeout_category="slow_read",
         contract_version="data_watermark/v1",
         input_model=DataWatermarkInputSchema,
         permission="data:catalog",
@@ -161,6 +168,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     # T11a: the knowledge model browses the task's documents itself.
     ToolDefinition(
         name="doc_list",
+        timeout_category="fast_read",
         contract_version="doc_list/v1",
         input_model=DocListInputSchema,
         permission="doc:read",
@@ -178,6 +186,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="doc_read",
+        timeout_category="slow_report",
         max_result_tokens=6_000,
         contract_version="doc_read/v1",
         input_model=DocReadInputSchema,
@@ -197,6 +206,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     # T11b: the second batch.
     ToolDefinition(
         name="doc_version_diff",
+        timeout_category="slow_report",
         max_result_tokens=8_000,
         contract_version="doc_version_diff/v1",
         input_model=DocVersionDiffInputSchema,
@@ -215,6 +225,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="memory_search",
+        timeout_category="fast_read",
         contract_version="memory_search/v1",
         input_model=MemorySearchInputSchema,
         permission="memory:read",
@@ -234,6 +245,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     # recalled memories with the reranker the tool service keeps warm.
     ToolDefinition(
         name="memory_rerank",
+        timeout_category="fast_read",
         contract_version="memory_rerank/v1",
         input_model=MemoryRerankInputSchema,
         permission="memory:read",
@@ -244,6 +256,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="report_search",
+        timeout_category="fast_read",
         contract_version="report_search/v1",
         input_model=ReportSearchInputSchema,
         permission="report:read",
@@ -261,6 +274,7 @@ TOOLS: tuple[ToolDefinition, ...] = (
     ),
     ToolDefinition(
         name="report_export",
+        timeout_category="slow_report",
         max_result_tokens=8_000,
         contract_version="report_export/v1",
         input_model=ReportExportInputSchema,

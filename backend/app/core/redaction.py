@@ -6,6 +6,7 @@ import re
 import sys
 import traceback
 from collections.abc import Iterable
+from typing import Any
 
 REDACTED = "[REDACTED]"
 
@@ -252,3 +253,59 @@ def redact_outbound_secrets(text: str) -> str:
     """Mask secrets, DB connection passwords, and tokens while leaving business data intact."""
     redacted, _ = redact_outbound_secrets_with_count(text)
     return redacted
+
+
+_TRACEBACK_BLOCK = re.compile(
+    r"Traceback \(most recent call last\):(?:\r?\n[ \t]+[^\r\n]*)*"
+)
+_STACK_FRAME = re.compile(r'File\s+"[^"\n]+",\s+line\s+\d+(?:,\s+in\s+\S+)?')
+_LIBPQ_DSN_PARAM = re.compile(
+    r"(?i)\b(host|hostaddr|port|user|username|dbname|database|password|sslkey|sslcert)"
+    r'\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s;,)]+)'
+)
+_ERROR_URL = re.compile(
+    r"\b(?:postgres(?:ql)?(?:\+\w+)?|mysql(?:\+\w+)?|redis(?:s)?|amqp(?:s)?|mongodb(?:\+\w+)?|https?)"
+    r"://[^\s\"'<>]+"
+)
+_SERVER_ENDPOINT = re.compile(
+    r'(?i)\bconnection to server at\s+"[^"]+"\s*(?:\([^)]+\))?(?:,\s*port\s+\d+)?'
+)
+_PRIVATE_IPV4 = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|127\.0\.0\.1)(?::\d{1,5})?\b"
+)
+_PG_INTERNAL_DETAIL = re.compile(r"(?im)^\s*(?:DETAIL|CONTEXT|HINT):\s*[^\n]*")
+_PG_SCHEMA_OR_ROLE = re.compile(r'(?i)\b(schema|role)\s+"[^"\n]+"')
+
+
+def redact_tool_error(text: str) -> str:
+    """Mask secrets, connection strings, internal hosts, and stack traces before
+    sending any tool or dependency error text back to a model or workflow event."""
+    if not text:
+        return text
+    masked = _TRACEBACK_BLOCK.sub(REDACTED, text)
+    masked = _STACK_FRAME.sub(REDACTED, masked)
+    masked = _ERROR_URL.sub(lambda m: f"{m[0].split('://', 1)[0]}://{REDACTED}", masked)
+    masked = _SERVER_ENDPOINT.sub(f"connection to server at {REDACTED}", masked)
+    masked = _LIBPQ_DSN_PARAM.sub(rf"\1={REDACTED}", masked)
+    masked = _PRIVATE_IPV4.sub(REDACTED, masked)
+    masked = _PG_INTERNAL_DETAIL.sub(
+        lambda m: f"{m[0].split(':', 1)[0]}: {REDACTED}", masked
+    )
+    masked = _PG_SCHEMA_OR_ROLE.sub(rf'\1 "{REDACTED}"', masked)
+    return redact_text(redact_outbound_secrets(masked))
+
+
+def redact_tool_payload(value: Any) -> Any:
+    """Recursively redact strings inside a tool error payload."""
+    if isinstance(value, str):
+        return redact_tool_error(value)
+    if isinstance(value, list):
+        return [redact_tool_payload(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(redact_tool_payload(item) for item in value)
+    if isinstance(value, dict):
+        return {key: redact_tool_payload(item) for key, item in value.items()}
+    return value

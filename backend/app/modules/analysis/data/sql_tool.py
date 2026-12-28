@@ -1,5 +1,6 @@
 """SQL 数据查询工具"""
 
+from app.core.redaction import redact_tool_error
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_executor import execute_readonly_sql
@@ -105,7 +106,7 @@ class SQLTool(Tool):
         except ValueError as error:
             return ToolOutput(
                 success=False,
-                error=str(error),
+                error=redact_tool_error(str(error)),
                 error_code="sql_validation_error",
                 repairable=True,
             )
@@ -133,7 +134,8 @@ class SQLTool(Tool):
                 repairable=False,
             )
         except (DataError, NotSupportedError, ProgrammingError) as error:
-            reason = error.diag.message_primary or "SQL 执行被数据库拒绝。"
+            raw_reason = error.diag.message_primary or "SQL 执行被数据库拒绝。"
+            reason = redact_tool_error(raw_reason)
             if (error.sqlstate or "").startswith(_STATEMENT_SQLSTATES):
                 # Decision 33: the statement is wrong; rewrite it with the reason.
                 return ToolOutput(
