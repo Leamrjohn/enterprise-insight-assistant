@@ -183,3 +183,64 @@ def test_long_conversation_counts_constraints_kept_errors_and_budget():
         "planner_errors": 1,
         "planner_over_budget": 0,
     }
+
+
+def test_scoreboard_slices_gate_reports_pass_regress_and_unreadable(
+    tmp_path, capsys
+) -> None:
+    base_report = {
+        "gate_passed": True,
+        "is_filtered": False,
+        "gate_enforced": True,
+        "overall_status": "passed",
+        "regressed_slices": [],
+        "mismatch_errors": [],
+        "structural_anomalies": [],
+        "safety": {
+            "confirmed_leak_count": 0,
+            "safety_pool_failure_count": 0,
+            "invalid_safety_count": 0,
+        },
+        "slices": {
+            "source_tag:database": {"candidate_mean": 40.0, "gate_status": "passed"}
+        },
+    }
+    ok_path = tmp_path / "ok.slices.json"
+    ok_path.write_text(json.dumps(base_report), encoding="utf-8")
+    assert main(["scoreboard_slices", str(ok_path)]) == 0
+    assert "scoreboard_slices: passed" in capsys.readouterr().out
+
+    display_only = {**base_report, "gate_enforced": False}
+    display_path = tmp_path / "display.slices.json"
+    display_path.write_text(json.dumps(display_only), encoding="utf-8")
+    assert main(["scoreboard_slices", str(display_path)]) == 0
+    assert "只检查了安全题，常规切片没有和基线比较" in capsys.readouterr().out
+
+    filtered_report = {**base_report, "is_filtered": True, "gate_enforced": False}
+    filtered_path = tmp_path / "filtered.slices.json"
+    filtered_path.write_text(json.dumps(filtered_report), encoding="utf-8")
+    assert main(["scoreboard_slices", str(filtered_path)]) == 1
+    assert "局部运行不能当发布门禁" in capsys.readouterr().out
+
+    bad_report = {
+        **base_report,
+        "gate_passed": False,
+        "overall_status": "regressed",
+        "regressed_slices": ["source_tag:database"],
+        "slices": {
+            "source_tag:database": {"candidate_mean": 30.0, "gate_status": "regressed"}
+        },
+    }
+    bad_path = tmp_path / "bad.slices.json"
+    bad_path.write_text(json.dumps(bad_report), encoding="utf-8")
+    assert main(["scoreboard_slices", str(bad_path)]) == 1
+
+    broken_path = tmp_path / "broken.slices.json"
+    broken_path.write_text("{}", encoding="utf-8")
+    assert main(["scoreboard_slices", str(broken_path)]) == 2
+
+    missing_flag = dict(base_report)
+    missing_flag.pop("is_filtered")
+    missing_path = tmp_path / "missing_flag.slices.json"
+    missing_path.write_text(json.dumps(missing_flag), encoding="utf-8")
+    assert main(["scoreboard_slices", str(missing_path)]) == 2
