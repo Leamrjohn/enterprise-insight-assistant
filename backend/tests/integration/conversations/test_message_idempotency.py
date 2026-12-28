@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -42,6 +42,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from tests.integration.conversations.test_conversations import (
     _setup_company_data_source,
+)
+from tests.integration.conversations.test_unreviewed_report_repro import (
+    SECRET,
+    _hold,
 )
 
 pytestmark = pytest.mark.usefixtures("platform_admin")
@@ -556,26 +560,41 @@ def test_unique_constraint_fallback_replays_200_when_advisory_lock_bypassed(
     migrated_test_database: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Bypass advisory lock to prove the unique-constraint fallback replays cleanly."""
+    """Bypass advisory lock so both sessions miss initial lookup and hit unique constraint."""
     ids = _setup_real_pg_scope()
     monkeypatch.setattr(
         conversation_service,
         "acquire_idempotency_lock",
         lambda db, *, company_id, user_id, idempotency_key: None,
     )
-    first_paused = Event()
-    release_first = Event()
-    real_create_event = conversation_service.create_analysis_task_event
 
-    def pause_before_commit(db: Session, *, task_id: int):
-        event = real_create_event(db, task_id=task_id)
-        if not first_paused.is_set():
-            first_paused.set()
-            assert release_first.wait(timeout=10)
-        return event
+    lookup_barrier = Barrier(2)
+    real_get_record = conversation_service.get_message_idempotency_record
+
+    def sync_initial_lookup(
+        db: Session, *, company_id: int, user_id: int, idempotency_key: str
+    ):
+        found = real_get_record(
+            db, company_id=company_id, user_id=user_id, idempotency_key=idempotency_key
+        )
+        if found is None:
+            lookup_barrier.wait(timeout=10)
+        return found
 
     monkeypatch.setattr(
-        conversation_service, "create_analysis_task_event", pause_before_commit
+        conversation_service, "get_message_idempotency_record", sync_initial_lookup
+    )
+
+    constraint_checks: list[bool] = []
+    real_check = conversation_service.is_idempotency_constraint_error
+
+    def spy_constraint_check(exc) -> bool:
+        matched = real_check(exc)
+        constraint_checks.append(matched)
+        return matched
+
+    monkeypatch.setattr(
+        conversation_service, "is_idempotency_constraint_error", spy_constraint_check
     )
 
     key = f"fallback-race-{uuid4().hex}"
@@ -599,17 +618,50 @@ def test_unique_constraint_fallback_replays_200_when_advisory_lock_bypassed(
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             future_a = pool.submit(run_request)
-            assert first_paused.wait(timeout=10)
             future_b = pool.submit(run_request)
-            # Wait briefly so B enters the unique-index insert wait before A commits.
-            sleep(0.15)
-            release_first.set()
-
             task_a, replayed_a = future_a.result(timeout=10)
             task_b, replayed_b = future_b.result(timeout=10)
 
         assert task_a == task_b
         assert sorted((replayed_a, replayed_b)) == [False, True]
+        assert constraint_checks == [True]
     finally:
-        release_first.set()
         _cleanup_real_pg_scope(ids)
+
+
+def test_send_message_replay_hides_unreviewed_report_draft(
+    client: TestClient,
+    db_session: Session,
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, conversation_id, _ = _create_company_conversation(
+        client, db_session, test_user, monkeypatch
+    )
+    key = f"held-replay-{uuid4().hex}"
+    created = client.post(
+        f"/conversations/{conversation_id}/messages",
+        headers={"Idempotency-Key": key},
+        json={"content": "为什么8月销售额下降？"},
+    )
+    assert created.status_code == 202
+    created_body = created.json()
+
+    task = db_session.get(AnalysisTask, created_body["task_id"])
+    assistant_msg = db_session.get(
+        ConversationMessage, created_body["assistant_message"]["id"]
+    )
+    assert task is not None and assistant_msg is not None
+    _hold(db_session, task, assistant_msg)
+
+    replay = client.post(
+        f"/conversations/{conversation_id}/messages",
+        headers={"Idempotency-Key": key},
+        json={"content": "为什么8月销售额下降？"},
+    )
+    assert replay.status_code == 200
+    assert SECRET not in replay.text
+    assert replay.json()["assistant_message"]["content"] != SECRET
+    # DB row stays intact; only the serialized response masks the held draft.
+    db_session.refresh(assistant_msg)
+    assert assistant_msg.content == SECRET

@@ -563,9 +563,15 @@ def create_conversation_message_endpoint(
     if bundle is None:
         raise HTTPException(status_code=404, detail="conversation not found")
 
+    assistant_message = ConversationMessageOut.model_validate(bundle.assistant_message)
     if bundle.replayed:
         response.status_code = status.HTTP_200_OK
         response.headers["Idempotency-Replayed"] = "true"
+        hidden = held_messages(db, [bundle.assistant_message])
+        if bundle.assistant_message.id in hidden:
+            assistant_message = assistant_message.model_copy(
+                update={"content": hidden[bundle.assistant_message.id]}
+            )
     else:
         publish_analysis_task_event(db, event_id=bundle.outbox_event_id)
 
@@ -573,9 +579,7 @@ def create_conversation_message_endpoint(
         task_id=bundle.task.id,
         status="queued",
         user_message=ConversationMessageOut.model_validate(bundle.user_message),
-        assistant_message=ConversationMessageOut.model_validate(
-            bundle.assistant_message
-        ),
+        assistant_message=assistant_message,
         excluded_documents=[
             ExcludedDocument(**item) for item in bundle.excluded_documents
         ],

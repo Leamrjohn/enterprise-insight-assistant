@@ -1006,4 +1006,64 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("keeps pending Idempotency-Key when retryTask returns 409 after a send failure", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      ...originalCrypto,
+      randomUUID: () => `retry-409-key-${++seq}`,
+    });
+
+    const sendMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(503, "服务暂时不可用，请稍后重试。"))
+      .mockResolvedValueOnce({
+        task_id: 31,
+        status: "queued",
+        user_message: makeMessages(1, 31, "completed")[0],
+        assistant_message: makeMessages(1, 31, "queued")[1],
+        excluded_documents: [],
+      });
+    const retryTask = vi.fn().mockRejectedValueOnce(new ApiError(409, "任务已重试"));
+
+    const api = makeMockApi({
+      messages: vi.fn().mockResolvedValue(makeMessages(1, 11, "failed")),
+      task: vi.fn().mockResolvedValue(
+        makeTask({ id: 11, conversation_id: 1, status: "failed", can_retry: true }),
+      ),
+      sendMessage,
+      retryTask,
+    });
+
+    try {
+      render(
+        <AssistantWorkspacePage
+          api={api}
+          user={makeUser("analyst")}
+          sources={sampleSources}
+          documents={sampleDocs}
+          conversations={[sampleConversations[0]]}
+          refreshConversations={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      const input = await screen.findByLabelText("经营问题");
+      await user.type(input, "发送超时后点旧任务重试");
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await screen.findByRole("alert");
+
+      // Click retry on the old failed task -> returns 409; must NOT wipe sendMessage's key.
+      await user.click(await screen.findByRole("button", { name: "重新发起" }));
+      await waitFor(() => expect(retryTask).toHaveBeenCalledTimes(1));
+
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+      expect(sendMessage.mock.calls[0][4]).toBe("retry-409-key-1");
+      expect(sendMessage.mock.calls[1][4]).toBe("retry-409-key-1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

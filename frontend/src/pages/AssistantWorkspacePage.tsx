@@ -470,9 +470,6 @@ export function AssistantWorkspacePage({
       setTask(updated);
       setMessages(await api.messages(conversation.id));
     } catch (reason) {
-      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 422)) {
-        pendingIdempotencyRef.current = null;
-      }
       if (handlePossibleAuthError(reason)) return;
       if (reason instanceof ApiError && reason.status === 409) {
         setCancelBlockedTaskId(task.id);
@@ -496,9 +493,6 @@ export function AssistantWorkspacePage({
       setTask(nextTask);
       setMessages(await api.messages(conversation.id));
     } catch (reason) {
-      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 422)) {
-        pendingIdempotencyRef.current = null;
-      }
       if (handlePossibleAuthError(reason)) return;
       if (reason instanceof ApiError && reason.status === 409) {
         setRetryBlockedTaskId(task.id);
@@ -522,9 +516,6 @@ export function AssistantWorkspacePage({
       setTask(queued);
       setMessages(await api.messages(conversation.id));
     } catch (reason) {
-      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 422)) {
-        pendingIdempotencyRef.current = null;
-      }
       if (handlePossibleAuthError(reason)) return;
       setError(errorMessage(reason));
       // Another tab may have chosen already: show what the task does now.
@@ -562,9 +553,6 @@ export function AssistantWorkspacePage({
         [targetTaskId]: { kind: saved.kind, comment: saved.comment },
       }));
     } catch (reason) {
-      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 422)) {
-        pendingIdempotencyRef.current = null;
-      }
       if (handlePossibleAuthError(reason)) return;
       throw reason;
     }
