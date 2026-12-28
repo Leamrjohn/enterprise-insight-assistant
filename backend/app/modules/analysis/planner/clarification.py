@@ -7,7 +7,7 @@ it literally, so a miss keeps the question the Planner asked, as before.
 import re
 from datetime import date
 
-from app.modules.analysis.catalog.entity_values import match_entity_values
+from app.modules.analysis.catalog.entity_values import resolve_entity_values
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.sql_generation import available_metrics
 from app.modules.analysis.planner.facts import extract_question_facts
@@ -68,7 +68,10 @@ def given_slots(question: str, catalog: SnapshotCatalog | None) -> set[str]:
     """The clarification slots the question itself fills, as far as code can tell."""
     if _NAMED_IS_UNSURE.search(question):
         return set()
-    columns = {column for column, _ in match_entity_values(catalog, question)}
+    grounding = resolve_entity_values(catalog, question)
+    columns = {column for column, _ in grounding.exact} | {
+        short.column for short in grounding.short_matches
+    }
     given = {slot for slot, named in _SLOT_COLUMNS.items() if columns & set(named)}
     periods = stated_periods(question)
     if periods:

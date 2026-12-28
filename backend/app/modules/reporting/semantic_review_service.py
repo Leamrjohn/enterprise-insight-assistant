@@ -14,6 +14,10 @@ from app.core.exceptions import StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.tokenizer import count_tokens
+from app.modules.analysis.catalog.entity_values import (
+    planner_entity_instruction,
+    resolve_entity_values,
+)
 from app.modules.analysis.catalog.schema_selection import (
     narrow_catalog,
     select_tables,
@@ -349,6 +353,8 @@ class SemanticReviewService:
             system_prompt += _REVIEW_TODAY_NOTE.format(today=today)
         if proposed_plan.get("unclear_part"):
             system_prompt += _REVIEW_UNCLEAR_NOTE
+        if not (grounding := resolve_entity_values(catalog, question)).is_empty:
+            system_prompt += planner_entity_instruction(grounding)
         shown = select_tables(catalog, texts) if catalog is not None else set()
         payload = {
             "question": question,

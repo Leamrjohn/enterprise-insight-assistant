@@ -2,6 +2,11 @@ import json
 
 import pytest
 from app.core.exceptions import RetryableModelError, StructuredOutputError
+from app.modules.analysis.catalog.entity_values import (
+    AmbiguousEntityMatch,
+    EntityGrounding,
+    ShortNameMatch,
+)
 from app.modules.analysis.planner import planning
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.planner.planning import (
@@ -460,6 +465,184 @@ def test_planner_decision_allows_an_empty_evaluation_entity_scope() -> None:
 
     assert decision.evaluation_scope is not None
     assert decision.evaluation_scope.entities == []
+
+
+def test_planning_service_grounds_unsplit_entity_and_unique_short_name() -> None:
+    split_reply = json.dumps(
+        {
+            "action": "analyze",
+            "route": "data_only",
+            "reason": "查询客户订单数量",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": "华东医疗器械客户009在2025年第三季度已交付订单有多少笔？",
+            "evaluation_scope": {
+                "entities": ["华东", "医疗器械客户009"],
+                "period": "2025-Q3",
+            },
+        },
+        ensure_ascii=False,
+    )
+    short_reply = json.dumps(
+        {
+            "action": "analyze",
+            "route": "data_only",
+            "reason": "查询客户订单数量",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": "华东精密制造有限公司2025年上半年已交付订单有多少笔？",
+            "evaluation_scope": {
+                "entities": ["华东精密"],
+                "period": "2025-01 to 2025-06",
+            },
+        },
+        ensure_ascii=False,
+    )
+    ratio_reply = json.dumps(
+        {
+            "action": "analyze",
+            "route": "data_only",
+            "reason": "查询客户占区域销售额比例",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": "华东医疗器械客户009占所在区域2025年销售额的比例是多少？",
+            "evaluation_scope": {
+                "entities": ["华东医疗器械客户009", "华东"],
+                "period": "2025",
+            },
+        },
+        ensure_ascii=False,
+    )
+    compound_reply = json.dumps(
+        {
+            "action": "analyze",
+            "route": "data_only",
+            "reason": "查询检测订单",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": "华东精密度检测订单2025年数量是多少？",
+            "evaluation_scope": {
+                "entities": [],
+                "period": "2025",
+            },
+        },
+        ensure_ascii=False,
+    )
+    gateway = FakeGateway([split_reply, short_reply, ratio_reply, compound_reply])
+    service = PlanningService(gateway=gateway)
+
+    unsplit = service.decide(
+        "华东医疗器械客户009在2025年第三季度已交付订单有多少笔？",
+        entity_grounding=EntityGrounding(
+            exact=(("customers.name", "华东医疗器械客户009"),)
+        ),
+    )
+    assert unsplit.evaluation_scope is not None
+    assert unsplit.evaluation_scope.entities == ["华东医疗器械客户009"]
+    assert "<entity_values>" in gateway.calls[0]["prompt"]
+
+    expanded = service.decide(
+        "华东精密2025年上半年已交付订单有多少笔？",
+        entity_grounding=EntityGrounding(
+            short_matches=(
+                ShortNameMatch("华东精密", "customers.name", "华东精密制造有限公司"),
+            )
+        ),
+    )
+    assert expanded.evaluation_scope is not None
+    assert expanded.evaluation_scope.entities == ["华东精密制造有限公司"]
+
+    # Customer + its own region stays two distinct entities when not split fragments.
+    ratio = service.decide(
+        "华东医疗器械客户009占所在区域2025年销售额的比例是多少？",
+        entity_grounding=EntityGrounding(
+            exact=(("customers.name", "华东医疗器械客户009"),)
+        ),
+    )
+    assert ratio.evaluation_scope is not None
+    assert ratio.evaluation_scope.entities == ["华东医疗器械客户009", "华东"]
+
+    # resolved_question is never corrupted by blind substring replacement.
+    compound = service.decide(
+        "华东精密度检测订单2025年数量是多少？",
+        entity_grounding=EntityGrounding(
+            short_matches=(
+                ShortNameMatch("华东精密", "customers.name", "华东精密制造有限公司"),
+            )
+        ),
+    )
+    assert compound.resolved_question == "华东精密度检测订单2025年数量是多少？"
+    assert compound.evaluation_scope is not None
+    assert compound.evaluation_scope.entities == []
+
+
+def test_planning_service_asks_clarification_instead_of_guessing_ambiguous_short_name() -> (
+    None
+):
+    guessed_reply = json.dumps(
+        {
+            "action": "analyze",
+            "route": "data_only",
+            "reason": "猜了一个客户",
+            "clarification_question": None,
+            "response_message": None,
+            "resolved_question": "华东精密制造有限公司2025年销售额是多少？",
+            "evaluation_scope": {
+                "entities": ["华东精密制造有限公司"],
+                "period": "2025",
+            },
+        },
+        ensure_ascii=False,
+    )
+    gateway = FakeGateway([guessed_reply] * 5)
+    ambiguous = EntityGrounding(
+        ambiguous=(
+            AmbiguousEntityMatch(
+                alias="华东精密",
+                columns=("customers.name",),
+                candidates=("华东精密仪器有限公司", "华东精密制造有限公司"),
+            ),
+        )
+    )
+
+    clarified = PlanningService(gateway=gateway).decide(
+        "华东精密2025年销售额是多少？",
+        entity_grounding=ambiguous,
+    )
+    assert clarified.action == "needs_clarification"
+    assert clarified.route is None
+    assert clarified.clarification is not None
+    assert clarified.clarification.missing_slots == ["customer"]
+    assert "华东精密仪器有限公司" in (clarified.clarification_question or "")
+    assert "华东精密制造有限公司" in (clarified.clarification_question or "")
+
+    # "成都" must not match the aggregate-all hint "都".
+    chengdu_ambiguous = EntityGrounding(
+        ambiguous=(
+            AmbiguousEntityMatch(
+                alias="成都检测",
+                columns=("suppliers.name",),
+                candidates=("成都检测仪表一厂", "成都检测仪表二厂"),
+            ),
+        )
+    )
+    chengdu_clarified = PlanningService(gateway=gateway).decide(
+        "成都检测2025年销售额",
+        entity_grounding=chengdu_ambiguous,
+    )
+    assert chengdu_clarified.action == "needs_clarification"
+
+    # Explicit aggregate/plural questions still analyze without forced clarification.
+    for aggregate_q in (
+        "所有华东精密开头的客户2025年销售额是多少？",
+        "华东医疗2025年销售额合计是多少？",
+        "这两家华东精密客户都查一下2025年销售额",
+    ):
+        analyzed = PlanningService(gateway=gateway).decide(
+            aggregate_q,
+            entity_grounding=ambiguous,
+        )
+        assert analyzed.action == "analyze"
 
 
 def test_planning_service_accepts_needs_clarification_without_response_message() -> (

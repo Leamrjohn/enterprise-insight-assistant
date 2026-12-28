@@ -13,6 +13,14 @@ from app.core.exceptions import RetryableModelError, StructuredOutputError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
 from app.core.settings import get_settings
+from app.modules.analysis.catalog.entity_values import (
+    EntityGrounding,
+    planner_entity_instruction,
+)
+from app.modules.analysis.data.query_contract import (
+    ClarificationSlot,
+    ClarificationSpec,
+)
 from app.modules.analysis.planner.period import (
     NO_PERIOD_RULE,
     PERIOD_FORMAT,
@@ -341,8 +349,108 @@ _SECTIONS = {
 }
 
 
+_AGGREGATE_ALL_HINT = re.compile(
+    r"所有|全部|同名|各自|分别|哪些|哪几|多少个|几家|几个|合计|汇总|总计|(?<!成)都|两家|多家|几类"
+)
+_SLOT_BY_COLUMN: dict[str, ClarificationSlot] = {
+    "customers.name": "customer",
+}
+
+
+def _strip_entity_suffix(entity: str) -> str:
+    stripped = entity.strip()
+    for suffix in ("品类", "区"):
+        if stripped.endswith(suffix) and len(stripped) > len(suffix) + 1:
+            return stripped[: -len(suffix)]
+    return stripped
+
+
+def _collapse_split_entities(entities: list[str], full_names: set[str]) -> list[str]:
+    """Merge adjacent split fragments only when joining them equals a grounded full name."""
+    result: list[str] = []
+    index = 0
+    while index < len(entities):
+        merged: str | None = None
+        end = index + 1
+        for stop in range(len(entities), index + 1, -1):
+            raw_joined = "".join(entities[index:stop])
+            if raw_joined in full_names:
+                merged, end = raw_joined, stop
+                break
+            stripped_joined = "".join(
+                _strip_entity_suffix(part) for part in entities[index:stop]
+            )
+            if stripped_joined in full_names:
+                merged, end = stripped_joined, stop
+                break
+        chosen = merged if merged is not None else entities[index]
+        if chosen not in result:
+            result.append(chosen)
+        index = end
+    return result
+
+
+def ground_plan_entities(
+    question: str,
+    decision: PlannerDecision,
+    grounding: EntityGrounding | None,
+) -> PlannerDecision:
+    """Keep matched entity names intact, expand unique short names, and ask on ambiguity."""
+    if grounding is None or grounding.is_empty or decision.action != "analyze":
+        return decision
+    if grounding.ambiguous and not _AGGREGATE_ALL_HINT.search(question):
+        amb = grounding.ambiguous[0]
+        slot: ClarificationSlot = "object"
+        for col in amb.columns:
+            if col in _SLOT_BY_COLUMN:
+                slot = _SLOT_BY_COLUMN[col]
+                break
+        ask = (
+            f"您提到的“{amb.alias}”对应多个对象（{'、'.join(amb.candidates)}），"
+            "请问您具体要分析哪一个？"
+        )[:300]
+        return type(decision)(
+            action="needs_clarification",
+            route=None,
+            reason=f"简称“{amb.alias}”对应多个数据库对象，需要用户确认。",
+            clarification_question=ask,
+            response_message=None,
+            resolved_question=None,
+            clarification=ClarificationSpec(
+                missing_slots=[slot],
+                examples=list(amb.candidates[:3]),
+            ),
+            intent=None,
+            evaluation_scope=None,
+            requested_output_mode=decision.requested_output_mode,
+        )
+
+    scope = decision.evaluation_scope
+    if scope is None:
+        return decision
+    short_map = {short.alias: short.value for short in grounding.short_matches}
+    full_names = {val for _, val in grounding.exact} | set(short_map.values())
+    mapped = [
+        short_map.get(raw_entity.strip(), raw_entity.strip())
+        for raw_entity in scope.entities
+        if raw_entity.strip()
+    ]
+    grounded_entities = _collapse_split_entities(mapped, full_names)[:8]
+    if grounded_entities == scope.entities:
+        return decision
+    return decision.model_copy(
+        update={
+            "evaluation_scope": scope.model_copy(update={"entities": grounded_entities})
+        }
+    )
+
+
 def finalize_decision(
-    question: str, decision: PlannerDecision, *, points_asked: bool = False
+    question: str,
+    decision: PlannerDecision,
+    *,
+    points_asked: bool = False,
+    entity_grounding: EntityGrounding | None = None,
 ) -> PlannerDecision:
     """The corrections every validated decision gets, on any planning route."""
     decision = _canonical_symmetric_month_scope(question, decision)
@@ -350,7 +458,8 @@ def finalize_decision(
         decision = route_over_points(decision)
     elif decision.points:  # nobody asked, so nothing may follow from them
         decision = decision.model_copy(update={"points": []})
-    return enforce_explicit_document_evidence_contract(question, decision)
+    decision = enforce_explicit_document_evidence_contract(question, decision)
+    return ground_plan_entities(question, decision, entity_grounding)
 
 
 CONTEXT_TOO_LONG_TEXT = "问题或对话太长，请缩小范围后再问。"
@@ -585,12 +694,17 @@ class PlanningService:
         return self._gateway
 
     def prepare(
-        self, question: str, **context
+        self,
+        question: str,
+        *,
+        entity_grounding: EntityGrounding | None = None,
+        **context,
     ) -> tuple[str, str, ContextManifest | None]:
         """T11e: the system and user prompts and the manifest decide() sends, or
         ContextBudgetExceeded."""
         given = PlannerInputs(*(context.get(name) for name in PlannerInputs._fields))
         inputs, manifest, prompt = self._prepare(question, given)
+        prompt += planner_entity_instruction(entity_grounding)
         system_prompt = build_planning_system_prompt(
             _history_complete(inputs.conversation_context)
         )
@@ -614,6 +728,7 @@ class PlanningService:
         history_summary: list[str] | None = None,
         core_memory: str | None = None,
         capabilities: list[dict] | None = None,
+        entity_grounding: EntityGrounding | None = None,
     ) -> PlannerDecision:
         self.model_attempts = 0
         inputs, manifest, prompt = self._prepare(
@@ -648,7 +763,8 @@ class PlanningService:
         # add it there when that route leaves its allowlist.
         partial = runtime_settings().partial_clarification_enabled
         decision_type = PartialDecision if partial else PlannerDecision
-        note = UNCLEAR_PART_NOTE if partial else ""
+        entity_note = planner_entity_instruction(entity_grounding)
+        note = (UNCLEAR_PART_NOTE if partial else "") + entity_note
         prompt += note
 
         last_failure: ValidationError | RetryableModelError | None = None
@@ -728,7 +844,10 @@ class PlanningService:
             try:
                 decision = decision_type.model_validate_json(raw_output)
                 return finalize_decision(
-                    question, decision, points_asked=bool(capabilities)
+                    question,
+                    decision,
+                    points_asked=bool(capabilities),
+                    entity_grounding=entity_grounding,
                 )
             except ValidationError as error:
                 last_failure = error

@@ -11,6 +11,7 @@ route, and a loop that ends without a plan falls back to it.
 
 from app.core.exceptions import RetryableModelError
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
+from app.modules.analysis.catalog.entity_values import EntityGrounding
 from app.modules.analysis.planner.planner_agent import PlannerAgent, planning_kwargs
 from app.modules.analysis.planner.planner_decision import PlannerDecision
 from app.modules.analysis.planner.planning import (
@@ -56,8 +57,11 @@ TOOL_LOOP_NOTE = (
 
 
 class _PlanSession:
-    def __init__(self, question: str) -> None:
+    def __init__(
+        self, question: str, *, entity_grounding: EntityGrounding | None = None
+    ) -> None:
         self.question = question
+        self.entity_grounding = entity_grounding
         self.plan: PlannerDecision | None = None
 
     def submit_plan(self, decision: PlannerDecision) -> ToolReply:
@@ -68,7 +72,9 @@ class _PlanSession:
         store the result in self.plan, and return ToolReply({"accepted": True},
         "finish") so the loop stops.
         """
-        self.plan = finalize_decision(self.question, decision)
+        self.plan = finalize_decision(
+            self.question, decision, entity_grounding=self.entity_grounding
+        )
         return ToolReply({"accepted": True}, "finish")
 
 
@@ -97,7 +103,9 @@ class ToolCallingPlannerAgent(PlannerAgent):
             )
         except ContextBudgetExceeded:
             return super().run(input)  # refuses it too, before any model call
-        session = _PlanSession(input.question)
+        session = _PlanSession(
+            input.question, entity_grounding=kwargs.get("entity_grounding")
+        )
         lookup_specs, lookup_handlers = direct_tools(self._tools)
         # The loop parses each call into its tool's own model before the handler.
         handlers: dict = {"submit_plan": session.submit_plan, **lookup_handlers}

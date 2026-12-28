@@ -9,6 +9,7 @@ from app.core.exceptions import (
     StructuredOutputError,
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
+from app.modules.analysis.catalog.entity_values import resolve_entity_values
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.planner.assumptions import (
     assumed_quarter,
@@ -42,7 +43,10 @@ from app.modules.analysis.planner.planner_decision import (
     PlannerDecision,
     enforce_explicit_document_evidence_contract,
 )
-from app.modules.analysis.planner.planning import CONTEXT_TOO_LONG_TEXT
+from app.modules.analysis.planner.planning import (
+    CONTEXT_TOO_LONG_TEXT,
+    ground_plan_entities,
+)
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
 from app.modules.knowledge.rag.validity import business_today
 from app.modules.reporting.semantic_review_service import SemanticReviewService
@@ -315,9 +319,11 @@ def _planner_node(state: WorkflowState) -> NodeStep:
     # shortcut: the tool route plans without cards, its submit_plan has no points;
     # add both when that route leaves its allowlist.
     capabilities = [] if use_tools else _capabilities(state)
+    grounding = resolve_entity_values(_data_catalog(state), state["question"])
     memory = planning_context(state)
     context = {
         "conversation_context": _with_today(memory.conversation_context),
+        **({"entity_grounding": grounding} if not grounding.is_empty else {}),
         **(
             {"history_summary": memory.history_summary}
             if memory.history_summary
@@ -462,6 +468,11 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
             )
             reviewed_plan = enforce_explicit_document_evidence_contract(
                 state["question"], reviewed_plan
+            )
+            reviewed_plan = ground_plan_entities(
+                state["question"],
+                reviewed_plan,
+                resolve_entity_values(_data_catalog(state), state["question"]),
             )
     except (
         PermanentModelError,

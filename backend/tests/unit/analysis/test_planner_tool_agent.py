@@ -4,6 +4,7 @@ import json
 
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.modules.analysis.agent_protocol import AgentInput
+from app.modules.analysis.catalog.entity_values import EntityGrounding, ShortNameMatch
 from app.modules.analysis.planner.planning import PlanningService
 from app.modules.analysis.planner.tool_agent import ToolCallingPlannerAgent
 from app.modules.analysis.tool_protocol import Tool, ToolOutput, Toolset
@@ -151,6 +152,36 @@ def test_a_plan_written_as_text_passes_the_same_checks_in_one_call():
     assert output.plan["route"] == "data_only"
     assert "switched_to_fixed" not in output.attempts
     assert gateway.chat_outputs == []  # the fixed route never ran
+
+
+def test_tool_calling_planner_grounds_short_names_on_submit_plan():
+    short_plan = {
+        **PLAN,
+        "resolved_question": "华东精密制造有限公司2025年上半年已交付订单有多少笔",
+        "evaluation_scope": {"entities": ["华东精密"], "period": "2025-01 to 2025-06"},
+    }
+    gateway = _Scripted([_call("submit_plan", short_plan)])
+    grounding = EntityGrounding(
+        short_matches=(
+            ShortNameMatch("华东精密", "customers.name", "华东精密制造有限公司"),
+        )
+    )
+
+    output = ToolCallingPlannerAgent(
+        tools=Toolset.of(),
+        planning_service=PlanningService(gateway=gateway, sleeper=lambda _s: None),
+        limits=LoopLimits(backoff_seconds=0),
+    ).run(
+        AgentInput(
+            question="华东精密2025年上半年已交付订单有多少笔",
+            user_id=1,
+            context={"entity_grounding": grounding},
+        )
+    )
+
+    assert output.success
+    assert "<entity_values>" in gateway.requests[0][1]["content"]
+    assert output.plan["evaluation_scope"]["entities"] == ["华东精密制造有限公司"]
 
 
 def test_submit_plan_accepts_needs_clarification_without_inapplicable_null_fields():

@@ -44951,7 +44951,7 @@
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "华东精密"
+        "华东精密制造有限公司"
       ],
       "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
@@ -45176,7 +45176,7 @@
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "成都检测仪表"
+        "成都检测仪表供应有限公司"
       ],
       "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
