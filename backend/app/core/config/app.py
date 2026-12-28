@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from app.core.config.base import BACKEND_DIR, ConfigDomain
+from app.core.config.base import BACKEND_DIR, ConfigDomain, require_positive
 
 
 class AppConfig(ConfigDomain):
@@ -25,6 +25,12 @@ class AppConfig(ConfigDomain):
         ]
     )
     workflow_release_version: Literal["v1", "v2-candidate"] = "v1"
+    idempotency_ttl_hours: int = 24
+
+    @field_validator("idempotency_ttl_hours")
+    @classmethod
+    def app_validate_idempotency_ttl_hours(cls, value: int) -> int:
+        return require_positive(value)
 
     @field_validator("log_dir", mode="before")
     @classmethod

@@ -926,4 +926,84 @@ describe("AssistantWorkspacePage (Batch 3)", () => {
       "已记录反馈：有错 · 数字错误（数字偏高）",
     );
   });
+
+  it("reuses the same Idempotency-Key on retry after failure, and generates a new key after switching conversation", async () => {
+    const user = userEvent.setup();
+    let seq = 0;
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      ...originalCrypto,
+      randomUUID: () => `msg-key-${++seq}`,
+    });
+
+    const sendMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(503, "服务暂时不可用，请稍后重试。"))
+      .mockResolvedValueOnce({
+        task_id: 21,
+        status: "queued",
+        user_message: makeMessages(1, 21, "completed")[0],
+        assistant_message: makeMessages(1, 21, "queued")[1],
+        excluded_documents: [],
+      })
+      .mockRejectedValueOnce(new ApiError(503, "服务暂时不可用"))
+      .mockResolvedValueOnce({
+        task_id: 22,
+        status: "queued",
+        user_message: makeMessages(2, 22, "completed")[0],
+        assistant_message: makeMessages(2, 22, "queued")[1],
+        excluded_documents: [],
+      });
+
+    const api = makeMockApi({
+      messages: vi.fn().mockImplementation(async (convId: number) =>
+        makeMessages(convId, convId === 1 ? 11 : 12, "completed"),
+      ),
+      task: vi.fn().mockImplementation(async (convId: number, taskId: number) =>
+        makeTask({ id: taskId, conversation_id: convId, status: "completed" }),
+      ),
+      sendMessage,
+    });
+
+    try {
+      render(
+        <AssistantWorkspacePage
+          api={api}
+          user={makeUser("analyst")}
+          sources={sampleSources}
+          documents={sampleDocs}
+          conversations={sampleConversations}
+          refreshConversations={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      const input = await screen.findByLabelText("经营问题");
+      await user.type(input, "华东销售额变化");
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await screen.findByRole("alert");
+
+      // Retry same question on the same conversation -> must reuse msg-key-1.
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+      expect(sendMessage.mock.calls[0][4]).toBe("msg-key-1");
+      expect(sendMessage.mock.calls[1][4]).toBe("msg-key-1");
+
+      // Now fail on conversation 1, then switch to conversation 2 with same text -> new key!
+      await user.type(input, "同一问题切会话");
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await screen.findByRole("alert");
+
+      await user.click(screen.getByRole("button", { name: /华南回款排查/ }));
+      await waitFor(() => expect(screen.getByRole("heading", { name: "华南回款排查" })).toBeTruthy());
+      await user.click(screen.getByRole("button", { name: "发起分析" }));
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(4));
+      expect(sendMessage.mock.calls[2][0]).toBe(1);
+      expect(sendMessage.mock.calls[3][0]).toBe(2);
+      expect(sendMessage.mock.calls[2][4]).toBe("msg-key-2");
+      expect(sendMessage.mock.calls[3][4]).toBe("msg-key-3");
+      expect(sendMessage.mock.calls[3][4]).not.toBe(sendMessage.mock.calls[2][4]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
