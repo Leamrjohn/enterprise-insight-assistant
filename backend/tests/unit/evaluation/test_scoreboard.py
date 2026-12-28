@@ -784,3 +784,91 @@ def test_scoreboard_repeat_writes_round_events_and_slices_json(
     )
     assert len(audit_lines) == 1
     assert json.loads(audit_lines[0])["approval_ref"] == "PR-A1a"
+    md_text = (fake_root / "artifacts/scoreboard/r-test.md").read_text(encoding="utf-8")
+    assert "题次" in md_text
+    assert "不能按独立题目解读" in md_text
+
+    # _persist_from_events refuses multi-repeat runs.
+    with pytest.raises(SystemExit, match="multi-repeat"):
+        run_scoreboard._persist_from_events("r-test")
+
+
+def test_scoreboard_stops_on_failed_round_and_warns_without_tags(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    import io
+
+    from scripts.evaluation import run_scoreboard, smoke_runtime_identity
+
+    fake_root = tmp_path
+    fixtures_dir = fake_root / "backend/tests/fixtures/evaluation_scoreboard"
+    fixtures_dir.mkdir(parents=True)
+    case = {
+        "case_id": "dev-1",
+        "scenario": "s",
+        "complexity": "simple",
+        "split": "development",
+        "question": "q1",
+        "company_scope": "c",
+        "expected_route": "data_only",
+        "expected_entities": ["华东"],
+        "expected_period": "2025-08",
+        "expected_query_requirements": ["r"],
+        "expected_result_fingerprint": {"scenario": "s"},
+        "expected_outcome": "completed",
+        "max_model_calls": 4,
+        "max_tokens": 8000,
+    }
+    (fixtures_dir / "notags.json").write_text(
+        json.dumps({"cases": [case], "documents": []}), encoding="utf-8"
+    )
+    corpus_dir = fake_root / "data/business_knowledge_base"
+    corpus_dir.mkdir(parents=True)
+    (corpus_dir / "manifest.json").write_text('{"artifacts":[]}', encoding="utf-8")
+    fake_script = fake_root / "backend/scripts/evaluation/run_scoreboard.py"
+    fake_script.parent.mkdir(parents=True, exist_ok=True)
+    fake_script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(run_scoreboard, "__file__", str(fake_script))
+    monkeypatch.setattr(
+        run_scoreboard.subprocess,
+        "check_output",
+        lambda cmd, **kw: "" if "status" in cmd else "deadbeef",
+    )
+    monkeypatch.setattr(
+        smoke_runtime_identity, "collect_runtime_identity", lambda root: {"ok": True}
+    )
+    monkeypatch.setattr(run_scoreboard, "_worker_command", lambda mode: ["fake", mode])
+
+    popen_calls = 0
+
+    class _FailProc:
+        def __init__(self) -> None:
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO("")
+
+        def wait(self) -> int:
+            return 1
+
+    def _popen(*a, **kw):
+        nonlocal popen_calls
+        popen_calls += 1
+        return _FailProc()
+
+    monkeypatch.setattr(run_scoreboard.subprocess, "Popen", _popen)
+    rc = run_scoreboard.main(
+        [
+            "--cases",
+            "evaluation_scoreboard/notags.json",
+            "--split",
+            "development",
+            "--repeat",
+            "3",
+            "--run-id",
+            "r-fail",
+        ]
+    )
+    assert rc == 1
+    assert popen_calls == 1
+    out = capsys.readouterr().out
+    assert "没有标签文件，本次没有运行切片和安全门禁" in out
+    assert "不能按独立题目解读" in out

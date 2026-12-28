@@ -553,6 +553,13 @@ def render(
     slice_report: dict | None = None,
 ) -> str:
     dirty_note = "（工作区有未提交改动）" if identity["dirty"] else ""
+    repeat = int(identity.get("repeat", 1))
+    unit_label = "题次" if repeat > 1 else "题"
+    repeat_note = (
+        f"（按 {repeat} 轮题次汇总：该置信区间不能按独立题目解读）"
+        if repeat > 1
+        else ""
+    )
     heldout_banner = (
         ["", "> **⚠️ HELDOUT GATE RUN**：本次运行包含留出集用例，已登记审计日志。"]
         if identity.get("heldout_selected")
@@ -560,9 +567,9 @@ def render(
     )
     lines = [f"# 计分板 {identity['run_id']}", *heldout_banner, "", f"- Git: `{identity['git']}`{dirty_note}",
              (f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），"
-              f"共 {summary['total_cases']} 题：已评分 {summary['scored_cases']}，待评判 {summary['pending_judge_cases']}"),
-             (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}"
-              f"（另有 {summary['pending_judge_cases']} 题待语义裁判，不计入）"),
+              f"共 {summary['total_cases']} {unit_label}：已评分 {summary['scored_cases']}，待评判 {summary['pending_judge_cases']}{repeat_note}"),
+             (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}{repeat_note}"
+              f"（另有 {summary['pending_judge_cases']} {unit_label}待语义裁判，不计入）"),
              (f"- 多轮题：条件保住 {summary['multi_turn']['constraint_kept']}/{summary['multi_turn']['cases']}，"
               f"其中答案也对 {summary['multi_turn']['constraint_kept_and_answered']}"),
              (f"- 费用：{summary['cost']}（未知 {summary['cost_unknown_cases']} 题）；"
@@ -673,6 +680,8 @@ def main(argv=None) -> int:
         )
     elif args.source_tag or args.question_type or args.slice_baseline is not None:
         parser.error("dual-tag sidecar file is required for tag filtering or slice gating")
+    else:
+        print("没有标签文件，本次没有运行切片和安全门禁", flush=True)
 
     cases = list(all_cases)
     if args.split in ("development", "heldout"):
@@ -795,6 +804,7 @@ def main(argv=None) -> int:
                 events.flush()
             if process.wait() != 0:
                 container_ok = False
+                break
     summary = summarize(rows)
     slice_report = None
     if tags_manifest is not None and tags_sha256 is not None:
@@ -818,6 +828,12 @@ def main(argv=None) -> int:
     if args.persist_db:
         _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
+    if args.repeat > 1:
+        print(
+            f"注意：以上按 {len(cases)} 题 × {args.repeat} 轮（共 {len(rows)} 题次）汇总，"
+            "95% CI 不能按独立题目解读",
+            flush=True,
+        )
     print(f"report: {report_path}")
     if slice_report is not None:
         print(f"slices: {slices_path} ({slice_report['overall_status']})")
@@ -860,6 +876,8 @@ def _persist_from_events(run_id: str) -> int:
         encoding="utf-8").splitlines() if line.strip()]
     identity = next(e for e in lines if e["event"] == "identity")
     identity = {k: v for k, v in identity.items() if k != "event"}
+    if int(identity.get("repeat", 1)) > 1:
+        raise SystemExit("cannot persist multi-repeat scoreboard run to database")
     rows = [e for e in lines if e["event"] == "result"]
     case_file = json.loads((root / "backend/tests/fixtures" / identity["cases_file"]).read_bytes())
     _persist_scoreboard_to_db(identity, case_file, summarize(rows), rows)

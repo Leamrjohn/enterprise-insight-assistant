@@ -565,3 +565,113 @@ def test_validate_heldout_execution_requires_all_guards() -> None:
         )
         is None
     )
+
+
+def test_integer_jitter_boundary_avoids_float_false_positive_and_validates_baseline() -> (
+    None
+):
+    from app.modules.evaluation.slice_gate import SliceBaseline
+    from pydantic import ValidationError
+
+    cases = [{"case_id": f"c-{i}", "split": "development"} for i in range(3)]
+    tags = {
+        f"c-{i}": DualTagEntry(
+            source_tag="database",
+            question_type_tag="direct_lookup",
+            is_safety_redline=False,
+        )
+        for i in range(3)
+    }
+    v15_sha = hashlib.sha256(json.dumps(cases).encode("utf-8")).hexdigest()
+    manifest = DualTagManifest(
+        schema_version="dual-tags/v1",
+        dataset_file="synthetic.json",
+        v15_sha256=v15_sha,
+        cases=tags,
+    )
+    tags_sha = hashlib.sha256(manifest.model_dump_json().encode("utf-8")).hexdigest()
+
+    # Baseline [1, 2, 2]: sum=5, mean=5/3, jitter=1; floor sum = 5 - 3*1 = 2.
+    # Candidate [1, 1, 0]: sum=2 (2/3 vs float 5/3-1) must PASS exactly on the boundary.
+    base_rows = [
+        {
+            "round": rnd,
+            "case_id": f"c-{i}",
+            "status": "completed",
+            "passed": i < ok,
+            "violations": [],
+            "unknown_checks": [],
+        }
+        for rnd, ok in enumerate([1, 2, 2], start=1)
+        for i in range(3)
+    ]
+    baseline = build_slice_baseline(
+        split="development",
+        v15_sha256=v15_sha,
+        tags_sha256=tags_sha,
+        cases=cases,
+        tags=tags,
+        rows=base_rows,
+        repeat=3,
+    )
+
+    on_boundary = [
+        {
+            "round": rnd,
+            "case_id": f"c-{i}",
+            "status": "completed",
+            "passed": i < ok,
+            "violations": [],
+            "unknown_checks": [],
+        }
+        for rnd, ok in enumerate([1, 1, 0], start=1)
+        for i in range(3)
+    ]
+    pass_res = evaluate_slice_gate(
+        cases=cases,
+        tags_manifest=manifest,
+        tags_sha256=tags_sha,
+        rows=on_boundary,
+        repeat=3,
+        split="development",
+        baseline=baseline,
+        min_slice_size=3,
+    )
+    assert pass_res["gate_passed"] is True
+
+    # One fewer pass across 3 rounds (sum=1 < 2) must regress.
+    one_fewer = [
+        {
+            "round": rnd,
+            "case_id": f"c-{i}",
+            "status": "completed",
+            "passed": i < ok,
+            "violations": [],
+            "unknown_checks": [],
+        }
+        for rnd, ok in enumerate([1, 0, 0], start=1)
+        for i in range(3)
+    ]
+    fail_res = evaluate_slice_gate(
+        cases=cases,
+        tags_manifest=manifest,
+        tags_sha256=tags_sha,
+        rows=one_fewer,
+        repeat=3,
+        split="development",
+        baseline=baseline,
+        min_slice_size=3,
+    )
+    assert fail_res["gate_passed"] is False
+    assert fail_res["overall_status"] == "regressed"
+
+    # Tampered jitter_count or baseline_mean is rejected on load.
+    bad_payload = baseline.model_dump(mode="json")
+    bad_payload["slices"]["source_tag:database"]["jitter_count"] = 2
+    with pytest.raises(ValidationError, match="jitter_count"):
+        SliceBaseline.model_validate(bad_payload)
+
+    bad_mean = baseline.model_dump(mode="json")
+    bad_mean["slices"]["source_tag:database"]["baseline_mean"] = 2.5
+    with pytest.raises(ValidationError, match="baseline_mean"):
+        SliceBaseline.model_validate(bad_mean)

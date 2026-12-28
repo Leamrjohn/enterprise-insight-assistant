@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SourceTag = Literal["database", "document", "hybrid", "none"]
 QuestionTypeTag = Literal[
@@ -98,6 +98,43 @@ class SliceBaselineEntry(BaseModel):
     baseline_mean: float = Field(ge=0.0)
     jitter_count: int = Field(ge=1)
 
+    @model_validator(mode="after")
+    def validate_baseline_entry_consistency(self) -> SliceBaselineEntry:
+        if len(self.round_passed_counts) < MIN_BASELINE_REPEATS:
+            raise ValueError(
+                f"baseline slice {self.slice_name} needs at least "
+                f"{MIN_BASELINE_REPEATS} rounds"
+            )
+        if len(self.round_case_outcomes) != len(self.round_passed_counts):
+            raise ValueError(
+                "round_case_outcomes length must match round_passed_counts"
+            )
+        if self.cases_count != len(self.case_ids):
+            raise ValueError("cases_count must match len(case_ids)")
+        if self.case_ids_sha256 != case_ids_digest(self.case_ids):
+            raise ValueError("case_ids_sha256 mismatch with case_ids")
+        expected_counts = [
+            sum(1 for cid in self.case_ids if outcomes.get(cid, False))
+            for outcomes in self.round_case_outcomes
+        ]
+        if expected_counts != self.round_passed_counts:
+            raise ValueError("round_passed_counts mismatch with round_case_outcomes")
+        expected_jitter = max(
+            1, max(self.round_passed_counts) - min(self.round_passed_counts)
+        )
+        if self.jitter_count != expected_jitter:
+            raise ValueError(
+                f"jitter_count {self.jitter_count} != expected {expected_jitter}"
+            )
+        expected_mean = round(
+            sum(self.round_passed_counts) / len(self.round_passed_counts), 4
+        )
+        if abs(self.baseline_mean - expected_mean) > 1e-4:
+            raise ValueError(
+                f"baseline_mean {self.baseline_mean} != expected {expected_mean}"
+            )
+        return self
+
 
 class SliceBaseline(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -108,6 +145,16 @@ class SliceBaseline(BaseModel):
     tags_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     repeat_runs: int = Field(ge=MIN_BASELINE_REPEATS)
     slices: dict[str, SliceBaselineEntry]
+
+    @model_validator(mode="after")
+    def validate_slice_repeat_runs(self) -> SliceBaseline:
+        for key, entry in self.slices.items():
+            if len(entry.round_passed_counts) != self.repeat_runs:
+                raise ValueError(
+                    f"slice {key} has {len(entry.round_passed_counts)} rounds, "
+                    f"expected {self.repeat_runs}"
+                )
+        return self
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -631,8 +678,9 @@ def evaluate_slice_gate(
                     slice_ids=slice_ids, cand_outcomes=outcomes, base_entry=base_entry
                 )
                 if n >= min_slice_size:
-                    floor = base_entry.baseline_mean - base_entry.jitter_count
-                    if cand_mean < floor:
+                    cand_total = sum(counts)
+                    base_total = sum(base_entry.round_passed_counts)
+                    if cand_total < base_total - repeat * base_entry.jitter_count:
                         entry["gate_status"] = "regressed"
                         regressed_slices.append(key)
                     else:

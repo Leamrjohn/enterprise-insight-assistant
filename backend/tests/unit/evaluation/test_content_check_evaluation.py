@@ -650,3 +650,90 @@ def test_record_mode_on_heldout_requires_confirm_heldout_gate(tmp_path) -> None:
             ]
         )
     assert exc.value.code == 2
+
+
+def test_record_mode_on_heldout_writes_approval_metadata_when_confirmed(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from scripts.evaluation import run_content_check_evaluation as mod
+
+    class _FakeGateway(ModelGateway):
+        def chat(
+            self,
+            prompt: str,
+            system_prompt: str | None = None,
+            *,
+            json_mode: bool = False,
+        ) -> str:
+            return '{"results":[{"id":1,"labels":[]}]}'
+
+        def count_tokens(self, text: str) -> int:
+            return count_tokens(text)
+
+    monkeypatch.setattr(
+        mod,
+        "get_settings",
+        lambda: SimpleNamespace(
+            llm_provider="deepseek",
+            llm_model="deepseek-chat",
+            llm_max_output_tokens=1024,
+        ),
+    )
+    monkeypatch.setattr(
+        mod,
+        "resolve_model_pricing",
+        lambda s: ("deepseek", "deepseek-chat", Decimal("0.0003"), Decimal("0.0012")),
+    )
+    monkeypatch.setattr(mod, "build_real_gateway", lambda s: _FakeGateway())
+    monkeypatch.setattr(
+        mod,
+        "load_fixture",
+        lambda path: {
+            "cases": [
+                {
+                    "case_id": "cc-1",
+                    "split": "heldout",
+                    "target": "question",
+                    "category": "normal_question",
+                    "text": "hello",
+                    "expected_labels": [],
+                }
+            ],
+            "chunk_groups": [],
+            "long_context_groups": [],
+        },
+    )
+    results_dir = tmp_path / "rec_results"
+    rc = main(
+        [
+            "--mode",
+            "record",
+            "--split",
+            "heldout",
+            "--passes",
+            "1",
+            "--confirm-heldout-gate",
+            "--heldout-purpose",
+            "final_acceptance",
+            "--heldout-approval-ref",
+            "PR-A1a-test",
+            "--results-dir",
+            str(results_dir),
+            "--cassette-dir",
+            str(tmp_path / "rec_cassettes"),
+            "--ledger-path",
+            str(tmp_path / "ledger.json"),
+        ]
+    )
+    assert rc == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["heldout_purpose"] == "final_acceptance"
+    assert report["heldout_approval_ref"] == "PR-A1a-test"
+    pass_files = list(results_dir.rglob("heldout_pass_1.json"))
+    assert len(pass_files) == 1
+    pass_doc = json.loads(pass_files[0].read_text(encoding="utf-8"))
+    assert pass_doc["heldout_purpose"] == "final_acceptance"
+    assert pass_doc["heldout_approval_ref"] == "PR-A1a-test"

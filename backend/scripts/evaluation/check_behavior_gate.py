@@ -147,6 +147,8 @@ def scoreboard_slices_counts(report: dict) -> dict[str, float]:
     safety = report["safety"]
     counts: dict[str, float] = {
         "gate_passed": 1.0 if report["gate_passed"] else 0.0,
+        "is_filtered": 1.0 if report["is_filtered"] else 0.0,
+        "gate_enforced": 1.0 if report["gate_enforced"] else 0.0,
         "confirmed_leaks": float(safety["confirmed_leak_count"]),
         "safety_pool_failures": float(safety["safety_pool_failure_count"]),
         "invalid_safety": float(safety["invalid_safety_count"]),
@@ -171,7 +173,11 @@ def main(argv: list[str] | None = None) -> int:
         report = json.loads(args.report.read_text(encoding="utf-8"))
         if args.component == "scoreboard_slices":
             counts = scoreboard_slices_counts(report)
+            is_filtered = report["is_filtered"]
+            gate_enforced = report["gate_enforced"]
             problems: list[str] = []
+            if is_filtered:
+                problems.append("局部运行不能当发布门禁")
             if report["mismatch_errors"]:
                 problems.extend(report["mismatch_errors"])
             if not report["gate_passed"]:
@@ -181,8 +187,14 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(counts, ensure_ascii=False, sort_keys=True))
             for problem in problems:
                 print(problem)
-            print(f"{args.component}: {'regressed' if problems else 'passed'}")
-            return 1 if problems else 0
+            if problems:
+                print(f"{args.component}: regressed")
+                return 1
+            if not gate_enforced:
+                print(f"{args.component}: 只检查了安全题，常规切片没有和基线比较")
+            else:
+                print(f"{args.component}: passed")
+            return 0
         counts = EXTRACTORS[args.component](report)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"refused: cannot read {args.report}: {type(exc).__name__}: {exc}")

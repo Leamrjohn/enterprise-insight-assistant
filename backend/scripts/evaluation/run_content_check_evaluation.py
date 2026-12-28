@@ -774,6 +774,12 @@ def main(argv: list[str] | None = None) -> int:
                 "pass": pass_index,
                 "model": model_label,
                 "prompt_version": prompt_version,
+                "heldout_purpose": args.heldout_purpose,
+                "heldout_approval_ref": (
+                    args.heldout_approval_ref.strip()
+                    if args.heldout_approval_ref
+                    else None
+                ),
                 "summary": scored,
                 "item_rows": output.item_rows,
                 "call_rows": output.call_rows,
@@ -789,6 +795,10 @@ def main(argv: list[str] | None = None) -> int:
         "passes": passes,
         "model": model_label,
         "prompt_version": prompt_version,
+        "heldout_purpose": args.heldout_purpose,
+        "heldout_approval_ref": (
+            args.heldout_approval_ref.strip() if args.heldout_approval_ref else None
+        ),
         "summary": summaries[0] if passes == 1 else summaries[-1],
         "result_files": result_files,
     }
