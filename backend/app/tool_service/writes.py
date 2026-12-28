@@ -59,6 +59,11 @@ from app.modules.memory.service import (
 from app.modules.organizations.models import CompanyMember, SchemaSnapshot
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.runtime.writes import service
+from app.modules.runtime.writes.feedback_snapshot import (
+    extract_trace_id,
+    mark_feedback_snapshot_undone,
+    write_feedback_snapshot,
+)
 from app.modules.runtime.writes.models import WriteOperation
 from app.modules.runtime.writes.platform_models import (
     DataFixProposal,
@@ -66,11 +71,18 @@ from app.modules.runtime.writes.platform_models import (
     ReportFeedback,
     SavedReport,
 )
+from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.delivery.outbox import (
     create_memory_embedding_event,
     request_missing_memory_vector,
 )
-from app.modules.workflow.models import AnalysisTask
+from app.modules.workflow.models import (
+    AnalysisTask,
+    AnalysisTaskDocument,
+    AnalysisTaskInputArtifactVersion,
+)
 from app.tool_service.history import report_readable_by
 from app.utils.document_chunk import read_utf8_text_file
 from app.utils.pdf_text import PdfTextError, extract_pdf_text
@@ -122,19 +134,263 @@ def save_report(db: Session, operation: WriteOperation) -> dict[str, Any]:
     return {"saved_report_id": row.id, "already_saved": False}
 
 
+def _task_prompt_set_version(db: Session, *, task_id: int) -> str | None:
+    rows = (
+        db.query(ModelCallRecord.prompt_version)
+        .filter(
+            ModelCallRecord.task_id == task_id,
+            ModelCallRecord.prompt_version.is_not(None),
+        )
+        .order_by(ModelCallRecord.id.desc())
+        .all()
+    )
+    fallback: str | None = None
+    for (version,) in rows:
+        if not isinstance(version, str) or not version.strip():
+            continue
+        cleaned = version.strip()
+        if cleaned.startswith("prompts@"):
+            return cleaned
+        if fallback is None:
+            fallback = cleaned
+    return fallback
+
+
+def _report_metadata(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(report, dict):
+        return None
+    limitations: list[str] = []
+    for item in report.get("limitations") or []:
+        if isinstance(item, str):
+            limitations.append(item)
+        elif isinstance(item, dict):
+            msg = item.get("message") or item.get("statement")
+            if isinstance(msg, str):
+                limitations.append(msg)
+    data_evidence = [
+        {
+            "evidence_id": ev.get("evidence_id"),
+            "purpose": ev.get("purpose"),
+            "columns": list(ev.get("columns") or []),
+            "row_count": len(ev.get("rows") or []),
+        }
+        for ev in (report.get("data_evidence") or [])
+        if isinstance(ev, dict)
+    ]
+    document_citations = [
+        {
+            "chunk_id": cit.get("chunk_id"),
+            "document_id": cit.get("document_id"),
+            "score": cit.get("score"),
+            "source": cit.get("source"),
+        }
+        for cit in (report.get("document_citations") or [])
+        if isinstance(cit, dict)
+    ]
+    return {
+        "confirmed_facts_count": len(report.get("confirmed_facts") or []),
+        "hypotheses_count": len(report.get("hypotheses") or []),
+        "recommendations_count": len(report.get("recommendations") or []),
+        "document_findings_count": len(report.get("document_findings") or []),
+        "limitations": limitations,
+        "data_evidence": data_evidence,
+        "document_citations": document_citations,
+    }
+
+
+def build_feedback_snapshot_payload(
+    db: Session, *, task: AnalysisTask, feedback: ReportFeedback
+) -> dict[str, Any]:
+    """Assemble a platform-DB-only metadata snapshot (no business rows / Langfuse)."""
+    doc_ids = [
+        doc_id
+        for (doc_id,) in db.query(AnalysisTaskDocument.document_id)
+        .filter(AnalysisTaskDocument.task_id == task.id)
+        .order_by(AnalysisTaskDocument.document_id)
+        .all()
+    ]
+    artifact_versions = [
+        {"artifact_version_id": row.artifact_version_id, "position": row.position}
+        for row in db.query(AnalysisTaskInputArtifactVersion)
+        .filter(AnalysisTaskInputArtifactVersion.task_id == task.id)
+        .order_by(AnalysisTaskInputArtifactVersion.position)
+        .all()
+    ]
+    tool_calls = [
+        {
+            "tool_name": call.tool_name,
+            "tool_contract_version": call.tool_contract_version,
+            "status": call.status,
+            "error_code": call.error_code,
+            "error_class": call.error_class,
+            "attempt_no": call.attempt_no,
+            "duration_ms": call.duration_ms,
+            "metadata": call.metadata_json,
+        }
+        for call in db.query(ToolCallRecord)
+        .filter(ToolCallRecord.task_id == task.id)
+        .order_by(ToolCallRecord.id)
+        .limit(50)
+        .all()
+    ]
+    workflow_events = [
+        {
+            "sequence": ev.sequence,
+            "event_type": ev.event_type,
+            "node_name": ev.node_name,
+            "tool_name": ev.tool_name,
+            "status": ev.status,
+            "error_code": ev.error_code,
+            "duration_ms": ev.duration_ms,
+            "details": ev.details,
+        }
+        for ev in db.query(WorkflowEvent)
+        .filter(WorkflowEvent.task_id == task.id)
+        .order_by(WorkflowEvent.id)
+        .limit(100)
+        .all()
+    ]
+    model_calls = [
+        {
+            "node_name": mc.node_name,
+            "provider": mc.provider,
+            "model_name": mc.model_name,
+            "prompt_version": mc.prompt_version,
+            "pricing_key": mc.pricing_key,
+            "billing_status": mc.billing_status,
+            "prompt_tokens": mc.prompt_tokens,
+            "completion_tokens": mc.completion_tokens,
+            "reserved_prompt_tokens": mc.reserved_prompt_tokens,
+            "reserved_completion_tokens": mc.reserved_completion_tokens,
+            "cost": str(mc.cost) if mc.cost is not None else None,
+            "duration_ms": mc.duration_ms,
+            "result_category": mc.result_category,
+            "error_code": mc.error_code,
+            "resource_usage": mc.resource_usage,
+        }
+        for mc in db.query(ModelCallRecord)
+        .filter(ModelCallRecord.task_id == task.id)
+        .order_by(ModelCallRecord.id)
+        .limit(50)
+        .all()
+    ]
+    result_data = task.result_data if isinstance(task.result_data, dict) else {}
+    return {
+        "feedback": {
+            "id": feedback.id,
+            "kind": feedback.kind,
+            "comment": feedback.comment,
+            "trace_id": feedback.trace_id,
+            "prompt_set_version": feedback.prompt_set_version,
+            "config_snapshot_hash": feedback.config_snapshot_hash,
+        },
+        "task": {
+            "id": task.id,
+            "conversation_id": task.conversation_id,
+            "user_id": task.user_id,
+            "company_id": task.company_id,
+            "data_source_id": task.data_source_id,
+            "schema_snapshot_id": task.schema_snapshot_id,
+            "parent_task_id": task.parent_task_id,
+            "status": task.status,
+            "stage": task.stage,
+            "attempt_count": task.attempt_count,
+            "duration_ms": task.duration_ms,
+            "error_type": task.error_type,
+            "request_id": task.request_id,
+            "trace_id": feedback.trace_id,
+            "question": task.question,
+            "resolved_question": task.resolved_question,
+            "config_snapshot_hash": task.config_snapshot_hash,
+            "config_snapshot": task.config_snapshot,
+            "workflow_policy_snapshot": task.workflow_policy_snapshot,
+            "model_policy_snapshot": task.model_policy_snapshot,
+            "model_budget_usage": task.model_budget_usage,
+            "tool_budget_usage": task.tool_budget_usage,
+            "render_mode": result_data.get("render_mode"),
+            "render_reason": result_data.get("render_reason"),
+            "answer_result": result_data.get("answer_result"),
+        },
+        "scope": {
+            "document_ids": doc_ids,
+            "artifact_versions": artifact_versions,
+        },
+        "report_meta": _report_metadata(task.report),
+        "tool_calls": tool_calls,
+        "workflow_events": workflow_events,
+        "model_calls": model_calls,
+    }
+
+
+def ensure_feedback_snapshot(
+    db: Session, *, feedback: ReportFeedback, task: AnalysisTask
+) -> bool:
+    payload = build_feedback_snapshot_payload(db, task=task, feedback=feedback)
+    return write_feedback_snapshot(
+        db,
+        feedback_id=feedback.id,
+        company_id=feedback.company_id,
+        user_id=feedback.user_id,
+        conversation_id=task.conversation_id,
+        task_id=task.id,
+        trace_id=feedback.trace_id,
+        payload=payload,
+    )
+
+
+def ensure_feedback_snapshot_for_operation(
+    db: Session, operation: WriteOperation
+) -> None:
+    feedback_id = (operation.result or {}).get("feedback_id")
+    if not isinstance(feedback_id, int):
+        return
+    row = db.get(ReportFeedback, feedback_id)
+    if row is None or row.deleted_at is not None:
+        return
+    task = db.get(AnalysisTask, row.task_id)
+    if task is None:
+        return
+    ensure_feedback_snapshot(db, feedback=row, task=task)
+
+
 def submit_feedback(db: Session, operation: WriteOperation) -> dict[str, Any]:
     task = _readable_task(db, operation)
+    trace_id = extract_trace_id(task.trace_context)
+    prompt_set_version = _task_prompt_set_version(db, task_id=task.id)
     row = ReportFeedback(
         company_id=operation.company_id,
         user_id=operation.actor_id,
         task_id=task.id,
         kind=operation.arguments["kind"],
         comment=operation.arguments.get("comment", ""),
+        trace_id=trace_id,
+        prompt_set_version=prompt_set_version,
+        config_snapshot_hash=task.config_snapshot_hash,
         write_operation_id=operation.id,
     )
     db.add(row)
     db.flush()
+    ensure_feedback_snapshot(db, feedback=row, task=task)
     return {"feedback_id": row.id}
+
+
+def undo_feedback(db: Session, operation: WriteOperation) -> None:
+    now = datetime.now(UTC)
+    feedback_ids = [
+        fid
+        for (fid,) in db.query(ReportFeedback.id)
+        .filter(
+            ReportFeedback.write_operation_id == operation.id,
+            ReportFeedback.deleted_at.is_(None),
+        )
+        .all()
+    ]
+    if not feedback_ids:
+        return
+    db.query(ReportFeedback).filter(
+        ReportFeedback.id.in_(feedback_ids), ReportFeedback.deleted_at.is_(None)
+    ).update({"deleted_at": now}, synchronize_session=False)
+    mark_feedback_snapshot_undone(db, feedback_ids=feedback_ids, undone_at=now)
 
 
 def _soft_delete(model: type[SavedReport] | type[ReportFeedback]):
@@ -895,7 +1151,9 @@ def cancel_fix(db: Session, operation: WriteOperation) -> None:
 PLATFORM_HANDLERS = {
     "report_save": service.WriteHandler(save_report, _soft_delete(SavedReport)),
     "feedback_submit": service.WriteHandler(
-        submit_feedback, _soft_delete(ReportFeedback)
+        submit_feedback,
+        undo_feedback,
+        on_replay=ensure_feedback_snapshot_for_operation,
     ),
     "doc_ingest": service.WriteHandler(ingest_document, undo_ingest),
     "doc_update": service.WriteHandler(update_document, undo_document_update),

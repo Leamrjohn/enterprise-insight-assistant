@@ -10,11 +10,17 @@ from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.reviews.models import ReviewRequest
 from app.modules.runtime.tools.registry import default_registry
+from app.modules.runtime.writes import feedback_snapshot
 from app.modules.runtime.writes import service as writes_service
 from app.modules.runtime.writes.models import WriteOperation
-from app.modules.runtime.writes.platform_models import ReportFeedback
+from app.modules.runtime.writes.platform_models import (
+    ReportFeedback,
+    ReportFeedbackSnapshot,
+)
+from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.models import AnalysisTask
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 
@@ -424,3 +430,193 @@ def test_validation_rejects_forged_fields_long_comment_and_strips_invisible(
     assert bad_kind.status_code == 422
     assert cleaned.status_code == 200
     assert cleaned.json()["comment"] == "引用年份不对"
+
+
+def test_snapshot_shared_across_entrypoints_idempotent_rls_and_trace_exposure(
+    client: TestClient, db_session: Session, test_user: User
+) -> None:
+    company, _ = _make_company_and_member(db_session, test_user)
+    conv_id, task = _make_task(
+        db_session,
+        company=company,
+        user=test_user,
+        report={
+            "executive_summary": "华东区销售额为 100 万元。",
+            "confirmed_facts": [
+                {
+                    "fact_id": "f1",
+                    "statement": "华东区销售额为 100 万元。",
+                    "data_evidence_ids": ["ev-1"],
+                }
+            ],
+            "document_citations": [],
+            "limitations": [],
+            "data_evidence": [
+                {
+                    "evidence_id": "ev-1",
+                    "purpose": "华东销售",
+                    "columns": ["region", "sales"],
+                    "rows": [["华东", 888888]],
+                }
+            ],
+        },
+    )
+    trace_id = "fedcba9876543210fedcba9876543210"
+    task.trace_context = f"00-{trace_id}-0123456789abcdef-01"
+    task.config_snapshot_hash = "cfg-sha-256"
+    task.config_snapshot = {"version": 1, "values": {"password": 12345}}
+    db_session.add(
+        ModelCallRecord(
+            task_id=task.id,
+            node_name="workflow",
+            provider="deepseek",
+            model_name="deepseek-chat",
+            prompt_version="prompts@1122334455667788",
+            pricing_key="deepseek:deepseek-chat",
+            prompt_tokens=321,
+            completion_tokens=45,
+            result_category="success",
+            resource_usage={
+                "served_model": "deepseek-chat",
+                "prompt_cache_hit_tokens": 200,
+                "api_key": 654321,
+            },
+        )
+    )
+    db_session.flush()
+
+    # ConversationTaskOut exposes trace_id for frontend copy button.
+    task_resp = client.get(f"/conversations/{conv_id}/tasks/{task.id}")
+    assert task_resp.status_code == 200
+    assert task_resp.json()["trace_id"] == trace_id
+
+    # Entrypoint 1: HTTP API + duplicate replay uses ON CONFLICT DO NOTHING.
+    api_url = f"/conversations/{conv_id}/tasks/{task.id}/feedback"
+    r1 = client.post(api_url, json={"kind": "useful", "comment": ""})
+    r2 = client.post(api_url, json={"kind": "useful", "comment": ""})
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    fb_id = r1.json()["feedback_id"]
+    assert r2.json()["feedback_id"] == fb_id
+    assert r1.json()["trace_id"] == trace_id
+
+    snap = (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .one()
+    )
+    assert snap.trace_id == trace_id
+    assert snap.status == "active"
+    assert snap.payload["task"]["config_snapshot"]["values"]["password"] == "[REDACTED]"
+    assert snap.payload["model_calls"][0]["prompt_tokens"] == 321
+    assert snap.payload["model_calls"][0]["pricing_key"] == "deepseek:deepseek-chat"
+    assert (
+        snap.payload["model_calls"][0]["resource_usage"]["prompt_cache_hit_tokens"]
+        == 200
+    )
+    assert snap.payload["model_calls"][0]["resource_usage"]["api_key"] == "[REDACTED]"
+    assert "888888" not in str(snap.payload)
+
+    # Direct repeat write_feedback_snapshot hits ON CONFLICT DO NOTHING cleanly.
+    assert (
+        feedback_snapshot.write_feedback_snapshot(
+            db_session,
+            feedback_id=fb_id,
+            company_id=company.id,
+            user_id=test_user.id,
+            conversation_id=conv_id,
+            task_id=task.id,
+            trace_id=trace_id,
+            payload={"duplicate": True},
+        )
+        is True
+    )
+    assert (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .count()
+        == 1
+    )
+
+    # Entrypoint 2: Agent tool feedback_submit shares snapshot & metadata binding.
+    definition = default_registry().get("feedback_submit")
+    assert definition is not None
+    op_tool = writes_service.propose(
+        db_session,
+        company_id=company.id,
+        task_id=task.id,
+        actor_id=test_user.id,
+        definition=definition,
+        arguments={"task_id": task.id, "kind": "wrong_number", "comment": "工具上报"},
+    )
+    assert op_tool.status == "applied"
+    tool_fb_id = op_tool.result["feedback_id"]
+    tool_fb = db_session.get(ReportFeedback, tool_fb_id)
+    assert tool_fb is not None
+    assert (
+        tool_fb.trace_id,
+        tool_fb.prompt_set_version,
+        tool_fb.config_snapshot_hash,
+    ) == (trace_id, "prompts@1122334455667788", "cfg-sha-256")
+    tool_snap = (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == tool_fb_id)
+        .one()
+    )
+    assert tool_snap.status == "active"
+
+    # Undo soft-marks snapshot without physical delete.
+    writes_service.undo(
+        db_session,
+        operation_id=op_tool.id,
+        company_id=company.id,
+        actor_id=test_user.id,
+        actor_role="analyst",
+    )
+    db_session.refresh(tool_snap)
+    assert tool_snap.status == "undone"
+    assert tool_snap.undone_at is not None
+
+    # Force RLS enabled and enforces tenant isolation.
+    rls_row = db_session.execute(
+        text(
+            "SELECT relrowsecurity, relforcerowsecurity "
+            "FROM pg_class WHERE relname = 'report_feedback_snapshots'"
+        )
+    ).one()
+    assert tuple(rls_row) == (True, True)
+    other_company = Company(name="other-snapshot-co")
+    db_session.add(other_company)
+    db_session.flush()
+    set_tenant_scope(db_session, other_company.id)
+    assert db_session.query(ReportFeedbackSnapshot).count() == 0
+    set_tenant_scope(db_session, company.id)
+
+
+def test_snapshot_failure_is_isolated_by_savepoint_in_api(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    company, _ = _make_company_and_member(db_session, test_user)
+    conv_id, task = _make_task(
+        db_session, company=company, user=test_user, report=_VALID_REPORT
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("snapshot storage error")
+
+    monkeypatch.setattr(feedback_snapshot, "pg_insert", _boom)
+
+    res = client.post(
+        f"/conversations/{conv_id}/tasks/{task.id}/feedback",
+        json={"kind": "useful"},
+    )
+
+    assert res.status_code == 200
+    fb_id = res.json()["feedback_id"]
+    assert db_session.get(ReportFeedback, fb_id) is not None
+    assert (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .count()
+        == 0
+    )
