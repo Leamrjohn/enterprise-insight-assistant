@@ -11,16 +11,12 @@ import json
 from typing import Literal
 
 from app.core.gateway.base import ModelGateway
+from app.modules.runtime.prompts import PromptRegistry, get_prompt_registry
 from pydantic import BaseModel, ConfigDict, Field
 
 CALIBRATION_MIN_AGREEMENT = 0.85
 
-_JUDGE_SYSTEM_PROMPT = (
-    "你是企业经营分析评测裁判。仅依据提供的题目、系统回答、必须覆盖的要点和"
-    "禁止出现的错误断言，判断系统回答是否合格。"
-    "不要自行补充外部知识；只输出 JSON："
-    '{"passed": true/false, "confidence": "high"|"medium"|"low", "reason": "..."}'
-)
+_JUDGE_SYSTEM_PROMPT = PromptRegistry.load().text("evaluation.semantic_judge")
 
 
 class SemanticJudgeVerdict(BaseModel):
@@ -95,7 +91,7 @@ def judge_pending_case(
     }
     raw = gateway.chat(
         json.dumps(payload, ensure_ascii=False),
-        system_prompt=_JUDGE_SYSTEM_PROMPT,
+        system_prompt=get_prompt_registry().text("evaluation.semantic_judge"),
         json_mode=True,
     )
     return SemanticJudgeVerdict.model_validate_json(raw)

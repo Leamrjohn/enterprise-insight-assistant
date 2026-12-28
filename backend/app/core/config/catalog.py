@@ -208,6 +208,10 @@ COMMENTS = {
         "任务发布后是否异步检测提问与 rag_search 片段的提示词注入和违规内容；默认 off（关闭），shadow 为只记录不拦截",
         "回退步骤：先设 CONTENT_CHECK_MODE=off 并重启 → 等 content_check.requested 事件清空 → 再从 .env 删掉该行 → 再退代码",
     ],
+    "PROMPT_VERSION_OVERRIDES": [
+        '按 prompt_id 覆盖提示词版本用于单条或整套一键回滚（JSON 对象，如 {"sql.generation_snapshot_system":"1.0.0"}）；默认空 {}',
+        "所选旧版本必须在 app/prompts/manifest.json 的 versions 中登记且变量占位符与当前版本一致；改后重启 API 和 Worker 生效",
+    ],
 }
 
 # Data-source credentials are read by the names DATA_SOURCE_CREDENTIAL_ENV_ALLOWLIST

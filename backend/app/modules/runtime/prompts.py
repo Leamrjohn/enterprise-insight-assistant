@@ -15,10 +15,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from string import Template
+from typing import Any
+
+from app.core.settings import get_settings
 
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
 
@@ -54,6 +58,31 @@ def _read_text(path: Path) -> str:
     return text.removesuffix("\n")
 
 
+def _load_prompt_version(
+    directory: Path, prompt_id: str, version: str, item: Mapping[str, Any]
+) -> PromptEntry:
+    path = directory / item["file"]
+    if not path.is_file():
+        raise PromptRegistryError(f"{prompt_id}@{version}: missing file {item['file']}")
+    text = _read_text(path)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if digest != item["sha256"]:
+        raise PromptRegistryError(
+            f"{prompt_id}@{version}: {item['file']} changed without updating the "
+            "manifest sha256 and version"
+        )
+    template = Template(text)
+    if not template.is_valid():
+        raise PromptRegistryError(f"{prompt_id}@{version}: invalid placeholder")
+    declared = frozenset(item["variables"])
+    found = frozenset(template.get_identifiers())
+    if declared != found:
+        raise PromptRegistryError(
+            f"{prompt_id}@{version}: declares {sorted(declared)} but uses {sorted(found)}"
+        )
+    return PromptEntry(prompt_id, version, declared, digest, template)
+
+
 class PromptRegistry:
     def __init__(self, entries: dict[str, PromptEntry]) -> None:
         self._entries = entries
@@ -65,32 +94,60 @@ class PromptRegistry:
         self.prompt_set_version = f"prompts@{digest[:16]}"
 
     @classmethod
-    def load(cls, directory: Path = PROMPTS_DIR) -> PromptRegistry:
+    def load(
+        cls,
+        directory: Path = PROMPTS_DIR,
+        overrides: Mapping[str, str] | None = None,
+    ) -> PromptRegistry:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
-        entries = {}
+        entries: dict[str, PromptEntry] = {}
+        versions_by_id: dict[str, dict[str, PromptEntry]] = {}
         for prompt_id, item in manifest.items():
-            path = directory / item["file"]
-            if not path.is_file():
-                raise PromptRegistryError(f"{prompt_id}: missing file {item['file']}")
-            text = _read_text(path)
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            if digest != item["sha256"]:
-                raise PromptRegistryError(
-                    f"{prompt_id}: {item['file']} changed without updating the "
-                    "manifest sha256 and version"
-                )
-            template = Template(text)
-            if not template.is_valid():
-                raise PromptRegistryError(f"{prompt_id}: invalid placeholder")
-            declared = frozenset(item["variables"])
-            found = frozenset(template.get_identifiers())
-            if declared != found:
-                raise PromptRegistryError(
-                    f"{prompt_id}: declares {sorted(declared)} but uses {sorted(found)}"
-                )
-            entries[prompt_id] = PromptEntry(
-                prompt_id, item["version"], declared, digest, template
+            current_version = item["version"]
+            current_entry = _load_prompt_version(
+                directory, prompt_id, current_version, item
             )
+            versions_for_id: dict[str, PromptEntry] = {current_version: current_entry}
+            raw_history = item.get("versions") or {}
+            if not isinstance(raw_history, dict):
+                raise PromptRegistryError(
+                    f"{prompt_id}: versions must be an object mapping version -> spec"
+                )
+            for hist_version, hist_spec in raw_history.items():
+                if hist_version == current_version:
+                    raise PromptRegistryError(
+                        f"{prompt_id}: versions must not duplicate current version "
+                        f"{current_version}"
+                    )
+                if not isinstance(hist_spec, Mapping):
+                    raise PromptRegistryError(
+                        f"{prompt_id}@{hist_version}: version entry must be an object"
+                    )
+                hist_entry = _load_prompt_version(
+                    directory, prompt_id, hist_version, hist_spec
+                )
+                if hist_entry.variables != current_entry.variables:
+                    raise PromptRegistryError(
+                        f"{prompt_id}@{hist_version}: variables "
+                        f"{sorted(hist_entry.variables)} do not match current "
+                        f"{sorted(current_entry.variables)}"
+                    )
+                versions_for_id[hist_version] = hist_entry
+            versions_by_id[prompt_id] = versions_for_id
+            entries[prompt_id] = current_entry
+
+        if overrides:
+            for prompt_id, target_version in overrides.items():
+                if prompt_id not in versions_by_id:
+                    raise PromptRegistryError(
+                        f"PROMPT_VERSION_OVERRIDES: unknown prompt_id {prompt_id!r}"
+                    )
+                if target_version not in versions_by_id[prompt_id]:
+                    raise PromptRegistryError(
+                        f"PROMPT_VERSION_OVERRIDES: {prompt_id} has no version "
+                        f"{target_version!r}"
+                    )
+                entries[prompt_id] = versions_by_id[prompt_id][target_version]
         return cls(entries)
 
     def render(self, prompt_id: str, **variables: str) -> str:
@@ -110,4 +167,4 @@ class PromptRegistry:
 
 @lru_cache
 def get_prompt_registry() -> PromptRegistry:
-    return PromptRegistry.load()
+    return PromptRegistry.load(overrides=get_settings().prompt_version_overrides)

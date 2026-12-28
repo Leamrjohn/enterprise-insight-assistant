@@ -1,0 +1,1 @@
+唯一对应的简称在写 resolved_question 和 evaluation_scope.entities 时必须补全为右侧的数据库真名。

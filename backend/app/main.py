@@ -18,6 +18,7 @@ from app.core.middleware import request_context_middleware
 from app.core.settings import get_settings
 from app.core.tracing import setup_tracing
 from app.db.session import engine
+from app.modules.runtime.prompts import get_prompt_registry
 from app.modules.workflow.delivery.outbox import request_missing_memory_vector
 from app.tool_service.writes import register_platform_writes
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.prompt_set_version = get_prompt_registry().prompt_set_version
     for directory in (
         settings.upload_dir,
         settings.knowledge_dir,
@@ -41,7 +43,10 @@ async def lifespan(app: FastAPI):
 
     logger.info(
         "Application started",
-        extra={"path": str(settings.storage_dir)},
+        extra={
+            "path": str(settings.storage_dir),
+            "prompt_set_version": app.state.prompt_set_version,
+        },
     )
     yield
     engine.dispose()
@@ -59,6 +64,8 @@ app = FastAPI(
 )
 # The memory module may not import workflow (layers), so its API gets this here.
 app.state.request_missing_memory_vector = request_missing_memory_vector
+# Observability sits below runtime in .importlinter, so expose this via app.state.
+app.state.prompt_set_version = get_prompt_registry().prompt_set_version
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

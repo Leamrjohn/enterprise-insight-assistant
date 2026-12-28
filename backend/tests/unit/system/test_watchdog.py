@@ -105,3 +105,14 @@ def test_worker_and_beat_write_heartbeats():
         patch.setattr(heartbeat.PersistentScheduler, "tick", lambda self: 1.0)
         assert FakeScheduler().tick() == 1.0
     assert heartbeat.heartbeat_age_seconds("beat") < 5
+
+
+def test_worker_prompt_identity_roundtrip():
+    from app.modules.runtime.prompts import get_prompt_registry
+    from app.modules.workflow.tasks import _record_worker_prompt_identity
+
+    assert heartbeat.read_runtime_identity("worker") is None
+    _record_worker_prompt_identity()
+    recorded = heartbeat.read_runtime_identity("worker")
+    assert recorded is not None
+    assert recorded["prompt_set_version"] == get_prompt_registry().prompt_set_version
