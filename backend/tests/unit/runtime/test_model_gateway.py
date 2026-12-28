@@ -757,3 +757,146 @@ def test_all_external_gateways_redact_outbound_secrets_without_touching_business
             assert "20251227000123456" in tool_msgs[1]["content"]
     finally:
         get_settings.cache_clear()
+
+
+def test_extract_response_details_handles_missing_zero_and_invalid_values():
+    from app.core.gateway.base import extract_response_details
+
+    # Missing finish_reason / model / usage / empty choices yields {} (no None keys).
+    assert extract_response_details(SimpleNamespace(choices=[]), None) == {}
+    assert (
+        extract_response_details(
+            SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))]
+            ),
+            SimpleNamespace(prompt_tokens=10, completion_tokens=2),
+        )
+        == {}
+    )
+
+    # Zero prompt_cache_hit_tokens is preserved (never falls back via `or`).
+    details_zero = extract_response_details(
+        SimpleNamespace(
+            model="  gpt-4o-mini-2024-07-18  ",
+            choices=[SimpleNamespace(finish_reason="stop")],
+        ),
+        SimpleNamespace(
+            prompt_tokens=20,
+            prompt_cache_hit_tokens=0,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=12),
+        ),
+    )
+    assert details_zero == {
+        "finish_reason": "stop",
+        "served_model": "gpt-4o-mini-2024-07-18",
+        "prompt_cache_hit_tokens": 0,
+    }
+    assert "prompt_cache_miss_tokens" not in details_zero
+
+    # None prompt_cache_hit_tokens falls back to prompt_tokens_details.cached_tokens.
+    details_fallback = extract_response_details(
+        SimpleNamespace(model="MiniMax-M3.1-Flash", choices=[]),
+        SimpleNamespace(
+            prompt_tokens=15,
+            prompt_cache_hit_tokens=None,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=9),
+        ),
+    )
+    assert details_fallback == {
+        "served_model": "MiniMax-M3.1-Flash",
+        "prompt_cache_hit_tokens": 9,
+    }
+
+    # Booleans, blank strings, and negative ints are rejected.
+    details_invalid = extract_response_details(
+        SimpleNamespace(
+            model="   ",
+            choices=[SimpleNamespace(finish_reason=True)],
+        ),
+        SimpleNamespace(
+            prompt_cache_hit_tokens=True,
+            prompt_cache_miss_tokens=-3,
+        ),
+    )
+    assert details_invalid == {}
+
+
+def test_openai_and_litellm_gateways_forward_served_model_and_cached_tokens(
+    monkeypatch, caplog
+):
+    from app.core.gateway.litellm import LiteLLMGateway
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
+    monkeypatch.setenv("LITELLM_API_KEY", "test-litellm-key")
+    monkeypatch.setenv("LLM_MODEL", "gpt-4o-mini")
+    get_settings.cache_clear()
+    try:
+        # OpenAI gateway records served_model, cached_tokens, and logs length cutoff.
+        openai_gw = OpenAIGateway()
+        recorded_openai: dict = {}
+        monkeypatch.setattr(
+            "app.core.gateway.openai.record_model_call",
+            lambda _scope, **kwargs: recorded_openai.update(kwargs),
+        )
+        openai_response = SimpleNamespace(
+            model="gpt-4o-mini-2024-07-18",
+            choices=[
+                SimpleNamespace(
+                    finish_reason="length",
+                    message=SimpleNamespace(content="truncated"),
+                )
+            ],
+            usage=SimpleNamespace(
+                prompt_tokens=12,
+                completion_tokens=4,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=6),
+            ),
+        )
+        openai_gw.client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(create=Mock(return_value=openai_response))
+            )
+        )
+        with caplog.at_level(logging.WARNING, logger="app.core.gateway.openai"):
+            assert openai_gw.chat("question") == "truncated"
+        assert recorded_openai["resource_usage"] == {
+            "finish_reason": "length",
+            "served_model": "gpt-4o-mini-2024-07-18",
+            "prompt_cache_hit_tokens": 6,
+        }
+        assert "output token limit" in caplog.text
+
+        # LiteLLM gateway calling MiniMax preserves cached_tokens and served_model.
+        litellm_gw = LiteLLMGateway()
+        recorded_litellm: dict = {}
+        monkeypatch.setattr(
+            "app.core.gateway.deepseek.record_model_call",
+            lambda _scope, **kwargs: recorded_litellm.update(kwargs),
+        )
+        litellm_response = SimpleNamespace(
+            model="MiniMax-M3.1-Flash-2026",
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content="ok"),
+                )
+            ],
+            usage=SimpleNamespace(
+                prompt_tokens=20,
+                completion_tokens=5,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=10),
+            ),
+        )
+        litellm_gw.client = SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(create=Mock(return_value=litellm_response))
+            )
+        )
+        assert litellm_gw.chat("question") == "ok"
+        assert recorded_litellm["resource_usage"] == {
+            "finish_reason": "stop",
+            "served_model": "MiniMax-M3.1-Flash-2026",
+            "prompt_cache_hit_tokens": 10,
+        }
+    finally:
+        get_settings.cache_clear()

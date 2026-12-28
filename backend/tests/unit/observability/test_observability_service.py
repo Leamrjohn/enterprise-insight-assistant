@@ -374,6 +374,12 @@ def test_tasks_list_trace_whitelist_isolation_validation_and_truncation(
                 cost=0.001,
                 duration_ms=40,
                 context_manifest={"messages": ["secret"]},
+                resource_usage={
+                    "context_tokens": {"system": 10},
+                    "finish_reason": "stop",
+                    "served_model": "deepseek-chat-2026",
+                    "prompt_cache_hit_tokens": 4,
+                },
                 result_category="success",
             ),
             ToolCallRecord(
@@ -480,6 +486,9 @@ def test_tasks_list_trace_whitelist_isolation_validation_and_truncation(
         "provider",
         "model_name",
         "prompt_version",
+        "served_model",
+        "prompt_cache_hit_tokens",
+        "prompt_cache_miss_tokens",
         "billing_status",
         "prompt_tokens",
         "completion_tokens",
@@ -489,6 +498,9 @@ def test_tasks_list_trace_whitelist_isolation_validation_and_truncation(
         "error_code",
         "created_at",
     }
+    assert tbody["model_calls"][0]["served_model"] == "deepseek-chat-2026"
+    assert tbody["model_calls"][0]["prompt_cache_hit_tokens"] == 4
+    assert tbody["model_calls"][0]["prompt_cache_miss_tokens"] is None
     assert set(tbody["tool_calls"][0].keys()) == {
         "id",
         "execution_attempt_id",
@@ -545,3 +557,188 @@ def test_partial_answers_stay_out_of_the_completed_count(db_session, test_user) 
         if row.company_id == company.id
     ]
     assert (platform.completed_tasks, platform.partial_tasks) == (2, 2)
+
+
+def test_task_trace_filters_invalid_and_non_allowlisted_resource_usage(
+    db_session, test_user
+) -> None:
+    from app.modules.observability.service import get_company_task_trace
+
+    company = Company(name="trace-telemetry-filter-co")
+    db_session.add(company)
+    db_session.flush()
+    task = AnalysisTask(
+        user_id=test_user.id,
+        company_id=company.id,
+        question="q",
+        status="completed",
+        stage="completed",
+    )
+    db_session.add(task)
+    db_session.flush()
+    db_session.add_all(
+        [
+            ModelCallRecord(
+                task_id=task.id,
+                node_name="planner",
+                provider="openai",
+                model_name="gpt-4o-mini",
+                prompt_tokens=10,
+                completion_tokens=2,
+                duration_ms=10,
+                resource_usage={
+                    "context_tokens": {"user": 10},
+                    "served_model": "   ",
+                    "prompt_cache_hit_tokens": True,
+                    "prompt_cache_miss_tokens": -1,
+                },
+                result_category="success",
+            ),
+            ModelCallRecord(
+                task_id=task.id,
+                node_name="data",
+                provider="deepseek",
+                model_name="deepseek-chat",
+                prompt_tokens=8,
+                completion_tokens=3,
+                duration_ms=12,
+                resource_usage={
+                    "served_model": "deepseek-v3",
+                    "prompt_cache_hit_tokens": 0,
+                    "prompt_cache_miss_tokens": 8,
+                },
+                result_category="success",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    trace = get_company_task_trace(db_session, company_id=company.id, task_id=task.id)
+    assert trace is not None
+    first, second = trace.model_calls
+    assert (
+        first.served_model,
+        first.prompt_cache_hit_tokens,
+        first.prompt_cache_miss_tokens,
+    ) == (None, None, None)
+    assert (
+        second.served_model,
+        second.prompt_cache_hit_tokens,
+        second.prompt_cache_miss_tokens,
+    ) == ("deepseek-v3", 0, 8)
+    assert "resource_usage" not in first.model_dump()
+    assert "context_tokens" not in first.model_dump()
+
+
+def test_get_company_task_trace_maps_only_allowed_telemetry_without_db() -> None:
+    from types import SimpleNamespace
+
+    from app.modules.observability.service import get_company_task_trace
+
+    now = datetime.now(UTC)
+    task_row = SimpleNamespace(
+        _mapping={
+            "id": 7,
+            "conversation_id": 3,
+            "data_source_id": None,
+            "data_source_name": None,
+            "status": "completed",
+            "stage": "completed",
+            "error_type": None,
+            "attempt_count": 1,
+            "duration_ms": 50,
+            "model_calls": 1,
+            "model_tokens": 12,
+            "model_cost": "0.001000",
+            "created_at": now,
+            "started_at": now,
+            "completed_at": now,
+        }
+    )
+    call_rows = [
+        SimpleNamespace(
+            _mapping={
+                "id": 11,
+                "execution_attempt_id": 2,
+                "node_name": "planner",
+                "provider": "openai",
+                "model_name": "gpt-4o-mini",
+                "prompt_version": "prompts@abc",
+                "billing_status": "settled",
+                "prompt_tokens": 10,
+                "completion_tokens": 2,
+                "cost": "0.001000",
+                "duration_ms": 40,
+                "result_category": "success",
+                "error_code": None,
+                "resource_usage": {
+                    "context_tokens": {"system": 10},
+                    "finish_reason": "stop",
+                    "served_model": "gpt-4o-mini-2024-07-18",
+                    "prompt_cache_hit_tokens": 0,
+                },
+                "created_at": now,
+            }
+        ),
+        SimpleNamespace(
+            _mapping={
+                "id": 12,
+                "execution_attempt_id": 2,
+                "node_name": "data",
+                "provider": "deepseek",
+                "model_name": "deepseek-chat",
+                "prompt_version": "prompts@abc",
+                "billing_status": "settled",
+                "prompt_tokens": 20,
+                "completion_tokens": 5,
+                "cost": None,
+                "duration_ms": 30,
+                "result_category": "success",
+                "error_code": None,
+                "resource_usage": {
+                    "served_model": False,
+                    "prompt_cache_hit_tokens": True,
+                    "prompt_cache_miss_tokens": -2,
+                },
+                "created_at": now,
+            }
+        ),
+    ]
+
+    class _FakeResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def one_or_none(self):
+            return self._rows[0] if self._rows else None
+
+        def all(self):
+            return self._rows
+
+    class _FakeDb:
+        def __init__(self):
+            self.sqls: list[str] = []
+            self._responses = [[task_row], [], call_rows, []]
+
+        def execute(self, statement, params=None):
+            self.sqls.append(str(statement))
+            return _FakeResult(self._responses.pop(0))
+
+    fake_db = _FakeDb()
+    trace = get_company_task_trace(fake_db, company_id=1, task_id=7)  # type: ignore[arg-type]
+
+    assert trace is not None
+    assert "resource_usage" in fake_db.sqls[2]
+    first, second = trace.model_calls
+    assert first.served_model == "gpt-4o-mini-2024-07-18"
+    assert first.prompt_cache_hit_tokens == 0
+    assert first.prompt_cache_miss_tokens is None
+    assert (
+        second.served_model,
+        second.prompt_cache_hit_tokens,
+        second.prompt_cache_miss_tokens,
+    ) == (None, None, None)
+    dumped = first.model_dump()
+    assert "resource_usage" not in dumped
+    assert "context_tokens" not in dumped
+    assert "finish_reason" not in dumped

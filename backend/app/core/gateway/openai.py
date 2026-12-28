@@ -27,6 +27,7 @@ from app.core.gateway.base import (
     ModelCallRecord,
     ModelGateway,
     create_completion,
+    extract_response_details,
 )
 from app.core.gateway.deepseek import classify_provider_error_code
 from app.core.settings import get_settings
@@ -210,6 +211,15 @@ class OpenAIGateway(ModelGateway):
                     "cost_status": "settled_by_ledger",
                 },
             )
+            response_details = extract_response_details(response, usage)
+            if response_details.get("finish_reason") == "length":
+                self.logger.warning(
+                    "Model output reached the output token limit",
+                    extra={
+                        "model": record.model_name,
+                        "completion_tokens": record.completion_tokens,
+                    },
+                )
             record_model_call(
                 governance_scope,
                 provider="openai",
@@ -218,6 +228,7 @@ class OpenAIGateway(ModelGateway):
                 completion_tokens=completion_tokens,
                 duration_ms=duration_ms,
                 result_category="success",
+                resource_usage=response_details,
                 output=result,
                 **provenance,
             )
