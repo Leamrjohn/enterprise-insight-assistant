@@ -182,3 +182,21 @@ def test_tool_calling_planner_grounds_short_names_on_submit_plan():
     assert output.success
     assert "<entity_values>" in gateway.requests[0][1]["content"]
     assert output.plan["evaluation_scope"]["entities"] == ["华东精密制造有限公司"]
+
+
+def test_submit_plan_accepts_needs_clarification_without_inapplicable_null_fields():
+    clarify = {
+        "action": "needs_clarification",
+        "reason": "缺少时间范围",
+        "clarification_question": "请问您要查询哪个月份的销售额？",
+        "clarification": {"missing_slots": ["time_range"], "examples": []},
+    }
+    gateway = _Scripted([_call("submit_plan", clarify)])
+
+    output = _run(_agent(gateway))
+
+    assert output.success
+    assert output.plan is not None
+    assert output.plan["action"] == "needs_clarification"
+    assert output.plan["response_message"] is None
+    assert output.attempts["tool_loop"]["rounds"] == 1

@@ -643,3 +643,82 @@ def test_planning_service_asks_clarification_instead_of_guessing_ambiguous_short
             entity_grounding=ambiguous,
         )
         assert analyzed.action == "analyze"
+
+
+def test_planning_service_accepts_needs_clarification_without_response_message() -> (
+    None
+):
+    gateway = FakeGateway(
+        '{"action":"needs_clarification","route":null,'
+        '"reason":"问题缺少时间范围",'
+        '"clarification_question":"请问您想看哪个月份的销售额？",'
+        '"clarification":{"missing_slots":["time_range"],"examples":["2025年8月"]}}'
+    )
+
+    service = PlanningService(gateway=gateway)
+    decision = service.decide("华东区销售额是多少？")
+
+    assert decision.action == "needs_clarification"
+    assert decision.response_message is None
+    assert service.model_attempts == 1
+    assert len(gateway.calls) == 1
+
+
+def test_planning_service_repairs_missing_clarification_spec_with_specific_guidance() -> (
+    None
+):
+    gateway = FakeGateway(
+        [
+            (
+                '{"action":"needs_clarification","route":null,'
+                '"reason":"缺少时间范围",'
+                '"clarification_question":"请问您想看哪个月份的销售额？",'
+                '"response_message":null,"resolved_question":null,'
+                '"clarification":null}'
+            ),
+            (
+                '{"action":"needs_clarification","route":null,'
+                '"reason":"缺少时间范围",'
+                '"clarification_question":"请问您想看哪个月份的销售额？",'
+                '"response_message":null,"resolved_question":null,'
+                '"clarification":{"missing_slots":["time_range"],"examples":["2025年8月"]}}'
+            ),
+        ]
+    )
+
+    service = PlanningService(gateway=gateway)
+    decision = service.decide("华东区销售额是多少？")
+
+    assert decision.action == "needs_clarification"
+    assert decision.clarification is not None
+    assert decision.clarification.missing_slots == ["time_range"]
+    assert service.model_attempts == 2
+    repair_prompt = gateway.calls[1]["prompt"]
+    assert "必须补全有效的 clarification" in repair_prompt
+    assert "现在必须补全 clarification_question" not in repair_prompt
+    assert "needs_clarification requires clarification" in repair_prompt
+
+
+def test_planning_repair_prompt_names_missing_field_and_nested_slot_without_raw_values() -> (
+    None
+):
+    from pydantic import ValidationError
+
+    bad_payload = {
+        "action": "needs_clarification",
+        "clarification_question": "请补充指标",
+        "clarification": {"missing_slots": ["SECRET_BAD_SLOT"]},
+    }
+    with pytest.raises(ValidationError) as caught:
+        PlannerDecision.model_validate(bad_payload)
+
+    prompt = planning.build_planning_repair_prompt(
+        "销售额是多少？",
+        None,
+        json.dumps(bad_payload, ensure_ascii=False),
+        caught.value,
+    )
+
+    assert "reason: Field required" in prompt
+    assert "clarification.missing_slots.0" in prompt
+    assert "SECRET_BAD_SLOT" not in prompt
