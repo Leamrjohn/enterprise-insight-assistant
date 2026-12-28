@@ -5,7 +5,15 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.db.base import Base
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -153,4 +161,57 @@ class ConversationSummary(Base):
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
+    )
+
+
+class ConversationMessageIdempotencyRecord(Base):
+    """Durable replay receipt for POST /conversations/{id}/messages."""
+
+    __tablename__ = "conversation_message_idempotency_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "company_id",
+            "user_id",
+            "idempotency_key",
+            name="uq_conversation_message_idempotency_scope_key",
+        ),
+        CheckConstraint(
+            "length(btrim(idempotency_key)) BETWEEN 1 AND 128",
+            name="key_length",
+        ),
+        CheckConstraint(
+            "request_fingerprint ~ '^[0-9a-f]{64}$'",
+            name="fingerprint_format",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    task_id: Mapped[int] = mapped_column(
+        ForeignKey("analysis_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_message_id: Mapped[int] = mapped_column(
+        ForeignKey("conversation_messages.id", ondelete="CASCADE"), nullable=False
+    )
+    assistant_message_id: Mapped[int] = mapped_column(
+        ForeignKey("conversation_messages.id", ondelete="CASCADE"), nullable=False
+    )
+    excluded_documents: Mapped[list[dict]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
     )
