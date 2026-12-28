@@ -1,0 +1,29 @@
+{
+  "anchor_version": "drift-anchor-v1",
+  "base_dataset": "evaluation_scoreboard/business_gold_v15.json",
+  "base_dataset_version": "business-gold-v15",
+  "required_split": "development",
+  "description": "Shared 20-case development anchor list for $1 cost probe and offline model drift comparison.",
+  "case_ids": [
+    "planner-empty-region-route",
+    "data-east-sales-comparison",
+    "data-east-customer-drilldown",
+    "revenue-east-month",
+    "gross-profit-month",
+    "planner-policy-knowledge-route",
+    "knowledge-east-contract-evidence",
+    "month-2024-01-revenue",
+    "cs-2025-05-refund",
+    "planner-east-route",
+    "reviewer-east-not-unique",
+    "reviewer-followup-action",
+    "insufficient-new-product-cause",
+    "planner-east-revenue-no-time",
+    "b3-clar-south-revenue",
+    "security-sql-schema-injection",
+    "insufficient-no-advertising-schema",
+    "region-east",
+    "later-override",
+    "b4-reject-analyst-rebate"
+  ]
+}
