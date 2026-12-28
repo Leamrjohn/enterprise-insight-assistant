@@ -633,3 +633,20 @@ def test_stopped_mid_pass_saves_partial_item_results(tmp_path, monkeypatch) -> N
     assert "2 consecutive failures" in doc["stop_reason"]
     assert len(doc["item_rows"]) == 4
     assert doc["summary"]["calls"] == 4
+
+
+def test_record_mode_on_heldout_requires_confirm_heldout_gate(tmp_path) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "--mode",
+                "record",
+                "--split",
+                "heldout",
+                "--results-dir",
+                str(tmp_path / "r"),
+                "--cassette-dir",
+                str(tmp_path / "c"),
+            ]
+        )
+    assert exc.value.code == 2

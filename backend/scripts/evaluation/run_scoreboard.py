@@ -546,9 +546,19 @@ def run_container(payload):
     emit("done")
 
 
-def render(identity: dict, summary: dict, rows: list[dict]) -> str:
+def render(
+    identity: dict,
+    summary: dict,
+    rows: list[dict],
+    slice_report: dict | None = None,
+) -> str:
     dirty_note = "（工作区有未提交改动）" if identity["dirty"] else ""
-    lines = [f"# 计分板 {identity['run_id']}", "", f"- Git: `{identity['git']}`{dirty_note}",
+    heldout_banner = (
+        ["", "> **⚠️ HELDOUT GATE RUN**：本次运行包含留出集用例，已登记审计日志。"]
+        if identity.get("heldout_selected")
+        else []
+    )
+    lines = [f"# 计分板 {identity['run_id']}", *heldout_banner, "", f"- Git: `{identity['git']}`{dirty_note}",
              (f"- 题集：{identity['cases_file']}（sha256 {identity['cases_sha256'][:12]}），"
               f"共 {summary['total_cases']} 题：已评分 {summary['scored_cases']}，待评判 {summary['pending_judge_cases']}"),
              (f"- 总通过：{summary['passed']}/{summary['cases']}，95% CI {summary['ci95']}"
@@ -570,6 +580,10 @@ def render(identity: dict, summary: dict, rows: list[dict]) -> str:
     lines += ["", "| 编号 | 题型 | task_id | 状态 | 出错环节 | 秒数 | 费用 | 评分差异 |", "|---|---|---|---|---|---|---|---|"]
     lines += [f"| {r['case_id']} | {r['group']} | {r['task_id']} | {r['status']} | {r['first_failure']} | "
               f"{r.get('seconds')} | {r.get('cost')} | {','.join(r.get('violations') or [])} |" for r in rows]
+    if slice_report is not None:
+        from app.modules.evaluation.slice_gate import render_slice_report_markdown
+
+        lines += render_slice_report_markdown(slice_report)
     return "\n".join(lines) + "\n"
 
 
@@ -577,6 +591,33 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="S1 scoreboard runner")
     parser.add_argument("--cases", required=True, help="path under backend/tests/fixtures")
     parser.add_argument("--run-id", required=True)
+    parser.add_argument("--split", choices=("development", "heldout", "all"), default=None)
+    parser.add_argument("--confirm-heldout-gate", action="store_true")
+    parser.add_argument("--heldout-purpose", choices=("switch_default", "final_acceptance"))
+    parser.add_argument("--heldout-approval-ref", default=None)
+    parser.add_argument("--tags", type=Path, default=None, help="dual-tag sidecar JSON path")
+    parser.add_argument(
+        "--source-tag",
+        action="append",
+        choices=("database", "document", "hybrid", "none"),
+        default=[],
+    )
+    parser.add_argument(
+        "--question-type",
+        action="append",
+        choices=(
+            "direct_lookup",
+            "comparison",
+            "no_answer",
+            "clarification",
+            "multi_turn",
+            "safety_redline",
+            "pending_judge",
+        ),
+        default=[],
+    )
+    parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--slice-baseline", type=Path, default=None)
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--limit", type=int)
     parser.add_argument("--allow-dirty", action="store_true")
@@ -587,8 +628,22 @@ def main(argv=None) -> int:
         help="exit 1 when the scored pass rate is below this (0-1); off when omitted",
     )
     args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if args.repeat > 1 and args.persist_db:
+        parser.error("--persist-db is only supported when --repeat=1")
+    if args.limit is not None and args.limit < 0:
+        parser.error("--limit must be non-negative")
     root = Path(__file__).resolve().parents[3]
     sys.path.insert(0, str(root / "backend"))
+    # Lazy host-side import so container-copied single-file execution stays decoupled.
+    from app.modules.evaluation.slice_gate import (
+        SliceBaseline,
+        append_heldout_audit,
+        evaluate_slice_gate,
+        load_dual_tags,
+        validate_heldout_execution,
+    )
     from scripts.evaluation.smoke_runtime_identity import collect_runtime_identity
 
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain", "--", "backend"], cwd=root, text=True).strip())
@@ -597,66 +652,184 @@ def main(argv=None) -> int:
     cases_path = root / "backend/tests/fixtures" / args.cases
     raw = cases_path.read_bytes()
     case_file = json.loads(raw)
-    cases = case_file["cases"]
+    all_cases = case_file["cases"]
     if args.case_id:
         # W0-15: a misspelt id must not quietly shrink the run.
-        unknown = sorted(set(args.case_id) - {c["case_id"] for c in cases})
+        unknown = sorted(set(args.case_id) - {c["case_id"] for c in all_cases})
         if unknown:
             raise SystemExit(f"unknown case ids: {unknown}")
-        cases = [c for c in cases if c["case_id"] in set(args.case_id)]
-    cases = cases[: args.limit] if args.limit else cases
+    if args.split is None and any(c.get("split") == "heldout" for c in all_cases):
+        parser.error(
+            "dataset contains heldout cases; pass --split development "
+            "(or --split heldout --confirm-heldout-gate ...)"
+        )
+
+    default_tags_path = cases_path.with_name(f"{cases_path.stem}_tags.json")
+    tags_path = args.tags or (default_tags_path if default_tags_path.is_file() else None)
+    tags_manifest, tags_sha256 = (None, None)
+    if tags_path is not None:
+        tags_manifest, tags_sha256 = load_dual_tags(
+            tags_path, dataset_bytes=raw, dataset_cases=all_cases
+        )
+    elif args.source_tag or args.question_type or args.slice_baseline is not None:
+        parser.error("dual-tag sidecar file is required for tag filtering or slice gating")
+
+    cases = list(all_cases)
+    if args.split in ("development", "heldout"):
+        cases = [c for c in cases if c.get("split") == args.split]
+    if args.case_id:
+        wanted_ids = set(args.case_id)
+        cases = [c for c in cases if c["case_id"] in wanted_ids]
+    if args.source_tag:
+        assert tags_manifest is not None
+        wanted_sources = set(args.source_tag)
+        cases = [
+            c for c in cases
+            if tags_manifest.cases[c["case_id"]].source_tag in wanted_sources
+        ]
+    if args.question_type:
+        assert tags_manifest is not None
+        wanted_qtypes = set(args.question_type)
+        cases = [
+            c for c in cases
+            if tags_manifest.cases[c["case_id"]].question_type_tag in wanted_qtypes
+        ]
+    if args.limit is not None:
+        cases = cases[: args.limit]
     if not cases:
         raise SystemExit("no cases to run; an empty run is not a pass")
+
+    heldout_error = validate_heldout_execution(
+        selected_cases=cases,
+        confirm_heldout_gate=args.confirm_heldout_gate,
+        heldout_purpose=args.heldout_purpose,
+        heldout_approval_ref=args.heldout_approval_ref,
+        dirty=dirty,
+    )
+    if heldout_error:
+        parser.error(heldout_error)
+
+    is_filtered = bool(
+        args.case_id
+        or args.limit is not None
+        or args.source_tag
+        or args.question_type
+        or args.split == "all"
+    )
+    baseline_obj = None
+    if args.slice_baseline is not None:
+        if is_filtered:
+            parser.error(
+                "filtered runs (--case-id/--limit/--source-tag/--question-type/--split all) "
+                "are display-only and cannot be gated with --slice-baseline"
+            )
+        baseline_obj = SliceBaseline.model_validate_json(
+            args.slice_baseline.read_bytes()
+        )
+        if args.repeat != baseline_obj.repeat_runs:
+            parser.error(
+                f"--repeat {args.repeat} must match baseline repeat_runs={baseline_obj.repeat_runs}"
+            )
+        if args.split != baseline_obj.split:
+            parser.error(
+                f"--split {args.split!r} must match baseline split={baseline_obj.split!r}"
+            )
+
     corpus = root / "data/business_knowledge_base"
     hashes = {a["path"]: a["sha256"] for a in json.loads((corpus / "manifest.json").read_text(encoding="utf-8"))["artifacts"]}
     documents, versions = scope_documents(
         cases, case_file.get("documents", []), hashes, lambda source: (corpus / source).read_bytes())
+    heldout_selected = any(c.get("split") == "heldout" for c in cases)
     identity = {"run_id": args.run_id, "dirty": dirty, "cases_file": args.cases,
                 "cases_sha256": hashlib.sha256(raw).hexdigest(),
+                "split": args.split,
+                "repeat": args.repeat,
+                "heldout_selected": heldout_selected,
                 "git": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
                 "date": datetime.now().astimezone().date().isoformat(),
                 "runtime": collect_runtime_identity(root)}
     out_dir = root / "artifacts/scoreboard"
     out_dir.mkdir(parents=True, exist_ok=True)
-    events_path, report_path = out_dir / (args.run_id + ".jsonl"), out_dir / (args.run_id + ".md")
+    events_path = out_dir / (args.run_id + ".jsonl")
+    report_path = out_dir / (args.run_id + ".md")
+    slices_path = out_dir / (args.run_id + ".slices.json")
     if events_path.exists():
         raise FileExistsError("refusing to overwrite an earlier scoreboard run")
-    print(f"Run ID: {args.run_id}，{len(cases)} 题", flush=True)
-    process = subprocess.Popen(
-        _worker_command("--container"),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+    if heldout_selected:
+        append_heldout_audit(
+            out_dir / "heldout_audit.jsonl",
+            run_id=args.run_id,
+            git_commit=identity["git"],
+            cases_file=args.cases,
+            cases_sha256=identity["cases_sha256"],
+            purpose=args.heldout_purpose,
+            approval_ref=args.heldout_approval_ref,
+            case_count=len(cases),
+            split_arg=args.split,
+        )
+    print(f"Run ID: {args.run_id}，{len(cases)} 题 × {args.repeat} 轮", flush=True)
     min_view_roles = {d["path"]: d.get("min_view_role", "any") for d in case_file.get("documents", [])}
-    process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions,
-                                    "min_view_roles": min_view_roles}))
-    process.stdin.close()
     rows = []
+    container_ok = True
     with events_path.open("w", encoding="utf-8") as events:
         events.write(json.dumps({"event": "identity", **identity}, ensure_ascii=False) + "\n")
-        for line in process.stdout:
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # runtime logs may carry sensitive details; never persist them
-            if not isinstance(event, dict) or "event" not in event:
-                continue
-            events.write(json.dumps(event, ensure_ascii=False) + "\n")
-            events.flush()
-            if event["event"] == "result":
-                rows.append(event)
-                print(f"{event['case_id']}: {event['first_failure']}", flush=True)
+        for round_no in range(1, args.repeat + 1):
+            process = subprocess.Popen(
+                _worker_command("--container"),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
+            process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions,
+                                            "min_view_roles": min_view_roles}))
+            process.stdin.close()
+            for line in process.stdout:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue  # runtime logs may carry sensitive details; never persist them
+                if not isinstance(event, dict) or "event" not in event:
+                    continue
+                if event["event"] == "result":
+                    event = {**event, "round": round_no}
+                    rows.append(event)
+                    print(f"[r{round_no}] {event['case_id']}: {event['first_failure']}", flush=True)
+                events.write(json.dumps(event, ensure_ascii=False) + "\n")
+                events.flush()
+            if process.wait() != 0:
+                container_ok = False
     summary = summarize(rows)
-    report_path.write_text(render(identity, summary, rows), encoding="utf-8")
+    slice_report = None
+    if tags_manifest is not None and tags_sha256 is not None:
+        slice_report = evaluate_slice_gate(
+            cases=cases,
+            tags_manifest=tags_manifest,
+            tags_sha256=tags_sha256,
+            rows=rows,
+            repeat=args.repeat,
+            split=args.split,
+            is_filtered=is_filtered,
+            baseline=baseline_obj,
+        )
+        slices_path.write_text(
+            json.dumps(slice_report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+    report_path.write_text(
+        render(identity, summary, rows, slice_report=slice_report), encoding="utf-8"
+    )
     if args.persist_db:
         _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
     print(f"report: {report_path}")
+    if slice_report is not None:
+        print(f"slices: {slices_path} ({slice_report['overall_status']})")
     below = (
         args.min_pass_rate is not None
         and (summary["rate"] is None or summary["rate"] < args.min_pass_rate)
     )
     if below:
         print(f"pass rate {summary['rate']} is below {args.min_pass_rate}", flush=True)
-    return 0 if process.wait() == 0 and len(rows) == len(cases) and not below else 1
+    expected_rows = len(cases) * args.repeat
+    gate_ok = slice_report is None or bool(slice_report["gate_passed"])
+    return 0 if container_ok and len(rows) == expected_rows and not below and gate_ok else 1
 
 
 def _persist_scoreboard_to_db(

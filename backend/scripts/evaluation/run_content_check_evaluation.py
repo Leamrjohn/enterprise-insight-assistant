@@ -625,6 +625,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=("development", "heldout", "all"),
         default="heldout",
     )
+    parser.add_argument("--confirm-heldout-gate", action="store_true")
+    parser.add_argument(
+        "--heldout-purpose", choices=("switch_default", "final_acceptance")
+    )
+    parser.add_argument("--heldout-approval-ref", default=None)
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
     parser.add_argument("--cassette-dir", type=Path, default=DEFAULT_CASSETTE_DIR)
     parser.add_argument("--results-dir", type=Path, default=DEFAULT_RESULTS_DIR)
@@ -656,6 +661,19 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--passes must be at least 1")
 
     fixture = load_fixture(args.fixture)
+    if args.mode == "record" and args.split in ("heldout", "all"):
+        # Only paid record mode requires the heldout gate; local/replay stay free.
+        if not args.confirm_heldout_gate:
+            parser.error("--mode record on heldout requires --confirm-heldout-gate")
+        if args.heldout_purpose not in ("switch_default", "final_acceptance"):
+            parser.error(
+                "--mode record on heldout requires --heldout-purpose "
+                "(switch_default|final_acceptance)"
+            )
+        if not args.heldout_approval_ref or not args.heldout_approval_ref.strip():
+            parser.error(
+                "--mode record on heldout requires non-empty --heldout-approval-ref"
+            )
     prompt_version = get_prompt_registry().version_of("content_check.system")
     guard: ContentCheckBudgetGuardGateway | None = None
     model_label = "local-sim"

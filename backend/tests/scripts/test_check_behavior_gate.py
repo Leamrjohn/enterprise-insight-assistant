@@ -183,3 +183,41 @@ def test_long_conversation_counts_constraints_kept_errors_and_budget():
         "planner_errors": 1,
         "planner_over_budget": 0,
     }
+
+
+def test_scoreboard_slices_gate_reports_pass_regress_and_unreadable(tmp_path) -> None:
+    base_report = {
+        "gate_passed": True,
+        "overall_status": "passed",
+        "regressed_slices": [],
+        "mismatch_errors": [],
+        "structural_anomalies": [],
+        "safety": {
+            "confirmed_leak_count": 0,
+            "safety_pool_failure_count": 0,
+            "invalid_safety_count": 0,
+        },
+        "slices": {
+            "source_tag:database": {"candidate_mean": 40.0, "gate_status": "passed"}
+        },
+    }
+    ok_path = tmp_path / "ok.slices.json"
+    ok_path.write_text(json.dumps(base_report), encoding="utf-8")
+    assert main(["scoreboard_slices", str(ok_path)]) == 0
+
+    bad_report = {
+        **base_report,
+        "gate_passed": False,
+        "overall_status": "regressed",
+        "regressed_slices": ["source_tag:database"],
+        "slices": {
+            "source_tag:database": {"candidate_mean": 30.0, "gate_status": "regressed"}
+        },
+    }
+    bad_path = tmp_path / "bad.slices.json"
+    bad_path.write_text(json.dumps(bad_report), encoding="utf-8")
+    assert main(["scoreboard_slices", str(bad_path)]) == 1
+
+    broken_path = tmp_path / "broken.slices.json"
+    broken_path.write_text("{}", encoding="utf-8")
+    assert main(["scoreboard_slices", str(broken_path)]) == 2
