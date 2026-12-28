@@ -3,7 +3,6 @@
 import time
 from collections.abc import Callable
 from logging import getLogger
-from typing import Any
 
 from openai import OpenAI
 
@@ -63,22 +62,6 @@ class MiniMaxGateway(DeepSeekGateway):
         return {
             "reasoning_split": True,
             "reasoning_effort": self.reasoning_effort,
-        }
-
-    def _extract_response_details(self, response: Any, usage: Any) -> dict:
-        prompt_details = getattr(usage, "prompt_tokens_details", None)
-        cached_tokens = getattr(prompt_details, "cached_tokens", None)
-        if cached_tokens is None:
-            cached_tokens = getattr(usage, "prompt_cache_hit_tokens", None)
-        details = {
-            "finish_reason": getattr(response.choices[0], "finish_reason", None),
-            "served_model": getattr(response, "model", None),
-            "prompt_cache_hit_tokens": cached_tokens,
-        }
-        return {
-            key: value
-            for key, value in details.items()
-            if isinstance(value, (str, int))
         }
 
     @traced_model_call("minimax")

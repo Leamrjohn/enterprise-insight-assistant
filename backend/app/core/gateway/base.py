@@ -107,6 +107,62 @@ def create_completion(client: OpenAI, **request: Any) -> Any:
         raise
 
 
+def _valid_non_negative_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def extract_response_details(response: Any, usage: Any) -> dict[str, str | int]:
+    """Safely extract served_model, finish_reason, and cache token counts.
+
+    Only non-empty strings and non-bool non-negative ints are kept; missing
+    fields are omitted rather than stored as None or coerced to 0, and
+    prompt_cache_miss_tokens is never inferred by subtraction.
+    """
+    choices = getattr(response, "choices", None)
+    try:
+        choice = choices[0] if choices else None
+    except (IndexError, KeyError, TypeError):
+        choice = None
+    raw_finish_reason = (
+        getattr(choice, "finish_reason", None) if choice is not None else None
+    )
+    raw_served_model = getattr(response, "model", None)
+
+    raw_cache_hit = (
+        getattr(usage, "prompt_cache_hit_tokens", None) if usage is not None else None
+    )
+    if raw_cache_hit is None and usage is not None:
+        prompt_details = getattr(usage, "prompt_tokens_details", None)
+        raw_cache_hit = (
+            getattr(prompt_details, "cached_tokens", None)
+            if prompt_details is not None
+            else None
+        )
+    raw_cache_miss = (
+        getattr(usage, "prompt_cache_miss_tokens", None) if usage is not None else None
+    )
+
+    details: dict[str, str | int] = {}
+    for key, value in (
+        ("finish_reason", raw_finish_reason),
+        ("served_model", raw_served_model),
+    ):
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped:
+                details[key] = stripped
+    for key, value in (
+        ("prompt_cache_hit_tokens", raw_cache_hit),
+        ("prompt_cache_miss_tokens", raw_cache_miss),
+    ):
+        valid = _valid_non_negative_int(value)
+        if valid is not None:
+            details[key] = valid
+    return details
+
+
 @dataclass
 class ModelCallRecord:
     """一次模型调用的完整记录"""
