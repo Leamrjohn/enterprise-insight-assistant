@@ -153,6 +153,7 @@ export function AssistantWorkspacePage({
   const loadAbortRef = useRef<AbortController | null>(null);
   const activeConvIdRef = useRef<number | null>(null);
   const activeTaskIdRef = useRef<number | null>(null);
+  const pendingIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
   activeConvIdRef.current = conversation?.id ?? null;
   activeTaskIdRef.current = task?.id ?? null;
@@ -375,7 +376,8 @@ export function AssistantWorkspacePage({
 
   async function handleSend(event: FormEvent) {
     event.preventDefault();
-    if (!canAnalyze || !question.trim() || !sourceId || questionTooLong) return;
+    const trimmedQuestion = question.trim();
+    if (!canAnalyze || !trimmedQuestion || !sourceId || questionTooLong) return;
     setSending(true);
     setError("");
     setDocumentNotice("");
@@ -384,7 +386,7 @@ export function AssistantWorkspacePage({
       if (!current || current.data_source_id !== sourceId) {
         current = await api.createConversation(
           sourceId,
-          question.trim().slice(0, 36),
+          trimmedQuestion.slice(0, 36),
         );
         activeConvIdRef.current = current.id;
         setDraftMode(false);
@@ -392,12 +394,28 @@ export function AssistantWorkspacePage({
         navigate(`#/chat/${current.id}`);
         await refreshConversations();
       }
+      const docScopeKey = documentsTouched
+        ? [...new Set(documentIds)].sort((a, b) => a - b).join(",")
+        : "auto";
+      const signature = JSON.stringify([
+        current.id,
+        trimmedQuestion,
+        docScopeKey,
+        deepAnalysis ? "diagnostic" : "point",
+      ]);
+      const idempotencyKey =
+        pendingIdempotencyRef.current?.signature === signature
+          ? pendingIdempotencyRef.current.key
+          : crypto.randomUUID();
+      pendingIdempotencyRef.current = { signature, key: idempotencyKey };
       const accepted = await api.sendMessage(
         current.id,
-        question.trim(),
+        trimmedQuestion,
         documentsTouched ? documentIds : undefined,
         deepAnalysis ? "diagnostic" : undefined,
+        idempotencyKey,
       );
+      pendingIdempotencyRef.current = null;
       const excluded = accepted.excluded_documents ?? [];
       if (excluded.length) {
         setDocumentNotice(`以下资料已停用，本次未使用：${excluded.map((d) => d.name).join("、")}`);
@@ -429,6 +447,9 @@ export function AssistantWorkspacePage({
       const freshMessages = await api.messages(current.id);
       if (activeConvIdRef.current === current.id) setMessages(freshMessages);
     } catch (reason) {
+      if (reason instanceof ApiError && (reason.status === 409 || reason.status === 422)) {
+        pendingIdempotencyRef.current = null;
+      }
       if (handlePossibleAuthError(reason)) return;
       setError(errorMessage(reason));
       // N-4: a send refused over the document scope may come from a stale list.
