@@ -413,8 +413,8 @@ def test_the_tool_prompt_lists_brief_metrics_and_points_to_metric_lookup():
     catalog = _all_metrics_catalog()
     prompt = build_data_tool_prompt(catalog)
     brief_lines = metric_contract_lines(catalog, brief=True)
-    assert len(METRIC_DEFINITIONS) == 20
-    assert len(brief_lines) == 20
+    assert len(METRIC_DEFINITIONS) == 21
+    assert len(brief_lines) == 21
     for reference in METRIC_DEFINITIONS:
         assert reference in prompt
     assert "metric_lookup" in prompt

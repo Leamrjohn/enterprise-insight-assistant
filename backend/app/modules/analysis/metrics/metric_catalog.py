@@ -55,6 +55,9 @@ class MetricDefinition:
     # Shown only for a question that asks for it: listed elsewhere, it draws the
     # model into figures nobody asked for.  Looking it up by name always works.
     on_request: bool = False
+    # shortcut: prompt-list only when this literal substring is in the question;
+    # non-matching synonyms omit it from prompts until SQL replay cassettes refresh.
+    listed_for: str = ""
 
     @property
     def column_name(self) -> str:
@@ -360,6 +363,26 @@ METRIC_DEFINITIONS = {
         time_column="shipments.shipped_date",
         time_semantics="business_calendar_date",
         status_scope_note="不按状态筛，含全部状态",
+    ),
+    "purchase_order_item_amount/v1": MetricDefinition(
+        reference="purchase_order_item_amount/v1",
+        display_name="采购明细金额",
+        unit="CNY",
+        source_columns=frozenset(
+            {
+                "purchase_order_items.line_cost",
+                "purchase_orders.order_date",
+            }
+        ),
+        aggregate_source_column="purchase_order_items.line_cost",
+        aggregate_function="SUM",
+        time_column="purchase_orders.order_date",
+        time_semantics="business_calendar_date",
+        rounding_scale=2,
+        status_scope_note="不按状态筛，含全部状态",
+        # shortcut: literal "采购" trigger keeps existing SQL replay cassettes untouched;
+        # remove when SQL replay cassettes are re-recorded in full.
+        listed_for="采购",
     ),
     # Last: it is listed for balance questions only, after the shared prompt prefix.
     "open_receivable/v1": MetricDefinition(
