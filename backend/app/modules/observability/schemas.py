@@ -104,6 +104,9 @@ class TaskTraceModelCallOut(BaseModel):
     provider: str
     model_name: str
     prompt_version: str | None
+    served_model: str | None = None
+    prompt_cache_hit_tokens: int | None = None
+    prompt_cache_miss_tokens: int | None = None
     billing_status: str
     prompt_tokens: int
     completion_tokens: int

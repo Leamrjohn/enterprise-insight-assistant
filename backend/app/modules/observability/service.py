@@ -104,6 +104,42 @@ def _cost_str(value: object) -> str:
     return str(Decimal(str(value))) if value is not None else "0"
 
 
+def _extract_model_call_telemetry(
+    resource_usage: object,
+) -> dict[str, str | int | None]:
+    if not isinstance(resource_usage, dict):
+        return {
+            "served_model": None,
+            "prompt_cache_hit_tokens": None,
+            "prompt_cache_miss_tokens": None,
+        }
+    raw_served = resource_usage.get("served_model")
+    served_model = (
+        raw_served.strip()
+        if isinstance(raw_served, str) and raw_served.strip()
+        else None
+    )
+    raw_hit = resource_usage.get("prompt_cache_hit_tokens")
+    hit_tokens = (
+        raw_hit
+        if isinstance(raw_hit, int) and not isinstance(raw_hit, bool) and raw_hit >= 0
+        else None
+    )
+    raw_miss = resource_usage.get("prompt_cache_miss_tokens")
+    miss_tokens = (
+        raw_miss
+        if isinstance(raw_miss, int)
+        and not isinstance(raw_miss, bool)
+        and raw_miss >= 0
+        else None
+    )
+    return {
+        "served_model": served_model,
+        "prompt_cache_hit_tokens": hit_tokens,
+        "prompt_cache_miss_tokens": miss_tokens,
+    }
+
+
 def _row_to_task_item(row: Any) -> ObservabilityTaskItemOut:
     data = dict(row._mapping)
     data["model_cost"] = _cost_str(data["model_cost"])
@@ -300,7 +336,8 @@ def get_company_task_trace(
         text(
             "SELECT id, execution_attempt_id, node_name, provider, model_name, "
             "prompt_version, billing_status, prompt_tokens, completion_tokens, "
-            "cost, duration_ms, result_category, error_code, created_at "
+            "cost, duration_ms, result_category, error_code, resource_usage, "
+            "created_at "
             "FROM model_call_records WHERE task_id = :task_id "
             "ORDER BY execution_attempt_id ASC NULLS LAST, id ASC LIMIT :fetch_limit"
         ),
@@ -322,6 +359,8 @@ def get_company_task_trace(
     model_calls: list[TaskTraceModelCallOut] = []
     for row in call_rows[:TRACE_RECORD_LIMIT]:
         data = dict(row._mapping)
+        resource_usage = data.pop("resource_usage", None)
+        data.update(_extract_model_call_telemetry(resource_usage))
         data["cost"] = (
             str(Decimal(str(data["cost"]))) if data["cost"] is not None else None
         )
