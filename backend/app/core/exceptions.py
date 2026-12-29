@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+from typing import Any
 from uuid import uuid4
 
 from fastapi import Request
@@ -58,6 +60,31 @@ def localize_error_message(message: str) -> str:
 
 def localize_validation_error(error_type: str) -> str:
     return _VALIDATION_MESSAGES.get(error_type, "请求参数不符合要求。")
+
+
+def _format_validation_message(err: Mapping[str, Any]) -> str:
+    error_type = str(err.get("type", ""))
+    if error_type == "string_too_long":
+        raw_input = err.get("input")
+        ctx = err.get("ctx")
+        max_length = ctx.get("max_length") if isinstance(ctx, Mapping) else None
+        if isinstance(raw_input, str) and isinstance(max_length, int):
+            stripped_input = raw_input.strip()
+            current_length = (
+                len(stripped_input)
+                if len(stripped_input) > max_length
+                else len(raw_input)
+            )
+            loc = err.get("loc") or ()
+            action = (
+                "请精简或拆分问题后再提交。"
+                if tuple(loc)[-1:] == ("content",)
+                else "请精简后再提交。"
+            )
+            return (
+                f"输入过长（当前 {current_length} 字，上限 {max_length} 字），{action}"
+            )
+    return localize_validation_error(error_type)
 
 
 class RetrievalError(RuntimeError):
@@ -228,16 +255,20 @@ async def request_validation_handler(
         {
             "type": err["type"],
             "loc": err["loc"],
-            "msg": localize_validation_error(err["type"]),
+            "msg": _format_validation_message(err),
         }
         for err in exc.errors()
     ]
+    message = next(
+        (item["msg"] for item in details if item["type"] == "string_too_long"),
+        "请求参数校验失败。",
+    )
 
     return JSONResponse(
         status_code=422,
         content={
             "code": "validation_error",
-            "message": "请求参数校验失败。",
+            "message": message,
             "details": details,
         },
         headers={"X-Request-ID": request_id},
