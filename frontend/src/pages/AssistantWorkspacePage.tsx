@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiClient, ApiError } from "../api";
 import { ModuleBanner } from "../components/AppShell";
+import { useTaskEventStream } from "../hooks/useTaskEventStream";
 import {
   ReportView,
   type ReportFeedbackSubmission,
@@ -242,14 +243,61 @@ export function AssistantWorkspacePage({
   }, [routeConversationId, conversations, conversation, draftMode, loadConversation]);
 
   // Backoff polling (2s->4s->8s->10s; 30s while a person has to approve), retry up to 3 consecutive errors, visibility pause, 401 redirect.
+  // D3-1: active tasks subscribe to the SSE progress stream first and fall back to polling only when streaming is unavailable or drops.
   const pollingConvId = conversation?.id ?? null;
   const pollingTaskId = task?.id ?? null;
   const pollingStatus = task?.status ?? null;
   const pollingStopped = !task || pollingEnds(task);
   const pollingSlowly = task !== null && waitsForApproval(task);
+  const sseEnabled = Boolean(
+    pollingConvId && pollingTaskId && !pollingStopped && !pollingSlowly,
+  );
+
+  const refreshTaskAfterStreamDone = useCallback(async () => {
+    if (!pollingConvId || !pollingTaskId) return;
+    try {
+      const latest = await api.task(pollingConvId, pollingTaskId);
+      if (
+        activeConvIdRef.current !== pollingConvId ||
+        activeTaskIdRef.current !== pollingTaskId
+      ) {
+        return;
+      }
+      if (
+        latest.conversation_id !== null &&
+        latest.conversation_id !== pollingConvId
+      ) {
+        return;
+      }
+      setTask(latest);
+      const freshMessages = await api.messages(pollingConvId);
+      if (activeConvIdRef.current === pollingConvId) {
+        setMessages(freshMessages);
+      }
+    } catch (reason) {
+      if (isAbortError(reason)) return;
+      if (handlePossibleAuthError(reason)) return;
+      setError(errorMessage(reason));
+    }
+  }, [api, pollingConvId, pollingTaskId, handlePossibleAuthError]);
+
+  const sseStream = useTaskEventStream({
+    api,
+    conversationId: pollingConvId,
+    taskId: pollingTaskId,
+    enabled: sseEnabled,
+    onDone: () => {
+      void refreshTaskAfterStreamDone();
+    },
+    onUnauthorized,
+  });
+
+  const shouldPoll =
+    Boolean(pollingConvId && pollingTaskId && !pollingStopped && pollingStatus) &&
+    (!sseEnabled || sseStream.fallbackToPolling);
 
   useEffect(() => {
-    if (!pollingConvId || !pollingTaskId || pollingStopped || !pollingStatus) return;
+    if (!shouldPoll || !pollingConvId || !pollingTaskId) return;
 
     let cancelled = false;
     let attemptIndex = 0;
@@ -361,11 +409,10 @@ export function AssistantWorkspacePage({
     };
   }, [
     api,
+    shouldPoll,
     pollingConvId,
     pollingTaskId,
-    pollingStopped,
     pollingSlowly,
-    pollingStatus,
     pollRetryNonce,
     handlePossibleAuthError,
   ]);
@@ -722,6 +769,21 @@ export function AssistantWorkspacePage({
                     : "尚未统计"}
                 </strong>
               </div>
+            </section>
+          )}
+
+          {task && !pollingStopped && sseStream.steps.length > 0 && (
+            <section
+              className="v3-scope-box"
+              aria-label="实时分析进度"
+              aria-live="polite"
+            >
+              <span>实时分析进度</span>
+              <ol style={{ margin: "6px 0 0", paddingLeft: 20, fontSize: 13 }}>
+                {sseStream.steps.map((step) => (
+                  <li key={step.event_id}>{step.message}</li>
+                ))}
+              </ol>
             </section>
           )}
 
