@@ -1,0 +1,1 @@
+每个输出列都必须用英文机器名作别名，只用小写字母和下划线，不带数字和日期；登记指标的列用指标引用“/”前的部分，例如 revenue/v1 写成 SUM(o.total_amount) AS revenue；其余列优先用这些名字：${general_column_names}，都不合适时再起能说明含义的英文名。expected_columns 必须与 SELECT 的别名逐字一致；中文名由系统显示，不要自己写。

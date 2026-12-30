@@ -3,6 +3,7 @@
 import copy
 import errno
 import logging
+import os
 import random as _random
 import re
 from contextlib import ExitStack, contextmanager
@@ -15,6 +16,7 @@ from app.core import tracing
 from app.core.celery_app import celery_app
 from app.core.config.snapshot import runtime_settings, task_config_scope
 from app.core.exceptions import PermanentModelError, RetryableModelError
+from app.core.heartbeat import write_runtime_identity
 from app.core.logging import (
     execution_attempt_id_context,
     request_id_context,
@@ -153,6 +155,7 @@ from app.modules.workflow.orchestration.watermark import (
 )
 from app.tool_service.writes import register_platform_writes
 from celery.exceptions import SoftTimeLimitExceeded
+from celery.signals import worker_init
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy.orm import Session
 
@@ -160,6 +163,24 @@ from sqlalchemy.orm import Session
 register_platform_writes()
 
 logger = logging.getLogger(__name__)
+
+# Validate prompt registry at import time because Celery's Signal.send swallows
+# exceptions raised by worker_init receivers.
+get_prompt_registry()
+
+
+@worker_init.connect
+def _record_worker_prompt_identity(**_kwargs: Any) -> None:
+    """Record active prompt_set_version once the worker initializes."""
+    write_runtime_identity(
+        "worker",
+        {
+            "prompt_set_version": get_prompt_registry().prompt_set_version,
+            "pid": os.getpid(),
+        },
+    )
+
+
 TERMINAL_TASK_STATUSES = {"completed", "partial", "incomplete", "failed", "cancelled"}
 GENERIC_WORKER_FAILURE_MESSAGE = "分析任务执行失败，请稍后重试。"
 RETRYING_WORKER_MESSAGE = "分析服务暂时不可用，正在自动重试。"

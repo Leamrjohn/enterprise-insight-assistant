@@ -49,6 +49,8 @@ DEFAULT_SOURCE_CONNECTION = {
 }
 DEFAULT_SOURCE_CREDENTIAL_ENV = "ACME_DEMO_DATABASE_PASSWORD"
 DOCUMENT_POLL_INTERVAL_SECONDS = 1.0
+MAX_RATE_LIMIT_RETRIES = 3
+MAX_RETRY_AFTER_SECONDS = 120.0
 
 
 class HarnessError(RuntimeError):
@@ -376,6 +378,23 @@ def _api_client(api_url: str, api_key: str) -> httpx.Client:
     )
 
 
+def _retry_after_seconds(response: httpx.Response) -> float:
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return 1.0
+    try:
+        delay = float(raw)
+    except ValueError:
+        return 1.0
+    if delay <= 0:
+        return 1.0
+    if delay > MAX_RETRY_AFTER_SECONDS:
+        raise HarnessError(
+            f"rate limit Retry-After {delay}s exceeds {MAX_RETRY_AFTER_SECONDS}s cap"
+        )
+    return delay
+
+
 def _request_json(
     client: httpx.Client,
     method: str,
@@ -386,7 +405,18 @@ def _request_json(
     request_id: str | None = None,
 ) -> dict[str, Any]:
     headers = {"X-Request-ID": request_id} if request_id else None
-    response = client.request(method, path, json=payload, headers=headers)
+    response: httpx.Response | None = None
+    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+        response = client.request(method, path, json=payload, headers=headers)
+        if (
+            response.status_code == 429
+            and expected_status != 429
+            and attempt < MAX_RATE_LIMIT_RETRIES
+        ):
+            time.sleep(_retry_after_seconds(response))
+            continue
+        break
+    assert response is not None
     if response.status_code != expected_status:
         raise HarnessError(
             f"API {method} {path} returned {response.status_code}, expected {expected_status}"

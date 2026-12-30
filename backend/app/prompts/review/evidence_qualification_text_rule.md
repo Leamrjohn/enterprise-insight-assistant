@@ -1,0 +1,1 @@
+document_qualifications 仅可记录已列引用 chunk 中逐字出现的结论边界；不得推断、改写或补充文档未写出的限制。

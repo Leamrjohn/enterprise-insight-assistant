@@ -20,7 +20,6 @@ from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.knowledge.agent import (
     CONFIRMED_FACTS_DATA_NOTE,
-    CONFIRMED_FACTS_RULES,
     KnowledgeAgent,
     _ref,
     _shown_facts,
@@ -28,7 +27,7 @@ from app.modules.knowledge.agent import (
 )
 from app.modules.knowledge.analysis_result import AnalysisCitation, QuotedCitation
 from app.modules.knowledge.number_check import NumberCheck
-from app.modules.runtime.prompts import get_prompt_registry, inside_tag
+from app.modules.runtime.prompts import PromptRegistry, get_prompt_registry, inside_tag
 from app.modules.runtime.tool_guard import outcome_of_failure
 from app.modules.runtime.tool_loop import (
     LoopLimits,
@@ -143,7 +142,7 @@ QUOTED_TOOL_SPECS = [
     ),
     KNOWLEDGE_TOOL_SPECS[2],
 ]
-SYSTEM_PROMPT = get_prompt_registry().text("knowledge.tool_system")
+SYSTEM_PROMPT = PromptRegistry.load().text("knowledge.tool_system")
 
 
 def _shown(evidence: dict) -> dict:
@@ -364,15 +363,14 @@ class ToolCallingKnowledgeAgent(KnowledgeAgent):
             )
         # T11a: lookups listed in the node's toolset need no handler here.
         direct_specs, direct_handlers = direct_tools(self._tools)
+        registry = get_prompt_registry()
         loop = run_tool_loop(
             gateway,
-            system_prompt=SYSTEM_PROMPT
+            system_prompt=registry.text("knowledge.tool_system")
+            + (registry.text("knowledge.number_rule") if session.numbers else "")
             + (
-                get_prompt_registry().text("knowledge.number_rule")
-                if session.numbers
-                else ""
-            )
-            + (CONFIRMED_FACTS_RULES if session.facts else ""),
+                registry.text("knowledge.confirmed_facts_rule") if session.facts else ""
+            ),
             user_prompt=self._user_prompt(input, session, first),
             specs=[
                 *(QUOTED_TOOL_SPECS if session.numbers else KNOWLEDGE_TOOL_SPECS),
