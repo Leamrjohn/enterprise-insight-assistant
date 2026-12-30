@@ -1,0 +1,2 @@
+
+初始计划的 unclear_part 是用户问题里缺条件的一部分：resolved_question 有意不含它，系统会另外请用户补充 missing_slots。不得因为少了这一部分就改成 needs_clarification，也不得把它加回 resolved_question；其余部分照常复核。你输出的 JSON 不写 unclear_part。

@@ -21,6 +21,7 @@ from app.modules.analysis.planner.planning import (
 from app.modules.analysis.tool_protocol import Toolset
 from app.modules.runtime.context.engine import ContextBudgetExceeded
 from app.modules.runtime.model_governance import model_context_scope
+from app.modules.runtime.prompts import PromptRegistry, get_prompt_registry
 from app.modules.runtime.tool_loop import LoopLimits, ToolReply, ToolSpec, run_tool_loop
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
@@ -50,10 +51,7 @@ PLANNER_TOOLS: tuple[ToolDefinition, ...] = (
     ),
 )
 PLANNER_TOOL_SPECS = [ToolSpec.from_definition(d) for d in PLANNER_TOOLS]
-TOOL_LOOP_NOTE = (
-    "\n本轮通过工具提交：把上面要求输出的 JSON 决策作为 submit_plan 的参数。"
-    "决策需要以前的结论或报告时，可以先调用查询工具；查询结果只供参考，不是证据。"
-)
+TOOL_LOOP_NOTE = PromptRegistry.load().text("planner.tool_loop_note")
 
 
 class _PlanSession:
@@ -112,7 +110,8 @@ class ToolCallingPlannerAgent(PlannerAgent):
         with model_context_scope(manifest):
             loop = run_tool_loop(
                 self._planning_service.gateway,
-                system_prompt=system_prompt + TOOL_LOOP_NOTE,
+                system_prompt=system_prompt
+                + get_prompt_registry().text("planner.tool_loop_note"),
                 user_prompt=prompt,
                 specs=[*PLANNER_TOOL_SPECS, *lookup_specs],
                 handlers=handlers,

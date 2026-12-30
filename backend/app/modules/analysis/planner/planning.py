@@ -21,11 +21,6 @@ from app.modules.analysis.data.query_contract import (
     ClarificationSlot,
     ClarificationSpec,
 )
-from app.modules.analysis.planner.period import (
-    NO_PERIOD_RULE,
-    PERIOD_FORMAT,
-    RELATIVE_PERIOD_RULE,
-)
 from app.modules.analysis.planner.planner_decision import (
     PartialDecision,
     PlannerDecision,
@@ -41,7 +36,7 @@ from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.planner import PLANNER
 from app.modules.runtime.context_measurement import declare_sections
 from app.modules.runtime.model_governance import model_context_scope
-from app.modules.runtime.prompts import get_prompt_registry, inside_tag
+from app.modules.runtime.prompts import PromptRegistry, get_prompt_registry, inside_tag
 from pydantic import ValidationError
 
 
@@ -185,14 +180,15 @@ def _period_note(conversation_context: dict | None) -> str:
     """Only with PLAN_PERIOD_ENABLED (W3-5), so every other prompt stays as it was."""
     if not (conversation_context or {}).get("business_today"):
         return ""
+    registry = get_prompt_registry()
     return (
         "\nconversation_context.business_today 是系统给出的今天（北京时间）。"
         "action=analyze 时，evaluation_scope.period 同时决定查哪段数据和用哪个时期"
-        f"有效的文档，{PERIOD_FORMAT}"
+        f"有效的文档，{registry.text('planner.period_format')}"
         "period 只写要分析的经营数据的期间，数据之外另提到的制度年份不要写进去；"
         "只问文档规定、不查数据时，才写所问规定的时期。"
-        f"{RELATIVE_PERIOD_RULE}换算后的期间也写进 resolved_question。"
-        f"{NO_PERIOD_RULE}"
+        f"{registry.text('planner.relative_period_rule')}换算后的期间也写进 resolved_question。"
+        f"{registry.text('planner.no_period_rule')}"
         "这里只规定 period 怎么填，是否需要追问时间仍按前面的规则。"
     )
 
@@ -255,18 +251,7 @@ def _capability_block(capabilities: list[dict] | None) -> str:
 
 
 # #305: added after either prompt with PARTIAL_CLARIFICATION_ENABLED only.
-UNCLEAR_PART_NOTE = (
-    "\n本轮再多加一个字段 unclear，平时写 null。问题里有几件事，其中一部分条件齐全、"
-    "另一部分缺少必要条件时，不要选 needs_clarification：action 用 analyze，"
-    "resolved_question、intent、evaluation_scope（以及要求写的 points）只写条件齐全的部分，"
-    "缺条件的部分写进 unclear，格式为"
-    '{"point":"费用是多少","missing_slots":["time_range"]}。'
-    "point 从 question 里逐字抄下缺条件的那一段，不超过 80 字；有几处就抄最主要的一处。"
-    "missing_slots 的取值和 clarification 相同，最多三个，几处缺的都写上。"
-    "没有写进 resolved_question 的部分必须写进 unclear，不能悄悄略去。"
-    "历史里已经给出的条件不算缺。整个问题都缺条件时仍选 needs_clarification，"
-    "unclear 写 null；action 不是 analyze 时 unclear 也写 null。"
-)
+UNCLEAR_PART_NOTE = PromptRegistry.load().text("planner.unclear_part_note")
 
 
 def build_planning_user_prompt(
@@ -764,7 +749,10 @@ class PlanningService:
         partial = runtime_settings().partial_clarification_enabled
         decision_type = PartialDecision if partial else PlannerDecision
         entity_note = planner_entity_instruction(entity_grounding)
-        note = (UNCLEAR_PART_NOTE if partial else "") + entity_note
+        unclear_note = (
+            get_prompt_registry().text("planner.unclear_part_note") if partial else ""
+        )
+        note = unclear_note + entity_note
         prompt += note
 
         last_failure: ValidationError | RetryableModelError | None = None

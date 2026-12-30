@@ -26,11 +26,28 @@ class AppConfig(ConfigDomain):
     )
     workflow_release_version: Literal["v1", "v2-candidate"] = "v1"
     idempotency_ttl_hours: int = 24
+    prompt_version_overrides: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("idempotency_ttl_hours")
     @classmethod
     def app_validate_idempotency_ttl_hours(cls, value: int) -> int:
         return require_positive(value)
+
+    @field_validator("prompt_version_overrides")
+    @classmethod
+    def app_validate_prompt_version_overrides(
+        cls, value: dict[str, str]
+    ) -> dict[str, str]:
+        for prompt_id, version in value.items():
+            if not prompt_id or prompt_id != prompt_id.strip():
+                raise ValueError(
+                    "PROMPT_VERSION_OVERRIDES keys must be non-empty without whitespace"
+                )
+            if not version or version != version.strip():
+                raise ValueError(
+                    f"PROMPT_VERSION_OVERRIDES[{prompt_id!r}] must be a non-empty version"
+                )
+        return value
 
     @field_validator("log_dir", mode="before")
     @classmethod
