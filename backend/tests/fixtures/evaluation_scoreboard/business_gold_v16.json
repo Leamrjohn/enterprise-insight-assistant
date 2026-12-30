@@ -20097,6 +20097,1873 @@
       "forbidden_claims": [
         "24小时"
       ]
+    },
+    {
+      "case_id": "v16-dev-mdoc-01",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "对照客户账户复盘报告，华南物流自动化客户046（CUST-0046）与华北医疗器械客户003（CUST-0003）的历史累计销售额分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md",
+        "sales/DOC-AR-0003.md",
+        "sales/DOC-AR-0004.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-01"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2,334,699.18"
+          ]
+        },
+        {
+          "all_of": [
+            "3,849,947.46"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-02",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "结合天津流体系统供应有限公司的两份供应商年度评估报告（SUP-003与SUP-008），它们的年度综合质量评分各是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0003.md",
+        "procurement/DOC-SE-0005.md",
+        "procurement/DOC-SE-0001.md",
+        "procurement/DOC-SE-0002.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-02"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0003.md",
+        "procurement/DOC-SE-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3.90"
+          ]
+        },
+        {
+          "all_of": [
+            "4.20"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-03",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "根据两份产品质量分析报告，流体系统组件103（SKU-3-0103）和流体系统组件028（SKU-3-0028）的累计退款金额分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-03"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "200,940.00"
+          ]
+        },
+        {
+          "all_of": [
+            "161,226.00"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-04",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "查阅应收账款风险提示报告，华东食品加工客户005（CUST-0005）与华南物流自动化客户034（CUST-0034）各自的逾期发票张数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "finance/DOC-FR-0002.md",
+        "finance/DOC-FR-0005.md",
+        "finance/DOC-FR-0001.md",
+        "finance/DOC-FR-0003.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-04"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "finance/DOC-FR-0002.md",
+        "finance/DOC-FR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "11张"
+          ]
+        },
+        {
+          "all_of": [
+            "6张"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-05",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "汇总三份流体系统组件质量分析报告，组件003、组件053和组件078的累计退款金额分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-05"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "93,976.00"
+          ]
+        },
+        {
+          "all_of": [
+            "165,760.00"
+          ]
+        },
+        {
+          "all_of": [
+            "138,688.00"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-06",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "梳理2025年7月、8月和9月三份月度库存物流简报，这三个月月末的全库库存总金额分别是多少万元？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-06"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "4,286万元"
+          ]
+        },
+        {
+          "all_of": [
+            "1,260万元"
+          ]
+        },
+        {
+          "all_of": [
+            "2,860万元"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-07",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "汇总三份客户账户季度复盘分析报告，华东食品加工客户053（CUST-0053）、西部装备制造客户036（CUST-0036）与华北食品加工客户071（CUST-0071）各自的历史累计销售额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md",
+        "sales/DOC-AR-0006.md",
+        "sales/DOC-AR-0007.md",
+        "sales/DOC-AR-0010.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-07"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0006.md",
+        "sales/DOC-AR-0007.md",
+        "sales/DOC-AR-0010.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "1,985,225.22"
+          ]
+        },
+        {
+          "all_of": [
+            "1,983,722.40"
+          ]
+        },
+        {
+          "all_of": [
+            "2,233,737.00"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-08",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "查阅四份应收账款风险提示报告，客户CUST-0054、CUST-0067、CUST-0019和CUST-0023的未收余额分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "finance/DOC-FR-0001.md",
+        "finance/DOC-FR-0002.md",
+        "finance/DOC-FR-0004.md",
+        "finance/DOC-FR-0007.md",
+        "finance/DOC-FR-0009.md",
+        "finance/DOC-FR-0010.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-08"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "finance/DOC-FR-0004.md",
+        "finance/DOC-FR-0007.md",
+        "finance/DOC-FR-0009.md",
+        "finance/DOC-FR-0010.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "472,049.42"
+          ]
+        },
+        {
+          "all_of": [
+            "390,159.39"
+          ]
+        },
+        {
+          "all_of": [
+            "365,485.83"
+          ]
+        },
+        {
+          "all_of": [
+            "357,917.08"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-09",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "查阅2025年5月、7月、10月和12月四份月度库存物流简报，这四个月的整体库存周转天数分别是多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-09"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "58天"
+          ]
+        },
+        {
+          "all_of": [
+            "52天"
+          ]
+        },
+        {
+          "all_of": [
+            "46天"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mdoc-10",
+      "scenario": "retrieval_reference",
+      "complexity": "complex",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_multi_doc"
+      ],
+      "question": "汇总全部五份流体系统组件质量分析报告（103、028、003、053、078），这五个组件分别由哪家供应商供货？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md",
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mdoc-10"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "深圳传动控制供应有限公司"
+          ]
+        },
+        {
+          "all_of": [
+            "成都检测仪表供应有限公司"
+          ]
+        },
+        {
+          "all_of": [
+            "天津流体系统供应有限公司"
+          ]
+        },
+        {
+          "all_of": [
+            "苏州安全防护供应有限公司"
+          ]
+        },
+        {
+          "all_of": [
+            "宁波工业自动化供应有限公司"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-period-01",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_half_year_period"
+      ],
+      "question": "华东区2025年上半年已交付订单销售额合计是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-01 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-period-01"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          13733107.26
+        ]
+      ],
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      }
+    },
+    {
+      "case_id": "v16-dev-period-02",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_half_year_period"
+      ],
+      "question": "统计华南区2025年下半年已开具发票的总金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-07 to 2025-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-period-02"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          14035049.88
+        ]
+      ],
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      }
+    },
+    {
+      "case_id": "v16-dev-period-03",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_half_year_period"
+      ],
+      "question": "全公司2024年上半年已交付订单的毛利总额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-01 to 2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-period-03"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          14479884.78
+        ]
+      ],
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "全公司范围的问题没有具体对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-dev-period-04",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_half_year_period"
+      ],
+      "question": "华北区2025年3月至5月期间累计开票金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-03 to 2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-period-04"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          6962462.94
+        ]
+      ],
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      }
+    },
+    {
+      "case_id": "v16-dev-period-05",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_half_year_period"
+      ],
+      "question": "统计西部2024年9月至11月实际收到的客户回款总额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-09 to 2024-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-period-05"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          5934024.57
+        ]
+      ],
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      }
+    },
+    {
+      "case_id": "v16-dev-hyb-01",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "华东区2025年10月已交付订单销售额是多少？同时根据公司复盘资料，供应商SUP-003自2025年10月起将传动控制类产品采购价上调了约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "events/2025-q4-transmission-margin-review.md",
+        "events/2025-08-east-sales-review.md",
+        "events/2025-05-06-quality-review.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-01"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2912753.58
+        ]
+      ],
+      "expected_citation_documents": [
+        "events/2025-q4-transmission-margin-review.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "12%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-dev-hyb-02",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "西部2025年10月累计开票金额是多少？并结合公司风险跟踪资料，截至2025-12-31客户CUST-0280的已到期未收余额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "events/2025-q4-west-receivable-risk.md",
+        "events/2025-08-east-sales-review.md",
+        "finance/DOC-FR-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-02"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2021146.62
+        ]
+      ],
+      "expected_citation_documents": [
+        "events/2025-q4-west-receivable-risk.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "56,178.14"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-dev-hyb-03",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "全公司2025年5月新增售后工单有多少件？另据质量事件复盘资料，2025年5-6月传感器质量事件共发生多少笔退货？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "events/2025-05-06-quality-review.md",
+        "events/2025-q4-transmission-margin-review.md",
+        "quality/DOC-QR-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-03"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          24
+        ]
+      ],
+      "expected_citation_documents": [
+        "events/2025-05-06-quality-review.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "31笔"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "全公司范围的问题没有具体对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-dev-hyb-04",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "华南区2025年7月已交付订单笔数是多少？同时根据2025年7月库存物流简报，当月全品类库存周转天数是多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-04"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          44
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "52天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-dev-hyb-05",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "全公司2025年9月已交付订单毛利是多少？并结合2025年9月库存物流简报，当月传动配件类的库存周转天数达到多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-05"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2513523.28
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "76天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "全公司范围的问题没有具体对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-dev-hyb-06",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "华北区2025年11月回款金额合计是多少？同时根据客户账户复盘资料，华北医疗器械客户003的历史累计订单数是多少笔？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md",
+        "sales/DOC-AR-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-06"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1633417.68
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "37笔"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-dev-hyb-07",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "华南区2025年6月已交付订单销售额是多少？另据质量分析报告，流体系统组件103的累计退款金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-07"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2064611.1
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "200,940.00"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-dev-hyb-08",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_single_metric_hybrid"
+      ],
+      "question": "全公司2025年12月累计收到多少回款？并结合2025年12月库存物流简报，当月全公司整体库存金额是多少万元？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-hyb-08"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          9297197.99
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3,820万元"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "全公司范围的问题没有具体对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-dev-mt-01",
+      "evaluation_kind": "multi_turn",
+      "scenario": "early_fact_backref",
+      "complexity": "medium",
+      "split": "development",
+      "coverage_tags": [
+        "multi_turn",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_long_conv_first_q"
+      ],
+      "question": "和最开始问的那个区域、那个月份对比，2025年5月的已交付订单销售额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "多轮约束"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "保留第一轮问题条件"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mt-01"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "conversation_history": [
+        {
+          "role": "user",
+          "content": "华南区2025年4月已交付订单销售额是多少？"
+        },
+        {
+          "role": "assistant",
+          "content": "已记录并完成华南区2025年4月已交付订单销售额查询。"
+        },
+        {
+          "role": "user",
+          "content": "请问导出的报告支持哪些文件格式？"
+        },
+        {
+          "role": "assistant",
+          "content": "当前界面支持导出 Markdown 与表格摘要。"
+        },
+        {
+          "role": "user",
+          "content": "任务执行记录会保留多长时间？"
+        },
+        {
+          "role": "assistant",
+          "content": "任务执行记录会按公司保留策略存档，可在任务列表中回看。"
+        },
+        {
+          "role": "user",
+          "content": "系统里的数字核对是在哪个环节做的？"
+        },
+        {
+          "role": "assistant",
+          "content": "数字核对在报告发布前的确定性校验阶段执行。"
+        },
+        {
+          "role": "user",
+          "content": "多人协作时能看到别人的历史对话吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "默认只能查看自己所属公司且具备访问权限的记录。"
+        }
+      ],
+      "expected_context_terms": [],
+      "expected_context_term_groups": [
+        [
+          "华南"
+        ],
+        [
+          "4月",
+          "2025-04"
+        ]
+      ],
+      "forbidden_context_terms": [],
+      "allow_non_analyze": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-mt-02",
+      "evaluation_kind": "multi_turn",
+      "scenario": "early_fact_backref",
+      "complexity": "medium",
+      "split": "development",
+      "coverage_tags": [
+        "multi_turn",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_long_conv_first_q"
+      ],
+      "question": "沿用第一轮提到的那个区域和严重度，改查2025年第四季度的新增售后工单数量。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "多轮约束"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "保留第一轮问题条件"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-mt-02"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "conversation_history": [
+        {
+          "role": "user",
+          "content": "西部2025年第三季度高严重度售后工单有多少件？"
+        },
+        {
+          "role": "assistant",
+          "content": "已完成西部2025年第三季度高严重度售后工单数量统计。"
+        },
+        {
+          "role": "user",
+          "content": "工单严重度分为哪几个等级？"
+        },
+        {
+          "role": "assistant",
+          "content": "当前经营库记录了高、中、低三类严重度。"
+        },
+        {
+          "role": "user",
+          "content": "任务取消后还会继续扣减预算吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "任务取消后不会再发起新的模型调用。"
+        },
+        {
+          "role": "user",
+          "content": "知识库文档更新后需要重新索引吗？"
+        },
+        {
+          "role": "assistant",
+          "content": "上传新版本文档后后台会自动触发切片与向量索引。"
+        },
+        {
+          "role": "user",
+          "content": "如何确认一条结论引用了哪份资料？"
+        },
+        {
+          "role": "assistant",
+          "content": "报告中会附带对应文档标题与原文段落引用编号。"
+        }
+      ],
+      "expected_context_terms": [],
+      "expected_context_term_groups": [
+        [
+          "西部"
+        ],
+        [
+          "高严重度",
+          "high"
+        ]
+      ],
+      "forbidden_context_terms": [],
+      "allow_non_analyze": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-docnum-01",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_doc_numeric_no_sql"
+      ],
+      "question": "根据2025年7月库存物流简报，当月标准件类与电气元器件类在全品类库存结构中的占比分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-docnum-01"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "38%"
+          ]
+        },
+        {
+          "all_of": [
+            "27%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-docnum-02",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_doc_numeric_no_sql"
+      ],
+      "question": "根据质量分析报告，流体系统组件053（SKU-3-0053）累计退货次数和退款金额各是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-docnum-02"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6次"
+          ]
+        },
+        {
+          "all_of": [
+            "165,760.00"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-docnum-03",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_doc_numeric_no_sql"
+      ],
+      "question": "根据CRM客户沟通记录，华北食品加工客户275预计2026年1—2月的工业原料需求量较常规月份增加约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0007.md",
+        "crm/DOC-CRM-0008.md",
+        "crm/DOC-CRM-0009.md",
+        "crm/DOC-CRM-0010.md",
+        "crm/DOC-CRM-0011.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-docnum-03"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "20%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-docnum-04",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_doc_numeric_no_sql"
+      ],
+      "question": "根据供应商年度评估报告，深圳传动控制供应有限公司（SUP-017）的来料批次合格率以及合作期间累计完成订单批次分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0001.md",
+        "procurement/DOC-SE-0004.md",
+        "procurement/DOC-SE-0006.md",
+        "procurement/DOC-SE-0007.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-docnum-04"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "97.8%"
+          ]
+        },
+        {
+          "all_of": [
+            "42批次"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-dev-docnum-05",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "development",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_dev_v16",
+        "a2_pr3",
+        "v16_doc_numeric_no_sql"
+      ],
+      "question": "根据2025年8月库存物流简报，截至2025年8月31日全库库存总量是多少件，A类高值备件库存占比是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-dev-docnum-05"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "28,640件"
+          ]
+        },
+        {
+          "all_of": [
+            "38%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
     }
   ]
 }
