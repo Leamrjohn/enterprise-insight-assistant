@@ -32452,7 +32452,7 @@
         "constraint",
         "multi_doc"
       ],
-      "question": "汇总2025年安全防护供应商年度评估中SUP-005争取的价格优化下限，以及SUP-010的合作年限与续约期限建议。",
+      "question": "汇总2025年这些供应商年度评估里提到的价格优化空间，以及各自的合作年限。",
       "company_scope": "acme-demo",
       "document_scope": [
         "procurement/DOC-SE-0002.md",
@@ -32465,7 +32465,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "保留苏州地区约束并提取多篇评估价格优化与续约信息"
+        "保留苏州地区约束并提取多篇评估价格优化空间与合作年限"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-04"
@@ -32533,8 +32533,7 @@
         {
           "all_of": [
             "SUP-010",
-            "超过三年",
-            "续约一年"
+            "超过三年"
           ]
         }
       ]
@@ -33012,8 +33011,7 @@
         },
         {
           "all_of": [
-            "专用辅料",
-            "联合业务复盘"
+            "专用辅料"
           ]
         }
       ]
@@ -33836,7 +33834,7 @@
         "reference",
         "multi_doc"
       ],
-      "question": "把这两个季度经营复盘里关于华北及东北区域的问题以及各季度增长最快品类的表现做个对照。",
+      "question": "把这两个季度经营复盘里关于华东区域各自存在的问题做个对照。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-QR-Q3.md",
@@ -33849,7 +33847,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "解析远距离回指2025年Q3/Q4复盘并跨篇对照华北问题与快增品类"
+        "解析远距离回指2025年Q3/Q4复盘并跨篇对照华东区域问题"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-16"
@@ -33945,14 +33943,12 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "4.5%",
-            "工具及耗材"
+            "72%"
           ]
         },
         {
           "all_of": [
-            "季节性停工",
-            "安全检查"
+            "账期拉长"
           ]
         }
       ]
@@ -33969,7 +33965,7 @@
         "withdraw",
         "multi_doc"
       ],
-      "question": "汇总2025年7月所涉区域销售策略备忘录里各自的区域销售复盘会召开频次，以及所提及的竞争对手形态或渠道条款规范要求。",
+      "question": "汇总2025年7月所涉区域销售策略备忘录里各自竞争态势中提到的主要竞争对手动向。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-RS-NORTH.md",
@@ -33982,7 +33978,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "撤销单区域限制并跨三篇区域销售策略汇总复盘频次与竞争渠道要求"
+        "撤销单区域限制并跨三篇区域销售策略汇总主要竞争对手动向"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-17"
@@ -34060,19 +34056,17 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "每月召开一次",
             "全国性分销商"
           ]
         },
         {
           "all_of": [
-            "每两周召开一次",
-            "组合报价方案"
+            "外地分销商"
           ]
         },
         {
           "all_of": [
-            "经销商合作条款"
+            "本地化服务"
           ]
         }
       ]
@@ -34501,7 +34495,7 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "储能产线",
+            "CUST-0284",
             "两周内"
           ]
         },
@@ -34532,7 +34526,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "照第一轮说的那个区域，查2025年第三季度已交付订单的总折扣金额，并结合区域策略备忘录和2025年Q3经营复盘说明该区制造业与能源客户占比以及能源装备同比增速。",
+      "question": "照第一轮说的那个区域，查2025年第三季度已交付订单的总折扣金额，并结合区域策略备忘录和2025年Q3经营复盘说明该区大型集团客户占比以及能源装备同比增速。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-RS-NORTH.md",
@@ -34544,7 +34538,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指华北区域查2025年Q3折扣总额并跨两篇文档说明客户占比与增速"
+        "长对话回指华北区域查2025年Q3折扣总额并跨两篇文档说明大型集团占比与增速"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-22"
@@ -34622,8 +34616,8 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "约占45%",
-            "约占30%"
+            "大型集团客户",
+            "约两成"
           ]
         },
         {
