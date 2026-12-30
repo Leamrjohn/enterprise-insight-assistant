@@ -29136,6 +29136,3002 @@
       ],
       "expected_output_mode": "answer",
       "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-hyb-01",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北区2024年2月的已交付订单销售额是多少？另外请查公司资料：2025年10月库存物流简报中超过120天未动销的库存金额占总库存多少，2025年8月简报里当日出库订单占比是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-01"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2275413.0
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "11.4%"
+          ]
+        },
+        {
+          "all_of": [
+            "63%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-02",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年4月华南区实际回款多少？另外请查公司资料：SKU-3-0028与SKU-3-0003两份质量分析报告里，前者关联的服务工单有几件，后者记录的退货有几次？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-02"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1780811.34
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "9件"
+          ]
+        },
+        {
+          "all_of": [
+            "7次"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-03",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2024年5月开出的发票金额合计是多少？另外请查公司资料：2025年5月与2025年9月的库存物流简报里，分别记录的平均订单交付周期是几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-03"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2380916.76
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2.8天"
+          ]
+        },
+        {
+          "all_of": [
+            "3.8天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-04",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2024年6月已交付订单毛利是多少？另外请查公司资料：2025年12月库存物流简报给调拨订单定的交付周期控制目标是几天以内，2025年11月简报中华北区域的平均交付周期延长到了几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-04"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          612784.66
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "4.5天"
+          ]
+        },
+        {
+          "all_of": [
+            "5.8天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-05",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年7月全公司完成交付的订单有几笔？另外请查公司资料：2025年5月库存物流简报提出要把调拨时效压缩到几天以内，2025年10月简报中超120天未动销库存金额合计约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-05"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          144
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "1.5天"
+          ]
+        },
+        {
+          "all_of": [
+            "326万元"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-06",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北区2024年5月一共开了多少张发票？另外请查公司资料：SKU-3-0103的质量分析报告记录了多少笔退货订单，SKU-3-0053的报告要求供应商多长时间内提交检验记录？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-06"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          37
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "8笔"
+          ]
+        },
+        {
+          "all_of": [
+            "48小时"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-07",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2025年8月的开票金额合计是多少？另外请查公司资料：2025年11月库存物流简报中低压电气元件本月出库量环比增长多少，CUST-0013应收风险提示记录的未收余额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "finance/DOC-FR-0014.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-07"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2548825.5
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md",
+        "finance/DOC-FR-0014.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "12%"
+          ]
+        },
+        {
+          "all_of": [
+            "334,227.17"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-08",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2024年8月已交付订单的毛利是多少？另外请查公司资料：客户CUST-0036和CUST-0071的账户复盘里，历史累计订单各有多少笔？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0007.md",
+        "sales/DOC-AR-0010.md",
+        "sales/DOC-AR-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-08"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          701497.74
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0007.md",
+        "sales/DOC-AR-0010.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "20笔"
+          ]
+        },
+        {
+          "all_of": [
+            "20笔"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-09",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年1月到3月全公司累计回款是多少？另外请查公司资料：SUP-022和SUP-006在2024年度评估中的续约建议分别是什么？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0007.md",
+        "procurement/DOC-SE-0009.md",
+        "procurement/DOC-SE-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-01 to 2024-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-09"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          17884235.29
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0007.md",
+        "procurement/DOC-SE-0009.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "有条件续约"
+          ]
+        },
+        {
+          "all_of": [
+            "予以续约"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-10",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北区2024年9月已交付订单毛利是多少？另外请查公司资料：CUST-0001与CUST-0007两份账户复盘记录的累计订单笔数分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0009.md",
+        "sales/DOC-AR-0019.md",
+        "sales/DOC-AR-0010.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-10"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          638444.3
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0009.md",
+        "sales/DOC-AR-0019.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "29笔"
+          ]
+        },
+        {
+          "all_of": [
+            "36笔"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-11",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2024年10月已交付订单的销售数量合计是多少？另外请查公司资料：2025年7月和2025年9月库存物流简报里的按时交付率分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-11"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          696
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "94.6%"
+          ]
+        },
+        {
+          "all_of": [
+            "92.5%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-12",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年11月全公司已交付订单的折扣金额合计是多少？另外请查公司资料：客户CUST-0153的沟通记录里，对标签问题要求我方几个工作日内书面说明；CUST-0004在2025年初的记录中，约定哪一天前向客户书面反馈修订后的排产？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0001.md",
+        "crm/DOC-CRM-0038.md",
+        "crm/DOC-CRM-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-12"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          115684.02
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0001.md",
+        "crm/DOC-CRM-0038.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3个工作日"
+          ]
+        },
+        {
+          "all_of": [
+            "2025-02-05"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-13",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年12月全公司一共开了多少张发票？另外请查公司资料：CUST-0167在2025年11月希望我方最晚在什么时间前书面确认下一年度框架协议意向，CUST-0096的记录约定哪天前反馈库存预警信息推送方案？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0025.md",
+        "crm/DOC-CRM-0036.md",
+        "crm/DOC-CRM-0026.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-13"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          141
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0025.md",
+        "crm/DOC-CRM-0036.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2025年12月前"
+          ]
+        },
+        {
+          "all_of": [
+            "5月15日"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-14",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年第一季度（1至3月）全公司开出了多少张发票？另外请查公司资料：2025年11月库存物流简报中密封件类滞销库存金额约多少，2025年7月简报里变频器及PLC模块的库存金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-01 to 2025-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-14"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          444
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "56万元"
+          ]
+        },
+        {
+          "all_of": [
+            "486万元"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-15",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2025年1月至3月已交付订单销售额合计多少？另外请查公司资料：SUP-001的年度评估要求下一合作年度交付及时率提升到多少，SUP-005的价格指数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0010.md",
+        "procurement/DOC-SE-0002.md",
+        "procurement/DOC-SE-0011.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-01 to 2025-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-15"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          6863090.52
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0010.md",
+        "procurement/DOC-SE-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "95%"
+          ]
+        },
+        {
+          "all_of": [
+            "102.3"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-16",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年2月全公司回款总额是多少？另外请查公司资料：2025年9月库存物流简报中出库龄超120天的物料涉及金额约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-16"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          8060022.49
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "186万元"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-17",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2024年3月已交付订单的明细销售额是多少？另外请查公司资料：CUST-0022拜访记录里客户计划启动什么新项目，CUST-0036在2025年12月反馈包装有什么问题？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0005.md",
+        "crm/DOC-CRM-0029.md",
+        "crm/DOC-CRM-0006.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-17"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2153158.8
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0005.md",
+        "crm/DOC-CRM-0029.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "分拣线"
+          ]
+        },
+        {
+          "all_of": [
+            "磨损"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-18",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年2月全公司开票总额是多少？另外请查公司资料：2025年10月库存物流简报中华南区域的订单及时率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-18"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          8602347.3
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "91.8%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-19",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2024年1月已交付订单销售额是多少？另外请查公司资料：华东区域销售策略备忘录计划定向拜访几家成长型客户？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-EAST.md",
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-01",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-19"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1762863.06
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-EAST.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "8家"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-20",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年3月华东区已交付订单有多少笔？另外请查公司资料：苏州安全防护供应有限公司的常规订单按期交付率保持在什么水平？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0011.md",
+        "procurement/DOC-SE-0012.md",
+        "procurement/DOC-SE-0013.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-20"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          32
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0011.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "95%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-21",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北区2024年5月收到的回款是多少？另外请查公司资料：华北食品加工客户023的催收记录显示，电话及邮件联系财务负责人累计多少次？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "finance/DOC-FR-0010.md",
+        "finance/DOC-FR-0011.md",
+        "finance/DOC-FR-0012.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-21"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2511662.09
+        ]
+      ],
+      "expected_citation_documents": [
+        "finance/DOC-FR-0010.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6次"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-22",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年7月西部开票金额是多少？另外请查公司资料：SUP-011年度评估认为其报价比主流一线品牌大约低多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0009.md",
+        "procurement/DOC-SE-0010.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-22"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1845667.2
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "8%–12%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-23",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2024年8月的订单毛利是多少？另外请查公司资料：2025年12月库存物流简报中库龄超过180天的产品金额约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-CS-0001.md",
+        "operations/DOC-CS-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-23"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          604648.82
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "237万元"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-24",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年6月华北区完成交付的订单有几笔？另外请查公司资料：2025年7月库存物流简报里R77型减速机的库存深度还能支撑几天销量？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-24"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          33
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "12天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-25",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年10月全公司完成交付的订单有几笔？另外请查公司资料：2025年9月库存物流简报累计识别出库龄超过120天的物料有多少项？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-25"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          154
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "47项"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-26",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2024年9月销售额（已交付订单口径）是多少？另外请查公司资料：2025年10月库存物流简报中华东区域仓配中心的及时率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-26"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1861303.98
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "97.1%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-27",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2024年10月已交付订单的折扣金额是多少？另外请查公司资料：2025年8月库存物流简报里气动元件本月出库量环比上升多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-27"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          28919.28
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "22%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-28",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2024年11月已交付订单卖出的数量是多少？另外请查公司资料：2025年5月客服月度分析里B系列产品相关的规格或性能问题约有多少笔？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-CS-0001.md",
+        "operations/DOC-CS-0002.md",
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-28"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          538
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "12笔"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-29",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2024年12月交付完成的订单数是多少？另外请查公司资料：2025年第三季度经营复盘里华北及东北区域的平均账期拉长到了多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md",
+        "sales/DOC-RS-EAST.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-29"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          36
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "58天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-30",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北区2024年9月的开票金额是多少？另外请查公司资料：2025年第三季度经营复盘中工业零部件（紧固件、传动件）的销售占比是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md",
+        "sales/DOC-RS-EAST.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-30"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2400144.3
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "41%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-31",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2024年11月回款合计是多少？另外请查公司资料：SUP-014在2023年度评估中的平均交付及时率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0013.md",
+        "procurement/DOC-SE-0014.md",
+        "procurement/DOC-SE-0015.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-31"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2122068.24
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0013.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "92%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-32",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "全公司2024年4月毛利额是多少？另外请查公司资料：西部区域销售策略备忘录里已表达合作意向的中型客户约有几家？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-WEST.md",
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-32"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2689480.28
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-WEST.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "10家"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-33",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年10月华北区实现的已交付订单销售额是多少？另外请查公司资料：华南区域销售策略备忘录预计电子行业客户下半年采购量提升约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-RS-WEST.md",
+        "sales/DOC-AR-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-33"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2519797.2
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-SOUTH.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-34",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年5月全公司已交付订单明细销售额是多少？另外请查公司资料：2025年11月库存物流简报中的当月订单按时交付率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-34"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          10063870.8
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "96.8%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-35",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年1月西部已交付订单笔数是多少？另外请查公司资料：成都检测仪表供应有限公司（SUP-004）的年度评估给出的合作建议是什么？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0015.md",
+        "procurement/DOC-SE-0001.md",
+        "procurement/DOC-SE-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-01",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-35"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          39
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0015.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "继续维持合作"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-36",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年3月至5月全公司已交付订单毛利合计是多少？另外请查公司资料：2025年11月库存物流简报称低压电气元件缺货预计影响大约多少笔订单的及时交付？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-03 to 2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-36"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          7445885.08
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15笔"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-37",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2025年2月开票额是多少？另外请查公司资料：2025年6月库存物流简报中施耐德特定系列的缺货率上升到多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-37"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2350273.86
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6.8%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-38",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2025年3月回款金额是多少？另外请查公司资料：SUP-014在2023年度评估中记录的全年到货批次合格率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0013.md",
+        "procurement/DOC-SE-0014.md",
+        "procurement/DOC-SE-0015.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-38"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2411944.68
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0013.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "97.5%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-39",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华南区2025年4月的销售额（已交付订单）是多少？另外请查公司资料：SUP-012年度评估建议在框架协议里引入什么定价机制来提升价格弹性？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0004.md",
+        "procurement/DOC-SE-0005.md",
+        "procurement/DOC-SE-0006.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-39"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1867676.82
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "阶梯定价"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-40",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华北2025年5月已交付订单毛利是多少？另外请查公司资料：CUST-0109在2025年5月拜访后，会议纪要应在几个工作日内发给客户确认？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0041.md",
+        "crm/DOC-CRM-0042.md",
+        "crm/DOC-CRM-0043.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-40"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          681163.02
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0041.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3个工作日"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-41",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2025年8月有多少笔订单完成交付？另外请查公司资料：2025年8月库存物流简报中本月共触发了多少项缺货预警？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-41"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          29
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "7项"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-42",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年4月全公司已交付销售数量是多少？另外请查公司资料：华北食品加工客户275在2025年12月拜访中希望建立什么沟通机制？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0007.md",
+        "crm/DOC-CRM-0008.md",
+        "crm/DOC-CRM-0009.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-42"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1921
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "需求预测"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-43",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2025年4月开具了几张发票？另外请查公司资料：2025年5月库存物流简报中区域配送中心直发比例达到多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-43"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          33
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "68%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-44",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年9月全公司已交付订单销售额是多少？另外请查公司资料：CUST-0024在2025年2月表示若商务条件达成，2025年采购额预计增长约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0037.md",
+        "crm/DOC-CRM-0038.md",
+        "crm/DOC-CRM-0039.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-44"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          9462323.28
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0037.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15%"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-45",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年5月到6月全公司客诉数量合计是多少？另外请查公司资料：2025年11月库存物流简报中电机及传动类的库存金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-05 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-45"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          48
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "685万元"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-46",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年6月全公司的开票总额是多少？另外请查公司资料：西部区域销售策略备忘录显示该区域目前拥有多少家客户？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-WEST.md",
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-46"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          8871089.88
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-WEST.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "80家"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-47",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2025年6月全公司已交付订单明细销售额是多少？另外请查公司资料：2025年第三季度经营复盘里应收账款周转天数较第二季度增加了几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md",
+        "sales/DOC-RS-EAST.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-47"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          8941298.76
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-48",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "华东区2025年7月已交付订单折扣金额是多少？另外请查公司资料：2025年第二季度经营复盘中华南区域应收账款周转天数较上季度延长了约几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q2.md",
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-48"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          30597.36
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q2.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "4天"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-49",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "西部2025年5月开具了多少张发票？另外请查公司资料：SKU-3-0103质量分析报告中关联的服务工单有多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-49"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          32
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15件"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "v16-ho-hyb-50",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "a2_pr7"
+      ],
+      "question": "2024年6月华东区的已交付订单销售额为多少？另外请查公司资料：2025年12月库存物流简报中电气元件类的库存金额约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-CS-0001.md",
+        "operations/DOC-CS-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-50"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2450086.5
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "1,030万元"
+          ]
+        }
+      ]
     }
   ]
 }

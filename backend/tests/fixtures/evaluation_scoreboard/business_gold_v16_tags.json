@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "48fa1e0e8d194483933e2846ada14b76d53e173cb842d895df35062d65770bcb",
+  "v15_sha256": "2b331f259bf8df0f89f313544d6eff73706545dedb7f1b4acb13a907874e90b2",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -2251,6 +2251,256 @@
     "v16-ho-doc-50": {
       "source_tag": "document",
       "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-01": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-02": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-03": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-04": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-05": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-06": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-07": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-08": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-09": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-10": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-11": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-12": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-13": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-14": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-15": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-16": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-17": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-18": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-19": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-20": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-21": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-22": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-23": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-24": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-25": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-26": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-27": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-28": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-29": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-30": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-31": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-32": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-33": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-34": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-35": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-36": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-37": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-38": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-39": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-40": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-41": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-42": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-43": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-44": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-45": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-46": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-47": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-48": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-49": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-hyb-50": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
       "is_safety_redline": false
     }
   }

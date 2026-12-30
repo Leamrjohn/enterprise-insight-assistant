@@ -227,6 +227,156 @@
     },
     "v16-ho-data-50": {
       "reference_sql": "SELECT COUNT(v.id) FROM invoices v JOIN sales_orders o ON o.id = v.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND v.invoice_date >= '2024-01-01' AND v.invoice_date < '2024-07-01'"
+    },
+    "v16-ho-hyb-01": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2024-02-01' AND o.order_date < '2024-03-01'"
+    },
+    "v16-ho-hyb-02": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND p.payment_date >= '2024-04-01' AND p.payment_date < '2024-05-01'"
+    },
+    "v16-ho-hyb-03": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND inv.invoice_date >= '2024-05-01' AND inv.invoice_date < '2024-06-01'"
+    },
+    "v16-ho-hyb-04": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2024-06-01' AND o.order_date < '2024-07-01'"
+    },
+    "v16-ho-hyb-05": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2024-07-01' AND o.order_date < '2024-08-01'"
+    },
+    "v16-ho-hyb-06": {
+      "reference_sql": "SELECT COUNT(inv.id) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND inv.invoice_date >= '2024-05-01' AND inv.invoice_date < '2024-06-01'"
+    },
+    "v16-ho-hyb-07": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND inv.invoice_date >= '2025-08-01' AND inv.invoice_date < '2025-09-01'"
+    },
+    "v16-ho-hyb-08": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-08-01' AND o.order_date < '2024-09-01'"
+    },
+    "v16-ho-hyb-09": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id WHERE p.payment_date >= '2024-01-01' AND p.payment_date < '2024-04-01'"
+    },
+    "v16-ho-hyb-10": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2024-09-01' AND o.order_date < '2024-10-01'"
+    },
+    "v16-ho-hyb-11": {
+      "reference_sql": "SELECT SUM(i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2024-10-01' AND o.order_date < '2024-11-01'"
+    },
+    "v16-ho-hyb-12": {
+      "reference_sql": "SELECT SUM(o.discount_amount) FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2024-11-01' AND o.order_date < '2024-12-01'"
+    },
+    "v16-ho-hyb-13": {
+      "reference_sql": "SELECT COUNT(inv.id) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id WHERE inv.invoice_date >= '2024-12-01' AND inv.invoice_date < '2025-01-01'"
+    },
+    "v16-ho-hyb-14": {
+      "reference_sql": "SELECT COUNT(inv.id) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id WHERE inv.invoice_date >= '2025-01-01' AND inv.invoice_date < '2025-04-01'"
+    },
+    "v16-ho-hyb-15": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2025-01-01' AND o.order_date < '2025-04-01'"
+    },
+    "v16-ho-hyb-16": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id WHERE p.payment_date >= '2025-02-01' AND p.payment_date < '2025-03-01'"
+    },
+    "v16-ho-hyb-17": {
+      "reference_sql": "SELECT SUM(i.line_amount) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-03-01' AND o.order_date < '2024-04-01'"
+    },
+    "v16-ho-hyb-18": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id WHERE inv.invoice_date >= '2024-02-01' AND inv.invoice_date < '2024-03-01'"
+    },
+    "v16-ho-hyb-19": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-01-01' AND o.order_date < '2024-02-01'"
+    },
+    "v16-ho-hyb-20": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2024-03-01' AND o.order_date < '2024-04-01'"
+    },
+    "v16-ho-hyb-21": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND p.payment_date >= '2024-05-01' AND p.payment_date < '2024-06-01'"
+    },
+    "v16-ho-hyb-22": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND inv.invoice_date >= '2024-07-01' AND inv.invoice_date < '2024-08-01'"
+    },
+    "v16-ho-hyb-23": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2024-08-01' AND o.order_date < '2024-09-01'"
+    },
+    "v16-ho-hyb-24": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2025-06-01' AND o.order_date < '2025-07-01'"
+    },
+    "v16-ho-hyb-25": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2025-10-01' AND o.order_date < '2025-11-01'"
+    },
+    "v16-ho-hyb-26": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2024-09-01' AND o.order_date < '2024-10-01'"
+    },
+    "v16-ho-hyb-27": {
+      "reference_sql": "SELECT SUM(o.discount_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2024-10-01' AND o.order_date < '2024-11-01'"
+    },
+    "v16-ho-hyb-28": {
+      "reference_sql": "SELECT SUM(i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-11-01' AND o.order_date < '2024-12-01'"
+    },
+    "v16-ho-hyb-29": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2024-12-01' AND o.order_date < '2025-01-01'"
+    },
+    "v16-ho-hyb-30": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND inv.invoice_date >= '2024-09-01' AND inv.invoice_date < '2024-10-01'"
+    },
+    "v16-ho-hyb-31": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND p.payment_date >= '2024-11-01' AND p.payment_date < '2024-12-01'"
+    },
+    "v16-ho-hyb-32": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2024-04-01' AND o.order_date < '2024-05-01'"
+    },
+    "v16-ho-hyb-33": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2024-10-01' AND o.order_date < '2024-11-01'"
+    },
+    "v16-ho-hyb-34": {
+      "reference_sql": "SELECT SUM(i.line_amount) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2024-05-01' AND o.order_date < '2024-06-01'"
+    },
+    "v16-ho-hyb-35": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND o.status = 'delivered' AND o.order_date >= '2025-01-01' AND o.order_date < '2025-02-01'"
+    },
+    "v16-ho-hyb-36": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2025-03-01' AND o.order_date < '2025-06-01'"
+    },
+    "v16-ho-hyb-37": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND inv.invoice_date >= '2025-02-01' AND inv.invoice_date < '2025-03-01'"
+    },
+    "v16-ho-hyb-38": {
+      "reference_sql": "SELECT SUM(p.amount) FROM payments p JOIN invoices inv ON inv.id = p.invoice_id JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND p.payment_date >= '2025-03-01' AND p.payment_date < '2025-04-01'"
+    },
+    "v16-ho-hyb-39": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'SOUTH' AND o.status = 'delivered' AND o.order_date >= '2025-04-01' AND o.order_date < '2025-05-01'"
+    },
+    "v16-ho-hyb-40": {
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2025-05-01' AND o.order_date < '2025-06-01'"
+    },
+    "v16-ho-hyb-41": {
+      "reference_sql": "SELECT COUNT(o.id) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2025-08-01' AND o.order_date < '2025-09-01'"
+    },
+    "v16-ho-hyb-42": {
+      "reference_sql": "SELECT SUM(i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2025-04-01' AND o.order_date < '2025-05-01'"
+    },
+    "v16-ho-hyb-43": {
+      "reference_sql": "SELECT COUNT(inv.id) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND inv.invoice_date >= '2025-04-01' AND inv.invoice_date < '2025-05-01'"
+    },
+    "v16-ho-hyb-44": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o WHERE o.status = 'delivered' AND o.order_date >= '2025-09-01' AND o.order_date < '2025-10-01'"
+    },
+    "v16-ho-hyb-45": {
+      "reference_sql": "SELECT COUNT(t.id) FROM service_tickets t WHERE t.opened_date >= '2025-05-01' AND t.opened_date < '2025-07-01'"
+    },
+    "v16-ho-hyb-46": {
+      "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id WHERE inv.invoice_date >= '2024-06-01' AND inv.invoice_date < '2024-07-01'"
+    },
+    "v16-ho-hyb-47": {
+      "reference_sql": "SELECT SUM(i.line_amount) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2025-06-01' AND o.order_date < '2025-07-01'"
+    },
+    "v16-ho-hyb-48": {
+      "reference_sql": "SELECT SUM(o.discount_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2025-07-01' AND o.order_date < '2025-08-01'"
+    },
+    "v16-ho-hyb-49": {
+      "reference_sql": "SELECT COUNT(inv.id) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'WEST' AND inv.invoice_date >= '2025-05-01' AND inv.invoice_date < '2025-06-01'"
+    },
+    "v16-ho-hyb-50": {
+      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2024-06-01' AND o.order_date < '2024-07-01'"
     }
   }
 }
