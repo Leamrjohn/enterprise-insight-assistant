@@ -7,6 +7,7 @@ import pytest
 from app.core.text import strip_invisible_chars
 from app.utils import pdf_text
 from app.utils.document_chunk import (
+    MAX_PASSAGE_COLUMN_CHARS,
     PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
@@ -598,6 +599,7 @@ def test_only_overlong_tables_are_rewritten(monkeypatch) -> None:
         raise AssertionError("a paragraph within 512 words must not be rewritten")
 
     monkeypatch.setattr("app.utils.document_chunk._labelled_rows", refuse)
+    monkeypatch.setattr("app.utils.document_chunk._split_overlong_parts", refuse)
     columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, 12))]
     small, _ = _wide_table(columns, row_count=5)
     assert len(small.split()) <= 512
@@ -608,3 +610,165 @@ def test_only_overlong_tables_are_rewritten(monkeypatch) -> None:
     big, _ = _wide_table(columns)
     with pytest.raises(AssertionError, match="must not be rewritten"):
         chunk_text_with_passages(big)
+
+
+@pytest.mark.parametrize("prefix", ["---", "> 口径：含税", "单位：万元"])
+@pytest.mark.parametrize("column_count", [6, 12])
+def test_overlong_table_after_prefix_keeps_every_row_and_column(
+    prefix: str,
+    column_count: int,
+) -> None:
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    table, rows = _wide_table(columns)
+    table_lines = table.split("\n")
+    overlong_paragraph = f"{prefix}\n{table}"
+    assert len(overlong_paragraph.split()) > 512
+    doc = f"# 销售报告\n\n以下为本季度明细。\n\n{overlong_paragraph}"
+
+    passages = chunk_text_with_passages(doc)
+
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    assert all(len(body) <= 160 for body in bodies)
+    if column_count == 6:
+        header = "\n".join(table_lines[:2])
+        table_bodies = [body for body in bodies if "CUST-" in body]
+        assert table_bodies
+        assert all(body.startswith(f"{header}\n") for body in table_bodies)
+        packed_rows = [
+            line
+            for body in table_bodies
+            for line in body[len(header) + 1 :].split("\n")
+        ]
+        assert packed_rows == table_lines[2:]
+    else:
+        lines = [line for body in bodies for line in body.split("\n")]
+        for row in rows:
+            own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
+            pairs = {pair for line in own for pair in line.split("；")}
+            assert pairs == {f"{name}：{cell}" for name, cell in zip(columns, row)}
+
+
+def _named_table(
+    columns: list[str], row_prefix: str, row_count: int, base: int
+) -> tuple[str, list[list[str]]]:
+    rows = [
+        [
+            f"{row_prefix}-{r:04d}",
+            *(str(base + r * 100 + c) for c in range(1, len(columns))),
+        ]
+        for r in range(1, row_count + 1)
+    ]
+    lines = [columns, ["---"] * len(columns), *rows]
+    return "\n".join("| " + " | ".join(line) + " |" for line in lines), rows
+
+
+@pytest.mark.parametrize("column_count", [6, 12])
+def test_two_tables_in_one_overlong_paragraph_keep_their_own_headers(
+    column_count: int,
+) -> None:
+    sales_cols = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    cost_cols = ["客户编号", *(f"成本列{c:02d}" for c in range(1, column_count))]
+    sales_table, sales_rows = _named_table(sales_cols, "SALE", 45, 1_000_000)
+    cost_table, cost_rows = _named_table(cost_cols, "COST", 45, 2_000_000)
+    paragraph = f"{sales_table}\n## 成本\n{cost_table}"
+    assert "\n\n" not in paragraph
+    assert len(paragraph.split()) > 512
+
+    passages = chunk_text_with_passages(paragraph, document_name="经营表")
+
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    assert all(len(body) <= 160 for body in bodies)
+    if column_count == 6:
+        sales_header = "\n".join(sales_table.split("\n")[:2])
+        cost_header = "\n".join(cost_table.split("\n")[:2])
+        sales_bodies = [body for body in bodies if "SALE-" in body]
+        cost_bodies = [body for body in bodies if "COST-" in body]
+        assert sales_bodies and cost_bodies
+        assert all(
+            body.startswith(f"{sales_header}\n") and "成本列" not in body
+            for body in sales_bodies
+        )
+        assert all(
+            body.startswith(f"{cost_header}\n") and "销售额列" not in body
+            for body in cost_bodies
+        )
+        assert [
+            line
+            for body in sales_bodies
+            for line in body[len(sales_header) + 1 :].split("\n")
+        ] == sales_table.split("\n")[2:]
+        assert [
+            line
+            for body in cost_bodies
+            for line in body[len(cost_header) + 1 :].split("\n")
+        ] == cost_table.split("\n")[2:]
+    else:
+        lines = [line for body in bodies for line in body.split("\n")]
+        assert all("销售额列01：成本列01" not in line for line in lines)
+        for row in sales_rows:
+            own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
+            pairs = {pair for line in own for pair in line.split("；")}
+            assert pairs == {f"{name}：{cell}" for name, cell in zip(sales_cols, row)}
+        for row in cost_rows:
+            own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
+            pairs = {pair for line in own for pair in line.split("；")}
+            assert pairs == {f"{name}：{cell}" for name, cell in zip(cost_cols, row)}
+
+
+def test_overlong_blockquote_is_indexed_while_short_quotes_stay_skipped() -> None:
+    overlong_quote = "\n".join(
+        f"> 条款 Q-{i:03d}：客户回款与对账核查细则说明 alpha beta gamma delta"
+        for i in range(1, 101)
+    )
+    assert len(overlong_quote.split()) > 512
+    doc = f"# 合规手册\n\n> 文档编号：DOC-0001\n\n---\n\n正文导言。\n\n{overlong_quote}"
+
+    passages = chunk_text_with_passages(doc)
+
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    joined = "\n".join(bodies)
+    assert "文档编号" not in joined
+    assert all(f"Q-{i:03d}" in joined for i in range(1, 101))
+    assert all(len(body) <= 160 for body in bodies)
+
+
+def test_duplicate_truncated_column_names_get_bounded_column_numbers() -> None:
+    quarter_cols = [
+        f"二〇二五年度华东区域第{q}季度企业客户含税净销售额合计"
+        for q in ("一", "二", "三", "四")
+    ]
+    assert len({f"{c[:11]}…{c[-12:]}" for c in quarter_cols}) == 1
+    columns = [
+        "客户编号",
+        *quarter_cols,
+        *(f"补充指标列{c:02d}" for c in range(1, 6)),
+    ]
+    table, rows = _wide_table(columns)
+    assert len(table.split()) > 512
+
+    passages = chunk_text_with_passages(table, document_name="季度表")
+
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    assert all(len(body) <= 160 for body in bodies)
+    lines = [line for body in bodies for line in body.split("\n")]
+    first_row = rows[0]
+    first_pairs = [
+        pair
+        for line in lines
+        if line.startswith(f"客户编号：{first_row[0]}")
+        for pair in line.split("；")
+    ]
+    name_by_value = {
+        val: col_name for col_name, val in (pair.split("：", 1) for pair in first_pairs)
+    }
+    rendered_names = [name_by_value[val] for val in first_row]
+    assert len(set(rendered_names)) == len(columns)
+    assert all(len(name) <= MAX_PASSAGE_COLUMN_CHARS for name in rendered_names)
+    for col_number, rendered in enumerate(rendered_names[1:5], start=2):
+        assert f"（第{col_number}列）" in rendered
+    assert rendered_names[0] == "客户编号"
+    assert rendered_names[5:] == [f"补充指标列{c:02d}" for c in range(1, 6)]
+    for row in rows:
+        own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
+        pairs = {pair for line in own for pair in line.split("；")}
+        assert pairs == {f"{name}：{cell}" for name, cell in zip(rendered_names, row)}

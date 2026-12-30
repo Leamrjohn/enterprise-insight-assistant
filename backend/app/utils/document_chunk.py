@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -288,17 +289,39 @@ def _table_cells(line: str) -> list[str]:
     return [cell.strip() for cell in cells]
 
 
+def _shorten_column_name(name: str, max_chars: int, suffix: str = "") -> str:
+    limit = max_chars - len(suffix)
+    if limit <= 1:
+        return suffix[-max_chars:]
+    if len(name) <= limit:
+        return f"{name}{suffix}"
+    head = (limit - 1) // 2
+    tail = limit - 1 - head
+    return f"{name[:head]}…{name[-tail:]}{suffix}"
+
+
+def _column_names(header_line: str) -> list[str]:
+    """Shorten long column names while keeping both ends; number any that collide."""
+    raw_names = _table_cells(header_line)
+    short_names = [
+        _shorten_column_name(name, MAX_PASSAGE_COLUMN_CHARS) for name in raw_names
+    ]
+    counts = Counter(name for name in short_names if name)
+    return [
+        _shorten_column_name(raw, MAX_PASSAGE_COLUMN_CHARS, f"（第{index}列）")
+        if short and counts[short] > 1
+        else short
+        for index, (raw, short) in enumerate(zip(raw_names, short_names), start=1)
+    ]
+
+
 def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
     """Each table row as "column：value" pairs that make sense without the header.
 
     A row that needs several units repeats its first pair in each, so a value is
     never separated from its column or from the row it belongs to.
     """
-    # Long names often differ only at the end (…一季度, …二季度), so keep both ends.
-    names = [
-        name if len(name) <= MAX_PASSAGE_COLUMN_CHARS else f"{name[:11]}…{name[-12:]}"
-        for name in _table_cells(lines[0])
-    ]
+    names = _column_names(lines[0])
     # Without a separator line the second line is data, not part of the header.
     rows = lines[1:] if lines[1].strip("|:- \t") else lines[2:]
     units: list[str] = []
@@ -326,6 +349,37 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
         if unit:
             units.append(unit)
     return units
+
+
+def _is_table_separator(line: str) -> bool:
+    return line.startswith("|") and "-" in line and not line.strip("|:- \t")
+
+
+def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
+    """Split an overlong paragraph into prose runs and header+separator tables."""
+    parts: list[list[str]] = []
+    prose: list[str] = []
+    index = 0
+    while index < len(lines):
+        if (
+            lines[index].startswith("|")
+            and index + 1 < len(lines)
+            and _is_table_separator(lines[index + 1])
+        ):
+            if prose:
+                parts.append(prose)
+                prose = []
+            end = index + 2
+            while end < len(lines) and lines[end].startswith("|"):
+                end += 1
+            parts.append(lines[index:end])
+            index = end
+        else:
+            prose.append(lines[index])
+            index += 1
+    if prose:
+        parts.append(prose)
+    return parts
 
 
 def _body_units(
@@ -376,31 +430,32 @@ def _section_passages(
         # A passage never spans two pages, so the page it cites is exact.
         if buffer and pages[number - 1] != pages[end - 1]:
             flush()
+        overlong = len(paragraph.split()) > MAX_PARAGRAPH_WORDS
         lines = [line.strip() for line in paragraph.split("\n") if line.strip()]
         if lines[0].startswith("#"):
             flush()
             heading = lines[0].lstrip("# ").strip()[:MAX_PASSAGE_HEADING_CHARS]
             lines = lines[1:]
-        if not lines or lines[0] == "---" or lines[0].startswith(">"):
+        if not lines or (
+            not overlong and (lines[0] == "---" or lines[0].startswith(">"))
+        ):
             continue
-        units, header = _body_units(
-            lines,
-            max_chars,
-            # Only these reach here as tables since R1; shorter paragraphs keep
-            # the passages their citations already point at.
-            overlong=len(paragraph.split()) > MAX_PARAGRAPH_WORDS,
-        )
-        if header != table_header:
-            flush()
-            table_header = header
-        room = max_chars - len(table_header)
-        for unit in units:
-            if buffer and len("\n".join([*buffer, unit])) > room:
+        # Only paragraphs over 512 words were flattened before R1; shorter ones
+        # keep the exact passages and skip rules their citations already point at.
+        parts = _split_overlong_parts(lines) if overlong else [lines]
+        for part in parts:
+            units, header = _body_units(part, max_chars, overlong=overlong)
+            if header != table_header:
                 flush()
-            if not buffer:
-                start = number
-            buffer.append(unit)
-            end = number
+                table_header = header
+            room = max_chars - len(table_header)
+            for unit in units:
+                if buffer and len("\n".join([*buffer, unit])) > room:
+                    flush()
+                if not buffer:
+                    start = number
+                buffer.append(unit)
+                end = number
     flush()
     return chunks
 
