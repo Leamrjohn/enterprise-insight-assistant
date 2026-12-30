@@ -37664,7 +37664,7 @@
         "a2_pr9",
         "no_time"
       ],
-      "question": "西部大区的退款金额累计是多少？",
+      "question": "西部大区的退款金额总共有多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -37960,7 +37960,7 @@
         "a2_pr9",
         "no_time"
       ],
-      "question": "供应链与运营成本中心的费用金额累计有多少？",
+      "question": "供应链与运营成本中心的费用金额一共是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -38515,7 +38515,7 @@
         "a2_pr9",
         "no_comparison_period"
       ],
-      "question": "2025年第三季度华东区的退款金额与前期对比变化了多少？",
+      "question": "2025年第三季度华东区的退款金额和以前比变动有多大？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -39183,7 +39183,7 @@
         "a2_pr9",
         "no_object"
       ],
-      "question": "上次延期交货的那家供应商2025年10月我们下了多少笔采购订单？",
+      "question": "刚才会议里提到的那家供应商2025年10月我们下了多少笔采购订单？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,

@@ -7,11 +7,14 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.data.sql_validator import validate_sql
+from app.modules.analysis.planner.assumptions import may_assume_time
 from app.modules.analysis.planner.clarification import given_slots, nothing_is_missing
+from app.modules.analysis.planner.facts import asks_all_time
 from app.modules.evaluation.business import (
     _constraint_retained,
     _contains_document_term,
@@ -468,6 +471,15 @@ def test_business_gold_v16_pr9_heldout_clarification_cases() -> None:
         assert not nothing_is_missing(case["question"], missing, None), (
             f"{cid}: nothing_is_missing returned True"
         )
+        assert not asks_all_time(case["question"]), f"{cid}: asks_all_time is True"
+        if missing == ["time_range"]:
+            stub_plan = {
+                "action": "needs_clarification",
+                "clarification": {"missing_slots": ["time_range"]},
+            }
+            assert not may_assume_time(case["question"], stub_plan, date(2026, 6, 1)), (
+                f"{cid}: may_assume_time is True"
+            )
         assert v16_tags["cases"][cid] == {
             "source_tag": "none",
             "question_type_tag": "clarification",
