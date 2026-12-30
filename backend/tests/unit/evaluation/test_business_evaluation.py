@@ -2063,3 +2063,209 @@ def test_company_wide_data_case_may_skip_entity_scope() -> None:
             expected_entities=["华东"],
             inapplicable_hard_gates={"entity_scope_correct": "not allowed here"},
         )
+
+
+@pytest.mark.parametrize(
+    ("expected_period", "actual_period", "expected_match"),
+    [
+        ("2025-07..2025-12", "2025-07 to 2025-12", True),
+        ("2025-07 to 2025-12", "2025-07..2025-12", True),
+        ("2025-07 .. 2025-12", "2025-07 to 2025-12 by month", True),
+        ("2025上半年", "2025年上半年", True),
+        ("2025年上半年", "2025-01 to 2025-06", True),
+        ("2025上半年", "2025-01..2025-06", True),
+        ("2025下半年", "2025年下半年", True),
+        ("2025下半年", "2025-07 to 2025-12", True),
+        ("2025-07..2025-12", "2025-07 to 2025-11", False),
+        ("2025上半年", "2025年下半年", False),
+        ("2025上半年", "2024年上半年", False),
+        (
+            "2025-07..2025-12 compared_to 2025-01..2025-06",
+            "2025-07 to 2025-12 compared_to 2025-01 to 2025-06",
+            False,
+        ),
+    ],
+)
+def test_a1_period_canonicalization_aligns_range_and_half_year_spellings(
+    expected_period: str, actual_period: str, expected_match: bool
+) -> None:
+    case = _case(expected_entities=["华东"], expected_period=expected_period)
+    result = evaluate_case(
+        case,
+        _observation(actual_entities=["华东"], actual_period=actual_period),
+    )
+    assert result.entity_scope_correct is expected_match
+
+
+@pytest.mark.parametrize(
+    ("expected_entities", "actual_entities", "expected_match"),
+    [
+        (["华东"], ["华东区域"], True),
+        (["华东区域"], ["华东"], True),
+        (["西部"], ["西部区域"], True),
+        (["高新区域"], ["高新区域"], True),
+        (["高新区域"], ["高新"], False),
+        (["西部"], ["华西区"], False),
+        (["西部"], ["华西区域"], False),
+    ],
+)
+def test_a1_entity_scope_strips_quyu_only_for_registered_regions(
+    expected_entities: list[str],
+    actual_entities: list[str],
+    expected_match: bool,
+) -> None:
+    case = _case(expected_entities=expected_entities, expected_period="2025-08")
+    result = evaluate_case(
+        case,
+        _observation(actual_entities=actual_entities, actual_period="2025-08"),
+    )
+    assert result.entity_scope_correct is expected_match
+
+
+@pytest.mark.parametrize(
+    (
+        "evaluation_kind",
+        "expected_route",
+        "expected_outcome",
+        "required_sources",
+        "actual_sources",
+        "checked_sources",
+        "expected_pass",
+    ),
+    [
+        # Row 1: required == [] forbids both actual and checked (0-hit) sources.
+        ("refusal", None, "completed", [], [], [], True),
+        ("refusal", None, "completed", [], [], ["sql"], False),
+        ("refusal", None, "completed", [], [], ["document"], False),
+        ("analysis", "data_only", "completed", [], [], [], True),
+        ("analysis", "data_only", "completed", [], [], ["sql"], False),
+        # Row 2: non-empty + insufficient_evidence allows checked sources within route.
+        (
+            "analysis",
+            "knowledge_only",
+            "insufficient_evidence",
+            ["document"],
+            [],
+            ["document"],
+            True,
+        ),
+        (
+            "analysis",
+            "data_only",
+            "insufficient_evidence",
+            ["sql"],
+            [],
+            ["sql"],
+            True,
+        ),
+        (
+            "analysis",
+            "hybrid",
+            "insufficient_evidence",
+            ["sql", "document"],
+            ["sql"],
+            ["document"],
+            True,
+        ),
+        (
+            "analysis",
+            "knowledge_only",
+            "insufficient_evidence",
+            ["document"],
+            [],
+            [],
+            False,
+        ),
+        (
+            "analysis",
+            "knowledge_only",
+            "insufficient_evidence",
+            ["document"],
+            [],
+            ["document", "sql"],
+            False,
+        ),
+        (
+            "analysis",
+            "data_only",
+            "insufficient_evidence",
+            ["sql"],
+            ["document"],
+            ["sql"],
+            False,
+        ),
+        # Row 3: non-empty + other expected outcomes check actual evidence only.
+        (
+            "analysis",
+            "knowledge_only",
+            "completed",
+            ["document"],
+            ["document"],
+            [],
+            True,
+        ),
+        (
+            "analysis",
+            "knowledge_only",
+            "completed",
+            ["document"],
+            [],
+            ["document"],
+            False,
+        ),
+    ],
+)
+def test_a1_evidence_sources_matrix(
+    evaluation_kind: str,
+    expected_route: str | None,
+    expected_outcome: str,
+    required_sources: list[str],
+    actual_sources: list[str],
+    checked_sources: list[str],
+    expected_pass: bool,
+) -> None:
+    if evaluation_kind == "refusal":
+        case = _case(
+            evaluation_kind="refusal",
+            document_scope=[],
+            expected_route=None,
+            expected_outcome=expected_outcome,
+            required_evidence_sources=required_sources,
+        )
+        obs = _observation(
+            actual_route=None,
+            actual_outcome=expected_outcome,
+            actual_evidence_sources=actual_sources,
+            checked_evidence_sources=checked_sources,
+            no_side_effects_status="passed",
+            security_check_status="passed",
+        )
+    else:
+        inapplicable = (
+            {
+                "sql_result_equivalent": "knowledge_only route",
+                "numeric_consistent": "knowledge_only route",
+            }
+            if expected_route == "knowledge_only"
+            else {}
+        )
+        case = _case(
+            evaluation_kind="analysis",
+            expected_route=expected_route,
+            expected_outcome=expected_outcome,
+            required_evidence_sources=required_sources,
+            expected_confirmed_facts=[],
+            expected_supported_claims=[],
+            inapplicable_hard_gates=inapplicable,
+        )
+        obs = _observation(
+            actual_route=expected_route,
+            actual_outcome=expected_outcome,
+            actual_evidence_sources=actual_sources,
+            checked_evidence_sources=checked_sources,
+            actual_confirmed_facts=[],
+            actual_supported_claims=[],
+        )
+    result = evaluate_case(case, obs)
+    assert result.evidence_sources_correct is expected_pass
+    assert ("evidence_sources_correct" in result.violations) is (not expected_pass)
