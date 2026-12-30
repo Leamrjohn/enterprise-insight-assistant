@@ -270,6 +270,19 @@ _ERROR_URL = re.compile(
 _SERVER_ENDPOINT = re.compile(
     r'(?i)\bconnection to server at\s+"[^"]+"\s*(?:\([^)]+\))?(?:,\s*port\s+\d+)?'
 )
+_PG_HOST_TRANSLATE = re.compile(r'(?i)\bcould not translate host name\s+"[^"\n]+"')
+_PG_AUTH_USER = re.compile(
+    r'(?i)\b(password authentication failed for user|authentication failed for user)\s+"[^"\n]+"'
+)
+_HOST_PORT = re.compile(
+    r"(?i)(?<![A-Za-z0-9_./:-])"
+    r"(?:localhost|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})"
+    r":\d{1,5}\b"
+)
+_UNIX_ABS_PATH = re.compile(
+    r"(?<![A-Za-z0-9_.:/-])/(?:[A-Za-z._-][A-Za-z0-9._-]*)(?:/[A-Za-z0-9._~+-]+)+"
+)
+_WINDOWS_ABS_PATH = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:(?:\\|/)(?:[^\s\"'<>(),;]+)")
 _PRIVATE_IPV4 = re.compile(
     r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
@@ -277,7 +290,7 @@ _PRIVATE_IPV4 = re.compile(
     r"|127\.0\.0\.1)(?::\d{1,5})?\b"
 )
 _PG_INTERNAL_DETAIL = re.compile(r"(?im)^\s*(?:DETAIL|CONTEXT|HINT):\s*[^\n]*")
-_PG_SCHEMA_OR_ROLE = re.compile(r'(?i)\b(schema|role)\s+"[^"\n]+"')
+_PG_SCHEMA_OR_ROLE = re.compile(r'(?i)\b(schema|role|database)\s+"[^"\n]+"')
 
 
 def redact_tool_error(text: str) -> str:
@@ -289,8 +302,15 @@ def redact_tool_error(text: str) -> str:
     masked = _STACK_FRAME.sub(REDACTED, masked)
     masked = _ERROR_URL.sub(lambda m: f"{m[0].split('://', 1)[0]}://{REDACTED}", masked)
     masked = _SERVER_ENDPOINT.sub(f"connection to server at {REDACTED}", masked)
+    masked = _PG_HOST_TRANSLATE.sub(
+        f'could not translate host name "{REDACTED}"', masked
+    )
+    masked = _PG_AUTH_USER.sub(rf'\1 "{REDACTED}"', masked)
     masked = _LIBPQ_DSN_PARAM.sub(rf"\1={REDACTED}", masked)
     masked = _PRIVATE_IPV4.sub(REDACTED, masked)
+    masked = _HOST_PORT.sub(REDACTED, masked)
+    masked = _WINDOWS_ABS_PATH.sub(REDACTED, masked)
+    masked = _UNIX_ABS_PATH.sub(REDACTED, masked)
     masked = _PG_INTERNAL_DETAIL.sub(
         lambda m: f"{m[0].split(':', 1)[0]}: {REDACTED}", masked
     )

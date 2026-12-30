@@ -1017,7 +1017,6 @@ def _measure_again(
             allowed_document_ids=frozenset(),
         ),
         breaker_store=redis_breaker_store(),
-        enforce_in_process_timeout=True,
     )
     state = cast(WorkflowState, {"tool_runtime": runtime})
     return measure(build_toolset("data", state))
@@ -1640,7 +1639,6 @@ def process_analysis_task(self, task_id: int):
                 allowed_document_ids=frozenset(document_ids),
             ),
             breaker_store=redis_breaker_store(),
-            enforce_in_process_timeout=True,
         )
         if record.data_source_id is not None and record.schema_snapshot_id is not None:
             source = (

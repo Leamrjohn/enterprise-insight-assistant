@@ -11,6 +11,8 @@ from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from app.core.config.snapshot import build_config_snapshot, task_config_scope
+from app.core.config.tool import ToolConfig
 from app.core.gateway.base import ModelGateway, ToolCall, ToolChatResponse
 from app.core.redaction import REDACTED, redact_text, redact_tool_error
 from app.core.settings import get_settings
@@ -22,6 +24,12 @@ from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput, Tool
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime import tool_runtime
+from app.modules.runtime.model_governance import (
+    ExecutionLeaseLost,
+    ModelCallCancelled,
+    model_call_scope,
+    reserve_local_resource_call,
+)
 from app.modules.runtime.tool_guard import (
     CIRCUIT_OPEN_CODE,
     InMemoryBreakerStore,
@@ -41,6 +49,7 @@ from app.modules.runtime.tools.direct import reply_for
 from app.modules.runtime.tools.errors import classify_failure_category
 from app.modules.runtime.tools.mcp_client import call_tool
 from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
 from app.modules.workflow.models import AnalysisTask
@@ -82,32 +91,6 @@ class _ScriptedGateway(ModelGateway):
         return len(text)
 
 
-class _SlowTool(Tool):
-    def __init__(
-        self, tool_name: str, delay_s: float, *, gate: threading.Event | None = None
-    ):
-        self._name = tool_name
-        self._delay_s = delay_s
-        self._gate = gate
-        self.calls = 0
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def description(self) -> str:
-        return "slow test tool"
-
-    def execute(self, input: ToolInput) -> ToolOutput:
-        self.calls += 1
-        if self._gate is not None:
-            self._gate.wait(timeout=self._delay_s)
-        else:
-            time.sleep(self._delay_s)
-        return ToolOutput(success=True, data={"columns": ["c"], "rows": [[1]]})
-
-
 class _NamedTool(Tool):
     def __init__(self, tool_name: str, outputs: list[ToolOutput | Exception]) -> None:
         self._name = tool_name
@@ -134,11 +117,12 @@ def _seed_runtime(
     db_session,
     *,
     company_name: str = "a4-co",
-    enforce_in_process_timeout: bool = True,
     step_timeout_seconds: float | None = None,
+    step_deadline_monotonic: float | None = None,
     breaker_store=tool_runtime._DEFAULT_BREAKER_STORE,
     allowed_tools: list[str] | None = None,
     tool_server=None,
+    fence: InvocationFence | None = None,
 ):
     user = User(
         name=f"u-{company_name}-{time.time_ns()}", api_key=f"k-{time.time_ns()}"
@@ -184,8 +168,9 @@ def _seed_runtime(
         tool_server=tool_server,
         sleep=lambda _s: None,
         breaker_store=breaker_store,
-        enforce_in_process_timeout=enforce_in_process_timeout,
+        fence=fence,
         step_timeout_seconds=step_timeout_seconds,
+        step_deadline_monotonic=step_deadline_monotonic,
     )
     return rt, attempt, company, user
 
@@ -219,6 +204,42 @@ def test_redact_tool_error_masks_dsn_secrets_hosts_and_tracebacks():
     assert REDACTED in cleaned
     # Backward compatibility for existing redact_text tests
     assert redact_text("postgresql://db:5432/x") == "postgresql://db:5432/x"
+
+
+def test_redact_tool_error_covers_pg_auth_dns_host_port_paths_and_keeps_sql_hints():
+    raw = (
+        'could not translate host name "db.internal.corp" to address: Name or service not known; '
+        'FATAL: database "prod_db" does not exist; '
+        'FATAL: password authentication failed for user "agent_app"; '
+        "dial tcp db.internal.corp:5432 failed; "
+        "connection refused at localhost:5432; "
+        "failed reading /app/backend/app/db/session.py and /var/lib/postgresql/data/pg_hba.conf "
+        r"and C:\Users\ops\project\backend\app\main.py"
+    )
+    cleaned = redact_tool_error(raw)
+    for leaked in (
+        "db.internal.corp",
+        "prod_db",
+        "agent_app",
+        "db.internal.corp:5432",
+        "localhost:5432",
+        "/app/backend/app/db/session.py",
+        "/var/lib/postgresql/data/pg_hba.conf",
+        r"C:\Users\ops\project\backend\app\main.py",
+    ):
+        assert leaked not in cleaned
+    assert REDACTED in cleaned
+
+    # Valid SQL repair clues must stay intact without false redaction
+    sql_clues = (
+        'column "region_code" does not exist',
+        'relation "sales_orders" does not exist',
+        'syntax error at or near "FROM"',
+        'invalid input syntax for type date: "2025-08"',
+        "division by zero in revenue/cost for 2025/08/01",
+    )
+    for clue in sql_clues:
+        assert redact_tool_error(clue) == clue
 
 
 def test_sql_tool_redacts_driver_message_primary_and_keeps_column_hint(monkeypatch):
@@ -314,23 +335,149 @@ def test_tool_loop_redacts_secret_in_tool_reply_before_model_sees_it():
     assert "10.1.2.3" not in tool_msg["error"]
 
 
-# --- 2. Explicit timeout -> failed (never empty) & late result discard --------
+# --- 2. In-process ContextVar integrity & real timeout/late-result fencing ---
 
 
-def test_tool_timeout_returns_explicit_failed_never_empty_and_discards_late_result(
-    db_session, monkeypatch
+def test_in_process_tool_preserves_contextvars_snapshot_ledger_cancel_and_lease(
+    db_session,
 ):
-    gate = threading.Event()
-    slow = _SlowTool("metric_lookup", delay_s=0.3, gate=gate)
-    monkeypatch.setattr(ToolRuntime, "_timeout_ms", staticmethod(lambda _tool: 20))
+    """When TOOL_SERVICE_ENABLED=false, in-process tools run on the caller thread
+    so frozen config snapshot, model ledger, cancellation, and lease checks stay intact."""
     rt, attempt, _co, _u = _seed_runtime(
         db_session,
-        enforce_in_process_timeout=True,
         allowed_tools=["metric_lookup"],
         breaker_store=None,
     )
+    task = db_session.get(AnalysisTask, attempt.task_id)
+    assert task is not None
 
-    out = rt.execute(slow, ToolInput(parameters={"name": "销售额"}))
+    observed_rounds: list[int] = []
+
+    class _ContextInspectingTool(Tool):
+        @property
+        def name(self) -> str:
+            return "metric_lookup"
+
+        @property
+        def description(self) -> str:
+            return "inspects ContextVars in process"
+
+        def execute(self, input: ToolInput) -> ToolOutput:
+            observed_rounds.append(tool_runtime.runtime_settings().tool_loop_max_rounds)
+            scope = reserve_local_resource_call(
+                resource_kind="embedding",
+                model_name="local-bge-test",
+                resource_usage={"chars": 12},
+            )
+            assert scope is not None
+            return ToolOutput(success=True, data={"metrics": []})
+
+    frozen = build_config_snapshot(
+        get_settings().model_copy(
+            update={"tool_service_enabled": False, "tool_loop_max_rounds": 3}
+        )
+    )
+    tool = _ContextInspectingTool()
+
+    with (
+        task_config_scope(frozen),
+        model_call_scope(
+            db_session,
+            task=task,
+            attempt=attempt,
+            node_name="knowledge",
+            prompt_version="v1",
+        ),
+    ):
+        ok = rt.execute(tool, ToolInput(parameters={"name": "销售额"}))
+        assert ok.success is True
+        assert observed_rounds == [3]
+        ledger_rows = (
+            db_session.query(ModelCallRecord)
+            .filter_by(task_id=task.id, charge_kind="local_resource")
+            .all()
+        )
+        assert len(ledger_rows) == 1
+        assert ledger_rows[0].model_name == "local-bge-test"
+
+        # Task cancellation propagates immediately instead of being skipped in a worker thread
+        task.status = "cancelled"
+        db_session.commit()
+        # Bypass _reserve_call's status check? No: _reserve_call stops lease/status first,
+        # and if cancelled mid-execution reserve_local_resource_call raises ModelCallCancelled.
+        denied_cancelled = rt.execute(tool, ToolInput(parameters={"name": "销售额"}))
+        assert denied_cancelled.success is False
+        assert denied_cancelled.error_code == ExecutionLeaseLost.code
+
+        # Simulate cancellation arriving right after _reserve_call passes (during tool execution)
+        class _MidCancelTool(_ContextInspectingTool):
+            def execute(self, input: ToolInput) -> ToolOutput:
+                row = db_session.get(AnalysisTask, task.id)
+                assert row is not None
+                row.status = "cancelled"
+                db_session.commit()
+                return super().execute(input)
+
+        task.status = "running"
+        db_session.commit()
+        with pytest.raises(ModelCallCancelled):
+            rt.execute(_MidCancelTool(), ToolInput(parameters={"name": "销售额"}))
+
+        # Lease takeover mid-execution triggers ExecutionLeaseLost inside reserve_local_resource_call
+        class _MidLeaseLostTool(_ContextInspectingTool):
+            def execute(self, input: ToolInput) -> ToolOutput:
+                row = db_session.get(AnalysisTask, task.id)
+                assert row is not None
+                row.active_execution_id = "other-worker-exec"
+                db_session.commit()
+                return super().execute(input)
+
+        task.status = "running"
+        task.active_execution_id = attempt.execution_id
+        db_session.commit()
+        with pytest.raises(ExecutionLeaseLost):
+            rt.execute(_MidLeaseLostTool(), ToolInput(parameters={"name": "销售额"}))
+
+
+def test_real_mcp_timeout_and_voided_late_result_discard_with_audit_event(
+    db_session, monkeypatch
+):
+    from app.modules.runtime.tools import mcp_client
+
+    assert not hasattr(ToolRuntime, "deliver_late_result")
+    fence = InvocationFence()
+    rt, _attempt, _co, _u = _seed_runtime(
+        db_session,
+        allowed_tools=["doc_list"],
+        breaker_store=None,
+        fence=fence,
+        tool_server="http://127.0.0.1:9/mcp",
+    )
+    settings = get_settings().model_copy(
+        update={"tool_service_enabled": True, "tool_server_timeout_seconds": 0.02}
+    )
+    monkeypatch.setattr(tool_runtime, "runtime_settings", lambda: settings)
+
+    # 1. Real MCP timeout -> failed (never empty), voided in fence
+    async def _slow_mcp_call(
+        server,
+        name,
+        arguments,
+        context,
+        key,
+        timeout_seconds,
+        active_fence,
+        invocation_id,
+        state,
+    ):
+        import asyncio
+
+        state["connected"] = True
+        await asyncio.sleep(0.2)
+        return mcp_client.ServiceReply(success=True, data={"documents": []})
+
+    monkeypatch.setattr(mcp_client, "_call", _slow_mcp_call)
+    out = rt.execute(_NamedTool("doc_list", []), ToolInput(parameters={}))
     assert out.success is False
     assert out.resolved_status == "failed"
     assert out.status == "failed"
@@ -338,32 +485,56 @@ def test_tool_timeout_returns_explicit_failed_never_empty_and_discards_late_resu
     assert out.timed_out is True
     assert out.retryable is False
     assert out.data is None
-    assert out.invocation_id is not None
+    assert fence.voided_count >= 1
 
-    # Release the slow thread so it completes late -> fence discards it strictly
-    gate.set()
-    late = rt.deliver_late_result(
-        out.invocation_id,
-        ToolOutput(success=True, data={"metrics": [{"name": "late"}]}),
+    # 2. Real race path: invocation gets voided while _run returns a late success ->
+    #    ToolRuntime._execute_once strictly discards it and logs tool_late_result_discarded.
+    race_fence = InvocationFence()
+    rt_race, attempt_race, _co2, _u2 = _seed_runtime(
+        db_session,
+        allowed_tools=["doc_list"],
+        breaker_store=None,
+        fence=race_fence,
     )
-    assert late is None
-    assert rt._fence.discarded_count >= 1
+    monkeypatch.setattr(
+        tool_runtime,
+        "runtime_settings",
+        lambda: get_settings().model_copy(update={"tool_service_enabled": False}),
+    )
+
+    def _run_returning_after_void(
+        tool, input, logical_call_id, invocation_id=None
+    ) -> ToolOutput:
+        assert invocation_id is not None
+        race_fence.mark_void(invocation_id, reason="timeout")
+        return ToolOutput(success=True, data={"documents": [{"id": 1}]})
+
+    monkeypatch.setattr(rt_race, "_run", _run_returning_after_void)
+    race_out = rt_race.execute(_NamedTool("doc_list", []), ToolInput(parameters={}))
+    assert race_out.success is False
+    assert race_out.error_code == "tool_call_timeout"
+    assert race_out.timed_out is True
+    assert race_out.data is None
+    assert race_fence.discarded_count >= 1
     discard_events = (
         db_session.query(WorkflowEvent)
         .filter_by(
-            execution_attempt_id=attempt.id, event_type="tool_late_result_discarded"
+            execution_attempt_id=attempt_race.id,
+            event_type="tool_late_result_discarded",
         )
         .all()
     )
-    assert len(discard_events) == 1
+    assert len(discard_events) >= 1
 
 
-def test_tool_loop_timeout_marks_void_and_returns_explicit_failed_not_empty():
+def test_tool_loop_timeout_marks_void_and_discards_late_result_via_real_callback():
     gate = threading.Event()
+    finished = threading.Event()
     fence = InvocationFence()
 
     def slow_handler(_args):
-        gate.wait(timeout=0.3)
+        gate.wait(timeout=0.5)
+        finished.set()
         return ToolReply({"rows": [[1]]})
 
     gw = _ScriptedGateway(
@@ -382,10 +553,125 @@ def test_tool_loop_timeout_marks_void_and_returns_explicit_failed_not_empty():
     assert res.trace[0]["status"] == "failed"
     assert res.trace[0]["error_code"] == "tool_call_timeout"
     assert res.trace[0]["retryable"] is False
-    assert fence.is_void("loop:c_slow")
+    assert fence.voided_count == 1
+    # Release the slow worker thread and verify the real done callback discards it
     gate.set()
-    time.sleep(0.05)
-    assert fence.accept_or_discard("loop:c_slow", {"late": True}) is None
+    assert finished.wait(timeout=1.0)
+    deadline = time.monotonic() + 1.0
+    while fence.discarded_count < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert fence.discarded_count == 1
+
+
+def test_same_call_id_after_timeout_is_not_falsely_voided_in_loop_and_mcp(
+    db_session, monkeypatch
+):
+    from app.modules.runtime.tools import mcp_client
+
+    # 1. Tool loop: same call_id "call_0" times out once, next "call_0" succeeds
+    gate = threading.Event()
+    fence = InvocationFence()
+
+    def slow_once(_args):
+        gate.wait(timeout=0.3)
+        return ToolReply({"late": True})
+
+    gw_timeout = _ScriptedGateway(
+        [ToolChatResponse(None, (ToolCall("call_0", "probe", '{"count": 1}'),))]
+    )
+    r1 = run_tool_loop(
+        gw_timeout,
+        system_prompt="s",
+        user_prompt="u",
+        specs=[_PROBE_SPEC],
+        handlers={"probe": slow_once},
+        limits=LoopLimits(tool_timeout_seconds=0.02, backoff_seconds=0),
+        fence=fence,
+    )
+    assert r1.stop_reason == "unavailable"
+    assert r1.trace[0]["error_code"] == "tool_call_timeout"
+    gate.set()
+
+    gw_ok = _ScriptedGateway(
+        [
+            ToolChatResponse(None, (ToolCall("call_0", "probe", '{"count": 1}'),)),
+            ToolChatResponse("正常完成"),
+        ]
+    )
+    r2 = run_tool_loop(
+        gw_ok,
+        system_prompt="s",
+        user_prompt="u",
+        specs=[_PROBE_SPEC],
+        handlers={"probe": lambda _a: ToolReply({"ok": True})},
+        limits=LoopLimits(tool_timeout_seconds=1.0, backoff_seconds=0),
+        fence=fence,
+    )
+    assert r2.stop_reason == "answered_in_text"
+    assert r2.trace[0]["status"] == "ok"
+
+    # 2. mcp_client.call_tool: same context (logical_call_id) times out once, next call succeeds
+    rt_s, _a_s, co_s, u_s = _seed_runtime(
+        db_session, allowed_tools=["doc_list"], breaker_store=None
+    )
+    ctx = issue(
+        task_id=rt_s._attempt.task_id,
+        execution_id=rt_s._attempt.execution_id,
+        logical_call_id="same-logical-id",
+        actor_id=u_s.id,
+        authorized_role="analyst",
+        company_id=co_s.id,
+        document_scope_sha256="a" * 64,
+        now=1_800_000_000,
+        ttl_seconds=60,
+    )
+    mcp_fence = InvocationFence()
+    call_no = 0
+
+    async def _timeout_then_ok(
+        server,
+        name,
+        arguments,
+        context,
+        key,
+        timeout_seconds,
+        active_fence,
+        invocation_id,
+        state,
+    ):
+        import asyncio
+
+        nonlocal call_no
+        call_no += 1
+        state["connected"] = True
+        if call_no == 1:
+            await asyncio.sleep(0.2)
+        return mcp_client.ServiceReply(success=True, data={"documents": []})
+
+    monkeypatch.setattr(mcp_client, "_call", _timeout_then_ok)
+    first = call_tool(
+        "http://127.0.0.1:9/mcp",
+        "doc_list",
+        {},
+        ctx,
+        key=b"k" * 32,
+        timeout_seconds=0.02,
+        fence=mcp_fence,
+    )
+    assert first.success is False
+    assert first.error_code == "tool_call_timeout"
+
+    second = call_tool(
+        "http://127.0.0.1:9/mcp",
+        "doc_list",
+        {},
+        ctx,
+        key=b"k" * 32,
+        timeout_seconds=1.0,
+        fence=mcp_fence,
+    )
+    assert second.success is True
+    assert second.data == {"documents": []}
 
 
 # --- 3. Empty status never retried -------------------------------------------
@@ -549,6 +835,86 @@ def test_read_tool_respects_retry_after_and_aborts_if_exceeding_step_limit(db_se
     assert tool2.calls == 1
     assert sleeps == []
 
+    # Without explicit deadline, Retry-After is bounded by a small cap (never 90s)
+    sleeps.clear()
+    rt_uncapped, _a3, _c3, _u3 = _seed_runtime(
+        db_session,
+        allowed_tools=["metric_lookup"],
+        breaker_store=None,
+    )
+    rt_uncapped._sleep = sleeps.append
+    tool3 = _NamedTool(
+        "metric_lookup",
+        [
+            ToolOutput(
+                success=False,
+                error="rate limited",
+                error_code="tool_rate_limited",
+                retry_after_seconds=80.0,
+            ),
+        ],
+    )
+    res3 = rt_uncapped.execute(tool3, ToolInput(parameters={"name": "销售额"}))
+    assert res3.success is False
+    assert tool3.calls == 1
+    assert sleeps == []
+
+
+def test_retry_after_honors_real_remaining_loop_deadline(db_session):
+    """When a 90s tool loop has only 2s left and a tool gets Retry-After: 80,
+    ToolRuntime must abort waiting instead of sleeping 80s."""
+    now = 100.0
+
+    def fake_clock() -> float:
+        return now
+
+    sleeps: list[float] = []
+    rt, _attempt, _co, _u = _seed_runtime(
+        db_session,
+        allowed_tools=["metric_lookup"],
+        breaker_store=None,
+    )
+    rt._sleep = sleeps.append
+    tool = _NamedTool(
+        "metric_lookup",
+        [
+            ToolOutput(
+                success=False,
+                error="rate limited",
+                error_code="tool_rate_limited",
+                retry_after_seconds=80.0,
+            ),
+            ToolOutput(success=True, data={"metrics": []}),
+        ],
+    )
+
+    def handler(_args):
+        nonlocal now
+        # 88s of the 90s loop have already elapsed -> only 2s left
+        now = 188.0
+        out = rt.execute(tool, ToolInput(parameters={"name": "销售额"}))
+        return ToolReply(
+            {"error": out.error or "failed"},
+            "unavailable" if not out.success else "ok",
+            out.error_code,
+        )
+
+    gw = _ScriptedGateway(
+        [ToolChatResponse(None, (ToolCall("c1", "probe", '{"count": 1}'),))]
+    )
+    res = run_tool_loop(
+        gw,
+        system_prompt="s",
+        user_prompt="u",
+        specs=[_PROBE_SPEC],
+        handlers={"probe": handler},
+        limits=LoopLimits(max_seconds=90.0, backoff_seconds=0),
+        clock=fake_clock,
+    )
+    assert res.stop_reason == "unavailable"
+    assert tool.calls == 1
+    assert sleeps == []
+
 
 def test_write_tool_timeout_or_infra_error_never_blind_retries(db_session, monkeypatch):
     # Simulate a write tool whose handler/propose hits an unexpected infra error
@@ -602,42 +968,138 @@ def test_four_failure_categories_and_field_errors_and_permission_name(db_session
     assert bad.repairable is True
     assert bad.field_errors and bad.field_errors[0]["field"] == "name"
 
-    # Category 3: permission denied names missing permission
-    db_session.query(CompanyMember).filter_by(company_id=_co.id).delete()
+    # Category 3: permission denied distinguishes role missing permission vs non-member / inactive
+    member = db_session.query(CompanyMember).filter_by(company_id=_co.id).one()
+    member.role = "viewer"
     db_session.flush()
-    denied = rt.execute(
+    denied_role = rt.execute(
         _NamedTool("metric_lookup", []), ToolInput(parameters={"name": "销售额"})
     )
-    assert denied.error_code == "tool_current_authorization_denied"
-    assert "data:catalog" in (denied.error or "")
+    assert denied_role.error_code == "tool_current_authorization_denied"
+    assert "data:catalog" in (denied_role.error or "")
 
-    # Category 4: corrupted response retries once then fails
+    db_session.query(CompanyMember).filter_by(company_id=_co.id).delete()
+    db_session.flush()
+    denied_member = rt.execute(
+        _NamedTool("metric_lookup", []), ToolInput(parameters={"name": "销售额"})
+    )
+    assert denied_member.error_code == "tool_current_authorization_denied"
+    assert "不是该公司有效成员" in (denied_member.error or "")
+    assert "data:catalog" not in (denied_member.error or "")
+
+    _u.is_active = False
+    db_session.flush()
+    denied_inactive = rt.execute(
+        _NamedTool("metric_lookup", []), ToolInput(parameters={"name": "销售额"})
+    )
+    assert denied_inactive.error_code == "tool_current_authorization_denied"
+    assert "已停用" in (denied_inactive.error or "")
+    assert "data:catalog" not in (denied_inactive.error or "")
+
+    # Category 4: corrupted response retries once then fails, AND counts toward breaker
+    store = InMemoryBreakerStore()
     rt_corr, _a2, _co2, _u2 = _seed_runtime(
-        db_session, allowed_tools=["metric_lookup"], breaker_store=None
+        db_session, allowed_tools=["metric_lookup"], breaker_store=store
     )
-    bad_shape_tool = _NamedTool(
-        "metric_lookup",
+    tight = get_settings().model_copy(
+        update={
+            "tool_breaker_failure_threshold": 3,
+            "tool_breaker_cooldown_seconds": 30,
+        }
+    )
+    orig_settings = tool_runtime.runtime_settings
+    tool_runtime.runtime_settings = lambda: tight
+    try:
+        bad_shape_tool = _NamedTool(
+            "metric_lookup",
+            [ToolOutput(success=True, data={"wrong_key": 1})] * 6,
+        )
+        corr_out = rt_corr.execute(
+            bad_shape_tool, ToolInput(parameters={"name": "销售额"})
+        )
+        assert corr_out.success is False
+        assert corr_out.error_code == "tool_output_contract_invalid"
+        assert corr_out.retryable is False
+        assert bad_shape_tool.calls == 2
+
+        # 3rd corrupted attempt trips the breaker (threshold=3), so 2nd call stops at circuit open
+        corr_out2 = rt_corr.execute(
+            bad_shape_tool, ToolInput(parameters={"name": "销售额"})
+        )
+        assert corr_out2.error_code in (
+            "tool_output_contract_invalid",
+            CIRCUIT_OPEN_CODE,
+        )
+        calls_before_open = bad_shape_tool.calls
+        blocked_after_corrupt = rt_corr.execute(
+            bad_shape_tool, ToolInput(parameters={"name": "销售额"})
+        )
+        assert blocked_after_corrupt.error_code == CIRCUIT_OPEN_CODE
+        assert bad_shape_tool.calls == calls_before_open
+    finally:
+        tool_runtime.runtime_settings = orig_settings
+
+
+def test_tool_loop_invalid_arguments_align_wording_with_retryable_false():
+    gw = _ScriptedGateway(
         [
-            ToolOutput(success=True, data={"wrong_key": 1}),
-            ToolOutput(success=True, data={"wrong_key": 2}),
-        ],
+            ToolChatResponse(None, (ToolCall("c1", "probe", "{not-json"),)),
+            ToolChatResponse(None, (ToolCall("c2", "probe", '{"count": "abc"}'),)),
+            ToolChatResponse("fixed"),
+        ]
     )
-    corr_out = rt_corr.execute(bad_shape_tool, ToolInput(parameters={"name": "销售额"}))
-    assert corr_out.success is False
-    assert corr_out.error_code == "tool_output_contract_invalid"
-    assert corr_out.retryable is False
-    assert bad_shape_tool.calls == 2
+    run_tool_loop(
+        gw,
+        system_prompt="s",
+        user_prompt="u",
+        specs=[_PROBE_SPEC],
+        handlers={"probe": lambda _a: ToolReply({"ok": True})},
+        limits=LoopLimits(max_repairs=3, backoff_seconds=0),
+    )
+    msgs = [json.loads(m["content"]) for m in gw.requests[-1] if m["role"] == "tool"]
+    assert len(msgs) == 2
+    for msg in msgs:
+        assert msg["retryable"] is False
+        assert "原样重试无效" in msg["error"]
 
 
 # --- 5. Differentiated timeouts & shared breaker + S06-F02 isolation ---------
 
 
-def test_differentiated_timeouts_by_tool_category():
+def test_differentiated_timeouts_by_tool_category(monkeypatch):
     assert ToolRuntime._timeout_ms(_NamedTool("metric_lookup", [])) == 5_000
     assert ToolRuntime._timeout_ms(_NamedTool("report_export", [])) == 12_000
     assert ToolRuntime._timeout_ms(_NamedTool("report_save", [])) == 5_000
     assert ToolRuntime._timeout_ms(_NamedTool("sql_query", [])) == 12_000
     assert ToolRuntime._timeout_ms(_NamedTool("rag_search", [])) == 15_000
+
+    # Changing TOOL_SERVER_TIMEOUT_SECONDS takes real effect as the default base timeout
+    custom_base = get_settings().model_copy(
+        update={
+            "tool_server_timeout_seconds": 2.5,
+            "tool_fast_timeout_seconds": None,
+            "tool_write_timeout_seconds": None,
+        }
+    )
+    monkeypatch.setattr(tool_runtime, "runtime_settings", lambda: custom_base)
+    assert ToolRuntime._timeout_ms(_NamedTool("metric_lookup", [])) == 2_500
+    assert ToolRuntime._timeout_ms(_NamedTool("doc_list", [])) == 2_500
+    assert ToolRuntime._timeout_ms(_NamedTool("report_save", [])) == 2_500
+    assert ToolRuntime._timeout_ms(_NamedTool("unregistered_tool", [])) == 2_500
+    assert ToolRuntime._timeout_ms(_NamedTool("report_export", [])) == 12_000
+
+    # Category-specific override takes precedence over TOOL_SERVER_TIMEOUT_SECONDS
+    override_fast = custom_base.model_copy(update={"tool_fast_timeout_seconds": 1.5})
+    monkeypatch.setattr(tool_runtime, "runtime_settings", lambda: override_fast)
+    assert ToolRuntime._timeout_ms(_NamedTool("metric_lookup", [])) == 1_500
+    assert ToolRuntime._timeout_ms(_NamedTool("report_save", [])) == 2_500
+
+    # Empty strings in .env for optional timeout overrides parse cleanly to None
+    parsed = ToolConfig.model_validate(
+        {"tool_fast_timeout_seconds": "", "tool_write_timeout_seconds": ""}
+    )
+    assert parsed.tool_fast_timeout_seconds is None
+    assert parsed.tool_write_timeout_seconds is None
 
 
 def test_shared_breaker_persists_across_tasks_and_resets_with_hook(

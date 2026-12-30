@@ -8,6 +8,7 @@ import asyncio
 import json
 from dataclasses import asdict, dataclass
 from typing import Any
+from uuid import uuid4
 
 from app.core.redaction import redact_tool_error
 from app.modules.runtime.tool_guard import InvocationFence, shared_invocation_fence
@@ -69,8 +70,7 @@ def call_tool(
 ) -> ServiceReply:
     """server is the service URL, or an in-process MCPServer in tests."""
     active_fence = fence if fence is not None else shared_invocation_fence()
-    logical_id = getattr(context, "logical_call_id", None) or "no-context"
-    call_id = invocation_id or f"{logical_id}:{name}"
+    call_id = invocation_id or str(uuid4())
     state = {"connected": False}
     try:
         reply = asyncio.run(

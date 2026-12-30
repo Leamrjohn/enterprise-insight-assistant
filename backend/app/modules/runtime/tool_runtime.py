@@ -24,16 +24,16 @@ from app.modules.runtime.tool_guard import (
     BreakerStore,
     CircuitBreaker,
     InvocationFence,
-    ToolCallTimeoutError,
+    current_step_deadline,
     is_infrastructure_failure,
     record_outcome,
-    run_with_timeout,
     shared_breaker_store,
     shared_invocation_fence,
 )
 from app.modules.runtime.tools import pipeline
 from app.modules.runtime.tools.authorization import (
     current_member_allowed,
+    current_member_denial_reason,
     documents_still_visible,
 )
 from app.modules.runtime.tools.context import (
@@ -60,6 +60,8 @@ from sqlalchemy.orm import Session
 # T4: an outage is retried once with jittered backoff (moved here from GuardedTool).
 _RETRIES = 1
 _BACKOFF_SECONDS = 0.5
+# Cap Retry-After sleep when no step deadline was supplied by a caller/tool loop.
+_DEFAULT_MAX_RETRY_WAIT_SECONDS = 5.0
 _DEFAULT_BREAKER_STORE = object()
 
 # Each denial tells the caller what to change; codes stay the machine contract.
@@ -251,10 +253,11 @@ class ToolRuntime:
         context: ToolRuntimeContext,
         tool_server: str | MCPServer | None = None,
         sleep: Callable[[float], None] = clock.sleep,
+        clock_fn: Callable[[], float] = clock.monotonic,
         breaker_store: BreakerStore | None | object = _DEFAULT_BREAKER_STORE,
         fence: InvocationFence | None = None,
-        enforce_in_process_timeout: bool = False,
         step_timeout_seconds: float | None = None,
+        step_deadline_monotonic: float | None = None,
     ) -> None:
         if context.task_id != attempt.task_id:
             raise ValueError("tool runtime task scope does not match execution attempt")
@@ -264,6 +267,7 @@ class ToolRuntime:
         # None calls the configured service URL; tests pass an in-process server.
         self._tool_server = tool_server
         self._sleep = sleep
+        self._clock = clock_fn
         # A4: default to process-shared in-memory breaker store (resettable in tests);
         # worker passes Redis; explicit None disables breakers when requested.
         self._breaker_store: BreakerStore | None = (
@@ -272,8 +276,8 @@ class ToolRuntime:
             else breaker_store  # type: ignore[assignment]
         )
         self._fence = fence if fence is not None else shared_invocation_fence()
-        self._enforce_in_process_timeout = enforce_in_process_timeout
         self._step_timeout_seconds = step_timeout_seconds
+        self._step_deadline_monotonic = step_deadline_monotonic
         self.gateway = ToolGateway(self)
 
     @property
@@ -452,13 +456,22 @@ class ToolRuntime:
             user_id=task.user_id,
             definition=definition,
         ):
-            missing = (
-                f"当前用户缺少所需权限（{definition.permission}），无权访问该公司数据。"
-                if definition is not None and definition.permission
-                else None
+            reason = current_member_denial_reason(
+                self._db,
+                company_id=self._context.company_id,
+                user_id=task.user_id,
+                definition=definition,
             )
+            if reason == "inactive_user":
+                message: str | None = "当前用户账号已停用，无权访问该公司数据。"
+            elif reason == "not_company_member":
+                message = "当前用户已不是该公司有效成员，无权访问该公司数据。"
+            elif definition is not None and definition.permission:
+                message = f"当前用户缺少所需权限（{definition.permission}），无权访问该公司数据。"
+            else:
+                message = None
             return self._deny(
-                tool, "tool_current_authorization_denied", {}, message=missing
+                tool, "tool_current_authorization_denied", {}, message=message
             )
         return None
 
@@ -482,28 +495,11 @@ class ToolRuntime:
         definition = default_registry().get(tool.name)
         if definition is not None and definition.side_effect == "write":
             return self._propose_write(definition, input)
-        active_invocation = invocation_id or f"{logical_call_id}:1"
         if not self._on_service(tool.name):
-            if self._enforce_in_process_timeout:
-                timeout_s = self._timeout_ms(tool) / 1000
-                try:
-                    return run_with_timeout(
-                        lambda: tool.execute(input),
-                        timeout_seconds=timeout_s,
-                        invocation_id=active_invocation,
-                        fence=self._fence,
-                    )
-                except ToolCallTimeoutError:
-                    return ToolOutput(
-                        success=False,
-                        status="failed",
-                        error=deny_message("tool_call_timeout"),
-                        error_code="tool_call_timeout",
-                        retryable=False,
-                        timed_out=True,
-                        invocation_id=active_invocation,
-                    )
+            # In-process tools run on the caller thread so ContextVar scopes
+            # (frozen config snapshot, model ledger, cancellation, lease) stay intact.
             return tool.execute(input)
+        active_invocation = invocation_id or str(uuid4())
         return self._call_service(tool, input, logical_call_id, active_invocation)
 
     def _propose_write(
@@ -612,25 +608,6 @@ class ToolRuntime:
             fence=self._fence,
             invocation_id=invocation_id,
         )
-
-    def deliver_late_result(
-        self, invocation_id: str, result: ToolOutput
-    ) -> ToolOutput | None:
-        """Accept a result only if ``invocation_id`` was not voided by timeout."""
-        accepted = self._fence.accept_or_discard(invocation_id, result)
-        if accepted is None:
-            append_workflow_event(
-                self._db,
-                attempt=self._attempt,
-                company_id=self._context.company_id,
-                event_type="tool_late_result_discarded",
-                status="discarded",
-                error_code="tool_call_timeout",
-                details={"invocation_id": invocation_id},
-            )
-            self._db.commit()
-            return None
-        return accepted
 
     def _service_context(
         self, input: ToolInput, logical_call_id: str
@@ -747,19 +724,30 @@ class ToolRuntime:
     def _timeout_ms(tool: Tool) -> int:
         definition = default_registry().get(tool.name)
         settings = runtime_settings()
+        base_seconds = settings.tool_server_timeout_seconds
         if definition is not None:
             if definition.timeout_ms is not None:
                 return definition.timeout_ms
             if definition.timeout_category == "fast_read":
-                return round(settings.tool_fast_timeout_seconds * 1000)
+                timeout_s = (
+                    settings.tool_fast_timeout_seconds
+                    if settings.tool_fast_timeout_seconds is not None
+                    else base_seconds
+                )
+                return round(timeout_s * 1000)
             if definition.timeout_category in ("slow_read", "slow_report"):
                 return round(settings.tool_slow_timeout_seconds * 1000)
             if (
                 definition.timeout_category == "write"
                 or definition.side_effect == "write"
             ):
-                return round(settings.tool_write_timeout_seconds * 1000)
-        return round(settings.tool_server_timeout_seconds * 1000)
+                timeout_s = (
+                    settings.tool_write_timeout_seconds
+                    if settings.tool_write_timeout_seconds is not None
+                    else base_seconds
+                )
+                return round(timeout_s * 1000)
+        return round(base_seconds * 1000)
 
     def _note_overrun(self, tool: Tool, duration_ms: int) -> None:
         """T5: far past its timeout means the tool's own timeout did not hold."""
@@ -942,6 +930,21 @@ class ToolRuntime:
     def _stage_budget(self, call: ToolCall) -> ToolOutput | None:
         return self._reserve_call(call.tool)
 
+    def _retry_remaining_seconds(self, fallback_deadline: float) -> float:
+        """Compute remaining time budget for Retry-After / backoff wait."""
+        remaining_bounds: list[float] = []
+        scoped = current_step_deadline()
+        if scoped is not None:
+            scope_deadline, scope_clock = scoped
+            remaining_bounds.append(scope_deadline - scope_clock())
+        if self._step_deadline_monotonic is not None:
+            remaining_bounds.append(self._step_deadline_monotonic - self._clock())
+        if self._step_timeout_seconds is not None:
+            remaining_bounds.append(fallback_deadline - self._clock())
+        if not remaining_bounds:
+            remaining_bounds.append(fallback_deadline - self._clock())
+        return min(remaining_bounds)
+
     def _stage_execute(self, call: ToolCall) -> ToolOutput:
         """T4: one logical call; an outage is retried for read tools within step limit.
 
@@ -950,12 +953,12 @@ class ToolRuntime:
         """
         definition = default_registry().get(call.tool.name)
         is_read_tool = definition is None or definition.side_effect == "read"
-        step_budget = (
-            self._step_timeout_seconds
+        fallback_budget = (
+            max(0.0, float(self._step_timeout_seconds))
             if self._step_timeout_seconds is not None
-            else runtime_settings().tool_loop_max_seconds
+            else _DEFAULT_MAX_RETRY_WAIT_SECONDS
         )
-        step_deadline = perf_counter() + max(0.0, float(step_budget))
+        fallback_deadline = self._clock() + fallback_budget
         logical_call_id = uuid4()
         output = self._execute_once(call, logical_call_id, attempt_no=1)
         for retry in range(_RETRIES):
@@ -974,12 +977,12 @@ class ToolRuntime:
                 if retry_after is not None and retry_after > 0
                 else backoff
             )
-            remaining = step_deadline - perf_counter()
+            remaining = self._retry_remaining_seconds(fallback_deadline)
             if remaining <= 0 or wait_seconds > remaining:
                 break
             if wait_seconds > 0:
                 self._sleep(wait_seconds)
-            if perf_counter() >= step_deadline:
+            if self._retry_remaining_seconds(fallback_deadline) <= 0:
                 break
             output = self._execute_once(call, logical_call_id, attempt_no=retry + 2)
         if not output.success:
@@ -990,7 +993,7 @@ class ToolRuntime:
         self, call: ToolCall, logical_call_id: UUID, *, attempt_no: int
     ) -> ToolOutput:
         tool, input = call.tool, call.input
-        invocation_id = f"{logical_call_id}:{attempt_no}"
+        invocation_id = str(uuid4())
         breakers = self._breakers(tool.name)
         blocked = self._open_circuit(breakers)
         append_workflow_event(
@@ -1034,6 +1037,16 @@ class ToolRuntime:
             )
         if self._fence.is_void(invocation_id) and not result.timed_out:
             self._fence.accept_or_discard(invocation_id, result)
+            append_workflow_event(
+                self._db,
+                attempt=self._attempt,
+                company_id=self._context.company_id,
+                event_type="tool_late_result_discarded",
+                tool_name=tool.name,
+                status="discarded",
+                error_code="tool_call_timeout",
+                details={"invocation_id": invocation_id},
+            )
             result = ToolOutput(
                 success=False,
                 status="failed",
@@ -1043,14 +1056,14 @@ class ToolRuntime:
                 timed_out=True,
                 invocation_id=invocation_id,
             )
-        if breakers is not None and blocked is None:
-            record_outcome(*breakers, result)
         size: dict[str, object] = {}
         if result.success:
             result, size = self._limit_size(tool, result)
         if result.success:
             result = self._with_evidence(tool, result)
         result = _redact_output(result)
+        if breakers is not None and blocked is None:
+            record_outcome(*breakers, result)
         duration_ms = round((perf_counter() - started) * 1000)
         self._note_overrun(tool, duration_ms)
         details: dict[str, object] = {"duration_ms": duration_ms, **size}

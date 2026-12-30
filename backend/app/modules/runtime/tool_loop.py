@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
+from uuid import uuid4
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import PermanentModelError, RetryableModelError
@@ -46,6 +47,7 @@ from app.modules.runtime.tool_guard import (
     ToolCallTimeoutError,
     run_with_timeout,
     shared_invocation_fence,
+    step_deadline_scope,
 )
 from app.modules.runtime.tools.definition import SideEffect, ToolDefinition
 from app.modules.runtime.tools.errors import (
@@ -239,7 +241,7 @@ def _parse_arguments(call: ToolCall, spec: ToolSpec) -> BaseModel | ToolReply:
         return ToolReply(
             {
                 "status": "failed",
-                "error": "参数不是合法 JSON，请按字段格式重新生成。",
+                "error": "参数不是合法 JSON；原样重试无效，请按字段格式修正参数后再调用。",
                 "retryable": False,
                 "failure_category": "invalid_input",
             },
@@ -266,7 +268,7 @@ def _parse_arguments(call: ToolCall, spec: ToolSpec) -> BaseModel | ToolReply:
         return ToolReply(
             {
                 "status": "failed",
-                "error": "参数不符合约定，请修正指定字段后重试。",
+                "error": "参数不符合约定；原样重试无效，请修正指定字段后再调用。",
                 "problems": problems,
                 "field_errors": field_errors,
                 "retryable": False,
@@ -633,14 +635,15 @@ def run_tool_loop(
                             call.name, prev_refs, was_empty=prev_empty
                         )
                     else:
-                        reply = _call_handler(
-                            handlers[call.name],
-                            parsed,
-                            call.name,
-                            timeout_seconds=limits.tool_timeout_seconds,
-                            invocation_id=f"loop:{call.id}",
-                            fence=active_fence,
-                        )
+                        with step_deadline_scope(deadline, clock=clock):
+                            reply = _call_handler(
+                                handlers[call.name],
+                                parsed,
+                                call.name,
+                                timeout_seconds=limits.tool_timeout_seconds,
+                                invocation_id=str(uuid4()),
+                                fence=active_fence,
+                            )
             trace_entry: dict[str, Any] = {
                 "tool": call.name,
                 "outcome": reply.outcome,

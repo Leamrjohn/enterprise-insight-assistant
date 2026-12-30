@@ -14,9 +14,11 @@ import logging
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal, Protocol, TypeVar, cast
 
 from app.core.redaction import redact_tool_error
@@ -315,6 +317,11 @@ class InvocationFence:
         with self._lock:
             return self._discarded_count
 
+    @property
+    def voided_count(self) -> int:
+        with self._lock:
+            return len(self._voided)
+
     def clear(self) -> None:
         with self._lock:
             self._voided.clear()
@@ -336,9 +343,29 @@ class ToolCallTimeoutError(TimeoutError):
 
 _SHARED_BREAKER_STORE = InMemoryBreakerStore()
 _SHARED_INVOCATION_FENCE = InvocationFence()
+_STEP_DEADLINE_SCOPE: ContextVar[tuple[float, Callable[[], float]] | None] = ContextVar(
+    "tool_step_deadline_scope", default=None
+)
 _TIMEOUT_EXECUTOR = ThreadPoolExecutor(
     max_workers=16, thread_name_prefix="tool-timeout"
 )
+
+
+@contextmanager
+def step_deadline_scope(
+    deadline: float, *, clock: Callable[[], float] = time.monotonic
+) -> Iterator[None]:
+    """Bind the active loop step's monotonic deadline and clock for nested ToolRuntime calls."""
+    token = _STEP_DEADLINE_SCOPE.set((deadline, clock))
+    try:
+        yield
+    finally:
+        _STEP_DEADLINE_SCOPE.reset(token)
+
+
+def current_step_deadline() -> tuple[float, Callable[[], float]] | None:
+    """Return the active (deadline, clock) bound by step_deadline_scope, if any."""
+    return _STEP_DEADLINE_SCOPE.get()
 
 
 def shared_breaker_store() -> InMemoryBreakerStore:
@@ -363,7 +390,6 @@ def run_with_timeout(
     timeout_seconds: float,
     invocation_id: str,
     fence: InvocationFence | None = None,
-    on_late: Callable[[str], None] | None = None,
 ) -> _T:
     """Run ``fn`` under a hard deadline; void ``invocation_id`` and discard late output."""
     active_fence = fence if fence is not None else _SHARED_INVOCATION_FENCE
@@ -381,8 +407,6 @@ def run_with_timeout(
             if not done_future.cancelled():
                 _ = done_future.exception()
             active_fence.accept_or_discard(invocation_id, None)
-            if on_late is not None:
-                on_late(invocation_id)
 
         future.add_done_callback(_discard_late)
         raise ToolCallTimeoutError(invocation_id, timeout_seconds) from exc

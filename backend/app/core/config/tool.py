@@ -28,9 +28,10 @@ class ToolConfig(ConfigDomain):
     # Off runs them in the worker; on, an outage fails the call, never falls back.
     tool_service_enabled: bool = True
     # A4: differentiated per-category tool timeouts and shared breaker policy.
-    tool_fast_timeout_seconds: float = 5.0
+    # None inherits InfraConfig.tool_server_timeout_seconds as the default base timeout.
+    tool_fast_timeout_seconds: float | None = None
     tool_slow_timeout_seconds: float = 12.0
-    tool_write_timeout_seconds: float = 5.0
+    tool_write_timeout_seconds: float | None = None
     tool_breaker_failure_threshold: int = 5
     tool_breaker_window_seconds: int = 60
     tool_breaker_cooldown_seconds: int = 30
@@ -85,11 +86,22 @@ class ToolConfig(ConfigDomain):
 
     @field_validator(
         "tool_fast_timeout_seconds",
+        "tool_write_timeout_seconds",
+        mode="before",
+    )
+    @classmethod
+    def tool_empty_optional_timeout(cls, value: object) -> object:
+        if value == "":
+            return None
+        return value
+
+    @field_validator(
+        "tool_fast_timeout_seconds",
         "tool_slow_timeout_seconds",
         "tool_write_timeout_seconds",
     )
     @classmethod
-    def tool_validate_positive_timeout(cls, value: float) -> float:
-        if value <= 0:
+    def tool_validate_positive_timeout(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
             raise ValueError("Tool timeout seconds must be positive")
         return value
