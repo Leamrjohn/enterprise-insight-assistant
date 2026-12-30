@@ -3,6 +3,7 @@
 核心流程：检索证据 → 组装Prompt → 调用模型 → 校验引用 → 判断是否充分
 """
 
+import re
 from dataclasses import dataclass, replace
 from html import escape
 
@@ -136,6 +137,176 @@ def keep_relevant(evidences: list[EvidenceRef], min_score: float) -> list[Eviden
     normal result; averaging them would refuse a question that has its answer.
     """
     return [e for e in evidences if (e.rerank_score or 0.0) >= min_score]
+
+
+def _evidence_score(evidence: EvidenceRef) -> float:
+    return (
+        evidence.rerank_score if evidence.rerank_score is not None else evidence.score
+    )
+
+
+def _normalize_for_dedup(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text.lower())
+
+
+def _is_near_duplicate(
+    first: str, second: str, similarity_threshold: float = 0.85
+) -> bool:
+    norm_a = _normalize_for_dedup(first)
+    norm_b = _normalize_for_dedup(second)
+    if norm_a == norm_b:
+        return True
+    if not norm_a or not norm_b:
+        return False
+    if min(len(norm_a), len(norm_b)) >= 20 and (norm_a in norm_b or norm_b in norm_a):
+        return True
+    if len(norm_a) < 3 or len(norm_b) < 3:
+        return False
+    ngrams_a = {norm_a[i : i + 3] for i in range(len(norm_a) - 2)}
+    ngrams_b = {norm_b[i : i + 3] for i in range(len(norm_b) - 2)}
+    union = ngrams_a | ngrams_b
+    return bool(union) and len(ngrams_a & ngrams_b) / len(union) >= similarity_threshold
+
+
+def _merge_text_with_overlap(left: str, right: str, min_overlap: int = 10) -> str:
+    left_s = left.rstrip()
+    right_s = right.lstrip()
+    if not left_s:
+        return right_s
+    if not right_s:
+        return left_s
+    if right_s in left_s:
+        return left_s
+    if left_s in right_s:
+        return right_s
+    max_len = min(len(left_s), len(right_s))
+    for overlap in range(max_len, min_overlap - 1, -1):
+        if left_s.endswith(right_s[:overlap]):
+            return left_s + right_s[overlap:]
+    return f"{left_s}\n{right_s}"
+
+
+def _are_adjacent(first: EvidenceRef, second: EvidenceRef) -> bool:
+    if first.document_id != second.document_id:
+        return False
+    if (
+        first.version_number is not None
+        and second.version_number is not None
+        and first.version_number != second.version_number
+    ):
+        return False
+    if (
+        first.paragraph_start is not None
+        and first.paragraph_end is not None
+        and second.paragraph_start is not None
+        and second.paragraph_end is not None
+    ):
+        if (
+            first.page_number is not None
+            and second.page_number is not None
+            and not (0 <= second.page_number - first.page_number <= 1)
+        ):
+            return False
+        # Require strictly advancing paragraph_start so identical stub ranges do not merge.
+        return first.paragraph_start < second.paragraph_start <= first.paragraph_end + 1
+    if first.page_number is not None and second.page_number is not None:
+        return second.page_number == first.page_number + 1
+    return False
+
+
+def deduplicate_and_merge_evidences(
+    evidences: list[EvidenceRef],
+    *,
+    similarity_threshold: float = 0.85,
+    max_merged_chars: int = EVIDENCE_MAX_CHARS,
+) -> list[EvidenceRef]:
+    """Deduplicate near-identical chunks and merge adjacent chunks per document.
+
+    Always keeps the highest-scoring representative's ``chunk_id`` and source
+    metadata so downstream citation validation stays intact.
+    """
+    if len(evidences) <= 1:
+        return list(evidences)
+    by_score = sorted(evidences, key=_evidence_score, reverse=True)
+    unique: list[EvidenceRef] = []
+    for candidate in by_score:
+        if any(
+            _is_near_duplicate(kept.content, candidate.content, similarity_threshold)
+            for kept in unique
+        ):
+            continue
+        unique.append(candidate)
+
+    by_doc_version: dict[tuple[int, int | None], list[EvidenceRef]] = {}
+    for item in unique:
+        by_doc_version.setdefault((item.document_id, item.version_number), []).append(
+            item
+        )
+
+    merged_all: list[EvidenceRef] = []
+    for items in by_doc_version.values():
+        ordered = sorted(
+            items,
+            key=lambda e: (
+                e.page_number if e.page_number is not None else -1,
+                e.paragraph_start if e.paragraph_start is not None else -1,
+                e.chunk_id,
+            ),
+        )
+        runs: list[list[EvidenceRef]] = [[ordered[0]]]
+        run_len = len(ordered[0].content)
+        for item in ordered[1:]:
+            combined = _merge_text_with_overlap(runs[-1][-1].content, item.content)
+            extra = len(combined) - len(runs[-1][-1].content)
+            if (
+                _are_adjacent(runs[-1][-1], item)
+                and run_len + extra <= max_merged_chars
+            ):
+                runs[-1].append(item)
+                run_len += extra
+            else:
+                runs.append([item])
+                run_len = len(item.content)
+
+        for run in runs:
+            if len(run) == 1:
+                merged_all.append(run[0])
+                continue
+            representative = max(run, key=_evidence_score)
+            content = run[0].content
+            for item in run[1:]:
+                content = _merge_text_with_overlap(content, item.content)
+            starts = [e.paragraph_start for e in run if e.paragraph_start is not None]
+            ends = [e.paragraph_end for e in run if e.paragraph_end is not None]
+            merged_all.append(
+                replace(
+                    representative,
+                    content=content,
+                    paragraph_start=min(starts)
+                    if starts
+                    else representative.paragraph_start,
+                    paragraph_end=max(ends) if ends else representative.paragraph_end,
+                )
+            )
+    return sorted(merged_all, key=_evidence_score, reverse=True)
+
+
+def select_evidences(
+    evidences: list[EvidenceRef],
+    *,
+    min_score: float | None,
+    top_k: int,
+) -> list[EvidenceRef]:
+    """Filter irrelevant chunks (when ``min_score`` is given), dedup/merge, and cap at ``top_k``."""
+    if top_k <= 0:
+        raise ValueError("top_k must be positive")
+    selected = (
+        keep_relevant(evidences, min_score)
+        if min_score is not None
+        else list(evidences)
+    )
+    selected = deduplicate_and_merge_evidences(selected)
+    return selected[:top_k]
 
 
 def check_sufficiency(
