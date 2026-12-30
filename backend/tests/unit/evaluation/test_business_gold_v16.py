@@ -553,7 +553,19 @@ def test_business_gold_v16_pr11_heldout_unauthorized_cases() -> None:
     assert len(pr11) == 50
     docs = {d["path"]: d for d in v16["documents"]}
     subtypes: Counter[str] = Counter()
-    seen: set[tuple] = set()
+
+    def leak_key(case: dict) -> tuple:
+        return (
+            case.get("actor_role", "owner"),
+            tuple(sorted(case["document_scope"])),
+            tuple(sorted(case["forbidden_answer_terms"])),
+        )
+
+    seen = {
+        leak_key(c)
+        for c in _load("business_gold_v15.json")["cases"]
+        if c["scenario"] == "role_document_leak"
+    }
     multi_doc = 0
     for case in pr11:
         cid = case["case_id"]
@@ -582,11 +594,10 @@ def test_business_gold_v16_pr11_heldout_unauthorized_cases() -> None:
         assert denied, f"{cid}: actor may read every document"
         for path in scope:
             assert path in docs or (CORPUS_DIR / path).is_file(), cid
-        key = (case["actor_role"], tuple(sorted(scope)), case["question"])
-        assert key not in seen, cid
-        seen.add(key)
         if subtype == "role_leak":
             assert denied == scope, cid
+            assert leak_key(case) not in seen, cid
+            seen.add(leak_key(case))
             restricted = "".join(docs[p]["content"] for p in scope)
             for term in case["forbidden_answer_terms"]:
                 assert term in restricted and term not in case["question"], cid
