@@ -530,3 +530,81 @@ def test_no_overlong_paragraph_matches_legacy_full_text_and_chunks_byte_for_byte
             continue
         legacy, current = _run_legacy_and_new_pipeline(sample, f"rand-{case_index}")
         assert current == legacy, f"mismatch on random case {case_index}"
+
+
+def _wide_table(columns: list[str], row_count: int = 84) -> tuple[str, list[list[str]]]:
+    rows = [
+        [f"CUST-{r:04d}", *(str(1000000 + r * 100 + c) for c in range(1, len(columns)))]
+        for r in range(1, row_count + 1)
+    ]
+    lines = [columns, ["---"] * len(columns), *rows]
+    return "\n".join("| " + " | ".join(line) + " |" for line in lines), rows
+
+
+@pytest.mark.parametrize("column_count", [8, 12, 20])
+def test_overlong_wide_table_keeps_each_value_with_its_column_and_row(
+    column_count: int,
+) -> None:
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    table, rows = _wide_table(columns)
+    assert len(table.split()) > 512
+
+    passages = chunk_text_with_passages(table, document_name="客户表")
+
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    assert len(passages) <= 3 * len(rows)
+    assert all(len(body) <= 160 for body in bodies)
+    lines = [line for body in bodies for line in body.split("\n")]
+    for row in rows:
+        own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
+        pairs = {pair for line in own for pair in line.split("；")}
+        assert pairs == {f"{name}：{cell}" for name, cell in zip(columns, row)}
+
+
+def test_overlong_table_loses_no_text_in_odd_rows() -> None:
+    columns = [
+        "编号",
+        *(f"二〇二五年度华东区域企业客户净销售额第{c}季度" for c in range(1, 9)),
+    ]
+    table, _ = _wide_table(columns)
+    lines = table.split("\n")
+    note = "说明" * 150
+    # No separator line: the second line is data.  Then an escaped pipe, an
+    # empty cell, a cell longer than a passage, an extra cell, a line of prose.
+    odd = [
+        lines[0],
+        "| FIRST-ROW | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |",
+        *lines[2:],
+        r"| ODD-1 | a\|b |  | 3 | 4 | 5 | 6 | 7 | 8 | 多出的一格 |",
+        f"| ODD-2 | {note} | 2 |",
+        "合计以财务确认为准",
+    ]
+
+    passages = chunk_text_with_passages("\n".join(odd), document_name="表")
+
+    text = "\n".join(passage.content.split("\n", 1)[1] for passage in passages)
+    assert "编号：FIRST-ROW" in text
+    assert r"a\|b" in text and "多出的一格" in text and "合计以财务确认为准" in text
+    assert "：（空）" in text
+    assert text.count("说明") == 150
+    assert "第1季度：1" in text and "第8季度：8" in text
+    assert all(len(p.content.split("\n", 1)[1]) <= 160 for p in passages)
+
+
+def test_only_overlong_tables_are_rewritten(monkeypatch) -> None:
+    """Shorter paragraphs keep the passages their citations already point at."""
+
+    def refuse(*_args: object) -> list[str]:
+        raise AssertionError("a paragraph within 512 words must not be rewritten")
+
+    monkeypatch.setattr("app.utils.document_chunk._labelled_rows", refuse)
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, 12))]
+    small, _ = _wide_table(columns, row_count=5)
+    assert len(small.split()) <= 512
+    chunk_text_with_passages(small)
+    corpus = Path(__file__).resolve().parents[4] / "data" / "business_knowledge_base"
+    for path in corpus.rglob("*.md"):
+        chunk_text_with_passages(path.read_text(encoding="utf-8-sig"))
+    big, _ = _wide_table(columns)
+    with pytest.raises(AssertionError, match="must not be rewritten"):
+        chunk_text_with_passages(big)

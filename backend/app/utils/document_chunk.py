@@ -220,6 +220,11 @@ MAX_PASSAGE_BODY_CHARS = 160
 MAX_PASSAGE_TITLE_CHARS = 40
 MAX_PASSAGE_HEADING_CHARS = 24
 MAX_PASSAGE_IDENTIFIERS = 3
+MAX_PASSAGE_COLUMN_CHARS = 24
+MAX_PASSAGE_ROW_KEY_CHARS = 40
+# The word limit of paragraph_groups: a longer paragraph is a group of its own.
+MAX_PARAGRAPH_WORDS = 512
+_CELL_BORDER = re.compile(r"(?<!\\)\|")
 _IDENTIFIER = re.compile(r"[A-Z]{2,}-\d[\dA-Z-]*")
 _SENTENCE_END = re.compile(r"(?<=[。！？；;])")
 _PADDED_MONTH = re.compile(r"(\d{4}年)0(\d月)")
@@ -275,12 +280,64 @@ def _split_line(line: str, max_chars: int) -> list[str]:
     return pieces
 
 
-def _body_units(lines: list[str], max_chars: int) -> tuple[list[str], str]:
+def _table_cells(line: str) -> list[str]:
+    """The cells of one Markdown table row; an escaped pipe stays inside its cell."""
+    cells = _CELL_BORDER.split(line)[1:]
+    if cells and not cells[-1].strip():
+        cells.pop()
+    return [cell.strip() for cell in cells]
+
+
+def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
+    """Each table row as "column：value" pairs that make sense without the header.
+
+    A row that needs several units repeats its first pair in each, so a value is
+    never separated from its column or from the row it belongs to.
+    """
+    # Long names often differ only at the end (…一季度, …二季度), so keep both ends.
+    names = [
+        name if len(name) <= MAX_PASSAGE_COLUMN_CHARS else f"{name[:11]}…{name[-12:]}"
+        for name in _table_cells(lines[0])
+    ]
+    # Without a separator line the second line is data, not part of the header.
+    rows = lines[1:] if lines[1].strip("|:- \t") else lines[2:]
+    units: list[str] = []
+    for row in rows:
+        if not row.startswith("|"):
+            units.extend(_split_line(row, max_chars))
+            continue
+        key = unit = ""
+        for index, cell in enumerate(_table_cells(row)):
+            name = names[index] if index < len(names) else ""
+            prefix = f"{name}：" if name else ""
+            room = max_chars - MAX_PASSAGE_ROW_KEY_CHARS - len(prefix) - 1
+            for piece in _split_line(cell or "（空）", max(room, 1)):
+                pair = prefix + piece
+                if not key:
+                    key = pair
+                    if len(key) > MAX_PASSAGE_ROW_KEY_CHARS:
+                        key = key[: MAX_PASSAGE_ROW_KEY_CHARS - 1] + "…"
+                    unit = pair
+                elif len(unit) + 1 + len(pair) <= max_chars:
+                    unit = f"{unit}；{pair}"
+                else:
+                    units.append(unit)
+                    unit = f"{key}；{pair}"
+        if unit:
+            units.append(unit)
+    return units
+
+
+def _body_units(
+    lines: list[str], max_chars: int, *, overlong: bool = False
+) -> tuple[list[str], str]:
     """The units to pack, and the header a table's pieces must each repeat."""
     is_table = len(lines) >= 2 and all(line.startswith("|") for line in lines[:2])
     header = "\n".join(lines[:2]) if is_table else ""
     rows = lines[2:] if is_table else lines
     limit = max_chars - len(header) - 1 if header else max_chars
+    if header and overlong and any(len(row) > limit for row in rows):
+        return _labelled_rows(lines, max_chars), ""
     return [
         piece for line in rows for piece in _split_line(line, max(limit, 1))
     ], header
@@ -326,7 +383,13 @@ def _section_passages(
             lines = lines[1:]
         if not lines or lines[0] == "---" or lines[0].startswith(">"):
             continue
-        units, header = _body_units(lines, max_chars)
+        units, header = _body_units(
+            lines,
+            max_chars,
+            # Only these reach here as tables since R1; shorter paragraphs keep
+            # the passages their citations already point at.
+            overlong=len(paragraph.split()) > MAX_PARAGRAPH_WORDS,
+        )
         if header != table_header:
             flush()
             table_header = header
