@@ -1,0 +1,6 @@
+{
+  "dataset": "business_gold_v16.json",
+  "note": "Frozen heldout cases. Editing, removing or adding a heldout case must fail test_business_gold_v16_heldout_frozen; a new batch updates this manifest after review.",
+  "heldout_count": 0,
+  "cases": {}
+}
