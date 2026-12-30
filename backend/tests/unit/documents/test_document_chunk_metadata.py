@@ -1,7 +1,10 @@
+import random
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
+from app.core.text import strip_invisible_chars
 from app.utils import pdf_text
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
@@ -9,7 +12,11 @@ from app.utils.document_chunk import (
     ChunkText,
     chunk_file,
     chunk_text_for_strategy,
+    chunk_text_with_metadata,
     chunk_text_with_passages,
+    paragraph_groups,
+    split_paragraph_groups,
+    split_paragraphs,
 )
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages_text, extract_pdf_text
 from pypdf import PdfWriter
@@ -339,3 +346,187 @@ def test_extract_pdf_text_reads_last_stderr_line_and_rejects_control_chars(
     )
     with pytest.raises(PdfTextError, match="pdf_binary_control_chars"):
         extract_pdf_text(pdf_path)
+
+
+def test_overlong_single_line_splits_by_whitespace_as_original_substrings() -> None:
+    parts = [
+        f"tok-{i}" + ("  " if i % 3 == 0 else ("\t" if i % 5 == 0 else " "))
+        for i in range(1100)
+    ]
+    line = "".join(parts).strip()
+
+    chunks = chunk_text_with_metadata(line)
+
+    assert [len(chunk.content.split()) for chunk in chunks] == [512, 512, 76]
+    assert all(
+        chunk.paragraph_start == 1 and chunk.paragraph_end == 1 for chunk in chunks
+    )
+    cursor = 0
+    for chunk in chunks:
+        pos = line.find(chunk.content, cursor)
+        assert pos != -1
+        # Only whitespace separates consecutive pieces in the original line.
+        assert line[cursor:pos].strip() == ""
+        cursor = pos + len(chunk.content)
+    assert line[cursor:].strip() == ""
+    assert [word for chunk in chunks for word in chunk.content.split()] == line.split()
+
+
+def test_overlong_paragraph_packs_lines_before_splitting_long_line() -> None:
+    short_lines = [f"| 客户{i:03d} | 华东 | {100 + i} |" for i in range(40)]
+    long_line = " ".join(f"w{i}" for i in range(520))
+    tail_line = "| 合计 | 全国 | 9999 |"
+    paragraph = "\n".join([*short_lines, long_line, tail_line])
+
+    groups = paragraph_groups(paragraph)
+    assert groups == [ChunkText(paragraph, 1, 1)]
+
+    chunks = split_paragraph_groups(groups)
+    assert all(len(chunk.content.split()) <= 512 for chunk in chunks)
+    assert all(
+        chunk.paragraph_start == 1 and chunk.paragraph_end == 1 for chunk in chunks
+    )
+    # Short lines stay packed with their original newlines.
+    assert "\n".join(short_lines[:5]) in chunks[0].content
+    assert [
+        word for chunk in chunks for word in chunk.content.split()
+    ] == paragraph.split()
+
+
+def _legacy_chunk_text_with_metadata(
+    content: str, max_tokens: int = 512
+) -> list[ChunkText]:
+    paragraphs = split_paragraphs(content)
+    chunks: list[ChunkText] = []
+    buffer: list[str] = []
+    buffer_start = 0
+    token_count = 0
+
+    for paragraph_index, paragraph in enumerate(paragraphs, start=1):
+        words = paragraph.split()
+        word_count = len(words)
+
+        if word_count > max_tokens:
+            if buffer:
+                chunks.append(
+                    ChunkText("\n\n".join(buffer), buffer_start, paragraph_index - 1)
+                )
+                buffer = []
+                token_count = 0
+            for start in range(0, len(words), max_tokens):
+                chunks.append(
+                    ChunkText(
+                        " ".join(words[start : start + max_tokens]),
+                        paragraph_index,
+                        paragraph_index,
+                    )
+                )
+            continue
+
+        if token_count + word_count > max_tokens and buffer:
+            chunks.append(
+                ChunkText("\n\n".join(buffer), buffer_start, paragraph_index - 1)
+            )
+            buffer = []
+            token_count = 0
+
+        if not buffer:
+            buffer_start = paragraph_index
+        buffer.append(paragraph)
+        token_count += word_count
+
+    if buffer:
+        chunks.append(ChunkText("\n\n".join(buffer), buffer_start, len(paragraphs)))
+
+    return chunks
+
+
+def _run_legacy_and_new_pipeline(
+    content: str, document_name: str
+) -> tuple[
+    tuple[str, list[ChunkText], list[ChunkText], list[ChunkText]],
+    tuple[str, list[ChunkText], list[ChunkText], list[ChunkText]],
+]:
+    legacy_cleaned = [
+        ChunkText(cleaned, r.paragraph_start, r.paragraph_end, r.page_number)
+        for r in _legacy_chunk_text_with_metadata(content)
+        if (cleaned := strip_invisible_chars(r.content).strip())
+    ]
+    legacy_full_text = "\n\n".join(r.content for r in legacy_cleaned)
+    legacy_pages = [
+        r.page_number for r in legacy_cleaned for _ in split_paragraphs(r.content)
+    ]
+    legacy_passages = (
+        chunk_text_with_passages(
+            legacy_full_text, document_name=document_name, pages=legacy_pages
+        )
+        or legacy_cleaned
+    )
+    legacy_sliding = chunk_text_for_strategy(
+        legacy_full_text, SLIDING_WINDOW_CHUNK_STRATEGY
+    )
+
+    new_groups = [
+        ChunkText(cleaned, g.paragraph_start, g.paragraph_end, g.page_number)
+        for g in paragraph_groups(content)
+        if (cleaned := strip_invisible_chars(g.content).strip())
+    ]
+    new_full_text = "\n\n".join(g.content for g in new_groups)
+    new_pages = [g.page_number for g in new_groups for _ in split_paragraphs(g.content)]
+    new_paragraphs = split_paragraph_groups(new_groups)
+    new_passages = (
+        chunk_text_with_passages(
+            new_full_text, document_name=document_name, pages=new_pages
+        )
+        or new_paragraphs
+    )
+    new_sliding = chunk_text_for_strategy(new_full_text, SLIDING_WINDOW_CHUNK_STRATEGY)
+
+    return (
+        (legacy_full_text, legacy_cleaned, legacy_passages, legacy_sliding),
+        (new_full_text, new_paragraphs, new_passages, new_sliding),
+    )
+
+
+def test_no_overlong_paragraph_matches_legacy_full_text_and_chunks_byte_for_byte() -> (
+    None
+):
+    repo_root = Path(__file__).resolve().parents[4]
+    corpus_dir = repo_root / "data" / "business_knowledge_base"
+    corpus_files = sorted(corpus_dir.rglob("*.md"))
+    assert len(corpus_files) >= 150
+
+    for path in corpus_files:
+        text = path.read_text(encoding="utf-8-sig")
+        assert all(len(p.split()) <= 512 for p in split_paragraphs(text))
+        legacy, current = _run_legacy_and_new_pipeline(text, path.stem)
+        assert current == legacy, f"mismatch on corpus file {path.name}"
+
+    rng = random.Random(20261230)
+    tokens = [
+        "华东区",
+        "销售额",
+        "123.45",
+        "CUST-0001",
+        "\u200b",
+        "\u3164",
+        "\ufeff",
+        "\t",
+        "   ",
+        "|",
+        "# 标题",
+        "## 小节",
+    ]
+    separators = ["\n\n", "\n \n", "\n\t\n", "\r\n", "\r\n\r\n", "\n", " ", "\t"]
+
+    for case_index in range(500):
+        piece_count = rng.randint(1, 35)
+        parts: list[str] = []
+        for _ in range(piece_count):
+            parts.append(rng.choice(tokens))
+            parts.append(rng.choice(separators))
+        sample = "".join(parts)
+        if any(len(p.split()) > 512 for p in split_paragraphs(sample)):
+            continue
+        legacy, current = _run_legacy_and_new_pipeline(sample, f"rand-{case_index}")
+        assert current == legacy, f"mismatch on random case {case_index}"

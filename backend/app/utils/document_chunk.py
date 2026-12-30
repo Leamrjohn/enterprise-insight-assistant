@@ -27,21 +27,23 @@ def split_paragraphs(content: str) -> list[str]:
     return [p.strip() for p in content.split("\n\n") if p.strip()]
 
 
-def chunk_text_with_metadata(content: str, max_tokens: int = 512) -> list[ChunkText]:
-    """Split text while retaining its one-based paragraph range."""
+_NON_WHITESPACE_RE = re.compile(r"\S+")
+
+
+def paragraph_groups(content: str, max_tokens: int = 512) -> list[ChunkText]:
+    """Group paragraphs up to max_tokens words, keeping overlong paragraphs intact."""
     paragraphs = split_paragraphs(content)
-    chunks: list[ChunkText] = []
+    groups: list[ChunkText] = []
     buffer: list[str] = []
     buffer_start = 0
     token_count = 0
 
     for paragraph_index, paragraph in enumerate(paragraphs, start=1):
-        words = paragraph.split()
-        word_count = len(words)
+        word_count = len(paragraph.split())
 
         if word_count > max_tokens:
             if buffer:
-                chunks.append(
+                groups.append(
                     ChunkText(
                         "\n\n".join(buffer),
                         buffer_start,
@@ -50,18 +52,11 @@ def chunk_text_with_metadata(content: str, max_tokens: int = 512) -> list[ChunkT
                 )
                 buffer = []
                 token_count = 0
-            for start in range(0, len(words), max_tokens):
-                chunks.append(
-                    ChunkText(
-                        " ".join(words[start : start + max_tokens]),
-                        paragraph_index,
-                        paragraph_index,
-                    )
-                )
+            groups.append(ChunkText(paragraph, paragraph_index, paragraph_index))
             continue
 
         if token_count + word_count > max_tokens and buffer:
-            chunks.append(
+            groups.append(
                 ChunkText(
                     "\n\n".join(buffer),
                     buffer_start,
@@ -77,9 +72,74 @@ def chunk_text_with_metadata(content: str, max_tokens: int = 512) -> list[ChunkT
         token_count += word_count
 
     if buffer:
-        chunks.append(ChunkText("\n\n".join(buffer), buffer_start, len(paragraphs)))
+        groups.append(ChunkText("\n\n".join(buffer), buffer_start, len(paragraphs)))
 
+    return groups
+
+
+def _split_long_line_by_whitespace(line: str, max_tokens: int) -> list[str]:
+    """Cut a single overlong line at whitespace boundaries using original substrings."""
+    matches = list(_NON_WHITESPACE_RE.finditer(line))
+    return [
+        line[
+            matches[start].start() : matches[
+                min(start + max_tokens, len(matches)) - 1
+            ].end()
+        ]
+        for start in range(0, len(matches), max_tokens)
+    ]
+
+
+def _split_overlong_text(text: str, max_tokens: int) -> list[str]:
+    """Pack whole lines up to max_tokens words; split only lines that exceed it alone."""
+    pieces: list[str] = []
+    line_buffer: list[str] = []
+    word_total = 0
+
+    def flush() -> None:
+        nonlocal word_total
+        if not line_buffer:
+            return
+        joined = "\n".join(line_buffer).strip()
+        if joined:
+            pieces.append(joined)
+        line_buffer.clear()
+        word_total = 0
+
+    for line in text.split("\n"):
+        line_words = len(line.split())
+        if line_words > max_tokens:
+            flush()
+            pieces.extend(_split_long_line_by_whitespace(line, max_tokens))
+            continue
+        if word_total + line_words > max_tokens and line_buffer:
+            flush()
+        line_buffer.append(line)
+        word_total += line_words
+
+    flush()
+    return pieces
+
+
+def split_paragraph_groups(
+    groups: Sequence[ChunkText], max_tokens: int = 512
+) -> list[ChunkText]:
+    """Expand overlong paragraph groups into <= max_tokens chunks without losing newlines."""
+    chunks: list[ChunkText] = []
+    for group in groups:
+        if len(group.content.split()) <= max_tokens:
+            chunks.append(group)
+            continue
+        for piece in _split_overlong_text(group.content, max_tokens):
+            chunks.append(replace(group, content=piece))
     return chunks
+
+
+def chunk_text_with_metadata(content: str, max_tokens: int = 512) -> list[ChunkText]:
+    """Split text while retaining its one-based paragraph range."""
+    return split_paragraph_groups(
+        paragraph_groups(content, max_tokens=max_tokens), max_tokens=max_tokens
+    )
 
 
 def chunk_text(content: str, max_tokens: int = 512) -> list[str]:
@@ -342,31 +402,42 @@ def read_utf8_text_file(file_path: Path) -> str:
     return content
 
 
-def _chunk_pages(pages: list[str]) -> list[ChunkText]:
-    """Chunk page by page; paragraph numbers keep counting across pages."""
-    chunks: list[ChunkText] = []
+def _page_paragraph_groups(pages: list[str], max_tokens: int = 512) -> list[ChunkText]:
+    """Group page by page; paragraph numbers keep counting across pages."""
+    groups: list[ChunkText] = []
     for page_number, text in enumerate(pages, start=1):
-        offset = chunks[-1].paragraph_end if chunks else 0
-        chunks.extend(
+        offset = groups[-1].paragraph_end if groups else 0
+        groups.extend(
             replace(
-                chunk,
-                paragraph_start=chunk.paragraph_start + offset,
-                paragraph_end=chunk.paragraph_end + offset,
+                group,
+                paragraph_start=group.paragraph_start + offset,
+                paragraph_end=group.paragraph_end + offset,
                 page_number=page_number,
             )
-            for chunk in chunk_text_with_metadata(text)
+            for group in paragraph_groups(text, max_tokens=max_tokens)
         )
-    return chunks
+    return groups
+
+
+def _chunk_pages(pages: list[str]) -> list[ChunkText]:
+    """Chunk page by page; paragraph numbers keep counting across pages."""
+    return split_paragraph_groups(_page_paragraph_groups(pages))
+
+
+def file_paragraph_groups(file_path: Path, *, max_tokens: int = 512) -> list[ChunkText]:
+    """读取文件并按段落分组，保留超长段落原文。"""
+    if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
+        return _page_paragraph_groups(
+            extract_pdf_pages(file_path), max_tokens=max_tokens
+        )
+    return paragraph_groups(read_utf8_text_file(file_path), max_tokens=max_tokens)
 
 
 def chunk_file(
     file_path: Path, *, include_metadata: bool = False
 ) -> list[str] | list[ChunkText]:
     """读取文件并分块。"""
-    if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
-        chunks = _chunk_pages(extract_pdf_pages(file_path))
-    else:
-        chunks = chunk_text_with_metadata(read_utf8_text_file(file_path))
+    chunks = split_paragraph_groups(file_paragraph_groups(file_path))
     if not include_metadata:
         return [chunk.content for chunk in chunks]
     return chunks
