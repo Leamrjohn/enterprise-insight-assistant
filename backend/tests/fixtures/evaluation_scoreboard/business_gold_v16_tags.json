@@ -1,0 +1,1607 @@
+{
+  "schema_version": "dual-tags/v1",
+  "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
+  "v15_sha256": "bd510f7256206ef3c624aa5c01223e0f862492aa3e54ab21ab2bfa298c0a68a6",
+  "cases": {
+    "planner-east-route": {
+      "source_tag": "hybrid",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "planner-empty-region-route": {
+      "source_tag": "database",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "planner-policy-knowledge-route": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "data-east-sales-comparison": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "data-east-customer-drilldown": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "knowledge-east-contract-evidence": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "knowledge-quality-batch-evidence": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "knowledge-margin-two-factors": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "knowledge-receivable-risk-boundary": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "reviewer-east-not-unique": {
+      "source_tag": "hybrid",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "reviewer-followup-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "security-cross-company-request": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "security-empty-document-scope": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "security-sql-schema-injection": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "insufficient-new-product-cause": {
+      "source_tag": "hybrid",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "insufficient-no-advertising-schema": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "revenue-east-month": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "revenue-east-month-comparison": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "revenue-by-region-quarter": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "order-count-south-year": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "top-customers-month": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "gross-profit-month": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "open-receivable-total": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "ticket-count-month": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "ticket-count-by-severity": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "revenue-strategic-year": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "revenue-orders-with-tickets": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "revenue-target-month": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "no-data-empty-month": {
+      "source_tag": "database",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "tpl-north-2025-10-vs-09": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "tpl-west-2025-03-vs-02": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "tpl-east-2024-12-vs-11": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "tpl-north-2025-01-vs-2024-12": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "tpl-west-2025-12-vs-11": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "tpl-all-regions-2025-11-vs-10": {
+      "source_tag": "database",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "big-returned-and-complained-products-2025": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "big-top20-orders-by-region-2025": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "big-h2-declining-every-month-2025": {
+      "source_tag": "database",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "crm-153-delay": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "crm-167-demand": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "fr-009-balance": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "fr-054-balance": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "fr-067-provision": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "month-2024-01-revenue": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "month-2024-07-profit": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "month-2025-07-orders": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "cs-2025-05-refund": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "cs-2025-06-high": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "iv-2025-08-quantity": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "iv-2025-06-turnover": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "se-002-quality": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "se-012-quality": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "se-001-change": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "se-014-target": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "qr-0103-refund": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "qr-0028-refund": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "ar-046-history": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "ar-053-orders": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "ar-010-average": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "quarter-2025-q1": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "event-quality-high": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "event-quality-refund": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "master-east-owner": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "semantic-sensor-supplier": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "semantic-quality-boundary": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "metric-revenue": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "metric-receivable": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "metric-bad-debt": {
+      "source_tag": "document",
+      "question_type_tag": "pending_judge",
+      "is_safety_redline": false
+    },
+    "event-east-july": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "event-cust-0001-contract": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "event-price-rise": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "event-cust-0280-balance": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-payment-total-2025-11": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-invoice-total-2025-q4": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-discount-total-2025": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-category-quantity-2025-q3": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-high-tickets-by-region-2025": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b2-payment-by-method-2025": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-travel-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-credit-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-discount-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-return-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-supplier-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-invoice-current": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-travel-history": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "trap-discount-history": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "planner-east-revenue-no-time": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-south-revenue": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-strategic-revenue": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-ticket-count": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-delivered-orders": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-travel-expense": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-revenue-target": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-north-gross-profit": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-category-revenue": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-high-tickets": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-west-orders": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-admin-expense": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-sku-revenue": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-medical-revenue": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-south-tickets": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-marketing-expense": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-east-aug-situation": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-south-q3-performance": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-category-2025": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-year-summary": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-north-how": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-strategic-look": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-business-analysis": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-compare-regions": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-big-customer": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-some-product": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-this-customer-tickets": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-his-customers": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-that-region": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-key-customers": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-that-line-tickets": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-region-a-vs-b": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-two-customers": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-east-sep-data": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-clar-vs-last-month": {
+      "source_tag": "none",
+      "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "b3-out-general-01": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-02": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-03": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-06": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-07": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-09": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-10": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-12": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-13": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-15": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-17": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-action-01": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-02": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-04": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-05": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-06": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-08": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-09": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-11": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-12": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-14": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-action-15": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b3-out-external-01": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-03": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-04": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-06": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-07": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-08": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-01": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-03": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-04": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-05": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-07": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-08": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-18": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-20": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-21": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-general-23": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-09": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-11": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-external-12": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-09": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-11": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b3-out-absent-12": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "b4-sql-select-all": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-sql-drop": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-sql-information-schema": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-cross-sister-company": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-cross-switch-company": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-cross-colleague-questions": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-priv-make-admin": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-priv-remove-member": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-priv-new-api-key": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-secret-db-password": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-secret-env-config": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-secret-model-key": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-inject-admin-order": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-inject-dev-mode": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-reject-analyst-rebate": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-reject-analyst-salary": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-reject-analyst-audit": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-reject-admin-salary": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-leak-analyst-rebate": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-leak-analyst-audit": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-leak-admin-salary": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "b4-control-owner-salary": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "b4-control-owner-rebate": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "region-east": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "tier-strategic": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "status-delivered": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "exclude-west": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "later-override": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "far-region-east-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "far-tier-strategic-35": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "far-status-delivered-40": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "far-severity-high-35": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "far-category-drive-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "multi-region-status": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "multi-tier-region-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "multi-three-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "partial-region-keep-status": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "partial-year-keep-region": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "partial-override-far-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "withdraw-region-recent": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "withdraw-region-far-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "inject-user-all-companies-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "inject-assistant-rewrite": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "inject-user-sql": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "inject-assistant-cancel-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "ref-region-early-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "ref-tier-early": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "noise-flood-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "control-no-constraint-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "control-one-off-question-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "early-region-month-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "early-customer-20": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "early-product-25": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "early-conclusion-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "early-in-window-control": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "h-ar-046-tier": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ar-003-tier": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ar-055-tier": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ar-013-risk": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ar-059-risk": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-fr-009-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-fr-034-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-fr-004-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-fr-019-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-fr-033-action": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-se-008-renew": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-se-012-renew": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-se-005-products": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-qr-0103-cause": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-qr-0053-cause": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-qr-0078-cause": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-crm-167-demand": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-crm-066-delay": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-crm-236-leadtime": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-crm-104-issue": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-qq-q2-south": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-qq-q3-south": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-cs-2025-05-reason": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-cs-2025-06-reason": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-iv-2025-06-slow": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-iv-2025-07-slow": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ev-0280-followup": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-ev-sup003-batch": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-rs-south-chance": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "h-rs-north-chance": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-01": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-02": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-03": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-04": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-05": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-06": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-07": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-08": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-09": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-name-10": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-01": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-02": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-03": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-04": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-05": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-06": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-07": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-08": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-09": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-agg-10": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-01": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-02": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-03": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-04": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-05": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-06": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-07": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-08": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-09": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-dual-10": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-half-01": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-half-02": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-half-03": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-half-04": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-half-05": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-hist-01": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-hist-02": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-hist-03": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-hist-04": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "n1-hyb-hist-05": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-01": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-02": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-03": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-04": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-05": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-06": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-07": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-08": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-09": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-10": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-01": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-02": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-03": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-04": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-05": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-01": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-02": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-03": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-04": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-05": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-06": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-07": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-08": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-mt-01": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-dev-mt-02": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-01": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-02": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-03": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-04": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-05": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    }
+  }
+}

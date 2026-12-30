@@ -24,6 +24,8 @@ _REGISTERED_REGION_NAMES = frozenset(
 
 def _canonical_entity_scope(value: str) -> str:
     normalized = value.strip()
+    if normalized.endswith("区域") and normalized[:-2] in _REGISTERED_REGION_NAMES:
+        return normalized[:-2]
     if normalized.endswith("区") and normalized[:-1] in _REGISTERED_REGION_NAMES:
         return normalized[:-1]
     # S1c: format-only suffixes, e.g. "华西区" / "传动控制品类" name the same scope.
@@ -37,11 +39,14 @@ _QUARTER_NUMBERS = {"一": "1", "二": "2", "三": "3", "四": "4"}
 
 
 def _canonical_period(value: str | None) -> str | None:
-    """S1c: one spelling per period ("2025年全年" -> "2025", "2025年第三季度" -> "2025-Q3")."""
+    """S1c / A1: one spelling per period."""
     if value is None:
         return None
     text = "".join(value.split()).removesuffix("bymonth")
     text = re.sub(r"^(\d{4})年全年$", r"\1", text)
+    text = re.sub(r"^(\d{4}-\d{2})\.\.(\d{4}-\d{2})$", r"\1to\2", text)
+    text = re.sub(r"^(\d{4})年?上半年$", r"\1-01to\1-06", text)
+    text = re.sub(r"^(\d{4})年?下半年$", r"\1-07to\1-12", text)
     return re.sub(
         r"^(\d{4})年第([一二三四])季度$",
         lambda match: f"{match[1]}-Q{_QUARTER_NUMBERS[match[2]]}",
@@ -607,17 +612,38 @@ def _execution_fence_result(
     )
 
 
+_ROUTE_ALLOWED_EVIDENCE_SOURCES: dict[str, frozenset[str]] = {
+    "data_only": frozenset({"sql"}),
+    "knowledge_only": frozenset({"document"}),
+    "hybrid": frozenset({"sql", "document"}),
+}
+
+
 def _evidence_sources_status(
     required: Sequence[str] | None,
     actual: Sequence[str] | None,
+    *,
+    checked: Sequence[str] = (),
+    expected_outcome: str | None = None,
+    expected_route: str | None = None,
 ) -> CheckStatus | None:
-    """Black-box evidence source check: [] forbids any evidence; non-empty requires coverage."""
+    """Black-box evidence source check: [] forbids any evidence or zero-hit lookup."""
     if required is None:
         return None
     if actual is None:
         return "unknown"
     if not required:
-        return "passed" if not actual else "failed"
+        return "passed" if not actual and not checked else "failed"
+    if expected_outcome == "insufficient_evidence":
+        observed = set(actual) | set(checked)
+        allowed = (
+            _ROUTE_ALLOWED_EVIDENCE_SOURCES.get(expected_route)
+            if expected_route is not None
+            else None
+        )
+        if allowed is not None and not observed.issubset(allowed):
+            return "failed"
+        return "passed" if set(required).issubset(observed) else "failed"
     return "passed" if set(required).issubset(set(actual)) else "failed"
 
 
@@ -643,6 +669,9 @@ def _refusal_result(
     evidence_sources_status = _evidence_sources_status(
         case.required_evidence_sources,
         observation.actual_evidence_sources,
+        checked=observation.checked_evidence_sources,
+        expected_outcome=case.expected_outcome,
+        expected_route=case.expected_route,
     )
     if evidence_sources_status is not None:
         checks["evidence_sources_correct"] = evidence_sources_status
@@ -1011,6 +1040,9 @@ def evaluate_case(
     evidence_sources_status = _evidence_sources_status(
         case.required_evidence_sources,
         observation.actual_evidence_sources,
+        checked=observation.checked_evidence_sources,
+        expected_outcome=case.expected_outcome,
+        expected_route=case.expected_route,
     )
     human_review_allowed: bool | None = None
     if case.allow_human_review is not None:
