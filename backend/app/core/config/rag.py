@@ -16,7 +16,7 @@ class RagConfig(ConfigDomain):
     ] = "passage_jieba_rrf_rerank_v1"
     rag_retrieval_top_k: int = 10
     rag_retrieval_min_score: float = 0.1
-    rag_rerank_top_k: int = 3
+    rag_rerank_top_k: int = 6
     rag_rerank_min_score: float = 0.5
     # Reciprocal rank fusion constant; a larger value flattens rank differences.
     rag_rrf_k: int = 60
