@@ -668,7 +668,9 @@ def test_entity_and_semantic_review_prompts_byte_identical(monkeypatch):
     assert _sha(seen_repair[0]) == EXPECTED_REVIEW["parse_with_repair_sys"]
 
 
-def test_runtime_prompt_override_propagates_to_builders(monkeypatch, tmp_path):
+def _write_override_manifest(
+    tmp_path, prompt_id: str, old_text: str, *, variables: list[str] | None = None
+) -> PromptRegistry:
     manifest = json.loads((PROMPTS_DIR / "manifest.json").read_text(encoding="utf-8"))
     for item in manifest.values():
         src = PROMPTS_DIR / item["file"]
@@ -676,21 +678,73 @@ def test_runtime_prompt_override_propagates_to_builders(monkeypatch, tmp_path):
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
 
-    old_file = "sql/purpose_rule.v0_9_0.md"
-    old_text = "旧版 purpose 规则。"
-    (tmp_path / old_file).write_text(old_text + "\n", encoding="utf-8")
-    manifest["sql.purpose_rule"]["versions"] = {
+    old_file = f"{prompt_id.replace('.', '/')}.v0_9_0.md"
+    old_path = tmp_path / old_file
+    old_path.parent.mkdir(parents=True, exist_ok=True)
+    old_path.write_text(old_text + "\n", encoding="utf-8")
+    manifest[prompt_id]["versions"] = {
         "0.9.0": {
             "file": old_file,
-            "variables": [],
+            "variables": list(variables)
+            if variables is not None
+            else manifest[prompt_id]["variables"],
             "sha256": _sha(old_text),
         }
     }
     (tmp_path / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
     )
+    return PromptRegistry.load(tmp_path, overrides={prompt_id: "0.9.0"})
 
-    overridden = PromptRegistry.load(tmp_path, overrides={"sql.purpose_rule": "0.9.0"})
+
+ADDED_PROMPT_IDS = (
+    "sql.alias_rule",
+    "sql.column_name_rule",
+    "sql.purpose_rule",
+    "sql.no_write_rule",
+    "sql.metric_ref_rule",
+    "sql.multi_metric_rule",
+    "sql.join_rule",
+    "sql.numeric_assertion_registered_prefix",
+    "sql.numeric_assertion_rule",
+    "sql.date_rule",
+    "sql.unregistered_rule",
+    "sql.generation_default_system",
+    "sql.generation_snapshot_system",
+    "data.tool_system",
+    "analysis.action_loop_system",
+    "analysis.action_loop_data_section",
+    "analysis.action_loop_no_data_section",
+    "analysis.action_loop_no_documents_section",
+    "analysis.action_loop_document_period_section",
+    "analysis.planner_entity_instruction",
+    "analysis.planner_entity_exact_rule",
+    "analysis.planner_entity_short_rule",
+    "analysis.planner_entity_ambiguous_rule",
+    "planner.tool_loop_note",
+    "planner.unclear_part_note",
+    "planner.period_format",
+    "planner.relative_period_rule",
+    "planner.no_period_rule",
+    "knowledge.confirmed_facts_rule",
+    "review.other_tables_note",
+    "review.sql_unregistered_metric_note",
+    "review.plan_history_note",
+    "review.plan_today_note",
+    "review.plan_unclear_note",
+    "review.plan_document_note",
+    "review.evidence_qualification_ref_rule",
+    "review.evidence_qualification_text_rule",
+    "review.json_repair_suffix",
+    "evaluation.semantic_judge",
+)
+
+
+def test_runtime_prompt_override_propagates_to_builders(monkeypatch, tmp_path):
+    old_text = "旧版 purpose 规则。"
+    overridden = _write_override_manifest(
+        tmp_path / "purpose", "sql.purpose_rule", old_text
+    )
     monkeypatch.setattr(
         "app.modules.analysis.data.sql_generation.get_prompt_registry",
         lambda: overridden,
@@ -709,4 +763,49 @@ def test_runtime_prompt_override_propagates_to_builders(monkeypatch, tmp_path):
     assert old_text in _build_system_prompt(
         catalog=PLAIN_CATALOG, seeded_tables=set(), has_documents=False
     )
+
+    for prompt_id in (
+        "planner.period_format",
+        "planner.relative_period_rule",
+        "planner.no_period_rule",
+    ):
+        marker = f"覆盖测试_{prompt_id}。"
+        period_override = _write_override_manifest(
+            tmp_path / prompt_id.replace(".", "_"), prompt_id, marker
+        )
+        monkeypatch.setattr(
+            "app.modules.analysis.planner.planning.get_prompt_registry",
+            lambda reg=period_override: reg,
+        )
+        monkeypatch.setattr(
+            "app.modules.analysis.action_loop.get_prompt_registry",
+            lambda reg=period_override: reg,
+        )
+        assert marker in planning._period_note({"business_today": "2026-12-24"})
+        assert marker in _build_system_prompt(
+            catalog=PLAIN_CATALOG,
+            seeded_tables=set(),
+            has_documents=True,
+            today=date(2026, 12, 24),
+        )
     get_prompt_registry.cache_clear()
+
+
+@pytest.mark.parametrize("prompt_id", ADDED_PROMPT_IDS)
+def test_all_added_prompts_accept_runtime_override(prompt_id, tmp_path):
+    manifest = json.loads((PROMPTS_DIR / "manifest.json").read_text(encoding="utf-8"))
+    variables = manifest[prompt_id]["variables"]
+    placeholder_parts = " ".join(f"${{{name}}}" for name in variables)
+    marker = f"OVERRIDE_MARKER_{prompt_id}"
+    old_text = f"{marker} {placeholder_parts}".strip()
+
+    default_registry = PromptRegistry.load(PROMPTS_DIR)
+    overridden = _write_override_manifest(
+        tmp_path, prompt_id, old_text, variables=variables
+    )
+    assert overridden.prompt_set_version != default_registry.prompt_set_version
+    kwargs = {name: f"VAL_{name}" for name in variables}
+    rendered = overridden.render(prompt_id, **kwargs)
+    assert marker in rendered
+    for value in kwargs.values():
+        assert value in rendered

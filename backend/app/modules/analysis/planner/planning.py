@@ -21,11 +21,6 @@ from app.modules.analysis.data.query_contract import (
     ClarificationSlot,
     ClarificationSpec,
 )
-from app.modules.analysis.planner.period import (
-    NO_PERIOD_RULE,
-    PERIOD_FORMAT,
-    RELATIVE_PERIOD_RULE,
-)
 from app.modules.analysis.planner.planner_decision import (
     PartialDecision,
     PlannerDecision,
@@ -185,14 +180,15 @@ def _period_note(conversation_context: dict | None) -> str:
     """Only with PLAN_PERIOD_ENABLED (W3-5), so every other prompt stays as it was."""
     if not (conversation_context or {}).get("business_today"):
         return ""
+    registry = get_prompt_registry()
     return (
         "\nconversation_context.business_today 是系统给出的今天（北京时间）。"
         "action=analyze 时，evaluation_scope.period 同时决定查哪段数据和用哪个时期"
-        f"有效的文档，{PERIOD_FORMAT}"
+        f"有效的文档，{registry.text('planner.period_format')}"
         "period 只写要分析的经营数据的期间，数据之外另提到的制度年份不要写进去；"
         "只问文档规定、不查数据时，才写所问规定的时期。"
-        f"{RELATIVE_PERIOD_RULE}换算后的期间也写进 resolved_question。"
-        f"{NO_PERIOD_RULE}"
+        f"{registry.text('planner.relative_period_rule')}换算后的期间也写进 resolved_question。"
+        f"{registry.text('planner.no_period_rule')}"
         "这里只规定 period 怎么填，是否需要追问时间仍按前面的规则。"
     )
 

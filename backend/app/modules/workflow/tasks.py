@@ -164,15 +164,18 @@ register_platform_writes()
 
 logger = logging.getLogger(__name__)
 
+# Validate prompt registry at import time because Celery's Signal.send swallows
+# exceptions raised by worker_init receivers.
+get_prompt_registry()
+
 
 @worker_init.connect
 def _record_worker_prompt_identity(**_kwargs: Any) -> None:
-    """Validate prompts at worker boot and record active prompt_set_version."""
-    registry = get_prompt_registry()
+    """Record active prompt_set_version once the worker initializes."""
     write_runtime_identity(
         "worker",
         {
-            "prompt_set_version": registry.prompt_set_version,
+            "prompt_set_version": get_prompt_registry().prompt_set_version,
             "pid": os.getpid(),
         },
     )
