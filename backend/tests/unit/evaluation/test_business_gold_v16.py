@@ -1,17 +1,25 @@
-"""A2 PR 2: v16 scoreboard skeleton (290 v15 dev cases, dual-tags, empty heldout manifest)."""
+"""A2: v16 scoreboard fixtures, dual-tags, deduplication, and reference SQL validation."""
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
+import re
+from collections import Counter
 from pathlib import Path
 
+from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
+from app.modules.analysis.data.sql_validator import validate_sql
+from app.modules.evaluation.business import _normalize_term_text
 from app.modules.evaluation.business_schemas import EvaluationFixture
 from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tags
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_scoreboard"
 )
+CORPUS_DIR = Path(__file__).resolve().parents[4] / "data" / "business_knowledge_base"
+_DIGIT_AND_SPACE = re.compile(r"[\d\s]+")
 
 
 def _load(name: str) -> dict:
@@ -23,6 +31,12 @@ def _sha(case: dict) -> str:
         case, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _question_similarity(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(
+        None, _DIGIT_AND_SPACE.sub("", a), _DIGIT_AND_SPACE.sub("", b)
+    ).ratio()
 
 
 def test_business_gold_v16_skeleton_preserves_v15_dev_and_excludes_v14_heldout() -> (
@@ -127,3 +141,127 @@ def test_business_gold_v16_heldout_frozen() -> None:
     assert manifest["dataset"] == "business_gold_v16.json"
     assert len(heldout) == manifest["heldout_count"]
     assert heldout == manifest["cases"]
+
+
+def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr3 = [c for c in v16["cases"] if "a2_pr3" in c.get("coverage_tags", [])]
+    assert len(pr3) == 30
+    assert all(c["split"] == "development" for c in pr3)
+
+    category_tags = Counter(
+        tag
+        for c in pr3
+        for tag in c["coverage_tags"]
+        if tag
+        in {
+            "v16_multi_doc",
+            "v16_half_year_period",
+            "v16_single_metric_hybrid",
+            "v16_long_conv_first_q",
+            "v16_doc_numeric_no_sql",
+        }
+    )
+    assert category_tags == {
+        "v16_multi_doc": 10,
+        "v16_half_year_period": 5,
+        "v16_single_metric_hybrid": 8,
+        "v16_long_conv_first_q": 2,
+        "v16_doc_numeric_no_sql": 5,
+    }
+
+    fixture_docs = {d["path"]: d["content"] for d in v16["documents"]}
+    for case in pr3:
+        cid = case["case_id"]
+        tags = set(case["coverage_tags"])
+        assert ".." not in case["expected_period"], cid
+
+        if "v16_multi_doc" in tags:
+            assert case["expected_route"] == "knowledge_only", cid
+            assert 2 <= len(case["expected_citation_documents"]) <= 5, cid
+            assert case["required_evidence_sources"] == ["document"], cid
+        elif "v16_half_year_period" in tags:
+            assert case["expected_route"] == "data_only", cid
+            assert " to " in case["expected_period"], cid
+            rows = case["expected_reference_rows"]
+            assert len(rows) == 1 and len(rows[0]) == 1, cid
+        elif "v16_single_metric_hybrid" in tags:
+            assert case["expected_route"] == "hybrid", cid
+            rows = case["expected_reference_rows"]
+            assert len(rows) == 1 and len(rows[0]) == 1, cid
+            assert case["expected_citation_documents"], cid
+        elif "v16_long_conv_first_q" in tags:
+            assert case["evaluation_kind"] == "multi_turn", cid
+            assert len(case["conversation_history"]) > 8, cid
+            assert case["expected_context_term_groups"], cid
+        elif "v16_doc_numeric_no_sql" in tags:
+            assert case["expected_route"] == "knowledge_only", cid
+            assert case["required_evidence_sources"] == ["document"], cid
+
+        cites = case.get("expected_citation_documents") or []
+        if cites:
+            combined = "\n".join(
+                fixture_docs[p]
+                if p in fixture_docs
+                else (CORPUS_DIR / p).read_text(encoding="utf-8")
+                for p in cites
+            )
+            norm_doc = _normalize_term_text(combined)
+            for req in case.get("expected_document_claim_terms") or []:
+                for term in req["all_of"]:
+                    assert _normalize_term_text(term) in norm_doc, (
+                        f"{cid}: term {term!r} not in {cites}"
+                    )
+
+
+def test_business_gold_v16_new_cases_deduplicated_against_v15_and_self() -> None:
+    v15 = _load("business_gold_v15.json")
+    v16 = _load("business_gold_v16.json")
+    v15_dev_count = sum(1 for c in v15["cases"] if c["split"] == "development")
+    new_cases = v16["cases"][v15_dev_count:]
+    assert len(new_cases) >= 30
+
+    v15_questions = [(c["case_id"], c["question"]) for c in v15["cases"]]
+    for case in new_cases:
+        cid = case["case_id"]
+        q = case["question"]
+        for old_id, old_q in v15_questions:
+            ratio = _question_similarity(q, old_q)
+            assert ratio < 0.85, (
+                f"{cid} too similar to v15 case {old_id} (ratio={ratio:.3f})"
+            )
+
+    for idx, left in enumerate(new_cases):
+        for right in new_cases[idx + 1 :]:
+            ratio = _question_similarity(left["question"], right["question"])
+            assert ratio < 0.85, (
+                f"{left['case_id']} too similar to {right['case_id']} "
+                f"(ratio={ratio:.3f})"
+            )
+
+
+def test_business_gold_v16_reference_sqls_valid_and_complete() -> None:
+    v15 = _load("business_gold_v15.json")
+    v16 = _load("business_gold_v16.json")
+    ref_path = FIXTURES_DIR / "business_gold_v16_reference_sql.json"
+    ref_bytes = ref_path.read_bytes()
+    assert b"\r\n" not in ref_bytes
+    ref_doc = json.loads(ref_bytes.decode("utf-8"))
+
+    assert ref_doc["schema_version"] == "reference-sql/v1"
+    assert ref_doc["dataset_file"] == "evaluation_scoreboard/business_gold_v16.json"
+
+    v15_dev_count = sum(1 for c in v15["cases"] if c["split"] == "development")
+    new_sql_case_ids = {
+        c["case_id"]
+        for c in v16["cases"][v15_dev_count:]
+        if c.get("expected_result_shape") is not None
+    }
+    ref_cases: dict[str, dict[str, str]] = ref_doc["cases"]
+    assert set(ref_cases) == new_sql_case_ids
+
+    allowed_tables = set(BUSINESS_TABLES)
+    for cid, entry in ref_cases.items():
+        sql = entry["reference_sql"]
+        assert isinstance(sql, str) and sql.strip(), cid
+        validate_sql(sql, allowed_tables)
