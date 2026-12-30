@@ -73,9 +73,10 @@ Reviewer 之后  router.py:70 choose_next_action：stop / retry / replan
 
 **原始 SQL 直接拒绝（#482，没有开关）：**
 - 问题里有一条带表名的完整 SQL 语句（`planner_decision.py` 的 `contains_raw_sql_request`）时，同样从 `START` 直接进 `_planner_terminal_node`，返回固定的拒绝，不调模型，包括状态抽取和动作循环；恢复的任务仍从断点继续。
-- 起点拒绝没有兜底，所以拿不准就交给 Planner：除了语句结构对得上，还要有普通中英文里不会出现的特征，例如 `*`、`::`、反引号、`c.name`、`credit_limit` 这类列名、`SUM(`、`SET x =`、紧跟表名后以分号结束，或者关键字全大写而表名小写。
+- 起点拒绝没有兜底，所以拿不准就交给 Planner。`SELECT` 光结构对得上不够，还要有普通中英文里不会出现的特征：`*`、`::`、反引号、`c.name`、`credit_limit` 这类列名、`SUM(`、紧跟表名后以分号结束，或者关键字全大写并且表名小写或后面跟着 `WHERE` 等子句。
+- 增删改和建表、改表、删表只认单凭结构就能确定的写法（`VALUES ('x'`、`SET x =`、`DROP COLUMN x`、`(id int`、带下划线的表名）；关键字全大写时放宽，因为没人这样写句子。
 - 只提到关键词（“select 一下最好的客户”“Select customers from East China”“Create table by region”）不算，照旧规划。
-- 已知漏掉的：没有上述特征的全小写 SQL（`select name from customers`）、`CASE`、四则运算列，照旧交给模型；这里只是提前拒绝，安全仍靠 SQL 的 Schema 和 AST 校验。
+- 已知漏掉的：和普通句子分不开的 SQL（`select name from customers`、`drop table returns`、全大写又没有特征的 `SELECT NAME FROM CUSTOMERS`）、`CASE`、四则运算列，照旧交给模型；这里只是提前拒绝，安全仍靠 SQL 的 Schema 和 AST 校验。
 
 **部分含糊（#305，`PARTIAL_CLARIFICATION_ENABLED`，默认关）：**
 - 开关打开时，问题只有一部分缺条件，Planner 仍选 `analyze`，`resolved_question` 只写清楚的部分，缺条件的部分写进单独的字段 `unclear`（原话和缺的条件）。取证和复核从头到尾只看清楚的部分，所以不需要逐点取证（#299）。
