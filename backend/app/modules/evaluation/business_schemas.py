@@ -447,6 +447,7 @@ class EvaluationObservation(BaseModel):
     source: ObservationSource = "persisted_task"
     actual_route: str | None = None
     actual_evidence_sources: list[EvidenceSource] | None = None
+    checked_evidence_sources: list[EvidenceSource] = Field(default_factory=list)
     actual_output_mode: OutputMode | None = None
     entered_awaiting_review: bool = False
     # Privacy-safe control-flow diagnostics retained after disposable-task cleanup.
