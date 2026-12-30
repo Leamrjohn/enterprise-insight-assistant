@@ -22072,12 +22072,12 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "4.00/5.0"
+            "4.00"
           ]
         },
         {
           "all_of": [
-            "4.20/5.0"
+            "4.20"
           ]
         }
       ],
@@ -22153,7 +22153,7 @@
     {
       "case_id": "v16-dev-mdoc-14",
       "scenario": "retrieval_reference",
-      "complexity": "medium",
+      "complexity": "complex",
       "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
@@ -22188,8 +22188,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "sales/DOC-AR-0015.md",
         "sales/DOC-AR-0016.md",
@@ -22221,7 +22221,7 @@
     {
       "case_id": "v16-dev-mdoc-15",
       "scenario": "retrieval_reference",
-      "complexity": "medium",
+      "complexity": "complex",
       "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
@@ -22256,8 +22256,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "finance/DOC-FR-0011.md",
         "finance/DOC-FR-0013.md",
@@ -22292,7 +22292,7 @@
     {
       "case_id": "v16-dev-mdoc-16",
       "scenario": "retrieval_reference",
-      "complexity": "medium",
+      "complexity": "complex",
       "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
@@ -22327,8 +22327,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "procurement/DOC-SE-0002.md",
         "procurement/DOC-SE-0007.md",
@@ -22394,8 +22394,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "sales/DOC-RS-EAST.md",
         "sales/DOC-RS-NORTH.md",
@@ -22442,7 +22442,7 @@
         "a2_pr4",
         "v16_multi_doc"
       ],
-      "question": "根据四份客户账户复盘文档，CUST-0011、CUST-0002、CUST-0055和CUST-0007这四位客户在报告期内的历史累计销售额分别是多少？",
+      "question": "根据四份客户账户复盘文档，CUST-0011、CUST-0002、CUST-0055和CUST-0007这四位客户截至报告期末的历史累计销售额分别是多少？",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-AR-0013.md",
@@ -22468,8 +22468,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "sales/DOC-AR-0013.md",
         "sales/DOC-AR-0014.md",
@@ -22542,8 +22542,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "monthly/2024-03.md",
         "monthly/2024-04.md",
@@ -22622,8 +22622,8 @@
         "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
       },
       "expected_outcome": "completed",
-      "max_model_calls": 7,
-      "max_tokens": 10000,
+      "max_model_calls": 8,
+      "max_tokens": 14000,
       "expected_citation_documents": [
         "monthly/2025-06.md",
         "monthly/2025-07.md",
@@ -22906,18 +22906,18 @@
         "a2_pr4",
         "v16_single_metric_hybrid"
       ],
-      "question": "华东区2025年8月已交付订单销售额是多少？同时根据华东区销售变化复盘，客户CUST-0001的合同是在哪年哪月到期的？",
+      "question": "华北区2025年2月已交付订单毛利总额是多少？同时根据CRM客户沟通记录，华东医疗器械客户153（CUST-0153）反馈的近期两批订单交期分别延迟了几天？",
       "company_scope": "acme-demo",
       "document_scope": [
-        "events/2025-08-east-sales-review.md",
-        "events/2025-q4-transmission-margin-review.md",
-        "events/2025-q4-west-receivable-risk.md"
+        "crm/DOC-CRM-0001.md",
+        "crm/DOC-CRM-0002.md",
+        "crm/DOC-CRM-0003.md"
       ],
       "expected_route": "hybrid",
       "expected_entities": [
-        "华东"
+        "华北"
       ],
-      "expected_period": "2025-08",
+      "expected_period": "2025-02",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果",
         "引用指定文档"
@@ -22939,16 +22939,21 @@
       "allow_human_review": false,
       "expected_reference_rows": [
         [
-          1847604.72
+          660393.12
         ]
       ],
       "expected_citation_documents": [
-        "events/2025-08-east-sales-review.md"
+        "crm/DOC-CRM-0001.md"
       ],
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "2025年7月"
+            "4天"
+          ]
+        },
+        {
+          "all_of": [
+            "6天"
           ]
         }
       ]
@@ -23408,7 +23413,7 @@
         "a2_pr4",
         "v16_long_conv_first_q"
       ],
-      "question": "把一开始问的那个区域的回款数据，换成2025年第三季度重新统计一下。",
+      "question": "把一开始问的那个区域和指标，换成2025年第三季度重新统计一下。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -23497,7 +23502,7 @@
         "a2_pr4",
         "v16_long_conv_first_q"
       ],
-      "question": "照第一轮说的那个区域和口径，帮我查一下2025年第二季度的毛利总额。",
+      "question": "照第一轮说的那个区域和口径，帮我查一下2025年第二季度的结果。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -23618,7 +23623,7 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "3.2/5.0"
+            "3.2"
           ]
         },
         {

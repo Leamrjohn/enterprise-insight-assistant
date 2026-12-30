@@ -58,7 +58,7 @@
       "reference_sql": "SELECT SUM(inv.invoice_amount) FROM invoices inv JOIN sales_orders o ON o.id = inv.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND inv.invoice_date >= '2025-08-01' AND inv.invoice_date < '2025-11-01'"
     },
     "v16-dev-hyb-09": {
-      "reference_sql": "SELECT SUM(o.total_amount) FROM sales_orders o JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'EAST' AND o.status = 'delivered' AND o.order_date >= '2025-08-01' AND o.order_date < '2025-09-01'"
+      "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN customers c ON c.id = o.customer_id WHERE c.region_code = 'NORTH' AND o.status = 'delivered' AND o.order_date >= '2025-02-01' AND o.order_date < '2025-03-01'"
     },
     "v16-dev-hyb-10": {
       "reference_sql": "SELECT SUM(i.line_amount - i.unit_cost * i.quantity) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id WHERE o.status = 'delivered' AND o.order_date >= '2025-06-01' AND o.order_date < '2025-07-01'"

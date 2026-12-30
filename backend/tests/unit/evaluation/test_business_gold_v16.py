@@ -176,6 +176,9 @@ def _assert_new_dev_case_contracts(
             assert case["expected_route"] == "knowledge_only", cid
             assert 2 <= len(case["expected_citation_documents"]) <= 5, cid
             assert case["required_evidence_sources"] == ["document"], cid
+            if len(case["expected_citation_documents"]) >= 3:
+                assert case["max_tokens"] == 14000, cid
+                assert case["max_model_calls"] == 8, cid
         elif "v16_half_year_period" in tags:
             assert case["expected_route"] == "data_only", cid
             assert " to " in case["expected_period"], cid
