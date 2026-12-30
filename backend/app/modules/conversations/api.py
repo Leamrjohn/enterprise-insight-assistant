@@ -38,6 +38,7 @@ from app.modules.conversations.service import (
 )
 from app.modules.organizations.access import (
     CurrentCompanyContext,
+    enforce_analysis_rate_limit,
     get_current_company_context,
     require_analysis_permission,
 )
@@ -326,6 +327,7 @@ def extend_task_budget_endpoint(
 
     A later call may still be refused when others spend the month's rest first.
     """
+    enforce_analysis_rate_limit(context)
     try:
         resumed = resume_waiting_task_service(
             db,
@@ -405,6 +407,7 @@ def retry_conversation_task_endpoint(
     context: CurrentCompanyContext = Depends(require_analysis_permission),
     db: Session = Depends(get_db),
 ):
+    enforce_analysis_rate_limit(context)
     try:
         bundle = retry_conversation_task_service(
             db,
@@ -525,6 +528,7 @@ def create_conversation_message_endpoint(
     context: CurrentCompanyContext = Depends(require_analysis_permission),
     db: Session = Depends(get_db),
 ) -> ConversationMessageAccepted | JSONResponse:
+    enforce_analysis_rate_limit(context)
     try:
         bundle = create_conversation_task_service(
             db,

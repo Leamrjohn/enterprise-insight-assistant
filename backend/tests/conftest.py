@@ -37,12 +37,14 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limits() -> Generator[None, None, None]:
-    """Failed logins from earlier tests (one shared client host) must not add up to a 429."""
-    from app.core import middleware
+    """Inject a fresh in-memory backend per test so shared hosts never leak 429s."""
+    from app.core.rate_limit import InMemoryRateLimitBackend, set_rate_limit_backend
 
-    middleware._rate_limit_store.clear()
-    middleware._login_failure_store.clear()
-    yield
+    previous = set_rate_limit_backend(InMemoryRateLimitBackend())
+    try:
+        yield
+    finally:
+        set_rate_limit_backend(previous)
 
 
 @pytest.fixture(scope="session")
