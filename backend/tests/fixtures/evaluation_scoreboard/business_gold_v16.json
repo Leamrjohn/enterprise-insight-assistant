@@ -23891,12 +23891,12 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2025年第二季度，战略级客户一共下了多少笔已交付订单？",
+      "question": "2025年第二季度，战略客户一共下了多少笔已交付订单？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "全公司"
+        "战略客户"
       ],
       "expected_period": "2025-Q2",
       "expected_query_requirements": [
@@ -23917,8 +23917,7 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "inapplicable_hard_gates": {
-        "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "citation_scope_correct": "纯数据题不引用文档"
       },
       "expected_reference_rows": [
         [
@@ -23964,7 +23963,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
       },
       "expected_reference_rows": [
         [
@@ -23983,12 +23982,13 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "华北区重点客户（key级）2025年第三季度的已交付订单金额有多少？",
+      "question": "华北区重点客户2025年第三季度的已交付订单金额有多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "华北"
+        "华北",
+        "重点客户"
       ],
       "expected_period": "2025-Q3",
       "expected_query_requirements": [
@@ -25058,7 +25058,7 @@
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "全公司"
+        "战略客户"
       ],
       "expected_period": "2025-01 to 2025-06",
       "expected_query_requirements": [
@@ -25079,8 +25079,7 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "inapplicable_hard_gates": {
-        "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "citation_scope_correct": "纯数据题不引用文档"
       },
       "expected_reference_rows": [
         [
@@ -25171,7 +25170,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
       },
       "expected_reference_rows": [
         [
@@ -25217,7 +25216,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
       },
       "expected_reference_rows": [
         [
@@ -25263,7 +25262,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
       },
       "expected_reference_rows": [
         [
@@ -25396,14 +25395,14 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2024年两种回款方式各发生了多少笔回款？",
+      "question": "到期日落在2025年第四季度的发票，票面金额合计是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2024",
+      "expected_period": "2025-Q4",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -25427,12 +25426,7 @@
       },
       "expected_reference_rows": [
         [
-          "bank_acceptance",
-          784
-        ],
-        [
-          "bank_transfer",
-          747
+          28194566.1
         ]
       ]
     },
@@ -25447,14 +25441,14 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2025年第二季度新增的售后工单里，高严重度的有多少件？",
+      "question": "产品目录里，目录价高于5000元的产品一共有多少个？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025-Q2",
+      "expected_period": "not_specified",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -25478,7 +25472,7 @@
       },
       "expected_reference_rows": [
         [
-          36
+          30
         ]
       ]
     },
@@ -25493,14 +25487,14 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2025年高严重度售后工单平均几天解决？",
+      "question": "2024年第二季度，平均每一笔回款到账多少钱？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024-Q2",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -25524,7 +25518,7 @@
       },
       "expected_reference_rows": [
         [
-          7.56
+          60296.8
         ]
       ]
     },
@@ -25539,14 +25533,14 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2025年新增的售后工单按产品品类分，各有多少件？",
+      "question": "2024年11月，各产品品类分别有多少种不同的产品出现在已交付订单里？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024-11",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -25570,8 +25564,24 @@
       },
       "expected_reference_rows": [
         [
+          "传动控制",
+          24
+        ],
+        [
+          "安全防护",
+          22
+        ],
+        [
+          "工业自动化",
+          23
+        ],
+        [
+          "检测仪表",
+          23
+        ],
+        [
           "流体系统",
-          48
+          24
         ]
       ]
     },
@@ -25631,14 +25641,14 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "2025年提交售后工单最多的客户是哪家，有多少件？",
+      "question": "2024年累计回款最多的是哪一家客户，一共回了多少钱？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
         "全公司"
       ],
-      "expected_period": "2025",
+      "expected_period": "2024",
       "expected_query_requirements": [
         "按参考 SQL 口径返回结果"
       ],
@@ -25662,8 +25672,8 @@
       },
       "expected_reference_rows": [
         [
-          "华东精密制造有限公司",
-          20
+          "西部物流自动化客户004",
+          1778008.84
         ]
       ]
     },
@@ -25729,7 +25739,7 @@
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "全公司"
+        "战略客户"
       ],
       "expected_period": "2025-Q3 compared_to 2025-Q2",
       "expected_query_requirements": [
@@ -25750,8 +25760,7 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "inapplicable_hard_gates": {
-        "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "citation_scope_correct": "纯数据题不引用文档"
       },
       "expected_reference_rows": [
         [
@@ -25953,7 +25962,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
       },
       "expected_reference_rows": [
         [
@@ -26043,7 +26052,7 @@
       "max_tokens": 16000,
       "expected_result_shape": "rows",
       "reference_rows_ordered": true,
-      "reference_compare_text": false,
+      "reference_compare_text": true,
       "required_evidence_sources": [
         "sql"
       ],

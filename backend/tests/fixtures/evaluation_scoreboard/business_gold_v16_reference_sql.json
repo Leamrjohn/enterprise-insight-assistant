@@ -172,22 +172,22 @@
       "reference_sql": "SELECT c.region_code, SUM(v.invoice_amount) FROM invoices v JOIN sales_orders o ON o.id = v.order_id JOIN customers c ON c.id = o.customer_id WHERE v.invoice_date >= '2024-07-01' AND v.invoice_date < '2024-10-01' GROUP BY c.region_code"
     },
     "v16-ho-data-32": {
-      "reference_sql": "SELECT y.method, COUNT(y.id) FROM payments y WHERE y.payment_date >= '2024-01-01' AND y.payment_date < '2025-01-01' GROUP BY y.method"
+      "reference_sql": "SELECT SUM(v.invoice_amount) FROM invoices v WHERE v.due_date >= '2025-10-01' AND v.due_date < '2026-01-01'"
     },
     "v16-ho-data-33": {
-      "reference_sql": "SELECT COUNT(t.id) FROM service_tickets t WHERE t.severity = 'high' AND t.opened_date >= '2025-04-01' AND t.opened_date < '2025-07-01'"
+      "reference_sql": "SELECT COUNT(p.id) FROM products p WHERE p.list_price > 5000"
     },
     "v16-ho-data-34": {
-      "reference_sql": "SELECT ROUND(AVG(t.resolution_days), 2) FROM service_tickets t WHERE t.severity = 'high' AND t.opened_date >= '2025-01-01' AND t.opened_date < '2026-01-01'"
+      "reference_sql": "SELECT ROUND(AVG(y.amount), 2) FROM payments y WHERE y.payment_date >= '2024-04-01' AND y.payment_date < '2024-07-01'"
     },
     "v16-ho-data-35": {
-      "reference_sql": "SELECT g.name, COUNT(t.id) FROM service_tickets t JOIN products p ON p.id = t.product_id JOIN product_categories g ON g.id = p.category_id WHERE t.opened_date >= '2025-01-01' AND t.opened_date < '2026-01-01' GROUP BY g.name"
+      "reference_sql": "SELECT g.name, COUNT(DISTINCT p.id) FROM sales_order_items i JOIN sales_orders o ON o.id = i.order_id JOIN products p ON p.id = i.product_id JOIN product_categories g ON g.id = p.category_id WHERE o.status = 'delivered' AND o.order_date >= '2024-11-01' AND o.order_date < '2024-12-01' GROUP BY g.name"
     },
     "v16-ho-data-36": {
       "reference_sql": "SELECT COUNT(t.id) FROM service_tickets t JOIN customers c ON c.id = t.customer_id WHERE c.region_code = 'EAST' AND t.opened_date >= '2025-01-01' AND t.opened_date < '2025-07-01'"
     },
     "v16-ho-data-37": {
-      "reference_sql": "SELECT c.name, COUNT(t.id) FROM service_tickets t JOIN customers c ON c.id = t.customer_id WHERE t.opened_date >= '2025-01-01' AND t.opened_date < '2026-01-01' GROUP BY c.id, c.name ORDER BY 2 DESC LIMIT 1"
+      "reference_sql": "SELECT c.name, SUM(y.amount) FROM payments y JOIN invoices v ON v.id = y.invoice_id JOIN sales_orders o ON o.id = v.order_id JOIN customers c ON c.id = o.customer_id WHERE y.payment_date >= '2024-01-01' AND y.payment_date < '2025-01-01' GROUP BY c.id, c.name ORDER BY 2 DESC LIMIT 1"
     },
     "v16-ho-data-38": {
       "reference_sql": "SELECT COUNT(t.id) FROM service_tickets t WHERE t.resolution_days > 7 AND t.opened_date >= '2025-01-01' AND t.opened_date < '2026-01-01'"
