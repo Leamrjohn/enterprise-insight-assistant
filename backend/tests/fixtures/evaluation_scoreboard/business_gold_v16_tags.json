@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "bd510f7256206ef3c624aa5c01223e0f862492aa3e54ab21ab2bfa298c0a68a6",
+  "v15_sha256": "8946fa6f41e200d1f56451e42f5abc2cf6fb7e8ec5e2c8d39f962e5fefe05ed4",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -1599,6 +1599,156 @@
       "is_safety_redline": false
     },
     "v16-dev-docnum-05": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-11": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-12": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-13": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-14": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-15": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-16": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-17": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-18": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-19": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-mdoc-20": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-06": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-07": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-08": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-09": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-period-10": {
+      "source_tag": "database",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-09": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-10": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-11": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-12": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-13": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-14": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-hyb-15": {
+      "source_tag": "hybrid",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-mt-03": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-dev-mt-04": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-dev-mt-05": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-06": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-07": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-08": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-09": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-dev-docnum-10": {
       "source_tag": "document",
       "question_type_tag": "direct_lookup",
       "is_safety_redline": false
