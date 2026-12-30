@@ -26,6 +26,37 @@ RELATIVE_PERIOD_RULE = _STATIC_PROMPTS.text("planner.relative_period_rule")
 NO_PERIOD_RULE = _STATIC_PROMPTS.text("planner.no_period_rule")
 
 _JOINED = re.compile(r"\s+(?:compared_to|to)\s+")
+_HALF_YEAR = re.compile(r"(20\d{2})\s*年?\s*(上|下)半年")
+_OTHER_PERIOD = re.compile(
+    r"全年|整年|(?:上|下|上下)半年"
+    r"|(?<![A-Za-z\d])[Hh][12](?!\d)"
+    r"|(?<![\d年])(?:1[0-2]|[1-9]|十[一二]?|[一二三四五六七八九])\s*月(?![度报活均])"
+    r"|至今|以来|迄今|到现在|到目前为止"
+)
+_REFERENCE_DATE = date(2025, 1, 1)
+
+
+def restore_half_year(question: str, plan: dict) -> dict:
+    """#473: narrow a full-year plan back to the single half-year the user asked for."""
+    if plan.get("action") != "analyze":
+        return plan
+    scope = plan.get("evaluation_scope")
+    if not isinstance(scope, dict):
+        return plan
+    period = scope.get("period")
+    if not isinstance(period, str) or not period.strip():
+        return plan
+    matches = list(_HALF_YEAR.finditer(question))
+    if len(matches) != 1:
+        return plan
+    year, half = matches[0].group(1), matches[0].group(2)
+    if _single_period_months(period) != (f"{year}-01", f"{year}-12"):
+        return plan
+    rest = _HALF_YEAR.sub(" ", question)
+    if explicit_periods(rest, _REFERENCE_DATE) or _OTHER_PERIOD.search(rest):
+        return plan
+    target = f"{year}-01 to {year}-06" if half == "上" else f"{year}-07 to {year}-12"
+    return {**plan, "evaluation_scope": {**scope, "period": target}}
 
 
 def _dates(text: str) -> tuple[date, date] | None:
