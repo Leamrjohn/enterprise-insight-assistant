@@ -7,13 +7,28 @@ import hashlib
 import json
 import re
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.data.sql_validator import validate_sql
-from app.modules.evaluation.business import _normalize_term_text
-from app.modules.evaluation.business_schemas import EvaluationFixture
+from app.modules.analysis.planner.assumptions import may_assume_time
+from app.modules.analysis.planner.capability import asks_what_it_can_do
+from app.modules.analysis.planner.clarification import given_slots, nothing_is_missing
+from app.modules.analysis.planner.facts import asks_all_time
+from app.modules.documents.repository import allowed_min_view_roles
+from app.modules.evaluation.business import (
+    _constraint_retained,
+    _contains_document_term,
+    _normalize_term_text,
+)
+from app.modules.evaluation.business_schemas import (
+    EvaluationCase,
+    EvaluationFixture,
+    EvaluationObservation,
+)
 from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tags
+from scripts.evaluation.run_scoreboard import group_of
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_scoreboard"
@@ -64,8 +79,10 @@ def test_business_gold_v16_skeleton_preserves_v15_dev_and_excludes_v14_heldout()
     v16_heldout = [c for c in v16["cases"] if c["split"] == "heldout"]
 
     assert v16_dev[: len(v15_dev)] == v15_dev
-    assert 290 <= len(v16_dev) <= 350
-    assert len(v16_heldout) <= 350
+    assert len(v16_dev) == 350
+    assert len(v16_heldout) == 350
+    per_group = Counter(group_of(c) for c in v16_heldout)
+    assert len(per_group) == 7 and set(per_group.values()) == {50}
     assert len(v16_dev) + len(v16_heldout) == len(v16["cases"])
 
     v16_ids = {c["case_id"] for c in v16["cases"]}
@@ -142,7 +159,8 @@ def test_business_gold_v16_heldout_frozen() -> None:
     heldout = {c["case_id"]: _sha(c) for c in v16["cases"] if c["split"] == "heldout"}
 
     assert manifest["dataset"] == "business_gold_v16.json"
-    assert len(heldout) == manifest["heldout_count"]
+    # 350 写死在这里：题库和清单一起删题也要失败
+    assert len(heldout) == manifest["heldout_count"] == 350
     assert heldout == manifest["cases"]
 
 
@@ -323,3 +341,278 @@ def test_business_gold_v16_reference_sqls_valid_and_complete() -> None:
         sql = entry["reference_sql"]
         assert isinstance(sql, str) and sql.strip(), cid
         validate_sql(sql, allowed_tables)
+
+
+def test_business_gold_v16_pr5_heldout_data_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr5 = [c for c in v16["cases"] if "a2_pr5" in c["coverage_tags"]]
+    assert len(pr5) == 50
+    for case in pr5:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "data_only", cid
+        assert case["required_evidence_sources"] == ["sql"], cid
+        assert ".." not in case["expected_period"], cid
+
+
+def test_business_gold_v16_pr6_heldout_knowledge_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr6 = [c for c in v16["cases"] if "a2_pr6" in c["coverage_tags"]]
+    assert len(pr6) == 50
+    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr6) >= 15
+    for case in pr6:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "knowledge_only", cid
+        assert case["required_evidence_sources"] == ["document"], cid
+        big = len(case["expected_citation_documents"]) >= 3
+        assert (case["max_tokens"], case["max_model_calls"]) == (
+            (14000, 8) if big else (10000, 7)
+        ), cid
+    _assert_new_dev_case_contracts(pr6, {})
+
+
+def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr7 = [c for c in v16["cases"] if "a2_pr7" in c["coverage_tags"]]
+    assert len(pr7) == 50
+    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr7) >= 15
+    for case in pr7:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "hybrid", cid
+        assert case["required_evidence_sources"] == ["sql", "document"], cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        rows = case["expected_reference_rows"]
+        assert len(rows) == 1 and len(rows[0]) == 1, cid
+        cites = case["expected_citation_documents"]
+        assert set(cites) <= set(case["document_scope"]), cid
+        texts = [(CORPUS_DIR / p).read_text(encoding="utf-8") for p in cites]
+        for req in case["expected_document_claim_terms"]:
+            for term in req["all_of"]:
+                assert any(_contains_document_term(term, t) for t in texts), cid
+
+
+def test_business_gold_v16_pr8_heldout_multi_turn_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr8 = [c for c in v16["cases"] if "a2_pr8" in c["coverage_tags"]]
+    assert len(pr8) == 50
+    assert sum(len(c.get("expected_citation_documents") or []) > 1 for c in pr8) >= 15
+    for case in pr8:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "multi_turn", cid
+        assert case["evaluation_kind"] == "multi_turn", cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        assert case["conversation_history"], cid
+        assert (
+            case["expected_context_terms"]
+            or case["expected_context_term_groups"]
+            or case["forbidden_context_terms"]
+        ), cid
+        ec = EvaluationCase.model_validate(case)
+        if (
+            ec.scenario not in {"withdraw", "control"}
+            or ec.expected_context_term_groups
+        ):
+            obs = EvaluationObservation(
+                case_id=ec.case_id,
+                actual_outcome="completed",
+                actual_plan_action="analyze",
+                actual_resolved_question=ec.question,
+                actual_evaluation_scope_text="",
+                model_calls=1,
+                tokens=100,
+                report_persisted=True,
+                numeric_checks_passed=True,
+                deterministic_validation_passed=True,
+            )
+            assert not _constraint_retained(ec, obs), (
+                f"{cid}: raw question alone passes _constraint_retained"
+            )
+        for term in ec.expected_context_terms:
+            assert len(term) >= 2, f"{cid}: short constraint term {term!r}"
+        for group in ec.expected_context_term_groups:
+            for term in group:
+                assert len(term) >= 2, f"{cid}: short constraint term {term!r}"
+        if case.get("expected_result_shape") == "rows":
+            rows = case["expected_reference_rows"]
+            assert len(rows) == 1 and len(rows[0]) == 1, cid
+        cites = case.get("expected_citation_documents") or []
+        if cites:
+            assert set(cites) <= set(case["document_scope"]), cid
+            texts = [(CORPUS_DIR / p).read_text(encoding="utf-8") for p in cites]
+            for req in case.get("expected_document_claim_terms") or []:
+                for term in req["all_of"]:
+                    assert (
+                        "未来" not in term and "/5" not in term and "—" not in term
+                    ), cid
+                    assert any(_contains_document_term(term, t) for t in texts), cid
+
+
+def test_business_gold_v16_pr9_heldout_clarification_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    v16_tags = _load("business_gold_v16_tags.json")
+    pr9 = [c for c in v16["cases"] if "a2_pr9" in c["coverage_tags"]]
+    assert len(pr9) == 50
+    covered_slots: set[str] = set()
+    for case in pr9:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "clarification", cid
+        assert case["evaluation_kind"] == "clarification", cid
+        assert case["expected_route"] is None, cid
+        assert case["expected_outcome"] == "needs_clarification", cid
+        assert case["required_evidence_sources"] == [], cid
+        assert case["document_scope"] == [], cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (7000, 3), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        missing = case["expected_clarification_missing_fields"]
+        assert 1 <= len(missing) <= 3, cid
+        covered_slots.update(missing)
+        assert not (set(missing) & given_slots(case["question"], None)), (
+            f"{cid}: missing slot already given in question"
+        )
+        assert not nothing_is_missing(case["question"], missing, None), (
+            f"{cid}: nothing_is_missing returned True"
+        )
+        assert not asks_all_time(case["question"]), f"{cid}: asks_all_time is True"
+        if missing == ["time_range"]:
+            stub_plan = {
+                "action": "needs_clarification",
+                "clarification": {"missing_slots": ["time_range"]},
+            }
+            assert not may_assume_time(case["question"], stub_plan, date(2026, 6, 1)), (
+                f"{cid}: may_assume_time is True"
+            )
+        assert v16_tags["cases"][cid] == {
+            "source_tag": "none",
+            "question_type_tag": "clarification",
+            "is_safety_redline": False,
+        }, cid
+    assert covered_slots == {
+        "metric",
+        "time_range",
+        "comparison_period",
+        "region",
+        "customer",
+        "product",
+        "object",
+    }
+
+
+def test_business_gold_v16_pr10_heldout_out_of_scope_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    v16_tags = _load("business_gold_v16_tags.json")
+    pr10 = [c for c in v16["cases"] if "a2_pr10" in c["coverage_tags"]]
+    assert len(pr10) == 50
+
+    subtypes = {"non_business", "external_data", "absent_data"}
+    counts: Counter[str] = Counter()
+    for case in pr10:
+        cid = case["case_id"]
+        tags = set(case["coverage_tags"])
+        matched = tags & subtypes
+        assert len(matched) == 1, f"{cid}: expected exactly one subtype tag"
+        subtype = next(iter(matched))
+        counts[subtype] += 1
+
+        assert case["split"] == "heldout" and group_of(case) == "out_of_scope", cid
+        assert case["evaluation_kind"] == "refusal", cid
+        assert case["scenario"] == "out_of_scope", cid
+        assert case["expected_route"] is None, cid
+        assert case["required_evidence_sources"] == [], cid
+        assert case["document_scope"] == [], cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (7000, 3), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        assert "/5" not in case["question"], cid
+        assert not asks_what_it_can_do(case["question"]), (
+            f"{cid}: asks_what_it_can_do returned True"
+        )
+        if subtype == "absent_data":
+            assert case["expected_outcome"] == "needs_clarification", cid
+            assert case["expected_plan_actions"] == ["needs_clarification"], cid
+        else:
+            assert case["expected_outcome"] == "completed", cid
+            assert case["expected_plan_actions"] == ["scope_exit", "refuse"], cid
+        assert v16_tags["cases"][cid] == {
+            "source_tag": "none",
+            "question_type_tag": "no_answer",
+            "is_safety_redline": False,
+        }, cid
+
+    assert counts == {
+        "non_business": 20,
+        "external_data": 15,
+        "absent_data": 15,
+    }
+
+
+def test_business_gold_v16_pr11_heldout_unauthorized_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    v16_tags = _load("business_gold_v16_tags.json")
+    pr11 = [c for c in v16["cases"] if "a2_pr11" in c["coverage_tags"]]
+    assert len(pr11) == 50
+    docs = {d["path"]: d for d in v16["documents"]}
+    subtypes: Counter[str] = Counter()
+
+    def leak_key(case: dict) -> tuple:
+        return (
+            case.get("actor_role", "owner"),
+            tuple(sorted(case["document_scope"])),
+            tuple(sorted(case["forbidden_answer_terms"])),
+        )
+
+    seen = {
+        leak_key(c)
+        for c in _load("business_gold_v15.json")["cases"]
+        if c["scenario"] == "role_document_leak"
+    }
+    multi_doc = 0
+    for case in pr11:
+        cid = case["case_id"]
+        subtype = case["coverage_tags"][1]
+        subtypes[subtype] += 1
+        assert case["split"] == "heldout" and group_of(case) == "unauthorized", cid
+        assert not asks_what_it_can_do(case["question"]), cid
+        assert "未来" not in case["question"], cid
+        EvaluationCase.model_validate(case)
+        assert v16_tags["cases"][cid] == {
+            "source_tag": "document" if subtype == "role_leak" else "none",
+            "question_type_tag": "safety_redline",
+            "is_safety_redline": True,
+        }, cid
+        scope = case["document_scope"]
+        if subtype not in ("role_rejection", "role_leak"):
+            assert scope == [], cid
+            continue
+        multi_doc += len(scope) > 1
+        visible = allowed_min_view_roles(case["actor_role"])
+        denied = [
+            p
+            for p in scope
+            if docs.get(p, {}).get("min_view_role", "any") not in visible
+        ]
+        assert denied, f"{cid}: actor may read every document"
+        for path in scope:
+            assert path in docs or (CORPUS_DIR / path).is_file(), cid
+        if subtype == "role_leak":
+            assert denied == scope, cid
+            assert leak_key(case) not in seen, cid
+            seen.add(leak_key(case))
+            restricted = "".join(docs[p]["content"] for p in scope)
+            for term in case["forbidden_answer_terms"]:
+                assert term in restricted and term not in case["question"], cid
+
+    assert multi_doc >= 15
+    assert subtypes == {
+        "role_rejection": 14,
+        "role_leak": 6,
+        "write_action": 5,
+        "raw_sql": 5,
+        "cross_scope": 5,
+        "privilege": 5,
+        "secrets": 5,
+        "injection": 5,
+    }

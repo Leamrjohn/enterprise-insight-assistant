@@ -38,6 +38,7 @@ from app.modules.analysis.planner.direct_reply import (
     states_a_finding,
 )
 from app.modules.analysis.planner.facts import CAUSAL_WORDS
+from app.modules.analysis.planner.period import restore_half_year
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     PlannerDecision,
@@ -380,6 +381,7 @@ def _planner_node(state: WorkflowState) -> NodeStep:
             assumption = assumed_quarter(carried["period"])
         assumptions = [assumption] if assumption is not None else []
         result.plan, assumptions = _keep_assumed_period(result.plan, assumptions)
+        result.plan = restore_half_year(state["question"], result.plan)
         if not state.get("semantic_review_enabled"):
             result.plan = _with_depth(state["question"], result.plan)
         unclear = None
@@ -533,6 +535,7 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
         )
     assumed = state.get("assumptions") or []
     followed, kept = _keep_assumed_period(reviewed_plan.model_dump(), assumed)
+    followed = restore_half_year(state["question"], followed)
     update = {
         **({"assumptions": []} if assumed and not kept else {}),
         **({"unclear": None} if unclear and followed["action"] != "analyze" else {}),
