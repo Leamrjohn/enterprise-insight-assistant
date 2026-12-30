@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from decimal import Decimal
 
 from app.db.session import set_tenant_scope
@@ -353,6 +353,77 @@ def _model_cost_observation(
     return format(total.quantize(_COST_QUANTUM), "f"), "passed"
 
 
+_SQL_TOOLS = frozenset({"sql_query", "template_query"})
+_DOCUMENT_TOOLS = frozenset({"rag_search", "doc_read"})
+_CONFIRMED_EMPTY_DOCUMENT_CODES = frozenset(
+    {"insufficient_evidence", "knowledge_confirmed_none"}
+)
+
+
+def _last_tool_succeeded(
+    tool_call_rows: Sequence[tuple[str, str]],
+    tool_names: frozenset[str],
+) -> bool:
+    matching = [status for name, status in tool_call_rows if name in tool_names]
+    return bool(matching) and matching[-1] == "succeeded"
+
+
+def _has_incomplete_document_search(result_data: dict) -> bool:
+    knowledge_result = result_data.get("knowledge_result")
+    data_result = result_data.get("data_result")
+    raw_attempts = (
+        knowledge_result.get("attempts") if isinstance(knowledge_result, dict) else None
+    )
+    if raw_attempts is not None and not isinstance(raw_attempts, dict):
+        return True
+    candidates = [
+        raw_attempts if isinstance(raw_attempts, dict) else {},
+        (
+            raw_attempts.get("action_loop")
+            if isinstance(raw_attempts, dict)
+            and isinstance(raw_attempts.get("action_loop"), dict)
+            else {}
+        ),
+        (
+            data_attempts.get("action_loop")
+            if isinstance(data_result, dict)
+            and isinstance((data_attempts := data_result.get("attempts")), dict)
+            and isinstance(data_attempts.get("action_loop"), dict)
+            else {}
+        ),
+    ]
+    return any(
+        bool(item.get("degraded")) or bool(item.get("unindexed_document_ids"))
+        for item in candidates
+    )
+
+
+def _checked_evidence_sources(
+    result_data: dict,
+    *,
+    tool_call_rows: Sequence[tuple[str, str]] = (),
+) -> list[EvidenceSource]:
+    checked: list[EvidenceSource] = []
+    data_result = result_data.get("data_result")
+    if (
+        _last_tool_succeeded(tool_call_rows, _SQL_TOOLS)
+        and isinstance(data_result, dict)
+        and data_result.get("status") == "insufficient_evidence"
+        and data_result.get("error_code") == "no_matching_records"
+    ):
+        checked.append("sql")
+    knowledge_result = result_data.get("knowledge_result")
+    if (
+        _last_tool_succeeded(tool_call_rows, _DOCUMENT_TOOLS)
+        and isinstance(knowledge_result, dict)
+        and knowledge_result.get("status") == "insufficient_evidence"
+        and knowledge_result.get("error_code") in _CONFIRMED_EMPTY_DOCUMENT_CODES
+        and not _has_incomplete_document_search(result_data)
+    ):
+        checked.append("document")
+    return checked
+
+
 def _actual_evidence_sources(
     result_data: dict, report: FinalAnalysisReport | None
 ) -> list[EvidenceSource]:
@@ -434,13 +505,15 @@ def observation_from_persisted_task(
             .order_by(ModelCallRecord.id)
         )
     )
-    tool_calls = db.scalar(
-        select(func.count())
-        .select_from(ToolCallRecord)
-        .where(ToolCallRecord.task_id == task.id)
-    )
-    if not isinstance(tool_calls, int):
-        tool_calls = 0
+    tool_call_rows: list[tuple[str, str]] = [
+        (str(tool_name), str(tool_status))
+        for tool_name, tool_status in db.execute(
+            select(ToolCallRecord.tool_name, ToolCallRecord.status)
+            .where(ToolCallRecord.task_id == task.id)
+            .order_by(ToolCallRecord.id.asc())
+        )
+    ]
+    tool_calls = len(tool_call_rows)
     terminal_result = result_data.get("terminal_result")
     if (
         not scoring_draft
@@ -514,6 +587,9 @@ def observation_from_persisted_task(
         source="persisted_task",
         actual_route=route if isinstance(route, str) else None,
         actual_evidence_sources=_actual_evidence_sources(result_data, report),
+        checked_evidence_sources=_checked_evidence_sources(
+            result_data, tool_call_rows=tool_call_rows
+        ),
         actual_output_mode=_actual_output_mode(result_data, report),
         entered_awaiting_review=entered_awaiting_review,
         actual_plan_intent_kind=(

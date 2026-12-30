@@ -1122,3 +1122,293 @@ def test_held_task_without_a_draft_is_scored_as_failed(db_session, test_user) ->
 
     assert observation.actual_outcome == "failed"
     assert not observation.report_persisted
+
+
+@pytest.mark.parametrize(
+    ("tool_calls", "result_data", "expected_checked"),
+    [
+        # Confirmed empty results with succeeded last tool call count as checked.
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                }
+            },
+            ["document"],
+        ),
+        (
+            [("doc_read", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                }
+            },
+            ["document"],
+        ),
+        (
+            [("sql_query", "succeeded")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                }
+            },
+            ["sql"],
+        ),
+        (
+            [("template_query", "succeeded")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                }
+            },
+            ["sql"],
+        ),
+        # Failed, denied, or uncalled tools do not count as checked.
+        (
+            [("rag_search", "failed")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "denied")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                }
+            },
+            [],
+        ),
+        (
+            [],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                },
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                },
+            },
+            [],
+        ),
+        # Format errors, unsupported claims, empty citations, degraded, unindexed do not count.
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_invalid_output",
+                }
+            },
+            [],
+        ),
+        (
+            [("sql_query", "succeeded")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "invalid_result_shape",
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_no_supported_claim",
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_explicit_empty_citations",
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                    "attempts": {"degraded": ["rerank"]},
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                    "attempts": {"unindexed_document_ids": [12]},
+                }
+            },
+            [],
+        ),
+        # Failed then succeeded counts; succeeded then failed (same or sibling tool) does not.
+        (
+            [("sql_query", "failed"), ("sql_query", "succeeded")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                }
+            },
+            ["sql"],
+        ),
+        (
+            [("rag_search", "failed"), ("doc_read", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                }
+            },
+            ["document"],
+        ),
+        (
+            [("sql_query", "succeeded"), ("sql_query", "failed")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                }
+            },
+            [],
+        ),
+        (
+            [("template_query", "succeeded"), ("sql_query", "failed")],
+            {
+                "data_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "no_matching_records",
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded"), ("doc_read", "failed")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                }
+            },
+            [],
+        ),
+    ],
+)
+def test_a1_checked_evidence_sources_rules(
+    db_session,
+    test_user,
+    tool_calls: list[tuple[str, str]],
+    result_data: dict,
+    expected_checked: list[str],
+) -> None:
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="查过确认没有的证据来源测试",
+        status="partial",
+        stage="completed",
+        result_data={
+            **result_data,
+            "answer_result": {"kind": "confirmed_none"},
+        },
+    )
+    db_session.add(task)
+    db_session.flush()
+    for tool_name, tool_status in tool_calls:
+        db_session.add(
+            ToolCallRecord(
+                task_id=task.id,
+                tool_name=tool_name,
+                tool_contract_version=f"{tool_name}/v1",
+                status=tool_status,
+                metadata_json={},
+            )
+        )
+        db_session.flush()
+
+    observation = observation_from_persisted_task(
+        db_session, case_id="checked-sources-case", task_id=task.id
+    )
+
+    assert observation.actual_evidence_sources == []
+    assert observation.checked_evidence_sources == expected_checked
+
+
+def test_a1_checked_evidence_sources_survives_resume_attempt_without_rerun(
+    db_session, test_user
+) -> None:
+    started_at = datetime(2026, 12, 28, tzinfo=timezone.utc)
+    task = AnalysisTask(
+        user_id=test_user.id,
+        question="恢复运行时保留上一轮已成功的文档检索",
+        status="partial",
+        stage="completed",
+        result_data={
+            "knowledge_result": {
+                "status": "insufficient_evidence",
+                "error_code": "knowledge_confirmed_none",
+            },
+            "answer_result": {"kind": "confirmed_none"},
+        },
+    )
+    db_session.add(task)
+    db_session.flush()
+    first_attempt = TaskExecutionAttempt(
+        task_id=task.id,
+        execution_id="attempt-1",
+        status="expired",
+        lease_expires_at=started_at + timedelta(minutes=1),
+        started_at=started_at,
+        finished_at=started_at + timedelta(seconds=10),
+    )
+    resumed_attempt = TaskExecutionAttempt(
+        task_id=task.id,
+        execution_id="attempt-2",
+        status="completed",
+        lease_expires_at=started_at + timedelta(minutes=2),
+        started_at=started_at + timedelta(seconds=15),
+        finished_at=started_at + timedelta(seconds=20),
+    )
+    db_session.add_all([first_attempt, resumed_attempt])
+    db_session.flush()
+    db_session.add(
+        ToolCallRecord(
+            task_id=task.id,
+            execution_attempt_id=first_attempt.id,
+            tool_name="rag_search",
+            tool_contract_version="rag_search/v2",
+            status="succeeded",
+            metadata_json={},
+        )
+    )
+    db_session.flush()
+
+    observation = observation_from_persisted_task(
+        db_session, case_id="resumed-checked-source", task_id=task.id
+    )
+
+    assert observation.checked_evidence_sources == ["document"]
