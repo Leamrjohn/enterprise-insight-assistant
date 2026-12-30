@@ -339,7 +339,7 @@ def test_with_older_history_skips_first_question_when_history_is_not_truncated(
 def test_with_older_history_never_reads_another_company_or_another_conversation(
     db_session, test_user
 ) -> None:
-    other_user = User(name="b2c-other-user", api_key="b2c-other-api-key")
+    other_user = User(name="b2c-other-user", api_key="other-user")
     other_company = Company(name="b2c-other-company")
     curr_company = Company(name="b2c-curr-company")
     db_session.add_all([other_user, other_company, curr_company])
