@@ -949,3 +949,5 @@ c776b5ad1d92b3c3ea3136acb39e2fcf6f79c9ec:backend/tests/integration/workflow/test
 # each value equals its file name (checked when added).
 cd21de75841dd84c9554c349f313c42fae0c3948:backend/tests/fixtures/evaluation_routing/cassettes_heldout_v1/c07d6f30ad084d24b43af508e9a1c3975461df338a443ca0cc1e8805cb68f3df.json:generic-api-key:1
 cd21de75841dd84c9554c349f313c42fae0c3948:backend/tests/fixtures/evaluation_routing/cassettes_heldout_v1/c0ba9eac4adb2eab29eff2a31d441080e337a6f15c50e02dcf77a6d06efb9166.json:generic-api-key:1
+# B2c branch test: fake user API key in test_first_question_reference.py, false positive, not a credential.
+ee365eedbf6e6f1c1e1db2916754be23c6122a35:backend/tests/unit/conversations/test_first_question_reference.py:generic-api-key:342
