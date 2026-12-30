@@ -18,6 +18,9 @@ from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tag
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_scoreboard"
 )
+RETRIEVAL_FIXTURES_DIR = (
+    Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_retrieval"
+)
 CORPUS_DIR = Path(__file__).resolve().parents[4] / "data" / "business_knowledge_base"
 _DIGIT_AND_SPACE = re.compile(r"[\d\s]+")
 
@@ -217,11 +220,17 @@ def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
 def test_business_gold_v16_new_cases_deduplicated_against_v15_and_self() -> None:
     v15 = _load("business_gold_v15.json")
     v16 = _load("business_gold_v16.json")
+    multi_doc = json.loads(
+        (RETRIEVAL_FIXTURES_DIR / "retrieval_multi_doc_v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
     v15_dev_count = sum(1 for c in v15["cases"] if c["split"] == "development")
     new_cases = v16["cases"][v15_dev_count:]
     assert len(new_cases) >= 30
 
     v15_questions = [(c["case_id"], c["question"]) for c in v15["cases"]]
+    multi_doc_questions = [(c["case_id"], c["question"]) for c in multi_doc["cases"]]
     for case in new_cases:
         cid = case["case_id"]
         q = case["question"]
@@ -229,6 +238,12 @@ def test_business_gold_v16_new_cases_deduplicated_against_v15_and_self() -> None
             ratio = _question_similarity(q, old_q)
             assert ratio < 0.85, (
                 f"{cid} too similar to v15 case {old_id} (ratio={ratio:.3f})"
+            )
+        for md_id, md_q in multi_doc_questions:
+            ratio = _question_similarity(q, md_q)
+            assert ratio < 0.85, (
+                f"{cid} too similar to retrieval_multi_doc_v1 case {md_id} "
+                f"(ratio={ratio:.3f})"
             )
 
     for idx, left in enumerate(new_cases):
