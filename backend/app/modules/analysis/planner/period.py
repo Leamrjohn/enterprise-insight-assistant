@@ -16,21 +16,14 @@ from app.modules.knowledge.rag.validity import (
     explicit_periods,
     window_around,
 )
+from app.modules.runtime.prompts import PromptRegistry
+
+_STATIC_PROMPTS = PromptRegistry.load()
 
 # What the Planner and the action loop are both told about writing a period.
-PERIOD_FORMAT = (
-    "只能写成：2025、2025-Q3、2025-08、2025-07 to 2025-09；"
-    "两段对比写成 2025-08 compared_to 2025-07，较新的在前。"
-)
-RELATIVE_PERIOD_RULE = (
-    "“去年”“上季度”“上个月”等相对说法按 business_today 换算，“至今”写到本月，"
-    "没写年份的季度或月份先按历史里正在谈的年份理解，看不出时才取已经开始的最近"
-    "一个。"
-)
-NO_PERIOD_RULE = (
-    "问题没提时间、只说“现在”“目前”“现行”，或问旧版规定而没说时期时，"
-    "period 写 null，不要把今天当成期间。"
-)
+PERIOD_FORMAT = _STATIC_PROMPTS.text("planner.period_format")
+RELATIVE_PERIOD_RULE = _STATIC_PROMPTS.text("planner.relative_period_rule")
+NO_PERIOD_RULE = _STATIC_PROMPTS.text("planner.no_period_rule")
 
 _JOINED = re.compile(r"\s+(?:compared_to|to)\s+")
 

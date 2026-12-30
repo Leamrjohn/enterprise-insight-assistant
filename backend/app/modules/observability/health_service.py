@@ -7,7 +7,9 @@ from app.modules.observability.repository import (
 from sqlalchemy.orm import Session
 
 
-def get_readiness_service(db: Session) -> dict[str, str]:
+def get_readiness_service(
+    db: Session, *, prompt_set_version: str | None = None
+) -> dict[str, str | None]:
     if not check_database(db):
         return {
             "status": "unavailable",
@@ -15,6 +17,7 @@ def get_readiness_service(db: Session) -> dict[str, str]:
             "redis": "unknown",
             "object_storage": "unknown",
             "task_capacity": "unknown",
+            "prompt_set_version": prompt_set_version,
         }
     if not check_redis():
         return {
@@ -23,6 +26,7 @@ def get_readiness_service(db: Session) -> dict[str, str]:
             "redis": "unavailable",
             "object_storage": "unknown",
             "task_capacity": "unknown",
+            "prompt_set_version": prompt_set_version,
         }
     object_storage = check_object_storage()
     if object_storage == "unavailable":
@@ -32,6 +36,7 @@ def get_readiness_service(db: Session) -> dict[str, str]:
             "redis": "ok",
             "object_storage": "unavailable",
             "task_capacity": "unknown",
+            "prompt_set_version": prompt_set_version,
         }
 
     task_capacity = check_task_capacity()
@@ -42,6 +47,7 @@ def get_readiness_service(db: Session) -> dict[str, str]:
             "redis": "ok",
             "object_storage": object_storage,
             "task_capacity": "unavailable",
+            "prompt_set_version": prompt_set_version,
         }
 
     return {
@@ -50,4 +56,5 @@ def get_readiness_service(db: Session) -> dict[str, str]:
         "redis": "ok",
         "object_storage": object_storage,
         "task_capacity": task_capacity,
+        "prompt_set_version": prompt_set_version,
     }

@@ -105,3 +105,41 @@ def test_worker_and_beat_write_heartbeats():
         patch.setattr(heartbeat.PersistentScheduler, "tick", lambda self: 1.0)
         assert FakeScheduler().tick() == 1.0
     assert heartbeat.heartbeat_age_seconds("beat") < 5
+
+
+def test_worker_prompt_identity_roundtrip():
+    from app.modules.runtime.prompts import get_prompt_registry
+    from app.modules.workflow.tasks import _record_worker_prompt_identity
+
+    assert heartbeat.read_runtime_identity("worker") is None
+    _record_worker_prompt_identity()
+    recorded = heartbeat.read_runtime_identity("worker")
+    assert recorded is not None
+    assert recorded["prompt_set_version"] == get_prompt_registry().prompt_set_version
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_error"),
+    [
+        ('{"no.such_prompt":"1.0.0"}', "unknown prompt_id"),
+        ('{"sql.date_rule":"9.9.9"}', "has no version"),
+    ],
+)
+def test_worker_tasks_import_fails_on_invalid_prompt_override(
+    overrides, expected_error
+):
+    import subprocess
+
+    env = os.environ.copy()
+    env["PROMPT_VERSION_OVERRIDES"] = overrides
+    result = subprocess.run(
+        [sys.executable, "-c", "import app.modules.workflow.tasks"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "PromptRegistryError" in result.stderr
+    assert expected_error in result.stderr

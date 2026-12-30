@@ -125,3 +125,94 @@ def test_windows_line_endings_do_not_change_the_hash(tmp_path):
 
     assert loaded.text("planner.system") == get_prompt_registry().text("planner.system")
     assert loaded.prompt_set_version == get_prompt_registry().prompt_set_version
+
+
+def _add_historical_version(
+    tmp_path,
+    manifest: dict,
+    *,
+    prompt_id: str = "review.sql_system",
+    hist_version: str = "0.9.0",
+    hist_text: str = "旧版 SQL 复核 ${other_tables_note}",
+    hist_variables: list[str] | None = None,
+):
+    hist_file = "review/sql_system.v0_9_0.md"
+    target = tmp_path / hist_file
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(hist_text + "\n", encoding="utf-8")
+    manifest[prompt_id]["versions"] = {
+        hist_version: {
+            "file": hist_file,
+            "variables": (
+                hist_variables
+                if hist_variables is not None
+                else list(manifest[prompt_id]["variables"])
+            ),
+            "sha256": _sha(hist_text),
+        }
+    }
+    _write_manifest(tmp_path, manifest)
+
+
+def test_historical_version_override_switches_text_and_prompt_set_version(tmp_path):
+    manifest = _copy_prompts(tmp_path)
+    _add_historical_version(tmp_path, manifest)
+
+    default_reg = PromptRegistry.load(tmp_path)
+    rolled_back = PromptRegistry.load(
+        tmp_path, overrides={"review.sql_system": "0.9.0"}
+    )
+
+    assert rolled_back.render("review.sql_system", other_tables_note="NOTE") == (
+        "旧版 SQL 复核 NOTE"
+    )
+    assert rolled_back.version_of("review.sql_system") == "review.sql_system@0.9.0"
+    assert rolled_back.prompt_set_version != default_reg.prompt_set_version
+
+
+def test_historical_version_variable_mismatch_fails_at_load(tmp_path):
+    manifest = _copy_prompts(tmp_path)
+    _add_historical_version(
+        tmp_path,
+        manifest,
+        hist_text="旧版 SQL 复核没有占位符",
+        hist_variables=[],
+    )
+
+    with pytest.raises(PromptRegistryError, match="do not match current"):
+        PromptRegistry.load(tmp_path)
+
+
+def test_historical_versions_cannot_duplicate_current_version(tmp_path):
+    manifest = _copy_prompts(tmp_path)
+    _add_historical_version(
+        tmp_path,
+        manifest,
+        hist_version=manifest["review.sql_system"]["version"],
+    )
+
+    with pytest.raises(PromptRegistryError, match="duplicate current version"):
+        PromptRegistry.load(tmp_path)
+
+
+def test_unknown_override_id_or_version_fails_at_load(tmp_path):
+    manifest = _copy_prompts(tmp_path)
+    _write_manifest(tmp_path, manifest)
+
+    with pytest.raises(PromptRegistryError, match="unknown prompt_id"):
+        PromptRegistry.load(tmp_path, overrides={"no.such.prompt": "1.0.0"})
+    with pytest.raises(PromptRegistryError, match="has no version"):
+        PromptRegistry.load(tmp_path, overrides={"planner.system": "0.0.1"})
+
+
+def test_prompt_version_overrides_setting_rejects_blank_keys_or_values():
+    from app.core.settings import Settings
+    from pydantic import ValidationError
+
+    assert Settings(
+        prompt_version_overrides={"planner.system": "1.0.0"}
+    ).prompt_version_overrides == {"planner.system": "1.0.0"}
+    with pytest.raises(ValidationError):
+        Settings(prompt_version_overrides={"": "1.0.0"})
+    with pytest.raises(ValidationError):
+        Settings(prompt_version_overrides={"planner.system": " "})

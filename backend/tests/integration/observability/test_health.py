@@ -1,3 +1,4 @@
+from app.modules.runtime.prompts import get_prompt_registry
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ def test_health_endpoints(monkeypatch, client: TestClient) -> None:
     )
     live_response = client.get("/health/live")
     ready_response = client.get("/health/ready")
+    expected_prompts = get_prompt_registry().prompt_set_version
 
     assert live_response.status_code == 200
     assert live_response.json() == {
@@ -31,6 +33,7 @@ def test_health_endpoints(monkeypatch, client: TestClient) -> None:
         "redis": None,
         "object_storage": None,
         "task_capacity": None,
+        "prompt_set_version": None,
     }
     assert ready_response.status_code == 200
     assert ready_response.json() == {
@@ -39,6 +42,7 @@ def test_health_endpoints(monkeypatch, client: TestClient) -> None:
         "redis": "ok",
         "object_storage": "ok",
         "task_capacity": "ok",
+        "prompt_set_version": expected_prompts,
     }
     assert live_response.headers["X-Request-ID"]
 
@@ -60,6 +64,7 @@ def test_readiness_reports_redis_unavailable(monkeypatch, client: TestClient) ->
         "redis": "unavailable",
         "object_storage": "unknown",
         "task_capacity": "unknown",
+        "prompt_set_version": get_prompt_registry().prompt_set_version,
     }
 
 
@@ -83,6 +88,7 @@ def test_readiness_reports_object_storage_unavailable(
         "redis": "ok",
         "object_storage": "unavailable",
         "task_capacity": "unknown",
+        "prompt_set_version": get_prompt_registry().prompt_set_version,
     }
 
 
@@ -109,4 +115,5 @@ def test_readiness_reports_task_capacity_unavailable(
         "redis": "ok",
         "object_storage": "ok",
         "task_capacity": "unavailable",
+        "prompt_set_version": get_prompt_registry().prompt_set_version,
     }

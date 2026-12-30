@@ -135,5 +135,295 @@
     "file": "content_check/system.md",
     "variables": [],
     "sha256": "fe42ceaadab71d671095ca82c0343234cac4a95fe3df4af7b51f2b002e11ac18"
+  },
+  "sql.alias_rule": {
+    "version": "1.0.0",
+    "file": "sql/alias_rule.md",
+    "variables": [],
+    "sha256": "25e9e1c00d5b8a65d2b6526ad09328f75cb436294899ca35f66057ade01ea7c3"
+  },
+  "sql.column_name_rule": {
+    "version": "1.0.0",
+    "file": "sql/column_name_rule.md",
+    "variables": [
+      "general_column_names"
+    ],
+    "sha256": "e38723ab938cfec3f8d2357ec6829811f9785e4757dcbf4f7ccb575f44cb76f8"
+  },
+  "sql.purpose_rule": {
+    "version": "1.0.0",
+    "file": "sql/purpose_rule.md",
+    "variables": [],
+    "sha256": "54fe6fbea32aca33f67bc65099f2bd8407624189b4d8209fabb501af2b803a38"
+  },
+  "sql.no_write_rule": {
+    "version": "1.0.0",
+    "file": "sql/no_write_rule.md",
+    "variables": [],
+    "sha256": "02104f4a4f71a4a675276af032d821037d4c7238747edb7fe12f093e7b69947a"
+  },
+  "sql.metric_ref_rule": {
+    "version": "1.0.0",
+    "file": "sql/metric_ref_rule.md",
+    "variables": [],
+    "sha256": "c171a69810b7910fb063c37505d11b91e0e7aa9739f45f91002f7e84aa2e5142"
+  },
+  "sql.multi_metric_rule": {
+    "version": "1.0.0",
+    "file": "sql/multi_metric_rule.md",
+    "variables": [],
+    "sha256": "cb4bcaa1b6c568affd920209ec3e715cede99e150337131862d0f1a698dfc1ca"
+  },
+  "sql.join_rule": {
+    "version": "1.0.0",
+    "file": "sql/join_rule.md",
+    "variables": [],
+    "sha256": "3b417a14dfffbff717b38bb26b15db06794a32c259d6cb6d5cfaac78039c2aae"
+  },
+  "sql.numeric_assertion_registered_prefix": {
+    "version": "1.0.0",
+    "file": "sql/numeric_assertion_registered_prefix.md",
+    "variables": [],
+    "sha256": "8177c580dbcdb3580f684c7a8da2ad71eeb0230034dcf34cec03a25c1c74f44d"
+  },
+  "sql.numeric_assertion_rule": {
+    "version": "1.0.0",
+    "file": "sql/numeric_assertion_rule.md",
+    "variables": [
+      "registered_only_prefix"
+    ],
+    "sha256": "6ca106d4604746bc38a7b916ba20a95319be3517e7200097410b0fdc2d6c9731"
+  },
+  "sql.date_rule": {
+    "version": "1.0.0",
+    "file": "sql/date_rule.md",
+    "variables": [],
+    "sha256": "8c905b01b13a5958103be4ce4dc23689c9ff6eccaa154ddd33ecf9bd2b8ae1e4"
+  },
+  "sql.unregistered_rule": {
+    "version": "1.0.0",
+    "file": "sql/unregistered_rule.md",
+    "variables": [],
+    "sha256": "bd1a0e0c7d65d81933f7de4378aabe97df6d2e62482d6bfd67315527a1684312"
+  },
+  "sql.generation_default_system": {
+    "version": "1.0.0",
+    "file": "sql/generation_default_system.md",
+    "variables": [
+      "column_example",
+      "contract_lines",
+      "filter_value_lines",
+      "join_lines",
+      "metric_lines",
+      "table_lines"
+    ],
+    "sha256": "244ce638410f794591421ca67217859b489ab3a2658efb9cde11e7d9b7894f72"
+  },
+  "sql.generation_snapshot_system": {
+    "version": "1.0.0",
+    "file": "sql/generation_snapshot_system.md",
+    "variables": [
+      "column_example",
+      "column_name_rule",
+      "contract_lines",
+      "filter_value_lines",
+      "join_lines",
+      "metric_ref_rule",
+      "numeric_assertion_rule",
+      "sql_date_rule",
+      "sql_no_write_rule",
+      "sql_purpose_rule",
+      "table_lines"
+    ],
+    "sha256": "07051fbfcefc2b319bdfad48031296c36c6d2e12816ace7af8696a0677c787f4"
+  },
+  "data.tool_system": {
+    "version": "1.0.0",
+    "file": "data/tool_system.md",
+    "variables": [
+      "column_name_rule",
+      "contract_lines",
+      "metric_ref_rule",
+      "numeric_assertion_rule",
+      "seeded_block",
+      "sql_date_rule",
+      "sql_no_write_rule",
+      "sql_purpose_rule",
+      "table_lines"
+    ],
+    "sha256": "7925757f8d4417b61e8d92e195191b7ae9333305532cabbfc0e1f621db3e8991"
+  },
+  "analysis.action_loop_system": {
+    "version": "1.0.0",
+    "file": "analysis/action_loop_system.md",
+    "variables": [
+      "data_section",
+      "document_section"
+    ],
+    "sha256": "32422ec3545608fa0f0f5ef5fcf79d1e55973c9b93946bdf3f625b398d6f9c8f"
+  },
+  "analysis.action_loop_data_section": {
+    "version": "1.0.0",
+    "file": "analysis/action_loop_data_section.md",
+    "variables": [
+      "column_name_rule",
+      "contract_lines",
+      "metric_ref_rule",
+      "numeric_assertion_rule",
+      "seeded_block",
+      "sql_date_rule",
+      "sql_no_write_rule",
+      "sql_purpose_rule",
+      "table_lines"
+    ],
+    "sha256": "7c7b3769840564bdd8394da150bcba6eb56424e6ac840af60bfd0c568b53649c"
+  },
+  "analysis.action_loop_no_data_section": {
+    "version": "1.0.0",
+    "file": "analysis/action_loop_no_data_section.md",
+    "variables": [],
+    "sha256": "59420ff520a6163c43c3103b9fcdfcb88b828b657a8363b24722c81690311928"
+  },
+  "analysis.action_loop_no_documents_section": {
+    "version": "1.0.0",
+    "file": "analysis/action_loop_no_documents_section.md",
+    "variables": [],
+    "sha256": "1b228c025435f8a6f3e947c71842b8c015608a78221f80e1abda3f51369d5a2f"
+  },
+  "analysis.action_loop_document_period_section": {
+    "version": "1.0.0",
+    "file": "analysis/action_loop_document_period_section.md",
+    "variables": [
+      "no_period_rule",
+      "period_format",
+      "relative_period_rule",
+      "today"
+    ],
+    "sha256": "6c4703be3f544a5c143d0df7d4394773fc5fb8012f18c4934b79b01ba3a856e7"
+  },
+  "analysis.planner_entity_instruction": {
+    "version": "1.0.0",
+    "file": "analysis/planner_entity_instruction.md",
+    "variables": [
+      "lines",
+      "rules"
+    ],
+    "sha256": "f4e0f0c627dd7f97cd5b7c3330a16957cdfb37dd4a5fd48a883c76ef4f2cbece"
+  },
+  "analysis.planner_entity_exact_rule": {
+    "version": "1.0.0",
+    "file": "analysis/planner_entity_exact_rule.md",
+    "variables": [],
+    "sha256": "7cee17f56d5ecada5b7580f6b4b47facc3f22267b316ffdf83939f770e46f070"
+  },
+  "analysis.planner_entity_short_rule": {
+    "version": "1.0.0",
+    "file": "analysis/planner_entity_short_rule.md",
+    "variables": [],
+    "sha256": "54b2d08c45548c145743a0c9005e611237c01e0bd361bd266729220eb98337d6"
+  },
+  "analysis.planner_entity_ambiguous_rule": {
+    "version": "1.0.0",
+    "file": "analysis/planner_entity_ambiguous_rule.md",
+    "variables": [],
+    "sha256": "6b564f583e941ca13c8f0c084a13fc011f550cb1876579f70064e8dc3fe0aa2f"
+  },
+  "planner.tool_loop_note": {
+    "version": "1.0.0",
+    "file": "planner/tool_loop_note.md",
+    "variables": [],
+    "sha256": "0ff203fc879acae6d21d1377bc1db04e55a500d34f68d41b3da459c2cbd84281"
+  },
+  "planner.unclear_part_note": {
+    "version": "1.0.0",
+    "file": "planner/unclear_part_note.md",
+    "variables": [],
+    "sha256": "35c427edcf406d2a0d8cec3b6f4932f2c2c2ce8a68c5dcb16111d172ec6fed25"
+  },
+  "planner.period_format": {
+    "version": "1.0.0",
+    "file": "planner/period_format.md",
+    "variables": [],
+    "sha256": "e63fc2ffdeb8a465f9bd33e7c824c2a7081b7071c5484f37f035fd595d12ec3b"
+  },
+  "planner.relative_period_rule": {
+    "version": "1.0.0",
+    "file": "planner/relative_period_rule.md",
+    "variables": [],
+    "sha256": "b2d647ad5e7f0a0cb76887a48fa36760b7d047b9f838f993a1d8896e4e909cc8"
+  },
+  "planner.no_period_rule": {
+    "version": "1.0.0",
+    "file": "planner/no_period_rule.md",
+    "variables": [],
+    "sha256": "5d45e347cf943b0da0236f71c8b8196de45b3e9f67588b12a84769652c306932"
+  },
+  "knowledge.confirmed_facts_rule": {
+    "version": "1.0.0",
+    "file": "knowledge/confirmed_facts_rule.md",
+    "variables": [],
+    "sha256": "0527da0a9d2e15f9acf20d3d4b9c5d8f20d9d4809170a5c5d633b65db8f118d1"
+  },
+  "review.other_tables_note": {
+    "version": "1.0.0",
+    "file": "review/other_tables_note.md",
+    "variables": [],
+    "sha256": "0049684e756314600d9db2c209606ef47d921a18a4281a99ac3d398ef516d4ae"
+  },
+  "review.sql_unregistered_metric_note": {
+    "version": "1.0.0",
+    "file": "review/sql_unregistered_metric_note.md",
+    "variables": [],
+    "sha256": "5b35ab3345da5c260ba5e3c0452209919f96143ad2652572cc64ec6aaa519879"
+  },
+  "review.plan_history_note": {
+    "version": "1.0.0",
+    "file": "review/plan_history_note.md",
+    "variables": [],
+    "sha256": "ad2a1475875af37fcb02a8cb70fdba0531219ae976bef0dbc5a2bdac5e74eb75"
+  },
+  "review.plan_today_note": {
+    "version": "1.0.0",
+    "file": "review/plan_today_note.md",
+    "variables": [
+      "today"
+    ],
+    "sha256": "c27698042b44c903890387c3012d4b48cce00c158c88e6beaa2da415223438fa"
+  },
+  "review.plan_unclear_note": {
+    "version": "1.0.0",
+    "file": "review/plan_unclear_note.md",
+    "variables": [],
+    "sha256": "7c17f6779f73e6263290e1a32276d7a5f8c7820101ad73cc1aa5ce81866dbe31"
+  },
+  "review.plan_document_note": {
+    "version": "1.0.0",
+    "file": "review/plan_document_note.md",
+    "variables": [],
+    "sha256": "d5ee967ef853b457b1b77f205efca94663ea1bf52609d4947d75575792c2274c"
+  },
+  "review.evidence_qualification_ref_rule": {
+    "version": "1.0.0",
+    "file": "review/evidence_qualification_ref_rule.md",
+    "variables": [],
+    "sha256": "46a883bc2a1fc2934b1a09f5a0307a24acf530ba88648e2589cf8362eac63a8c"
+  },
+  "review.evidence_qualification_text_rule": {
+    "version": "1.0.0",
+    "file": "review/evidence_qualification_text_rule.md",
+    "variables": [],
+    "sha256": "efacf6af689af37720b52bc57425894b78c0acd9f8ec9b08935fdf81c9fe616b"
+  },
+  "review.json_repair_suffix": {
+    "version": "1.0.0",
+    "file": "review/json_repair_suffix.md",
+    "variables": [],
+    "sha256": "2116be68c9e4adb9abc9915c044bce333ca0df1347590bfffd3c07cf4bd7099e"
+  },
+  "evaluation.semantic_judge": {
+    "version": "1.0.0",
+    "file": "evaluation/semantic_judge.md",
+    "variables": [],
+    "sha256": "aeb8d3680709c5c0c8c7cb1c4d00e09f2c5dbde37217d4529e0f20f3314bfd34"
   }
 }
