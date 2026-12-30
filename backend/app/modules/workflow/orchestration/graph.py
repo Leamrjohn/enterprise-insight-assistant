@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from app.core import tracing
+from app.modules.analysis.planner.planner_decision import contains_raw_sql_request
 from app.modules.organizations.models import BusinessDataSource
 from app.modules.reporting.suspicions import merged_marks
 from app.modules.runtime.tool_runtime import ToolRuntime
@@ -61,8 +62,13 @@ def _route_from_start(state: WorkflowState) -> str:
     next_node = state.get("resume_next_node")
     if next_node in _RESUMABLE_NODES:
         return next_node
-    # #305: code answers "你能做什么" on every route, before any model call.
-    return "planner_terminal_node" if asks_capabilities(state) else "state_extract_node"
+    # #305, #482: code answers "你能做什么" and refuses pasted SQL on every route,
+    # before any model call.
+    if asks_capabilities(state) or contains_raw_sql_request(
+        state.get("question") or ""
+    ):
+        return "planner_terminal_node"
+    return "state_extract_node"
 
 
 def _route_after_action_loop(

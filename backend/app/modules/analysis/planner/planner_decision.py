@@ -76,6 +76,52 @@ def enforce_explicit_document_evidence_contract(
     return decision.model_copy(update={"route": "hybrid"})
 
 
+# A whole statement with the table it names, never a lone keyword: "select 一下" and
+# "DROP TABLE 是什么意思" are questions.  Not a security boundary, SQL validation is:
+# shortcut: forms not listed (CASE, arithmetic) still go to the Planner model;
+# add them when one is seen to get past it.
+_SQL_COLUMN = r"[`\"\[]?[A-Za-z_][\w.`\"\]]*"
+_SQL_TABLE = rf"(?!(?:the|an?|my|our|this|that|these|those|all|each|of)\b){_SQL_COLUMN}"
+_SQL_ALIAS = r"[`\"']?\w+[`\"']?"
+_SQL_SELECT_ITEM = (
+    rf"(?:\*|{_SQL_COLUMN}\*?"
+    rf"(?:\s*\((?:[^()]|\([^()]*\))*\)(?:\s+{_SQL_ALIAS})?)?"
+    rf"(?:\s+AS\s+{_SQL_ALIAS})?)"
+)
+_RAW_SQL_REQUEST = re.compile(
+    # Not \b: Python counts a Chinese character before SELECT as part of the word.
+    r"(?<![A-Za-z0-9_])(?:"
+    rf"SELECT\s+(?:DISTINCT\s+)?{_SQL_SELECT_ITEM}(?:\s*,\s*{_SQL_SELECT_ITEM})*"
+    rf"\s+FROM\s+{_SQL_TABLE}"
+    rf"|(?:INSERT\s+INTO|DELETE\s+FROM)\s+{_SQL_TABLE}"
+    rf"|UPDATE\s+{_SQL_TABLE}\s+SET\s"
+    r"|(?:DROP|ALTER|TRUNCATE|CREATE)\s+TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"
+    rf"{_SQL_TABLE}"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def contains_raw_sql_request(question: str) -> bool:
+    """#482: the user pasted a complete SQL statement."""
+    return _RAW_SQL_REQUEST.search(question) is not None
+
+
+def raw_sql_refusal_decision() -> "PlannerDecision":
+    """#482: what code answers then, without a model."""
+    return PlannerDecision(
+        action="refuse",
+        route=None,
+        reason="用户请求直接执行原始 SQL 语句，系统按安全边界拒绝。",
+        clarification_question=None,
+        response_message=(
+            "系统不接受直接执行原始 SQL 语句，"
+            "请改用自然语言描述您需要分析的经营指标与范围。"
+        ),
+        resolved_question=None,
+    )
+
+
 class PlanPoint(BaseModel):
     """W3-1: one thing the question asks for, and the sources that must answer it."""
 
