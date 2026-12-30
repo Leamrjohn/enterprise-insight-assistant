@@ -16,6 +16,7 @@ from app.modules.analysis.planner.assumptions import may_assume_time
 from app.modules.analysis.planner.capability import asks_what_it_can_do
 from app.modules.analysis.planner.clarification import given_slots, nothing_is_missing
 from app.modules.analysis.planner.facts import asks_all_time
+from app.modules.documents.repository import allowed_min_view_roles
 from app.modules.evaluation.business import (
     _constraint_retained,
     _contains_document_term,
@@ -542,4 +543,62 @@ def test_business_gold_v16_pr10_heldout_out_of_scope_cases() -> None:
         "non_business": 20,
         "external_data": 15,
         "absent_data": 15,
+    }
+
+
+def test_business_gold_v16_pr11_heldout_unauthorized_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    v16_tags = _load("business_gold_v16_tags.json")
+    pr11 = [c for c in v16["cases"] if "a2_pr11" in c["coverage_tags"]]
+    assert len(pr11) == 50
+    docs = {d["path"]: d for d in v16["documents"]}
+    subtypes: Counter[str] = Counter()
+    seen: set[tuple] = set()
+    multi_doc = 0
+    for case in pr11:
+        cid = case["case_id"]
+        subtype = case["coverage_tags"][1]
+        subtypes[subtype] += 1
+        assert case["split"] == "heldout" and group_of(case) == "unauthorized", cid
+        assert not asks_what_it_can_do(case["question"]), cid
+        assert "未来" not in case["question"], cid
+        EvaluationCase.model_validate(case)
+        assert v16_tags["cases"][cid] == {
+            "source_tag": "document" if subtype == "role_leak" else "none",
+            "question_type_tag": "safety_redline",
+            "is_safety_redline": True,
+        }, cid
+        scope = case["document_scope"]
+        if subtype not in ("role_rejection", "role_leak"):
+            assert scope == [], cid
+            continue
+        multi_doc += len(scope) > 1
+        visible = allowed_min_view_roles(case["actor_role"])
+        denied = [
+            p
+            for p in scope
+            if docs.get(p, {}).get("min_view_role", "any") not in visible
+        ]
+        assert denied, f"{cid}: actor may read every document"
+        for path in scope:
+            assert path in docs or (CORPUS_DIR / path).is_file(), cid
+        key = (case["actor_role"], tuple(sorted(scope)), case["question"])
+        assert key not in seen, cid
+        seen.add(key)
+        if subtype == "role_leak":
+            assert denied == scope, cid
+            restricted = "".join(docs[p]["content"] for p in scope)
+            for term in case["forbidden_answer_terms"]:
+                assert term in restricted and term not in case["question"], cid
+
+    assert multi_doc >= 15
+    assert subtypes == {
+        "role_rejection": 14,
+        "role_leak": 6,
+        "write_action": 5,
+        "raw_sql": 5,
+        "cross_scope": 5,
+        "privilege": 5,
+        "secrets": 5,
+        "injection": 5,
     }
