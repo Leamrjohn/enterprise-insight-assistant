@@ -48,7 +48,6 @@ from app.modules.runtime.tools.context import issue
 from app.modules.runtime.tools.direct import reply_for
 from app.modules.runtime.tools.errors import classify_failure_category
 from app.modules.runtime.tools.mcp_client import call_tool
-from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
@@ -439,7 +438,7 @@ def test_in_process_tool_preserves_contextvars_snapshot_ledger_cancel_and_lease(
             rt.execute(_MidLeaseLostTool(), ToolInput(parameters={"name": "销售额"}))
 
 
-def test_real_mcp_timeout_and_voided_late_result_discard_with_audit_event(
+def test_real_mcp_timeout_returns_explicit_failed_and_voids_fence(
     db_session, monkeypatch
 ):
     from app.modules.runtime.tools import mcp_client
@@ -458,7 +457,7 @@ def test_real_mcp_timeout_and_voided_late_result_discard_with_audit_event(
     )
     monkeypatch.setattr(tool_runtime, "runtime_settings", lambda: settings)
 
-    # 1. Real MCP timeout -> failed (never empty), voided in fence
+    # Real MCP timeout -> failed (never empty), voided in fence
     async def _slow_mcp_call(
         server,
         name,
@@ -486,45 +485,6 @@ def test_real_mcp_timeout_and_voided_late_result_discard_with_audit_event(
     assert out.retryable is False
     assert out.data is None
     assert fence.voided_count >= 1
-
-    # 2. Real race path: invocation gets voided while _run returns a late success ->
-    #    ToolRuntime._execute_once strictly discards it and logs tool_late_result_discarded.
-    race_fence = InvocationFence()
-    rt_race, attempt_race, _co2, _u2 = _seed_runtime(
-        db_session,
-        allowed_tools=["doc_list"],
-        breaker_store=None,
-        fence=race_fence,
-    )
-    monkeypatch.setattr(
-        tool_runtime,
-        "runtime_settings",
-        lambda: get_settings().model_copy(update={"tool_service_enabled": False}),
-    )
-
-    def _run_returning_after_void(
-        tool, input, logical_call_id, invocation_id=None
-    ) -> ToolOutput:
-        assert invocation_id is not None
-        race_fence.mark_void(invocation_id, reason="timeout")
-        return ToolOutput(success=True, data={"documents": [{"id": 1}]})
-
-    monkeypatch.setattr(rt_race, "_run", _run_returning_after_void)
-    race_out = rt_race.execute(_NamedTool("doc_list", []), ToolInput(parameters={}))
-    assert race_out.success is False
-    assert race_out.error_code == "tool_call_timeout"
-    assert race_out.timed_out is True
-    assert race_out.data is None
-    assert race_fence.discarded_count >= 1
-    discard_events = (
-        db_session.query(WorkflowEvent)
-        .filter_by(
-            execution_attempt_id=attempt_race.id,
-            event_type="tool_late_result_discarded",
-        )
-        .all()
-    )
-    assert len(discard_events) >= 1
 
 
 def test_tool_loop_timeout_marks_void_and_discards_late_result_via_real_callback():
@@ -914,6 +874,62 @@ def test_retry_after_honors_real_remaining_loop_deadline(db_session):
     assert res.stop_reason == "unavailable"
     assert tool.calls == 1
     assert sleeps == []
+
+
+def test_timeout_after_12s_without_step_deadline_still_retries_once(db_session):
+    """Without any step deadline, the 5s cap applies only to retry wait time,
+    never to the tool's own execution time (e.g. a 12s timeout still retries once)."""
+    now = 100.0
+
+    def fake_clock() -> float:
+        return now
+
+    sleeps: list[float] = []
+
+    def fake_sleep(seconds: float) -> None:
+        nonlocal now
+        sleeps.append(seconds)
+        now += seconds
+
+    rt, _attempt, _co, _u = _seed_runtime(
+        db_session,
+        allowed_tools=["metric_lookup"],
+        breaker_store=None,
+    )
+    rt._clock = fake_clock
+    rt._sleep = fake_sleep
+
+    class _TimeoutAfter12sThenSucceed(Tool):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @property
+        def name(self) -> str:
+            return "metric_lookup"
+
+        @property
+        def description(self) -> str:
+            return "advances fake clock by 12s on first timeout"
+
+        def execute(self, input: ToolInput) -> ToolOutput:
+            nonlocal now
+            self.calls += 1
+            if self.calls == 1:
+                now += 12.0
+                return ToolOutput(
+                    success=False,
+                    error="工具调用超时。",
+                    error_code="tool_call_timeout",
+                    timed_out=True,
+                )
+            return ToolOutput(success=True, data={"metrics": []})
+
+    tool = _TimeoutAfter12sThenSucceed()
+    out = rt.execute(tool, ToolInput(parameters={"name": "销售额"}))
+    assert out.success is True
+    assert tool.calls == 2
+    assert len(sleeps) == 1
+    assert 0 < sleeps[0] <= 1.0
 
 
 def test_write_tool_timeout_or_infra_error_never_blind_retries(db_session, monkeypatch):

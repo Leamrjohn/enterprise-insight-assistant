@@ -930,7 +930,7 @@ class ToolRuntime:
     def _stage_budget(self, call: ToolCall) -> ToolOutput | None:
         return self._reserve_call(call.tool)
 
-    def _retry_remaining_seconds(self, fallback_deadline: float) -> float:
+    def _retry_remaining_seconds(self, step_timeout_deadline: float | None) -> float:
         """Compute remaining time budget for Retry-After / backoff wait."""
         remaining_bounds: list[float] = []
         scoped = current_step_deadline()
@@ -939,10 +939,10 @@ class ToolRuntime:
             remaining_bounds.append(scope_deadline - scope_clock())
         if self._step_deadline_monotonic is not None:
             remaining_bounds.append(self._step_deadline_monotonic - self._clock())
-        if self._step_timeout_seconds is not None:
-            remaining_bounds.append(fallback_deadline - self._clock())
+        if step_timeout_deadline is not None:
+            remaining_bounds.append(step_timeout_deadline - self._clock())
         if not remaining_bounds:
-            remaining_bounds.append(fallback_deadline - self._clock())
+            return _DEFAULT_MAX_RETRY_WAIT_SECONDS
         return min(remaining_bounds)
 
     def _stage_execute(self, call: ToolCall) -> ToolOutput:
@@ -953,12 +953,11 @@ class ToolRuntime:
         """
         definition = default_registry().get(call.tool.name)
         is_read_tool = definition is None or definition.side_effect == "read"
-        fallback_budget = (
-            max(0.0, float(self._step_timeout_seconds))
+        step_timeout_deadline = (
+            self._clock() + max(0.0, float(self._step_timeout_seconds))
             if self._step_timeout_seconds is not None
-            else _DEFAULT_MAX_RETRY_WAIT_SECONDS
+            else None
         )
-        fallback_deadline = self._clock() + fallback_budget
         logical_call_id = uuid4()
         output = self._execute_once(call, logical_call_id, attempt_no=1)
         for retry in range(_RETRIES):
@@ -977,12 +976,12 @@ class ToolRuntime:
                 if retry_after is not None and retry_after > 0
                 else backoff
             )
-            remaining = self._retry_remaining_seconds(fallback_deadline)
+            remaining = self._retry_remaining_seconds(step_timeout_deadline)
             if remaining <= 0 or wait_seconds > remaining:
                 break
             if wait_seconds > 0:
                 self._sleep(wait_seconds)
-            if self._retry_remaining_seconds(fallback_deadline) <= 0:
+            if self._retry_remaining_seconds(step_timeout_deadline) <= 0:
                 break
             output = self._execute_once(call, logical_call_id, attempt_no=retry + 2)
         if not output.success:
@@ -1034,27 +1033,6 @@ class ToolRuntime:
                 error="工具执行暂时不可用。",
                 error_code="tool_runtime_unexpected_error",
                 retryable=False,
-            )
-        if self._fence.is_void(invocation_id) and not result.timed_out:
-            self._fence.accept_or_discard(invocation_id, result)
-            append_workflow_event(
-                self._db,
-                attempt=self._attempt,
-                company_id=self._context.company_id,
-                event_type="tool_late_result_discarded",
-                tool_name=tool.name,
-                status="discarded",
-                error_code="tool_call_timeout",
-                details={"invocation_id": invocation_id},
-            )
-            result = ToolOutput(
-                success=False,
-                status="failed",
-                error=deny_message("tool_call_timeout"),
-                error_code="tool_call_timeout",
-                retryable=False,
-                timed_out=True,
-                invocation_id=invocation_id,
             )
         size: dict[str, object] = {}
         if result.success:
