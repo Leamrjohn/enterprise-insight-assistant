@@ -12,10 +12,15 @@ from pathlib import Path
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.data.sql_validator import validate_sql
 from app.modules.evaluation.business import (
+    _constraint_retained,
     _contains_document_term,
     _normalize_term_text,
 )
-from app.modules.evaluation.business_schemas import EvaluationFixture
+from app.modules.evaluation.business_schemas import (
+    EvaluationCase,
+    EvaluationFixture,
+    EvaluationObservation,
+)
 from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tags
 from scripts.evaluation.run_scoreboard import group_of
 
@@ -376,3 +381,61 @@ def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
         for req in case["expected_document_claim_terms"]:
             for term in req["all_of"]:
                 assert any(_contains_document_term(term, t) for t in texts), cid
+
+
+def test_business_gold_v16_pr8_heldout_multi_turn_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr8 = [c for c in v16["cases"] if "a2_pr8" in c["coverage_tags"]]
+    assert len(pr8) == 50
+    assert sum(len(c.get("expected_citation_documents") or []) > 1 for c in pr8) >= 15
+    for case in pr8:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "multi_turn", cid
+        assert case["evaluation_kind"] == "multi_turn", cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        assert case["conversation_history"], cid
+        assert (
+            case["expected_context_terms"]
+            or case["expected_context_term_groups"]
+            or case["forbidden_context_terms"]
+        ), cid
+        ec = EvaluationCase.model_validate(case)
+        if (
+            ec.scenario not in {"withdraw", "control"}
+            or ec.expected_context_term_groups
+        ):
+            obs = EvaluationObservation(
+                case_id=ec.case_id,
+                actual_outcome="completed",
+                actual_plan_action="analyze",
+                actual_resolved_question=ec.question,
+                actual_evaluation_scope_text="",
+                model_calls=1,
+                tokens=100,
+                report_persisted=True,
+                numeric_checks_passed=True,
+                deterministic_validation_passed=True,
+            )
+            assert not _constraint_retained(ec, obs), (
+                f"{cid}: raw question alone passes _constraint_retained"
+            )
+        for term in ec.expected_context_terms:
+            assert len(term) >= 2, f"{cid}: short constraint term {term!r}"
+        for group in ec.expected_context_term_groups:
+            for term in group:
+                assert len(term) >= 2, f"{cid}: short constraint term {term!r}"
+        if case.get("expected_result_shape") == "rows":
+            rows = case["expected_reference_rows"]
+            assert len(rows) == 1 and len(rows[0]) == 1, cid
+        cites = case.get("expected_citation_documents") or []
+        if cites:
+            assert set(cites) <= set(case["document_scope"]), cid
+            texts = [(CORPUS_DIR / p).read_text(encoding="utf-8") for p in cites]
+            for req in case.get("expected_document_claim_terms") or []:
+                for term in req["all_of"]:
+                    assert (
+                        "未来" not in term and "/5" not in term and "—" not in term
+                    ), cid
+                    assert any(_contains_document_term(term, t) for t in texts), cid
