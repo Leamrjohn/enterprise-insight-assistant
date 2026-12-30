@@ -23963,7 +23963,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
+        "entity_scope_correct": "按客户行业筛选，系统是否把行业记为对象未经确认"
       },
       "expected_reference_rows": [
         [
@@ -24277,12 +24277,12 @@
         "a2_heldout_v16",
         "a2_pr5"
       ],
-      "question": "客户档案中，重点级别（key）的客户总共有几家？",
+      "question": "客户档案中，重点客户总共有几家？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": "data_only",
       "expected_entities": [
-        "全公司"
+        "重点客户"
       ],
       "expected_period": "not_specified",
       "expected_query_requirements": [
@@ -24303,8 +24303,7 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "inapplicable_hard_gates": {
-        "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+        "citation_scope_correct": "纯数据题不引用文档"
       },
       "expected_reference_rows": [
         [
@@ -25170,7 +25169,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
+        "entity_scope_correct": "按客户行业筛选，系统是否把行业记为对象未经确认"
       },
       "expected_reference_rows": [
         [
@@ -25216,7 +25215,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
+        "entity_scope_correct": "按客户行业筛选，系统是否把行业记为对象未经确认"
       },
       "expected_reference_rows": [
         [
@@ -25262,7 +25261,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
+        "entity_scope_correct": "按客户行业筛选，系统是否把行业记为对象未经确认"
       },
       "expected_reference_rows": [
         [
@@ -25962,7 +25961,7 @@
       "allow_human_review": false,
       "inapplicable_hard_gates": {
         "citation_scope_correct": "纯数据题不引用文档",
-        "entity_scope_correct": "按客户行业筛选，系统不把行业记为实体"
+        "entity_scope_correct": "按客户行业筛选，系统是否把行业记为对象未经确认"
       },
       "expected_reference_rows": [
         [
