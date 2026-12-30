@@ -527,7 +527,7 @@ def test_snapshot_shared_across_entrypoints_idempotent_rls_and_trace_exposure(
             conversation_id=conv_id,
             task_id=task.id,
             trace_id=trace_id,
-            payload={"duplicate": True},
+            build_payload=lambda: {"duplicate": True},
         )
         is True
     )
@@ -620,3 +620,83 @@ def test_snapshot_failure_is_isolated_by_savepoint_in_api(
         .count()
         == 0
     )
+
+
+def test_snapshot_build_sql_error_is_isolated_by_savepoint_on_first_submit_and_replay(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    from app.tool_service import writes as tool_writes
+
+    company, _ = _make_company_and_member(db_session, test_user)
+    conv_id, task = _make_task(
+        db_session, company=company, user=test_user, report=_VALID_REPORT
+    )
+    api_url = f"/conversations/{conv_id}/tasks/{task.id}/feedback"
+
+    def _sql_div_zero(db: Session, *, task: AnalysisTask, feedback: ReportFeedback):
+        db.execute(text("SELECT 1/0"))
+        return {}
+
+    monkeypatch.setattr(tool_writes, "build_feedback_snapshot_payload", _sql_div_zero)
+
+    # First submit: real SQL error during payload assembly must stay inside SAVEPOINT.
+    r1 = client.post(api_url, json={"kind": "useful"})
+    assert r1.status_code == 200
+    fb_id = r1.json()["feedback_id"]
+    assert (
+        db_session.query(ReportFeedback).filter(ReportFeedback.id == fb_id).count() == 1
+    )
+    assert (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .count()
+        == 0
+    )
+
+    # Replay while snapshot is still missing and assembly still fails with real SQL error.
+    r2 = client.post(api_url, json={"kind": "useful"})
+    assert r2.status_code == 200
+    assert r2.json()["feedback_id"] == fb_id
+    assert (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .count()
+        == 0
+    )
+
+
+def test_snapshot_replay_after_success_skips_rebuild_even_when_builder_breaks(
+    client: TestClient, db_session: Session, test_user: User, monkeypatch
+) -> None:
+    from app.tool_service import writes as tool_writes
+
+    company, _ = _make_company_and_member(db_session, test_user)
+    conv_id, task = _make_task(
+        db_session, company=company, user=test_user, report=_VALID_REPORT
+    )
+    api_url = f"/conversations/{conv_id}/tasks/{task.id}/feedback"
+
+    r1 = client.post(api_url, json={"kind": "useful"})
+    assert r1.status_code == 200
+    fb_id = r1.json()["feedback_id"]
+    assert (
+        db_session.query(ReportFeedbackSnapshot)
+        .filter(ReportFeedbackSnapshot.feedback_id == fb_id)
+        .count()
+        == 1
+    )
+
+    called = False
+
+    def _sql_div_zero(db: Session, *, task: AnalysisTask, feedback: ReportFeedback):
+        nonlocal called
+        called = True
+        db.execute(text("SELECT 1/0"))
+        return {}
+
+    monkeypatch.setattr(tool_writes, "build_feedback_snapshot_payload", _sql_div_zero)
+
+    r2 = client.post(api_url, json={"kind": "useful"})
+    assert r2.status_code == 200
+    assert r2.json()["feedback_id"] == fb_id
+    assert called is False

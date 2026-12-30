@@ -69,6 +69,7 @@ from app.modules.runtime.writes.platform_models import (
     DataFixProposal,
     DataSuspicion,
     ReportFeedback,
+    ReportFeedbackSnapshot,
     SavedReport,
 )
 from app.modules.workflow.audit.events_models import WorkflowEvent
@@ -227,11 +228,13 @@ def build_feedback_snapshot_payload(
             "duration_ms": call.duration_ms,
             "metadata": call.metadata_json,
         }
-        for call in db.query(ToolCallRecord)
-        .filter(ToolCallRecord.task_id == task.id)
-        .order_by(ToolCallRecord.id)
-        .limit(50)
-        .all()
+        for call in reversed(
+            db.query(ToolCallRecord)
+            .filter(ToolCallRecord.task_id == task.id)
+            .order_by(ToolCallRecord.id.desc())
+            .limit(50)
+            .all()
+        )
     ]
     workflow_events = [
         {
@@ -244,11 +247,13 @@ def build_feedback_snapshot_payload(
             "duration_ms": ev.duration_ms,
             "details": ev.details,
         }
-        for ev in db.query(WorkflowEvent)
-        .filter(WorkflowEvent.task_id == task.id)
-        .order_by(WorkflowEvent.id)
-        .limit(100)
-        .all()
+        for ev in reversed(
+            db.query(WorkflowEvent)
+            .filter(WorkflowEvent.task_id == task.id)
+            .order_by(WorkflowEvent.id.desc())
+            .limit(100)
+            .all()
+        )
     ]
     model_calls = [
         {
@@ -268,11 +273,13 @@ def build_feedback_snapshot_payload(
             "error_code": mc.error_code,
             "resource_usage": mc.resource_usage,
         }
-        for mc in db.query(ModelCallRecord)
-        .filter(ModelCallRecord.task_id == task.id)
-        .order_by(ModelCallRecord.id)
-        .limit(50)
-        .all()
+        for mc in reversed(
+            db.query(ModelCallRecord)
+            .filter(ModelCallRecord.task_id == task.id)
+            .order_by(ModelCallRecord.id.desc())
+            .limit(50)
+            .all()
+        )
     ]
     result_data = task.result_data if isinstance(task.result_data, dict) else {}
     return {
@@ -325,7 +332,6 @@ def build_feedback_snapshot_payload(
 def ensure_feedback_snapshot(
     db: Session, *, feedback: ReportFeedback, task: AnalysisTask
 ) -> bool:
-    payload = build_feedback_snapshot_payload(db, task=task, feedback=feedback)
     return write_feedback_snapshot(
         db,
         feedback_id=feedback.id,
@@ -334,7 +340,9 @@ def ensure_feedback_snapshot(
         conversation_id=task.conversation_id,
         task_id=task.id,
         trace_id=feedback.trace_id,
-        payload=payload,
+        build_payload=lambda: build_feedback_snapshot_payload(
+            db, task=task, feedback=feedback
+        ),
     )
 
 
@@ -343,6 +351,13 @@ def ensure_feedback_snapshot_for_operation(
 ) -> None:
     feedback_id = (operation.result or {}).get("feedback_id")
     if not isinstance(feedback_id, int):
+        return
+    if (
+        db.query(ReportFeedbackSnapshot.id)
+        .filter(ReportFeedbackSnapshot.feedback_id == feedback_id)
+        .first()
+        is not None
+    ):
         return
     row = db.get(ReportFeedback, feedback_id)
     if row is None or row.deleted_at is not None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -19,9 +20,9 @@ logger = logging.getLogger(__name__)
 _TRACE_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
 _ZERO_TRACE_ID = "0" * 32
 
-# Exact lowercase key whitelist for sensitive values. Never match substrings
-# like "token" or "key" so prompt_tokens, completion_tokens,
-# prompt_cache_hit_tokens, and pricing_key remain intact.
+# Exact normalized lowercase key whitelist for sensitive values. Hyphens are
+# normalized to underscores; never match substrings so prompt_tokens,
+# completion_tokens, prompt_cache_hit_tokens, and pricing_key remain intact.
 SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -31,6 +32,7 @@ SENSITIVE_KEYS = frozenset(
         "secret_key",
         "api_key",
         "apikey",
+        "token",
         "access_token",
         "refresh_token",
         "id_token",
@@ -60,8 +62,8 @@ def extract_trace_id(trace_context: str | None) -> str | None:
 
 
 def _redact_sensitive_scalar(value: Any) -> str:
-    """Convert non-string scalars (e.g. int) to str and mask sensitive values."""
-    _ = redact_text(str(value))
+    """Mask sensitive scalar values regardless of their runtime type."""
+    del value
     return REDACTED
 
 
@@ -77,7 +79,7 @@ def _redact_sensitive_value(value: Any) -> Any:
 
 def sanitize_snapshot_value(value: Any, *, key: str | None = None) -> Any:
     """Recursively sanitize a snapshot value without dropping token/key metrics."""
-    if key is not None and key.strip().lower() in SENSITIVE_KEYS:
+    if key is not None and key.strip().lower().replace("-", "_") in SENSITIVE_KEYS:
         return _redact_sensitive_value(value)
 
     if value is None or isinstance(value, (bool, int, float)):
@@ -106,13 +108,13 @@ def write_feedback_snapshot(
     conversation_id: int | None,
     task_id: int,
     trace_id: str | None,
-    payload: dict[str, Any],
+    build_payload: Callable[[], dict[str, Any]],
     snapshot_version: int = 1,
 ) -> bool:
-    """Insert a sanitized snapshot inside a SAVEPOINT without breaking the outer write."""
-    sanitized_payload = sanitize_snapshot_value(payload)
+    """Assemble, sanitize, and insert a snapshot inside a SAVEPOINT."""
     savepoint = db.begin_nested()
     try:
+        sanitized_payload = sanitize_snapshot_value(build_payload())
         db.execute(
             pg_insert(ReportFeedbackSnapshot)
             .values(

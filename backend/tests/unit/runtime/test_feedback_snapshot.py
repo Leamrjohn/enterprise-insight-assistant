@@ -10,7 +10,9 @@ from app.modules.runtime.writes.feedback_snapshot import (
     write_feedback_snapshot,
 )
 from app.modules.runtime.writes.platform_models import ReportFeedback
+from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.writes import build_feedback_snapshot_payload
 from celery.exceptions import SoftTimeLimitExceeded
@@ -35,6 +37,9 @@ def test_sanitize_snapshot_preserves_token_and_key_metrics_while_masking_secrets
         "secret_key": "my-top-secret",
         "access_token": "tok-abc",
         "authorization": "Bearer xyz",
+        "Set-Cookie": "session=secret-cookie",
+        "x-api-key": "header-secret-key",
+        "token": "standalone-token-value",
         "prompt_tokens": 1200,
         "completion_tokens": 340,
         "reserved_prompt_tokens": 1500,
@@ -52,6 +57,9 @@ def test_sanitize_snapshot_preserves_token_and_key_metrics_while_masking_secrets
     assert cleaned["secret_key"] == REDACTED
     assert cleaned["access_token"] == REDACTED
     assert cleaned["authorization"] == REDACTED
+    assert cleaned["Set-Cookie"] == REDACTED
+    assert cleaned["x-api-key"] == REDACTED
+    assert cleaned["token"] == REDACTED
     assert cleaned["prompt_tokens"] == 1200
     assert cleaned["completion_tokens"] == 340
     assert cleaned["reserved_prompt_tokens"] == 1500
@@ -116,8 +124,24 @@ def test_build_feedback_snapshot_payload_drops_business_rows_and_doc_bodies() ->
     fake_query.all.side_effect = [
         [(7,)],  # AnalysisTaskDocument
         [],  # AnalysisTaskInputArtifactVersion
-        [],  # ToolCallRecord
-        [],  # WorkflowEvent
+        [
+            ToolCallRecord(task_id=99, tool_name="second_call", status="ok"),
+            ToolCallRecord(task_id=99, tool_name="first_call", status="ok"),
+        ],  # ToolCallRecord (DESC from DB, reversed back to chronological)
+        [
+            WorkflowEvent(
+                task_id=99,
+                sequence=2,
+                event_type="node_end",
+                node_name="reviewer",
+            ),
+            WorkflowEvent(
+                task_id=99,
+                sequence=1,
+                event_type="node_start",
+                node_name="planner",
+            ),
+        ],  # WorkflowEvent (DESC from DB, reversed back to chronological)
         [
             ModelCallRecord(
                 task_id=99,
@@ -148,6 +172,18 @@ def test_build_feedback_snapshot_payload_drops_business_rows_and_doc_bodies() ->
     payload = sanitize_snapshot_value(
         build_feedback_snapshot_payload(fake_db, task=task, feedback=feedback)
     )
+
+    assert [c["tool_name"] for c in payload["tool_calls"]] == [
+        "first_call",
+        "second_call",
+    ]
+    assert [e["sequence"] for e in payload["workflow_events"]] == [1, 2]
+    desc_order_exprs = [
+        str(call.args[0]) for call in fake_query.order_by.call_args_list
+    ]
+    assert any("tool_call_records.id DESC" in expr for expr in desc_order_exprs)
+    assert any("workflow_events.id DESC" in expr for expr in desc_order_exprs)
+    assert any("model_call_records.id DESC" in expr for expr in desc_order_exprs)
 
     assert payload["report_meta"]["data_evidence"] == [
         {
@@ -191,12 +227,47 @@ def test_write_feedback_snapshot_rolls_back_savepoint_and_reraises_soft_timeout(
         conversation_id=1,
         task_id=1,
         trace_id=None,
-        payload={"ok": True},
+        build_payload=lambda: {"ok": True},
     )
 
     assert ok is False
     savepoint.rollback.assert_called_once()
     savepoint.commit.assert_not_called()
+
+    savepoint.reset_mock()
+    db.execute.side_effect = None
+
+    def _fail_build() -> dict[str, object]:
+        raise SQLAlchemyError("simulated build error")
+
+    ok_build = write_feedback_snapshot(
+        db,
+        feedback_id=1,
+        company_id=1,
+        user_id=1,
+        conversation_id=1,
+        task_id=1,
+        trace_id=None,
+        build_payload=_fail_build,
+    )
+    assert ok_build is False
+    savepoint.rollback.assert_called_once()
+    savepoint.commit.assert_not_called()
+
+    def _timeout_build() -> dict[str, object]:
+        raise SoftTimeLimitExceeded()
+
+    with pytest.raises(SoftTimeLimitExceeded):
+        write_feedback_snapshot(
+            db,
+            feedback_id=1,
+            company_id=1,
+            user_id=1,
+            conversation_id=1,
+            task_id=1,
+            trace_id=None,
+            build_payload=_timeout_build,
+        )
 
     db.execute.side_effect = SoftTimeLimitExceeded()
     with pytest.raises(SoftTimeLimitExceeded):
@@ -208,5 +279,5 @@ def test_write_feedback_snapshot_rolls_back_savepoint_and_reraises_soft_timeout(
             conversation_id=1,
             task_id=1,
             trace_id=None,
-            payload={"ok": True},
+            build_payload=lambda: {"ok": True},
         )
