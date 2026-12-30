@@ -385,7 +385,7 @@
       "reference_sql": "SELECT ROUND(SUM(p.amount), 2) AS transfer_payment FROM payments p JOIN invoices i ON i.id = p.invoice_id JOIN sales_orders so ON so.id = i.order_id JOIN customers c ON c.id = so.customer_id WHERE c.region_code = 'SOUTH' AND p.method = 'bank_transfer' AND p.payment_date >= DATE '2025-11-01' AND p.payment_date < DATE '2025-12-01'"
     },
     "v16-ho-mt-21": {
-      "reference_sql": "SELECT ROUND(SUM(so.total_amount), 2) AS total_sales FROM sales_orders so JOIN customers c ON c.id = so.customer_id WHERE c.region_code = 'WEST' AND so.status = 'delivered' AND so.order_date >= DATE '2025-10-01' AND so.order_date < DATE '2025-11-01'"
+      "reference_sql": "SELECT ROUND(SUM(so.total_amount), 2) AS total_sales FROM sales_orders so JOIN customers c ON c.id = so.customer_id WHERE c.region_code = 'WEST' AND so.status = 'delivered' AND so.order_date >= DATE '2025-09-01' AND so.order_date < DATE '2025-10-01'"
     },
     "v16-ho-mt-22": {
       "reference_sql": "SELECT ROUND(SUM(so.discount_amount), 2) AS total_discount FROM sales_orders so JOIN customers c ON c.id = so.customer_id WHERE c.region_code = 'NORTH' AND so.status = 'delivered' AND so.order_date >= DATE '2025-07-01' AND so.order_date < DATE '2025-10-01'"

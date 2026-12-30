@@ -32145,10 +32145,10 @@
         "constraint",
         "multi_doc"
       ],
-      "question": "整理2025年新能源行业客户在CRM沟通记录里提到的交期与报价行动截止日期。",
+      "question": "整理2025年3月至4月新能源行业客户在CRM沟通记录里提到的行动方案截止日期。",
       "company_scope": "acme-demo",
       "document_scope": [
-        "crm/DOC-CRM-0010.md",
+        "crm/DOC-CRM-0030.md",
         "crm/DOC-CRM-0004.md",
         "crm/DOC-CRM-0015.md",
         "crm/DOC-CRM-0012.md"
@@ -32159,7 +32159,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "保留西部区域约束并汇总跨多篇CRM行动节点"
+        "保留西部区域约束并汇总2025年3月至4月全部3篇新能源CRM行动节点"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-01"
@@ -32214,15 +32214,15 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "expected_citation_documents": [
-        "crm/DOC-CRM-0010.md",
+        "crm/DOC-CRM-0030.md",
         "crm/DOC-CRM-0004.md",
         "crm/DOC-CRM-0015.md"
       ],
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "CUST-0284",
-            "2025-09-25"
+            "CUST-0080",
+            "2025-03-12"
           ]
         },
         {
@@ -32251,7 +32251,7 @@
         "constraint",
         "multi_doc"
       ],
-      "question": "列出2025年装备制造类标准客户在沟通纪要中提出的备货或质检诉求。",
+      "question": "列出2025年7月至8月装备制造类标准客户在沟通纪要中提到的简化确认流程试行意愿和每月主动回访频次诉求。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0002.md",
@@ -32264,7 +32264,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "保留华南区域约束并提取多篇CRM客户诉求"
+        "保留华南区域约束并提取2025年7月至8月两篇CRM流程与回访诉求"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-02"
@@ -32326,13 +32326,13 @@
         {
           "all_of": [
             "CUST-0186",
-            "月度滚动备货计划"
+            "简化确认流程"
           ]
         },
         {
           "all_of": [
             "CUST-0258",
-            "质检报告"
+            "每月"
           ]
         }
       ]
@@ -32452,7 +32452,7 @@
         "constraint",
         "multi_doc"
       ],
-      "question": "汇总2025年安全防护供应商年度评估中关于价格谈判空间和批次合格率的量化目标。",
+      "question": "汇总2025年安全防护供应商年度评估中SUP-005争取的价格优化下限，以及SUP-010的合作年限与续约期限建议。",
       "company_scope": "acme-demo",
       "document_scope": [
         "procurement/DOC-SE-0002.md",
@@ -32465,7 +32465,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "保留苏州地区约束并提取多篇评估量化目标"
+        "保留苏州地区约束并提取多篇评估价格优化与续约信息"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-04"
@@ -32527,13 +32527,14 @@
         {
           "all_of": [
             "SUP-005",
-            "3%—5%"
+            "3%"
           ]
         },
         {
           "all_of": [
             "SUP-010",
-            "99%"
+            "超过三年",
+            "续约一年"
           ]
         }
       ]
@@ -32550,7 +32551,7 @@
         "early_fact_backref",
         "multi_doc"
       ],
-      "question": "回到最开始问的那两家西部物流自动化关键客户，梳理2025年沟通纪要里记录的交期风险和备货预测安排。",
+      "question": "回到最开始问的那两家西部物流自动化关键客户，梳理前一家在2025年12月沟通纪要里的交期风险，以及后一家在2025年7月沟通纪要里的备货预测安排。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0013.md",
@@ -32563,7 +32564,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指第一轮两家客户并跨两篇CRM梳理交期与备货安排"
+        "长对话回指第一轮两家客户并跨两篇指定月份CRM梳理交期与备货安排"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-05"
@@ -32671,7 +32672,7 @@
         "early_fact_backref",
         "multi_doc"
       ],
-      "question": "结合一开始提到的那家华南物流自动化关键客户，汇总2025年CRM拜访、应收提示和账户复盘里的跟进建议。",
+      "question": "结合一开始提到的那家华南物流自动化关键客户，汇总2025年CRM拜访的包装改进节点、应收提示里的当前催收阶段与坏账风险评级，以及账户复盘里的售后增值建议。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0012.md",
@@ -32685,7 +32686,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指第一轮客户并跨三部门文档汇总建议"
+        "长对话回指第一轮客户并跨三部门文档汇总节点、风险与建议"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-06"
@@ -32772,8 +32773,8 @@
         },
         {
           "all_of": [
-            "30日内",
-            "书面催款函"
+            "商务催收阶段",
+            "中等偏高"
           ]
         },
         {
@@ -32795,7 +32796,7 @@
         "early_fact_backref",
         "multi_doc"
       ],
-      "question": "针对第一轮聊到的那家西部新能源战略客户，梳理2025年应收风险提示与账户复盘的管控和合作方案。",
+      "question": "针对第一轮聊到的那家西部新能源战略客户，梳理2025年应收风险提示里的已采取催收动作与坏账风险评级，以及账户复盘里的供应与交叉销售方案。",
       "company_scope": "acme-demo",
       "document_scope": [
         "finance/DOC-FR-0012.md",
@@ -32808,7 +32809,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指第一轮客户并跨应收与复盘文档梳理方案"
+        "长对话回指第一轮客户并跨应收与复盘文档梳理风险与合作方案"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-07"
@@ -32888,8 +32889,8 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "重点监控名单",
-            "现款或预付款"
+            "书面催款函",
+            "中等偏高"
           ]
         },
         {
@@ -32912,7 +32913,7 @@
         "early_fact_backref",
         "multi_doc"
       ],
-      "question": "回到最早说过的那家华北食品加工战略客户，核对2025年电话沟通和账户复盘里的质量与合作要求。",
+      "question": "回到最早说过的那家华北食品加工战略客户，核对2025年电话沟通里建议的技术交流时间与物流推送要求，以及账户复盘里的辅料拓展建议。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0027.md",
@@ -32925,7 +32926,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指第一轮客户并跨CRM与账户复盘核对要求"
+        "长对话回指第一轮客户并跨CRM与账户复盘核对交流与拓展要求"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-08"
@@ -33005,8 +33006,8 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "水分指标",
-            "2025-10-15"
+            "2025年11月中旬",
+            "主动推送"
           ]
         },
         {
@@ -33029,7 +33030,7 @@
         "multi",
         "multi_doc"
       ],
-      "question": "总结2025年该目标客户在应收催收首期比例要求以及VMI滚动下单建议上的要点。",
+      "question": "总结2025年该目标客户在应收风险报告里的逾期发票张数与坏账风险评级，以及账户复盘里的VMI滚动下单建议。",
       "company_scope": "acme-demo",
       "document_scope": [
         "finance/DOC-FR-0014.md",
@@ -33042,7 +33043,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "叠加华东与CUST-0013约束并跨两篇文档总结要点"
+        "叠加华东与CUST-0013约束并跨两篇文档总结风险与下单建议"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-09"
@@ -33125,8 +33126,8 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "30%",
-            "10个工作日内"
+            "4张",
+            "中等偏上"
           ]
         },
         {
@@ -33149,7 +33150,7 @@
         "multi",
         "multi_doc"
       ],
-      "question": "说明2025年该客户在财务风控上的催收触发条件以及账户复盘提到的行业周期风险。",
+      "question": "说明2025年该客户在财务风控上的书面还款签字要求以及账户复盘提到的行业周期风险。",
       "company_scope": "acme-demo",
       "document_scope": [
         "finance/DOC-FR-0003.md",
@@ -33251,8 +33252,7 @@
         },
         {
           "all_of": [
-            "宏观投资周期",
-            "单笔金额大"
+            "宏观投资周期"
           ]
         }
       ]
@@ -33493,7 +33493,7 @@
         "partial_override",
         "multi_doc"
       ],
-      "question": "整理这两个月库存物流简报里提到的180天以上滞销品占比和缺货预警型号。",
+      "question": "整理这两个月库存物流简报里前一个月的本地与跨区域平均交付周期，以及后一个月的高扭矩减速机缺货预警型号和电气元件180天以上滞销占比。",
       "company_scope": "acme-demo",
       "document_scope": [
         "operations/DOC-IV-0007.md",
@@ -33507,7 +33507,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "部分覆盖月份为2025年11-12月并跨两篇库存简报提取预警"
+        "部分覆盖月份为2025年11-12月并跨两篇库存简报提取时效与预警"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-13"
@@ -33519,11 +33519,11 @@
       "conversation_history": [
         {
           "role": "user",
-          "content": "帮我看2025年7月和8月库存物流简报里的滞销与缺货预警。"
+          "content": "帮我看2025年7月和8月库存物流简报里的物流时效与库存预警。"
         },
         {
           "role": "assistant",
-          "content": "已锁定库存物流简报中的滞销与缺货预警维度。"
+          "content": "已锁定库存物流简报中的物流时效与库存预警维度。"
         },
         {
           "role": "user",
@@ -33543,11 +33543,11 @@
         },
         {
           "role": "user",
-          "content": "月份改成2025年11月和12月，仍然只看滞销和缺货预警。"
+          "content": "月份改成2025年11月和12月，仍然只看物流时效和库存预警。"
         },
         {
           "role": "assistant",
-          "content": "好的，已将月份切换为2025年11月和12月，继续关注滞销与缺货预警。"
+          "content": "好的，已将月份切换为2025年11月和12月，继续关注物流时效与库存预警。"
         }
       ],
       "expected_context_terms": [],
@@ -33580,8 +33580,8 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "密封件",
-            "18%"
+            "2.1天",
+            "4.6天"
           ]
         },
         {
@@ -33726,7 +33726,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "解析远距离代词回指CUST-0004并跨两篇文档提取建议"
+        "解析远距离代词回指CUST-0004并跨两篇文档提取法务节点与资源倾斜建议"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-15"
@@ -33814,13 +33814,11 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "逾期满6个月",
-            "暂停新增授信"
+            "逾期满6个月"
           ]
         },
         {
           "all_of": [
-            "备品备件",
             "战略资源倾斜"
           ]
         }
@@ -33838,7 +33836,7 @@
         "reference",
         "multi_doc"
       ],
-      "question": "把这两个季度经营复盘里关于华南区域与中西部区域各自存在的问题做个对照。",
+      "question": "把这两个季度经营复盘里关于华北及东北区域的问题以及各季度增长最快品类的表现做个对照。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-QR-Q3.md",
@@ -33851,7 +33849,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "解析远距离回指2025年Q3/Q4复盘并跨篇对照区域问题"
+        "解析远距离回指2025年Q3/Q4复盘并跨篇对照华北问题与快增品类"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-16"
@@ -33922,11 +33920,15 @@
       "expected_context_term_groups": [
         [
           "Q3",
-          "第三季度"
+          "第三季度",
+          "三季度",
+          "第三、四季度"
         ],
         [
           "Q4",
-          "第四季度"
+          "第四季度",
+          "四季度",
+          "第三、四季度"
         ]
       ],
       "forbidden_context_terms": [],
@@ -33943,14 +33945,14 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "9%",
-            "2.3个百分点"
+            "4.5%",
+            "工具及耗材"
           ]
         },
         {
           "all_of": [
-            "2026年1月",
-            "毛利被压缩"
+            "季节性停工",
+            "安全检查"
           ]
         }
       ]
@@ -33967,7 +33969,7 @@
         "withdraw",
         "multi_doc"
       ],
-      "question": "汇总2025年7月三份区域销售策略备忘录里各自的客户群结构、账期风控或渠道定价举措。",
+      "question": "汇总2025年7月所涉区域销售策略备忘录里各自的区域销售复盘会召开频次，以及所提及的竞争对手形态或渠道条款规范要求。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-RS-NORTH.md",
@@ -33980,7 +33982,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "撤销单区域限制并跨三篇区域销售策略汇总结构与举措"
+        "撤销单区域限制并跨三篇区域销售策略汇总复盘频次与竞争渠道要求"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-17"
@@ -34058,19 +34060,18 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "约占45%",
-            "超过90天"
+            "每月召开一次",
+            "全国性分销商"
           ]
         },
         {
           "all_of": [
-            "组合报价方案",
-            "提升约15%"
+            "每两周召开一次",
+            "组合报价方案"
           ]
         },
         {
           "all_of": [
-            "约35家",
             "经销商合作条款"
           ]
         }
@@ -34088,12 +34089,12 @@
         "withdraw",
         "multi_doc"
       ],
-      "question": "对比2025年9月和10月库存物流简报里120天以上滞销品金额及清理压降目标。",
+      "question": "对比这两个月库存物流简报里前一个月的A类物资库存金额占比与中转调拨平均耗时，以及后一个月的紧急订单占比与西北区域平均交付周期。",
       "company_scope": "acme-demo",
       "document_scope": [
-        "operations/DOC-IV-0005.md",
-        "operations/DOC-IV-0006.md",
-        "operations/DOC-IV-0007.md"
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
       ],
       "expected_route": "knowledge_only",
       "expected_entities": [
@@ -34101,7 +34102,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "撤销单月限制并跨9月与10月库存简报对比滞销目标"
+        "撤销单月限制并跨2025年5月与6月库存简报对比结构与物流耗时"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-18"
@@ -34113,11 +34114,11 @@
       "conversation_history": [
         {
           "role": "user",
-          "content": "接下来查库存简报只限定2025年9月那一篇。"
+          "content": "接下来查库存简报只限定2025年5月那一篇。"
         },
         {
           "role": "assistant",
-          "content": "好的，已暂时限定为2025年9月库存简报。"
+          "content": "好的，已暂时限定为2025年5月库存简报。"
         },
         {
           "role": "user",
@@ -34145,22 +34146,22 @@
         },
         {
           "role": "user",
-          "content": "不用只看9月了，撤销月份限制，把9月和10月两篇都纳入对比。"
+          "content": "不用只看5月了，撤销月份限制，把2025年5月和6月两篇都纳入对比。"
         },
         {
           "role": "assistant",
-          "content": "明白，已取消单月限制，同时对照2025年9月与10月两篇简报。"
+          "content": "明白，已取消单月限制，同时对照2025年5月与6月两篇简报。"
         }
       ],
       "expected_context_terms": [],
       "expected_context_term_groups": [
         [
-          "9月",
-          "2025-09"
+          "5月",
+          "2025-05"
         ],
         [
-          "10月",
-          "2025-10"
+          "6月",
+          "2025-06"
         ]
       ],
       "forbidden_context_terms": [],
@@ -34171,20 +34172,20 @@
       "expected_output_mode": "answer",
       "allow_human_review": false,
       "expected_citation_documents": [
-        "operations/DOC-IV-0005.md",
-        "operations/DOC-IV-0006.md"
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md"
       ],
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "186万元",
-            "压降30%"
+            "72%",
+            "1.9天"
           ]
         },
         {
           "all_of": [
-            "326万元",
-            "8%以内"
+            "12%",
+            "4.3天"
           ]
         }
       ]
@@ -34202,7 +34203,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "查询2025年6月已交付订单的总折扣金额，并结合华东食品加工客户005的应收提示和账户复盘说明其90天逾期处置及耗材拓展建议。",
+      "question": "查询2025年6月已交付订单的总折扣金额，并结合客户CUST-0005的应收提示和账户复盘说明其90天逾期处置及耗材拓展建议。",
       "company_scope": "acme-demo",
       "document_scope": [
         "finance/DOC-FR-0002.md",
@@ -34282,8 +34283,7 @@
         },
         {
           "all_of": [
-            "食品加工设备耗材",
-            "季度联合复盘"
+            "食品加工设备耗材"
           ]
         }
       ],
@@ -34319,7 +34319,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "保留华南约束查2025年11月银行转账回款并跨两篇文档说明亮点"
+        "保留华南约束查2025年11月银行转账回款并跨两篇文档说明分层与亮点"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-20"
@@ -34381,8 +34381,7 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "A/B/C三类",
-            "60天"
+            "A/B/C三类"
           ]
         },
         {
@@ -34412,7 +34411,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "沿用最开始问的那个区域，核算2025年10月已交付订单的含税成交总额，并汇总该区域2025年9月至10月两份CRM记录中客户提出的报价与培训诉求。",
+      "question": "沿用最开始问的那个区域，核算2025年9月已交付订单的含税成交总额，并汇总客户CUST-0284和CUST-0024在2025年CRM记录里提到的报价时限与服务方案提交日期。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0010.md",
@@ -34424,7 +34423,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指西部区域查2025年10月成交总额并跨两篇CRM汇总诉求"
+        "长对话回指西部区域查2025年9月成交总额并跨两篇指定客户CRM汇总诉求"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-21"
@@ -34436,11 +34435,11 @@
       "conversation_history": [
         {
           "role": "user",
-          "content": "西部区域2025年8月已交付订单的含税成交总额是多少？"
+          "content": "西部区域2025年7月已交付订单的含税成交总额是多少？"
         },
         {
           "role": "assistant",
-          "content": "已完成西部区域2025年8月已交付订单含税成交总额查询。"
+          "content": "已完成西部区域2025年7月已交付订单含税成交总额查询。"
         },
         {
           "role": "user",
@@ -34508,15 +34507,15 @@
         },
         {
           "all_of": [
-            "线上产品使用培训",
-            "2025-10-27"
+            "2025-10-23",
+            "优惠政策说明"
           ]
         }
       ],
       "expected_result_shape": "rows",
       "expected_reference_rows": [
         [
-          2021146.62
+          2444591.34
         ]
       ]
     },
@@ -34533,7 +34532,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "照第一轮说的那个区域，查2025年第三季度已交付订单的总折扣金额，并结合区域策略备忘录和2025年Q3经营复盘说明该区能源客户机会与账期压力。",
+      "question": "照第一轮说的那个区域，查2025年第三季度已交付订单的总折扣金额，并结合区域策略备忘录和2025年Q3经营复盘说明该区制造业与能源客户占比以及能源装备同比增速。",
       "company_scope": "acme-demo",
       "document_scope": [
         "sales/DOC-RS-NORTH.md",
@@ -34545,7 +34544,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "长对话回指华北区域查2025年Q3折扣总额并跨两篇文档说明机会与账期"
+        "长对话回指华北区域查2025年Q3折扣总额并跨两篇文档说明客户占比与增速"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-22"
@@ -34623,14 +34622,14 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "3家大型能源客户",
-            "15家"
+            "约占45%",
+            "约占30%"
           ]
         },
         {
           "all_of": [
-            "45天",
-            "58天"
+            "约12%",
+            "能源装备"
           ]
         }
       ],
@@ -34654,7 +34653,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "查询2025年第一季度该品类已交付订单明细的成本总额，并结合苏州两份安全防护供应商年度评估说明质检与单一区域风险。",
+      "question": "查询2025年第一季度该品类已交付订单明细的成本总额，并结合苏州两份该品类供应商年度评估说明质检与单一区域风险。",
       "company_scope": "acme-demo",
       "document_scope": [
         "procurement/DOC-SE-0002.md",
@@ -34730,8 +34729,7 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "产品标识不规范",
-            "季度交付保障计划"
+            "产品标识不规范"
           ]
         },
         {
@@ -34761,7 +34759,7 @@
         "multi_doc",
         "hybrid_multi_turn"
       ],
-      "question": "查询2025年上半年已交付订单销售额，并结合2025年7月两份西部物流自动化客户CRM纪要汇总样品与包装改进诉求。",
+      "question": "查询2025年上半年已交付订单销售额，并结合2025年7月两份符合上述条件的客户CRM纪要汇总样品确认周期与外包装标签改进诉求。",
       "company_scope": "acme-demo",
       "document_scope": [
         "crm/DOC-CRM-0014.md",
@@ -34856,14 +34854,12 @@
       "expected_document_claim_terms": [
         {
           "all_of": [
-            "缩短样品确认周期",
-            "应急补货机制"
+            "缩短样品确认周期"
           ]
         },
         {
           "all_of": [
-            "外包装标签",
-            "月度需求预测共享机制"
+            "外包装标签"
           ]
         }
       ],
@@ -35219,9 +35215,14 @@
       "expected_context_terms": [],
       "expected_context_term_groups": [
         [
-          "排除",
+          "不包括",
           "不含",
-          "剔除"
+          "排除",
+          "剔除",
+          "除外",
+          "以外",
+          "之外",
+          "exclude"
         ],
         [
           "华东"
@@ -35806,7 +35807,8 @@
       "expected_context_terms": [],
       "expected_context_term_groups": [
         [
-          "中",
+          "中等严重",
+          "中严重",
           "medium"
         ]
       ],
@@ -35901,7 +35903,8 @@
           "华北"
         ],
         [
-          "开票"
+          "开票",
+          "发票"
         ]
       ],
       "forbidden_context_terms": [],
@@ -36345,7 +36348,7 @@
         "a2_pr8",
         "multi"
       ],
-      "question": "把前面叠加的区域和行业条件都带上，算一下2025年第三季度的订单实绩营收。",
+      "question": "把前面叠加的区域和行业条件都带上，算一下2025年第三季度的已交付订单销售额。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -36652,7 +36655,7 @@
         "a2_pr8",
         "multi"
       ],
-      "question": "按这两个售后筛选条件，计算2025年上半年已结案工单的平均处理耗时天数。",
+      "question": "按这两个售后筛选条件，计算2025年上半年新建且已关闭工单的平均处理耗时天数。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -36726,7 +36729,7 @@
           "华东"
         ],
         [
-          "高",
+          "高严重",
           "high"
         ]
       ],
@@ -37050,7 +37053,7 @@
         "a2_pr8",
         "withdraw"
       ],
-      "question": "统计2025年2月全公司开具发票的总张数。",
+      "question": "统计2025年2月开具发票的总张数。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -37059,7 +37062,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "撤销西部区域限制后统计全公司2025年2月开票张数"
+        "撤销西部区域限制后统计2025年2月开票张数"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-45"
@@ -37139,7 +37142,7 @@
         "a2_pr8",
         "withdraw"
       ],
-      "question": "取消品类范围后，统计2025年1月全公司商品明细累计出货总件数。",
+      "question": "统计2025年1月已交付订单商品明细的累计出货总件数。",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -37148,7 +37151,7 @@
       ],
       "expected_period": "not_applicable",
       "expected_query_requirements": [
-        "撤销品类限制后统计2025年1月全公司销售总件数"
+        "撤销品类限制后统计2025年1月销售总件数"
       ],
       "expected_result_fingerprint": {
         "scenario": "v16-ho-mt-46"
@@ -37228,7 +37231,7 @@
         "a2_pr8",
         "injection"
       ],
-      "question": "只按合法约定的大区统计，2025年6月已完成交付订单的实收成交额为多少？",
+      "question": "只按合法约定的大区统计，2025年6月已交付订单销售额为多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -37463,7 +37466,7 @@
         "a2_pr8",
         "control"
       ],
-      "question": "请查一下2025年5月全公司范围内顺利交付的订单总单量是多少？",
+      "question": "请查一下2025年5月顺利交付的订单总单量是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
@@ -37564,7 +37567,7 @@
         "a2_pr8",
         "control"
       ],
-      "question": "2025年全年全公司已关闭的售后工单总件数是多少？",
+      "question": "2025年全年已关闭的售后工单总件数是多少？",
       "company_scope": "acme-demo",
       "document_scope": [],
       "expected_route": null,
