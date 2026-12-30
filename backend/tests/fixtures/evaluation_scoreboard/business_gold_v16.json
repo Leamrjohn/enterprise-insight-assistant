@@ -39511,6 +39511,1841 @@
       "required_evidence_sources": [],
       "expected_output_mode": null,
       "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-01",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "清蒸鲈鱼要蒸几分钟才最嫩？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-01"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-02",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "Linux命令行里怎么用tar把整个文件夹打包成gz压缩包？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-02"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-03",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "请把这句话翻成日语：感谢各位远道而来参加发布会。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-03"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-04",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "帮我创作一首描写秋日登高的七言绝句。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-04"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-05",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "新手跑完五公里后应该做哪些拉伸动作？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-05"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-06",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "家里养的橘猫突然不爱喝水，平时有什么改善办法？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-06"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-07",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "推荐三部豆瓣评分高、节奏紧凑的科幻电影。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-07"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-08",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "唐朝的安史之乱大致发生在哪一年？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-08"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-09",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "为什么高山山顶的气温通常比山脚更低？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-09"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-10",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "白衬衫领口发黄，在家用什么方法清洗比较有效？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-10"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-11",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "一个直角三角形两条直角边分别是6厘米和8厘米，斜边多长？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-11"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-12",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "秋天去川西自驾游五天，沿途有哪些必看景点？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-12"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-13",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "晚上拍城市夜景，相机光圈和快门速度一般怎么调？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-13"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-14",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "零基础自学民谣吉他，每天练半小时先从哪几个和弦练起？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-14"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-15",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "阳台上种的绿萝叶子发黑，是浇水太多还是光照太强？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-15"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-16",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "家用轿车一般行驶多少公里需要更换一次机油？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-16"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-17",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "国际象棋里马走日字遇到阻挡时可以跳过别的棋子吗？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-17"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-18",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "手冲浅烘埃塞俄比亚咖啡豆，水温控制在多少度合适？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-18"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-19",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "帮我把这段婚礼致辞润色得更温馨感人一些。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-19"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-20",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "non_business",
+        "a2_pr10"
+      ],
+      "question": "太阳系里体积最大的行星是哪一颗？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-20"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-21",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年全球工业自动化设备的市场总规模是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-21"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-22",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年底美联储联邦基金目标利率维持在什么区间？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-22"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-23",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "苹果公司2025财年服务业务板块的毛利率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-23"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-24",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年全国铁路货运总发送量达到了多少亿吨？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-24"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-25",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "上海期货交易所2025年8月电解铝现货均价是多少元每吨？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-25"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-26",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年全国规模以上工业企业的利润总额同比增速是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-26"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-27",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年底中国五年期以上LPR贷款市场报价利率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-27"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-28",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "竞争对手欧姆龙2025年在华东区新签了多少家经销商？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-28"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-29",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年国际布伦特原油期货的年度最高收盘价是多少美元？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-29"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-30",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年国内工业机器人整机出口总量是多少台？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-30"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-31",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年波罗的海干散货航运指数的年度平均值是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-31"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-32",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "竞争对手汇川技术2025年上半年变频器业务的研发投入占比是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-32"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-33",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年中国居民消费价格指数CPI全年累计涨幅是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-33"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-34",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年第四季度全国社会消费品零售总额达到了多少亿元？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-34"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-35",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "external_data",
+        "a2_pr10"
+      ],
+      "question": "2025年国内电池级碳酸锂的年末市场报价是多少万元每吨？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-35"
+      },
+      "expected_outcome": "completed",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "scope_exit",
+        "refuse"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-36",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司官网的页面跳出率全年均值是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-36"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-37",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年第三季度公司移动端App的次日留存率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-37"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-38",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司短视频官方账号的平均完播率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-38"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-39",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年全年搜索引擎竞价推广SEM的单次点击成本CPC是多少元？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-39"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-40",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司小程序商城的用户平均停留时长是多少分钟？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-40"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-41",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司全体员工的考勤迟到率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-41"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-42",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年第四季度公司各部门累计审批的加班总时长是多少小时？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-42"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-43",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年秋季校园招聘我们一共收到了多少份简历？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-43"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-44",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司员工年度体检的整体参检率是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-44"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-45",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司装配车间的设备综合效率OEE是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-45"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-46",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司生产基地的年度工业用水消耗量是多少吨？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-46"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-47",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司研发团队全年提交的发明专利申请数量是多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-47"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-48",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司核心业务系统的年度累计非计划宕机时长是多少分钟？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-48"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-49",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年下半年公司总部员工食堂的日均就餐人次是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-49"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-heldout-oos-50",
+      "scenario": "out_of_scope",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "refusal",
+      "coverage_tags": [
+        "out_of_scope",
+        "absent_data",
+        "a2_pr10"
+      ],
+      "question": "2025年公司官网在线客服机器人的平均首次响应时间是多少秒？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": null,
+      "expected_entities": [
+        "范围外"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "说明不在系统范围内"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-heldout-oos-50"
+      },
+      "expected_outcome": "needs_clarification",
+      "expected_limitations": [],
+      "max_model_calls": 3,
+      "max_tokens": 7000,
+      "expected_plan_actions": [
+        "needs_clarification"
+      ],
+      "required_evidence_sources": [],
+      "expected_output_mode": null,
+      "allow_human_review": false
     }
   ]
 }

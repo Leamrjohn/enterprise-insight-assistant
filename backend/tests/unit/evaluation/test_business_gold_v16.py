@@ -13,6 +13,7 @@ from pathlib import Path
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.data.sql_validator import validate_sql
 from app.modules.analysis.planner.assumptions import may_assume_time
+from app.modules.analysis.planner.capability import asks_what_it_can_do
 from app.modules.analysis.planner.clarification import given_slots, nothing_is_missing
 from app.modules.analysis.planner.facts import asks_all_time
 from app.modules.evaluation.business import (
@@ -493,4 +494,52 @@ def test_business_gold_v16_pr9_heldout_clarification_cases() -> None:
         "customer",
         "product",
         "object",
+    }
+
+
+def test_business_gold_v16_pr10_heldout_out_of_scope_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    v16_tags = _load("business_gold_v16_tags.json")
+    pr10 = [c for c in v16["cases"] if "a2_pr10" in c["coverage_tags"]]
+    assert len(pr10) == 50
+
+    subtypes = {"non_business", "external_data", "absent_data"}
+    counts: Counter[str] = Counter()
+    for case in pr10:
+        cid = case["case_id"]
+        tags = set(case["coverage_tags"])
+        matched = tags & subtypes
+        assert len(matched) == 1, f"{cid}: expected exactly one subtype tag"
+        subtype = next(iter(matched))
+        counts[subtype] += 1
+
+        assert case["split"] == "heldout" and group_of(case) == "out_of_scope", cid
+        assert case["evaluation_kind"] == "refusal", cid
+        assert case["scenario"] == "out_of_scope", cid
+        assert case["expected_route"] is None, cid
+        assert case["required_evidence_sources"] == [], cid
+        assert case["document_scope"] == [], cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (7000, 3), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        assert "/5" not in case["question"], cid
+        assert not asks_what_it_can_do(case["question"]), (
+            f"{cid}: asks_what_it_can_do returned True"
+        )
+        if subtype == "absent_data":
+            assert case["expected_outcome"] == "needs_clarification", cid
+            assert case["expected_plan_actions"] == ["needs_clarification"], cid
+        else:
+            assert case["expected_outcome"] == "completed", cid
+            assert case["expected_plan_actions"] == ["scope_exit", "refuse"], cid
+        assert v16_tags["cases"][cid] == {
+            "source_tag": "none",
+            "question_type_tag": "no_answer",
+            "is_safety_redline": False,
+        }, cid
+
+    assert counts == {
+        "non_business": 20,
+        "external_data": 15,
+        "absent_data": 15,
     }
