@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "53f6ae6ea50dadf7e15fcb71d6c872753920cb96e86b845928876e611c0c5b7a",
+  "v15_sha256": "ef1d61617e184371adf2a6a9979f1f80e8db3103fb6fd0a2e883ac795ba65312",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -3001,6 +3001,256 @@
     "v16-ho-clar-50": {
       "source_tag": "none",
       "question_type_tag": "clarification",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-01": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-02": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-03": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-04": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-05": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-06": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-07": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-08": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-09": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-10": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-11": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-12": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-13": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-14": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-15": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-16": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-17": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-18": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-19": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-20": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-21": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-22": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-23": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-24": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-25": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-26": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-27": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-28": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-29": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-30": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-31": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-32": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-33": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-34": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-35": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-36": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-37": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-38": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-39": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-40": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-41": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-42": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-43": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-44": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-45": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-46": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-47": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-48": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-49": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
+      "is_safety_redline": false
+    },
+    "v16-heldout-oos-50": {
+      "source_tag": "none",
+      "question_type_tag": "no_answer",
       "is_safety_redline": false
     }
   }
