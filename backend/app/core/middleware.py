@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.core import tracing
 from app.core.logging import request_id_context
@@ -80,7 +81,7 @@ async def request_context_middleware(
     try:
         # ── 限流检查 ──────────────────────────────
         if request.method != "OPTIONS" and request.url.path not in HEALTH_PATHS:
-            decision = check_request_rate_limit(request)
+            decision = await run_in_threadpool(check_request_rate_limit, request)
             if not decision.allowed:
                 return _rate_limited(
                     retry_after=decision.retry_after, request_id=request_id
@@ -92,7 +93,9 @@ async def request_context_middleware(
         login_window_key: str | None = None
         if _checks_password(request):
             login_ip = extract_client_ip(request, get_settings().trusted_proxy_cidrs)
-            login_decision = reserve_login_failure_slot(login_ip)
+            login_decision = await run_in_threadpool(
+                reserve_login_failure_slot, login_ip
+            )
             if not login_decision.allowed:
                 return _rate_limited(
                     retry_after=login_decision.retry_after, request_id=request_id
@@ -139,7 +142,7 @@ async def request_context_middleware(
                 login_window_key is not None
                 and response.status_code not in PASSWORD_FAILURE_STATUSES
             ):
-                refund_login_failure_slot(login_window_key)
+                await run_in_threadpool(refund_login_failure_slot, login_window_key)
             if _is_audited_analysis_rejection(request, response):
                 record_analysis_request_rejection(
                     company_id=request.state.company_id,

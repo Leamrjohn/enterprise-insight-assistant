@@ -22,6 +22,7 @@ logger = logging.getLogger("app.request")
 
 READ_METHODS = frozenset({"GET", "HEAD"})
 MAX_TRACKED_KEYS = 10_000
+MAX_TRACKED_LOGIN_KEYS = 10_000
 REDIS_FAILURE_COOLDOWN_SECONDS = 5.0
 REDIS_SOCKET_TIMEOUT_SECONDS = 0.2
 LOGIN_MAX_FAILURES = 10
@@ -83,12 +84,20 @@ class InMemoryRateLimitBackend:
         self,
         *,
         max_tracked_keys: int = MAX_TRACKED_KEYS,
+        max_tracked_login_keys: int = MAX_TRACKED_LOGIN_KEYS,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._max_tracked_keys = max_tracked_keys
+        self._max_tracked_login_keys = max_tracked_login_keys
         self._clock = clock
         self._lock = threading.Lock()
         self._counts: dict[str, tuple[int, int]] = {}
+        self._login_counts: dict[str, tuple[int, int]] = {}
+
+    def _bucket_for(self, key: str) -> tuple[dict[str, tuple[int, int]], int]:
+        if "rl:login-fail:" in key:
+            return self._login_counts, self._max_tracked_login_keys
+        return self._counts, self._max_tracked_keys
 
     def consume(
         self, key: str, *, limit: int, window_seconds: int
@@ -98,7 +107,8 @@ class InMemoryRateLimitBackend:
             key, window_seconds=window_seconds, now=now
         )
         with self._lock:
-            existing = self._counts.get(window_key)
+            store, max_keys = self._bucket_for(window_key)
+            existing = store.get(window_key)
             count = 0 if existing is None or existing[1] <= now else existing[0]
             if count >= limit:
                 return RateLimitDecision(
@@ -107,19 +117,14 @@ class InMemoryRateLimitBackend:
                     retry_after=retry_after,
                     window_key=window_key,
                 )
-            if (
-                window_key not in self._counts
-                and len(self._counts) >= self._max_tracked_keys
-            ):
-                expired = [
-                    tracked for tracked, (_, exp) in self._counts.items() if exp <= now
-                ]
+            if window_key not in store and len(store) >= max_keys:
+                expired = [tracked for tracked, (_, exp) in store.items() if exp <= now]
                 for tracked in expired:
-                    self._counts.pop(tracked, None)
-                while len(self._counts) >= self._max_tracked_keys:
-                    self._counts.pop(next(iter(self._counts)))
+                    store.pop(tracked, None)
+                while len(store) >= max_keys:
+                    store.pop(next(iter(store)))
             new_count = count + 1
-            self._counts[window_key] = (new_count, expires_at)
+            store[window_key] = (new_count, expires_at)
             return RateLimitDecision(
                 allowed=True,
                 count=new_count,
@@ -129,26 +134,28 @@ class InMemoryRateLimitBackend:
 
     def refund(self, window_key: str) -> None:
         with self._lock:
-            entry = self._counts.get(window_key)
+            store, _ = self._bucket_for(window_key)
+            entry = store.get(window_key)
             if entry is None:
                 return
             count, expires_at = entry
             if count <= 1:
-                self._counts.pop(window_key, None)
+                store.pop(window_key, None)
             else:
-                self._counts[window_key] = (count - 1, expires_at)
+                store[window_key] = (count - 1, expires_at)
 
     def clear(self) -> None:
         with self._lock:
             self._counts.clear()
+            self._login_counts.clear()
 
     def tracked_keys(self) -> list[str]:
         with self._lock:
-            return list(self._counts.keys())
+            return [*self._counts.keys(), *self._login_counts.keys()]
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._counts)
+            return len(self._counts) + len(self._login_counts)
 
 
 class RedisRateLimitBackend:
@@ -236,7 +243,7 @@ class RedisRateLimitBackend:
             allowed = bool(int(raw[0]))
             count = int(raw[1])
         except (RedisError, OSError) as exc:
-            self._enter_cooldown(now_mono, exc)
+            self._enter_cooldown(self._monotonic(), exc)
             return self._fallback.consume(
                 prefixed_key, limit=limit, window_seconds=window_seconds
             )
@@ -256,7 +263,7 @@ class RedisRateLimitBackend:
         try:
             self._get_client().eval(_REFUND_LUA, 1, window_key)
         except (RedisError, OSError) as exc:
-            self._enter_cooldown(now_mono, exc)
+            self._enter_cooldown(self._monotonic(), exc)
             self._fallback.refund(window_key)
             return
         self._record_redis_success()
@@ -305,7 +312,7 @@ def extract_client_ip(request: Request, trusted_proxy_cidrs: Sequence[str] = ())
         return peer_host
     if not _ip_in_cidrs(peer_host, trusted_proxy_cidrs):
         return peer_host
-    forwarded_for = request.headers.get("X-Forwarded-For", "")
+    forwarded_for = ",".join(request.headers.getlist("X-Forwarded-For"))
     if not forwarded_for:
         return peer_host
     # Walk right-to-left skipping trusted proxies so spoofed leftmost entries fail.

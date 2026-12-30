@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
+from starlette.datastructures import Headers
 
 
 @pytest.fixture
@@ -106,9 +107,13 @@ def test_forwarded_for_header_does_not_reset_the_login_counter(client):
 
 
 def test_trusted_proxy_cidrs_extract_rightmost_untrusted_client_ip():
-    def make_request(peer: str, forwarded: str | None) -> SimpleNamespace:
-        headers = {"X-Forwarded-For": forwarded} if forwarded else {}
-        return SimpleNamespace(client=SimpleNamespace(host=peer), headers=headers)
+    def make_request(peer: str, *forwarded_headers: str) -> SimpleNamespace:
+        raw = [
+            (b"x-forwarded-for", value.encode("latin-1")) for value in forwarded_headers
+        ]
+        return SimpleNamespace(
+            client=SimpleNamespace(host=peer), headers=Headers(raw=raw)
+        )
 
     assert (
         rate_limit.extract_client_ip(
@@ -130,6 +135,14 @@ def test_trusted_proxy_cidrs_extract_rightmost_untrusted_client_ip():
             ("10.0.0.0/8",),
         )
         == "192.0.2.10"
+    )
+    # Client-spoofed first X-Forwarded-For line cannot bypass proxy-appended second line.
+    assert (
+        rate_limit.extract_client_ip(
+            make_request("10.0.0.2", "1.1.1.1", "203.0.113.5"),
+            ("10.0.0.0/8",),
+        )
+        == "203.0.113.5"
     )
 
 
@@ -352,3 +365,111 @@ def test_redis_backend_cools_down_on_outage_and_logs_counter_reset_on_recovery(
 
     assert any("cooling down" in msg for msg in warnings)
     assert any("recovered" in msg and "reset" in msg for msg in warnings)
+
+
+def test_redis_cooldown_starts_after_slow_failure():
+    now_mono = {"t": 10.0}
+
+    class SlowFailingRedis:
+        def __init__(self) -> None:
+            self.eval_calls = 0
+
+        def eval(self, script: str, numkeys: int, *args):
+            self.eval_calls += 1
+            now_mono["t"] += 6.0  # failure itself lasted longer than cooldown
+            raise RedisConnectionError("redis timeout")
+
+    fake_redis = SlowFailingRedis()
+    backend = rate_limit.RedisRateLimitBackend(
+        client=fake_redis,
+        cooldown_seconds=5.0,
+        clock=lambda: 1200.0,
+        monotonic=lambda: now_mono["t"],
+    )
+
+    backend.consume("rl:write:ip:1.2.3.4", limit=2, window_seconds=60)
+    assert fake_redis.eval_calls == 1
+
+    # Immediately following request must still be inside the 5s cooldown window.
+    backend.consume("rl:write:ip:1.2.3.4", limit=2, window_seconds=60)
+    assert fake_redis.eval_calls == 1
+
+    # Refund path also starts cooldown after the slow failure finishes.
+    now_mono["t"] = 30.0
+    backend.refund("rl:login-fail:ip:1.2.3.4:100")
+    assert fake_redis.eval_calls == 2
+    backend.consume("rl:write:ip:1.2.3.4", limit=2, window_seconds=60)
+    assert fake_redis.eval_calls == 2
+
+
+def test_fallback_login_failure_keys_are_isolated_from_general_key_eviction():
+    backend = rate_limit.InMemoryRateLimitBackend(
+        max_tracked_keys=3,
+        max_tracked_login_keys=2,
+        clock=lambda: 1_700_000_000.0,
+    )
+    login_key = "rl:login-fail:ip:203.0.113.9"
+    for _ in range(2):
+        assert backend.consume(login_key, limit=2, window_seconds=900).allowed is True
+    assert backend.consume(login_key, limit=2, window_seconds=900).allowed is False
+
+    # Flood general keys far beyond max_tracked_keys.
+    for i in range(20):
+        backend.consume(f"rl:read:ip:198.51.100.{i}", limit=10, window_seconds=60)
+
+    # Blocked login key must remain evicted-free and still rejected.
+    assert backend.consume(login_key, limit=2, window_seconds=900).allowed is False
+
+
+@pytest.mark.parametrize(
+    "path,service_attr",
+    [
+        ("/conversations/1/tasks/1/retry", "retry_conversation_task_service"),
+        ("/conversations/1/tasks/1/extend-budget", "resume_waiting_task_service"),
+    ],
+)
+def test_retry_and_extend_budget_enforce_analysis_rate_limit(
+    monkeypatch, path, service_attr
+):
+    from app.db.session import get_db
+    from app.modules.conversations import api as conversations_api
+
+    settings = Settings(
+        database_password="x",
+        business_database_password="y",
+        rate_limit_analysis_max_requests=1,
+        rate_limit_company_analysis_max_requests=10,
+    )
+    monkeypatch.setattr(rate_limit, "get_settings", lambda: settings)
+
+    def fake_permission() -> CurrentCompanyContext:
+        return SimpleNamespace(
+            user=SimpleNamespace(id=77),
+            company=SimpleNamespace(id=88),
+            membership=SimpleNamespace(role="analyst", status="approved"),
+        )  # type: ignore[return-value]
+
+    def fake_service(*args, **kwargs):
+        raise ValueError("reached service")
+
+    monkeypatch.setattr(conversations_api, service_attr, fake_service)
+
+    app = FastAPI()
+    app.middleware("http")(middleware.request_context_middleware)
+    app.include_router(conversations_api.router)
+    app.dependency_overrides[require_analysis_permission] = fake_permission
+    app.dependency_overrides[get_db] = lambda: object()
+
+    previous = rate_limit.set_rate_limit_backend(
+        rate_limit.InMemoryRateLimitBackend(clock=lambda: 1_700_000_000.0)
+    )
+    try:
+        with TestClient(app) as http:
+            first = http.post(path)
+            assert first.status_code == 409  # passed rate limit, hit fake_service
+
+            limited = http.post(path)
+            assert limited.status_code == 429
+            assert int(limited.headers["Retry-After"]) >= 1
+    finally:
+        rate_limit.set_rate_limit_backend(previous)
