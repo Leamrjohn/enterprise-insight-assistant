@@ -146,35 +146,28 @@ def test_business_gold_v16_heldout_frozen() -> None:
     assert heldout == manifest["cases"]
 
 
-def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
-    v16 = _load("business_gold_v16.json")
-    pr3 = [c for c in v16["cases"] if "a2_pr3" in c.get("coverage_tags", [])]
-    assert len(pr3) == 30
-    assert all(c["split"] == "development" for c in pr3)
+_NEW_DEV_CATEGORY_TAGS = {
+    "v16_multi_doc",
+    "v16_half_year_period",
+    "v16_single_metric_hybrid",
+    "v16_long_conv_first_q",
+    "v16_doc_numeric_no_sql",
+}
 
-    category_tags = Counter(
+
+def _count_category_tags(cases: list[dict]) -> Counter[str]:
+    return Counter(
         tag
-        for c in pr3
+        for c in cases
         for tag in c["coverage_tags"]
-        if tag
-        in {
-            "v16_multi_doc",
-            "v16_half_year_period",
-            "v16_single_metric_hybrid",
-            "v16_long_conv_first_q",
-            "v16_doc_numeric_no_sql",
-        }
+        if tag in _NEW_DEV_CATEGORY_TAGS
     )
-    assert category_tags == {
-        "v16_multi_doc": 10,
-        "v16_half_year_period": 5,
-        "v16_single_metric_hybrid": 8,
-        "v16_long_conv_first_q": 2,
-        "v16_doc_numeric_no_sql": 5,
-    }
 
-    fixture_docs = {d["path"]: d["content"] for d in v16["documents"]}
-    for case in pr3:
+
+def _assert_new_dev_case_contracts(
+    cases: list[dict], fixture_docs: dict[str, str]
+) -> None:
+    for case in cases:
         cid = case["case_id"]
         tags = set(case["coverage_tags"])
         assert ".." not in case["expected_period"], cid
@@ -183,6 +176,9 @@ def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
             assert case["expected_route"] == "knowledge_only", cid
             assert 2 <= len(case["expected_citation_documents"]) <= 5, cid
             assert case["required_evidence_sources"] == ["document"], cid
+            if len(case["expected_citation_documents"]) >= 3:
+                assert case["max_tokens"] == 14000, cid
+                assert case["max_model_calls"] == 8, cid
         elif "v16_half_year_period" in tags:
             assert case["expected_route"] == "data_only", cid
             assert " to " in case["expected_period"], cid
@@ -217,6 +213,53 @@ def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
                     )
 
 
+def test_business_gold_v16_pr3_new_dev_cases_categories_and_contracts() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr3 = [c for c in v16["cases"] if "a2_pr3" in c.get("coverage_tags", [])]
+    assert len(pr3) == 30
+    assert all(c["split"] == "development" for c in pr3)
+    assert _count_category_tags(pr3) == {
+        "v16_multi_doc": 10,
+        "v16_half_year_period": 5,
+        "v16_single_metric_hybrid": 8,
+        "v16_long_conv_first_q": 2,
+        "v16_doc_numeric_no_sql": 5,
+    }
+    fixture_docs = {d["path"]: d["content"] for d in v16["documents"]}
+    _assert_new_dev_case_contracts(pr3, fixture_docs)
+
+
+def test_business_gold_v16_pr4_new_dev_cases_categories_and_contracts() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr4 = [c for c in v16["cases"] if "a2_pr4" in c.get("coverage_tags", [])]
+    assert len(pr4) == 30
+    assert all(c["split"] == "development" for c in pr4)
+    assert _count_category_tags(pr4) == {
+        "v16_multi_doc": 10,
+        "v16_half_year_period": 5,
+        "v16_single_metric_hybrid": 7,
+        "v16_long_conv_first_q": 3,
+        "v16_doc_numeric_no_sql": 5,
+    }
+
+    all_new_dev = [
+        c for c in v16["cases"] if "a2_dev_v16" in c.get("coverage_tags", [])
+    ]
+    assert len(all_new_dev) == 60
+    assert _count_category_tags(all_new_dev) == {
+        "v16_multi_doc": 20,
+        "v16_half_year_period": 10,
+        "v16_single_metric_hybrid": 15,
+        "v16_long_conv_first_q": 5,
+        "v16_doc_numeric_no_sql": 10,
+    }
+    dev_cases = [c for c in v16["cases"] if c["split"] == "development"]
+    assert len(dev_cases) == 350
+
+    fixture_docs = {d["path"]: d["content"] for d in v16["documents"]}
+    _assert_new_dev_case_contracts(pr4, fixture_docs)
+
+
 def test_business_gold_v16_new_cases_deduplicated_against_v15_and_self() -> None:
     v15 = _load("business_gold_v15.json")
     v16 = _load("business_gold_v16.json")
@@ -227,7 +270,7 @@ def test_business_gold_v16_new_cases_deduplicated_against_v15_and_self() -> None
     )
     v15_dev_count = sum(1 for c in v15["cases"] if c["split"] == "development")
     new_cases = v16["cases"][v15_dev_count:]
-    assert len(new_cases) >= 30
+    assert len(new_cases) >= 60
 
     v15_questions = [(c["case_id"], c["question"]) for c in v15["cases"]]
     multi_doc_questions = [(c["case_id"], c["question"]) for c in multi_doc["cases"]]
