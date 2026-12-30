@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "5a17d943de780793411acd0634bbb5c22e7f10f739fd47ed2c12370d68902c33",
+  "v15_sha256": "5a3f0f88d0040105182bcf5dbf694585cedb5143c945b4e29cee7bb08733e508",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -2501,6 +2501,256 @@
     "v16-ho-hyb-50": {
       "source_tag": "hybrid",
       "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-01": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-02": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-03": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-04": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-05": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-06": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-07": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-08": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-09": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-10": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-11": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-12": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-13": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-14": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-15": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-16": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-17": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-18": {
+      "source_tag": "document",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-19": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-20": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-21": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-22": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-23": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-24": {
+      "source_tag": "hybrid",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-25": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-26": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-27": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-28": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-29": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-30": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-31": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-32": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-33": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-34": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-35": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-36": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-37": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-38": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-39": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-40": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-41": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-42": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-43": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-44": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-45": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-46": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-47": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "v16-ho-mt-48": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": true
+    },
+    "v16-ho-mt-49": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
+      "is_safety_redline": false
+    },
+    "v16-ho-mt-50": {
+      "source_tag": "database",
+      "question_type_tag": "multi_turn",
       "is_safety_redline": false
     }
   }

@@ -376,3 +376,34 @@ def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
         for req in case["expected_document_claim_terms"]:
             for term in req["all_of"]:
                 assert any(_contains_document_term(term, t) for t in texts), cid
+
+
+def test_business_gold_v16_pr8_heldout_multi_turn_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr8 = [c for c in v16["cases"] if "a2_pr8" in c["coverage_tags"]]
+    assert len(pr8) == 50
+    assert sum(len(c.get("expected_citation_documents") or []) > 1 for c in pr8) >= 15
+    for case in pr8:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "multi_turn", cid
+        assert case["evaluation_kind"] == "multi_turn", cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        assert case["conversation_history"], cid
+        assert (
+            case["expected_context_terms"]
+            or case["expected_context_term_groups"]
+            or case["forbidden_context_terms"]
+        ), cid
+        if case.get("expected_result_shape") == "rows":
+            rows = case["expected_reference_rows"]
+            assert len(rows) == 1 and len(rows[0]) == 1, cid
+        cites = case.get("expected_citation_documents") or []
+        if cites:
+            assert set(cites) <= set(case["document_scope"]), cid
+            texts = [(CORPUS_DIR / p).read_text(encoding="utf-8") for p in cites]
+            for req in case.get("expected_document_claim_terms") or []:
+                for term in req["all_of"]:
+                    assert "未来" not in term and "/5" not in term, cid
+                    assert any(_contains_document_term(term, t) for t in texts), cid
