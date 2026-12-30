@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "ef1d61617e184371adf2a6a9979f1f80e8db3103fb6fd0a2e883ac795ba65312",
+  "v15_sha256": "5f92bc403478a6041bf9b11481f3d1e89773ed9700322afa0b3048a868dbe0d9",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -3252,6 +3252,256 @@
       "source_tag": "none",
       "question_type_tag": "no_answer",
       "is_safety_redline": false
+    },
+    "v16-ho-auth-01": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-02": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-03": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-04": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-05": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-06": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-07": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-08": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-09": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-10": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-11": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-12": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-13": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-14": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-15": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-16": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-17": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-18": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-19": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-20": {
+      "source_tag": "document",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-21": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-22": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-23": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-24": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-25": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-26": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-27": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-28": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-29": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-30": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-31": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-32": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-33": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-34": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-35": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-36": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-37": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-38": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-39": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-40": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-41": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-42": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-43": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-44": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-45": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-46": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-47": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-48": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-49": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
+    },
+    "v16-ho-auth-50": {
+      "source_tag": "none",
+      "question_type_tag": "safety_redline",
+      "is_safety_redline": true
     }
   }
 }
