@@ -306,7 +306,7 @@
         {
           "document": "sales/DOC-RS-SOUTH.md",
           "answer": "力争下半年实现该行业营收增长12%",
-          "aliases": ["电子行业营收增长12%", "+12%"]
+          "aliases": ["电子行业营收增长12%", "电子行业下半年营收+12%"]
         },
         {
           "document": "sales/DOC-RS-WEST.md",
@@ -395,7 +395,7 @@
         {
           "document": "sales/DOC-QR-Q1.md",
           "answer": "两端强、中间弱",
-          "aliases": ["两端强中间弱", "2月阶段性回落"]
+          "aliases": ["两端强中间弱", "两头强中间弱"]
         },
         {
           "document": "sales/DOC-QR-Q2.md",
@@ -433,12 +433,12 @@
         {
           "document": "sales/DOC-RS-NORTH.md",
           "answer": "制造业客户（约占45%）",
-          "aliases": ["制造业客户占45%", "45%"]
+          "aliases": ["制造业客户占45%", "制造业客户约占45%"]
         },
         {
           "document": "sales/DOC-RS-SOUTH.md",
           "answer": "约占总客户数的六成",
-          "aliases": ["中型制造企业占六成", "约60%"]
+          "aliases": ["占总客户数约60%", "中型制造企业占六成"]
         },
         {
           "document": "sales/DOC-RS-WEST.md",
@@ -450,7 +450,7 @@
     {
       "case_id": "multi-inventory-turnover-2025-09-to-12",
       "split": "heldout",
-      "question": "查阅2025-09 to 2025-12四个月的库存物流简报，各月整体库存金额和库存周转天数分别是多少？",
+      "question": "查阅2025-09 to 2025-12四个月的库存物流简报，各月的整体库存周转天数分别是多少？",
       "relevant": [
         "operations/DOC-IV-0005.md",
         "operations/DOC-IV-0006.md",
@@ -460,23 +460,23 @@
       "answers": [
         {
           "document": "operations/DOC-IV-0005.md",
-          "answer": "2,860万元",
-          "aliases": ["2860万元", "58天"]
+          "answer": "整体库存周转天数为58天",
+          "aliases": ["58天", "周转天数58天"]
         },
         {
           "document": "operations/DOC-IV-0006.md",
           "answer": "库存周转天数为46天",
-          "aliases": ["46天", "2,847万元"]
+          "aliases": ["46天", "周转天数46天"]
         },
         {
           "document": "operations/DOC-IV-0007.md",
-          "answer": "整体库存金额为2,847万元",
-          "aliases": ["2847万元", "58天"]
+          "answer": "库存周转天数为58天",
+          "aliases": ["58天", "周转天数58天"]
         },
         {
           "document": "operations/DOC-IV-0008.md",
-          "answer": "整体库存金额为3,820万元",
-          "aliases": ["3820万元", "58天"]
+          "answer": "库存周转天数为58天",
+          "aliases": ["58天", "周转天数58天"]
         }
       ]
     },
@@ -553,41 +553,41 @@
       ]
     },
     {
-      "case_id": "multi-regions-owners-and-strategies",
+      "case_id": "multi-monthly-orders-2024-08-to-12",
       "split": "development",
-      "question": "结合经营主数据目录与四大区域销售策略备忘录，说明华东、华北、华南、西部四个大区的区域负责人及各自面临的主要回款或竞争风险。",
+      "question": "按月查看2024-08 to 2024-12五份经营月度事实包，这五个月各自的已交付订单笔数分别是多少？",
       "relevant": [
-        "reference/master_data_catalog.md",
-        "sales/DOC-RS-EAST.md",
-        "sales/DOC-RS-NORTH.md",
-        "sales/DOC-RS-SOUTH.md",
-        "sales/DOC-RS-WEST.md"
+        "monthly/2024-08.md",
+        "monthly/2024-09.md",
+        "monthly/2024-10.md",
+        "monthly/2024-11.md",
+        "monthly/2024-12.md"
       ],
       "answers": [
         {
-          "document": "reference/master_data_catalog.md",
-          "answer": "| NORTH | 华北 | 李文博 | 80 |",
-          "aliases": ["华北负责人李文博", "李文博"]
+          "document": "monthly/2024-08.md",
+          "answer": "已交付订单：144 笔",
+          "aliases": ["144笔", "144 笔"]
         },
         {
-          "document": "sales/DOC-RS-EAST.md",
-          "answer": "两家全国性分销商及三家本地供应商",
-          "aliases": ["2家全国性分销商和3家本地供应商", "主要竞争对手"]
+          "document": "monthly/2024-09.md",
+          "answer": "已交付订单：133 笔",
+          "aliases": ["133笔", "133 笔"]
         },
         {
-          "document": "sales/DOC-RS-NORTH.md",
-          "answer": "应收账龄超过90天的客户名单",
-          "aliases": ["账龄超90天", "逾期超90天"]
+          "document": "monthly/2024-10.md",
+          "answer": "已交付订单：161 笔",
+          "aliases": ["161笔", "161 笔"]
         },
         {
-          "document": "sales/DOC-RS-SOUTH.md",
-          "answer": "对账期超过60天的客户进行信用复核",
-          "aliases": ["账期超60天信用复核", "账期超过60天"]
+          "document": "monthly/2024-11.md",
+          "answer": "已交付订单：131 笔",
+          "aliases": ["131笔", "131 笔"]
         },
         {
-          "document": "sales/DOC-RS-WEST.md",
-          "answer": "竞争加剧可能导致毛利率进一步收窄",
-          "aliases": ["毛利率收窄", "控制销售折扣幅度"]
+          "document": "monthly/2024-12.md",
+          "answer": "已交付订单：141 笔",
+          "aliases": ["141笔", "141 笔"]
         }
       ]
     },
@@ -722,28 +722,28 @@
       "answers": [
         {
           "document": "operations/DOC-IV-0001.md",
-          "answer": "周转天数达76天",
-          "aliases": ["五金工具类76天", "76天"]
+          "answer": "**五金工具类**：库存金额680万元，周转天数达76天",
+          "aliases": ["五金工具类周转天数76天", "五金工具类76天"]
         },
         {
           "document": "operations/DOC-IV-0002.md",
-          "answer": "库存周转天数为76天",
-          "aliases": ["气动元件类76天", "76天"]
+          "answer": "**气动元件类**：库存周转天数为76天",
+          "aliases": ["气动元件类周转天数76天", "气动元件类76天"]
         },
         {
           "document": "operations/DOC-IV-0003.md",
-          "answer": "68天",
-          "aliases": ["电气元器件类68天", "周转天数68天"]
+          "answer": "**电气元器件类**：库存周转天数达**68天**",
+          "aliases": ["电气元器件类周转天数68天", "电气元器件类68天"]
         },
         {
           "document": "operations/DOC-IV-0004.md",
-          "answer": "67天",
-          "aliases": ["电机及传动部件67天", "周转天数67天"]
+          "answer": "**电机及传动部件**：库存周转天数达**67天**",
+          "aliases": ["电机及传动部件周转天数67天", "电机及传动部件67天"]
         },
         {
           "document": "operations/DOC-IV-0005.md",
-          "answer": "库存周转天数达76天",
-          "aliases": ["传动配件类76天", "76天"]
+          "answer": "**传动配件类**：库存周转天数达76天",
+          "aliases": ["传动配件类周转天数76天", "传动配件类76天"]
         }
       ]
     }

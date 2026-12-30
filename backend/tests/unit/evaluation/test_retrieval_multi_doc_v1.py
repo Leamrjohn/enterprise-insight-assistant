@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from difflib import SequenceMatcher
@@ -13,6 +14,9 @@ RETRIEVAL_FIXTURES = BACKEND / "tests" / "fixtures" / "evaluation_retrieval"
 EVAL_FIXTURES = BACKEND / "tests" / "fixtures" / "evaluation"
 SCOREBOARD_FIXTURES = BACKEND / "tests" / "fixtures" / "evaluation_scoreboard"
 MULTI_DOC_PATH = RETRIEVAL_FIXTURES / "retrieval_multi_doc_v1.json"
+EXPECTED_MULTI_DOC_SHA256 = (
+    "056ebadd497b286d17fded2ca4e7dd344ac1f91cf37ba2123a76c4f002557b41"
+)
 
 _DIGITS_AND_SPACE = re.compile(r"[\d\s]+")
 _DOTDOT_PERIOD = re.compile(r"\d{4}-\d{2}\.\.\d{4}-\d{2}")
@@ -58,6 +62,7 @@ def _legacy_questions() -> list[tuple[str, str]]:
 def test_fixture_exists_and_uses_lf_line_endings() -> None:
     raw = MULTI_DOC_PATH.read_bytes()
     assert b"\r\n" not in raw, "fixture must use LF line endings"
+    assert hashlib.sha256(raw).hexdigest() == EXPECTED_MULTI_DOC_SHA256
     payload = _load_multi_doc()
     assert payload["version"] == "retrieval-multi-doc-v1"
     assert len(payload["cases"]) == 24
@@ -79,8 +84,8 @@ def test_case_ids_are_unique_and_splits_are_balanced() -> None:
 
     splits = [case["split"] for case in cases]
     assert set(splits) == {"development", "heldout"}
-    assert splits.count("heldout") >= 10
-    assert splits.count("development") >= 10
+    assert splits.count("heldout") == 12
+    assert splits.count("development") == 12
 
 
 def test_every_case_spans_two_to_five_manifest_documents() -> None:
