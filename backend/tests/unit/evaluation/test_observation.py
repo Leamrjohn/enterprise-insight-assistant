@@ -1266,6 +1266,53 @@ def test_held_task_without_a_draft_is_scored_as_failed(db_session, test_user) ->
             },
             [],
         ),
+        # Action-loop degraded/unindexed telemetry and tool_loop report_no_evidence do not count.
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                    "attempts": {"action_loop": {"degraded": ["rerank"]}},
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "data_result": {
+                    "attempts": {"action_loop": {"unindexed_document_ids": [7]}},
+                },
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                },
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "insufficient_evidence",
+                    "attempts": {"tool_loop": {"stop_reason": "finish", "searches": 1}},
+                }
+            },
+            [],
+        ),
+        (
+            [("rag_search", "succeeded")],
+            {
+                "knowledge_result": {
+                    "status": "insufficient_evidence",
+                    "error_code": "knowledge_confirmed_none",
+                    "attempts": {"tool_loop": {"stop_reason": "finish", "searches": 1}},
+                }
+            },
+            ["document"],
+        ),
         # Failed then succeeded counts; succeeded then failed (same or sibling tool) does not.
         (
             [("sql_query", "failed"), ("sql_query", "succeeded")],

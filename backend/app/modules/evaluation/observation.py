@@ -398,6 +398,17 @@ def _has_incomplete_document_search(result_data: dict) -> bool:
     )
 
 
+def _is_unverified_tool_loop_no_evidence(knowledge_result: dict) -> bool:
+    """In model-chosen tool loop, report_no_evidence returns insufficient_evidence
+    even when passages were retrieved, without support-check verification."""
+    attempts = knowledge_result.get("attempts")
+    return (
+        knowledge_result.get("error_code") == "insufficient_evidence"
+        and isinstance(attempts, dict)
+        and bool(attempts.get("tool_loop"))
+    )
+
+
 def _checked_evidence_sources(
     result_data: dict,
     *,
@@ -418,6 +429,7 @@ def _checked_evidence_sources(
         and isinstance(knowledge_result, dict)
         and knowledge_result.get("status") == "insufficient_evidence"
         and knowledge_result.get("error_code") in _CONFIRMED_EMPTY_DOCUMENT_CODES
+        and not _is_unverified_tool_loop_no_evidence(knowledge_result)
         and not _has_incomplete_document_search(result_data)
     ):
         checked.append("document")
