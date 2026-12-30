@@ -548,3 +548,112 @@ def test_document_question_with_data_and_partial_review_marks_partial() -> None:
         == "已保留可确认的证据，但资料不足或执行受限，未作确定性归因。"
     )
     assert "只覆盖部分合同条款。" in metadata["limitations"]
+
+
+@pytest.mark.parametrize(
+    ("columns", "rows", "answer"),
+    [
+        (
+            ["月份", "退款金额"],
+            [["2025-05", 10000], ["2025-06", 17336]],
+            "6月退款金额较上月明显回落，降幅为 30%。",
+        ),
+        (
+            ["月份", "退款金额"],
+            [["2025-05", 10000], ["2025-06", 17336]],
+            "6月退款环比下降 30%。",
+        ),
+        (
+            ["月份", "退款金额"],
+            [["2025-05", 10000], ["2025-06", 17336]],
+            "6月退款减少三成。",
+        ),
+        (
+            ["月份", "退款金额"],
+            [["2025-05", 10000], ["2025-06", 17336]],
+            "6月退款翻倍。",
+        ),
+        (
+            ["区域", "退款金额"],
+            [["华东", 17336], ["华北", 100]],
+            "华东退款占比 30%。",
+        ),
+        (
+            ["区域", "退款金额"],
+            [["华东", 17336], ["华北", 100]],
+            "业绩 13.8 万。",
+        ),
+        (
+            ["区域", "退款金额"],
+            [["华东", 17336], ["华北", 100]],
+            "华东方面，退款为 100 元，违约金 30%。",
+        ),
+        (
+            ["区域", "退款金额", "退货笔数"],
+            [["华东", 17336, 8]],
+            "华东共退货 15 笔。",
+        ),
+        (
+            ["区域", "退款金额", "平均处理天数"],
+            [["华东", 17336, 3.5]],
+            "退货处理平均需要 9 天。",
+        ),
+        (
+            ["region", "return_count", "amount_paid"],
+            [["华东", 8, 17336]],
+            "华东业绩 138,688 元。",
+        ),
+        (
+            ["区域", "高毛利率产品销售额"],
+            [["华东", 17336]],
+            "华东业绩 138,688 元。",
+        ),
+    ],
+    ids=[
+        "month-refund-drop-30pct-two-clauses",
+        "month-refund-mom-down-30pct",
+        "month-refund-down-three-tenths",
+        "month-refund-doubled",
+        "region-refund-share-30pct",
+        "yeji-13_8-wan",
+        "east-comma-refund-100-penalty-30pct",
+        "return-count-15-vs-8",
+        "avg-days-9-vs-3_5",
+        "english-cols-amount-paid-yeji",
+        "rate-substring-in-sales-col-yeji",
+    ],
+)
+def test_hybrid_partial_drops_unbacked_document_figures_even_when_verbatim_in_chunk(
+    columns: list[str],
+    rows: list[list[Any]],
+    answer: str,
+) -> None:
+    data = {
+        "status": "ready",
+        "evidence": [
+            {
+                "sql": "SELECT * FROM summary",
+                "purpose": "查询经营数据",
+                "columns": columns,
+                "rows": rows,
+            }
+        ],
+    }
+    review = EvidenceSemanticReview(
+        verdict="partial",
+        reason="资料仅覆盖部分背景。",
+        limitations=["部分口径待核实。"],
+        supported_document_chunk_ids=[42],
+        hypothesis_verdict="none",
+        contradicted_answer_refs=[],
+    )
+    result, metadata, report = _run_hybrid(
+        review=review,
+        data_result=data,
+        knowledge_result=_knowledge_result(answer=answer),
+    )
+
+    assert metadata["review_status"] == "partial"
+    assert report.document_findings == []
+    assert report.document_citations == []
+    assert answer not in (result.answer or "")
