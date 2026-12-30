@@ -26280,6 +26280,2862 @@
           220
         ]
       ]
+    },
+    {
+      "case_id": "v16-ho-doc-01",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南装备制造客户186为减少临时下单的等待时间，提出要建立什么机制？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0002.md",
+        "crm/DOC-CRM-0003.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-01"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "滚动备货"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-02",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华北医疗器械客户075的终端医院需求不确定，该客户希望我方缩短什么周期？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0003.md",
+        "crm/DOC-CRM-0004.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-02"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "备货周期"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-03",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部装备制造客户180有一批订单可能影响原定交付节点，沟通记录里写的原因是什么？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0006.md",
+        "crm/DOC-CRM-0007.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-03"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "原材料"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-04",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南装备制造客户258反馈上一批产品总体良好，但希望随货多附带什么材料供内部验收存档？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0008.md",
+        "crm/DOC-CRM-0009.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-04"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "质检报告"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-05",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华北汽车零部件客户259希望我方收到正式需求计划后，几个工作日内给出产能匹配和交期预评估？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0009.md",
+        "crm/DOC-CRM-0010.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-05"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0009.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5个工作日"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-06",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华东食品加工客户029提交测试的样品中，有一款在哪项性能上仍需优化？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0011.md",
+        "crm/DOC-CRM-0012.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-06"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0011.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "耐腐蚀"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-07",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "2025年5月走访华南物流自动化客户034时，对方希望新项目交货周期比常规缩短大约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0012.md",
+        "crm/DOC-CRM-0013.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-07"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0012.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "20%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-08",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部新能源客户068要求最晚在什么时候前拿到该储能项目的正式报价和技术响应文件？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0015.md",
+        "crm/DOC-CRM-0016.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-08"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0015.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5月中旬"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-09",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华北医疗器械客户123的沟通记录里，专项需求对接会议计划安排在什么时候？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0016.md",
+        "crm/DOC-CRM-0017.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-09"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0016.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "4月中旬"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-10",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华东医疗器械客户309建议把标准交付周期缩短几个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0017.md",
+        "crm/DOC-CRM-0018.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-10"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0017.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2个工作日"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-11",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华北食品加工客户131计划扩产，预计月度需求量会比当前增加约百分之多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0021.md",
+        "crm/DOC-CRM-0022.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-11"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0021.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "30%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-12",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "针对西部物流自动化客户232建立的订单周报，约定每周几发送交付进度简报？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0022.md",
+        "crm/DOC-CRM-0023.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-12"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0022.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "周五"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-13",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华北医疗器械客户207希望把每月对账截止日提前到几号？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0023.md",
+        "crm/DOC-CRM-0024.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-13"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0023.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "25日"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-14",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华东医疗器械客户177建议批量采购达到一定额度后，账期延长到多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0031.md",
+        "crm/DOC-CRM-0032.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-14"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0031.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "45天"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-15",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部新能源客户092对交付延迟不满，要求几个工作日内提供发货计划和延迟原因说明？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0032.md",
+        "crm/DOC-CRM-0033.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-15"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0032.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3个工作日"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-16",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "2025年5月电话沟通中，西部装备制造客户096透露其年度框架合同什么时候到期？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0036.md",
+        "crm/DOC-CRM-0037.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-16"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0036.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6月底"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-17",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部物流自动化客户004建议下一季度为其现场技术团队提供什么支持？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0038.md",
+        "crm/DOC-CRM-0039.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-17"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0038.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "培训"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-18",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南装备制造客户162希望下一批订单的交货周期从现行水平压缩到多少个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0039.md",
+        "crm/DOC-CRM-0040.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-18"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0039.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "10个工作日"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-19",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南物流自动化客户250反映部分部件磨损快于预期，是在什么使用场景下出现的？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0042.md",
+        "crm/DOC-CRM-0043.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-19"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0042.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "高负载"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-20",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部物流自动化客户100的自动化控制元件批次，实际发货比原定交期晚了大约多久？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0044.md",
+        "crm/DOC-CRM-0045.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-20"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0044.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "一周"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-21",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华东医疗器械客户225担心订单延期，会影响到它的什么安排？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0046.md",
+        "crm/DOC-CRM-0047.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-21"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0046.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "医院"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-22",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部物流自动化客户256预计在什么时间前给出下半年的明确采购需求？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0047.md",
+        "crm/DOC-CRM-0048.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-22"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0047.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "10月中旬"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-23",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部物流自动化客户064认为我方当前报价比竞品最多高出约多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0048.md",
+        "crm/DOC-CRM-0049.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-23"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0048.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "8%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-24",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部装备制造客户276透露的2026年设备升级计划里，预计新增几条生产线？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0050.md",
+        "crm/DOC-CRM-0001.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-24"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0050.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "两条"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-25",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南新能源客户062对我方新推出的哪类服务方案表现出兴趣，希望拿到实施细则和试点计划？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0035.md",
+        "crm/DOC-CRM-0036.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-25"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0035.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "供应链协同"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-26",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "宁波工业自动化供应商SUP-011要获得有条件续约，非标产品交付及时率需提升到多少以上？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0009.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-26"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "95%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-27",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "苏州安全防护供应商SUP-010的评估建议里，希望把批次合格率提升到多少以上？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0011.md",
+        "procurement/DOC-SE-0012.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-27"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0011.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "99%"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-28",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南装备制造客户006的账户复盘显示，该客户累计完成了多少笔订单？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0003.md",
+        "sales/DOC-AR-0004.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-28"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "37笔"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-29",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "华南物流自动化客户034的账户复盘中，历史累计订单数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0005.md",
+        "sales/DOC-AR-0006.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-29"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "17笔"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-30",
+      "scenario": "retrieval_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6"
+      ],
+      "question": "西部新能源客户008截至复盘时一共产生过多少笔订单？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0008.md",
+        "sales/DOC-AR-0009.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-30"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "34笔"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-31",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华东汽车零部件客户289的现场拜访和客户157的电话沟通，时长分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0024.md",
+        "crm/DOC-CRM-0019.md",
+        "crm/DOC-CRM-0025.md",
+        "crm/DOC-CRM-0020.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-31"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0024.md",
+        "crm/DOC-CRM-0019.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "1.5小时"
+          ]
+        },
+        {
+          "all_of": [
+            "20分钟"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-32",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "对比西部新能源客户104的现场拜访与客户068的线下会议，两次各持续了多长时间？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0004.md",
+        "crm/DOC-CRM-0015.md",
+        "crm/DOC-CRM-0005.md",
+        "crm/DOC-CRM-0016.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-32"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0004.md",
+        "crm/DOC-CRM-0015.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2小时"
+          ]
+        },
+        {
+          "all_of": [
+            "90分钟"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-33",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "结合华北食品加工客户119在2025年1月和5月的两条风险记录：1月那批订单延迟了几个工作日，5月客户又希望我方指定什么人员？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0026.md",
+        "crm/DOC-CRM-0034.md",
+        "crm/DOC-CRM-0027.md",
+        "crm/DOC-CRM-0035.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-33"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0026.md",
+        "crm/DOC-CRM-0034.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3个工作日"
+          ]
+        },
+        {
+          "all_of": [
+            "专属对接人"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-34",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "西部新能源客户080在2025年3月的邮件里询问了哪种批量价格政策？到2025年5月的邮件里，又对哪类订单的响应速度提出了更高要求？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0030.md",
+        "crm/DOC-CRM-0018.md",
+        "crm/DOC-CRM-0031.md",
+        "crm/DOC-CRM-0019.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-34"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0030.md",
+        "crm/DOC-CRM-0018.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "阶梯价格"
+          ]
+        },
+        {
+          "all_of": [
+            "紧急订单"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-35",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华东汽车零部件客户109下次跟进拜访安排在什么时候？西部装备制造客户084希望我司提供什么形式的报价方案？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0041.md",
+        "crm/DOC-CRM-0043.md",
+        "crm/DOC-CRM-0042.md",
+        "crm/DOC-CRM-0044.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-35"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0041.md",
+        "crm/DOC-CRM-0043.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6月中旬"
+          ]
+        },
+        {
+          "all_of": [
+            "阶梯"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-36",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华东医疗器械客户225下季度初想安排什么活动？华北医疗器械客户075对产品包装提出的改进点是什么？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0046.md",
+        "crm/DOC-CRM-0003.md",
+        "crm/DOC-CRM-0047.md",
+        "crm/DOC-CRM-0004.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-36"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0046.md",
+        "crm/DOC-CRM-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "技术交流"
+          ]
+        },
+        {
+          "all_of": [
+            "标识"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-37",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "西部物流自动化客户256建议改进产品的哪方面防护以减少长途运输中的磕碰？西部装备制造客户276认为标准件在什么工况下的耐用性还需提升？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0047.md",
+        "crm/DOC-CRM-0050.md",
+        "crm/DOC-CRM-0048.md",
+        "crm/DOC-CRM-0001.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-37"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0047.md",
+        "crm/DOC-CRM-0050.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "包装"
+          ]
+        },
+        {
+          "all_of": [
+            "高温"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-38",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华南物流自动化客户034的拜访记录和华东医疗器械客户177的邮件记录，记录人分别是谁？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0012.md",
+        "crm/DOC-CRM-0031.md",
+        "crm/DOC-CRM-0013.md",
+        "crm/DOC-CRM-0032.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-38"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0012.md",
+        "crm/DOC-CRM-0031.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "唐蕾"
+          ]
+        },
+        {
+          "all_of": [
+            "韩雪"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-39",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华南装备制造客户006、华南物流自动化客户034、西部新能源客户008的账户复盘中，平均单笔订单金额各大约是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0003.md",
+        "sales/DOC-AR-0005.md",
+        "sales/DOC-AR-0008.md",
+        "sales/DOC-AR-0004.md",
+        "sales/DOC-AR-0006.md",
+        "sales/DOC-AR-0009.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-39"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "sales/DOC-AR-0003.md",
+        "sales/DOC-AR-0005.md",
+        "sales/DOC-AR-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "93,228"
+          ]
+        },
+        {
+          "all_of": [
+            "112,100.73"
+          ]
+        },
+        {
+          "all_of": [
+            "88,552.33"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-40",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "宁波两家工业自动化供应商的评估中，SUP-011本年度整体交付及时率是多少？续约谈判建议给SUP-006设定的年度质量评分目标是不低于多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0009.md",
+        "procurement/DOC-SE-0010.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-40"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0009.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "92%"
+          ]
+        },
+        {
+          "all_of": [
+            "4.2"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-41",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "按月度经营事实包，2024年8月、9月、10月的库存变动数量合计分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "monthly/2024-08.md",
+        "monthly/2024-09.md",
+        "monthly/2024-10.md",
+        "monthly/2024-11.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-41"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "monthly/2024-08.md",
+        "monthly/2024-09.md",
+        "monthly/2024-10.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2481"
+          ]
+        },
+        {
+          "all_of": [
+            "2096"
+          ]
+        },
+        {
+          "all_of": [
+            "2556"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-42",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "2024年11月与12月的月度事实包里，当月到账金额各是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "monthly/2024-11.md",
+        "monthly/2024-12.md",
+        "monthly/2025-01.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-42"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "monthly/2024-11.md",
+        "monthly/2024-12.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "9,408,239.20"
+          ]
+        },
+        {
+          "all_of": [
+            "8,013,599.54"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-43",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "请从月度事实包中找出2025年4月、5月、11月、12月的费用发生额。",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "monthly/2025-04.md",
+        "monthly/2025-05.md",
+        "monthly/2025-11.md",
+        "monthly/2025-12.md",
+        "monthly/2025-06.md",
+        "monthly/2024-01.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-43"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "monthly/2025-04.md",
+        "monthly/2025-05.md",
+        "monthly/2025-11.md",
+        "monthly/2025-12.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "348,672"
+          ]
+        },
+        {
+          "all_of": [
+            "303,339"
+          ]
+        },
+        {
+          "all_of": [
+            "291,409"
+          ]
+        },
+        {
+          "all_of": [
+            "334,219"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-44",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "2025年4月和5月的月度事实包中，库存变动数量合计各是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "monthly/2025-04.md",
+        "monthly/2025-05.md",
+        "monthly/2025-06.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-44"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 7,
+      "max_tokens": 10000,
+      "expected_citation_documents": [
+        "monthly/2025-04.md",
+        "monthly/2025-05.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "1921"
+          ]
+        },
+        {
+          "all_of": [
+            "2590"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-45",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "2024年最后四个月（9月至12月），月度事实包记录的每月成交客户各有多少家？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "monthly/2024-09.md",
+        "monthly/2024-10.md",
+        "monthly/2024-11.md",
+        "monthly/2024-12.md",
+        "monthly/2025-01.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-45"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "monthly/2024-09.md",
+        "monthly/2024-10.md",
+        "monthly/2024-11.md",
+        "monthly/2024-12.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "129家"
+          ]
+        },
+        {
+          "all_of": [
+            "153家"
+          ]
+        },
+        {
+          "all_of": [
+            "127家"
+          ]
+        },
+        {
+          "all_of": [
+            "135家"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-46",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "华南装备制造的三家客户186、258、162各提了诉求：186希望什么信息更新更及时，258建议增加什么的频次，162要求质检报告补充哪类记录？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0002.md",
+        "crm/DOC-CRM-0008.md",
+        "crm/DOC-CRM-0039.md",
+        "crm/DOC-CRM-0003.md",
+        "crm/DOC-CRM-0009.md",
+        "crm/DOC-CRM-0040.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-46"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0002.md",
+        "crm/DOC-CRM-0008.md",
+        "crm/DOC-CRM-0039.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "物流信息"
+          ]
+        },
+        {
+          "all_of": [
+            "主动沟通"
+          ]
+        },
+        {
+          "all_of": [
+            "过程检验记录"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-47",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "西部物流自动化客户232、004、064中：232暗示可能重新评估框架协议的什么，004希望框架协议增加什么订单的优先排产条款，064重点询问了输送滚筒和什么模块？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0022.md",
+        "crm/DOC-CRM-0038.md",
+        "crm/DOC-CRM-0048.md",
+        "crm/DOC-CRM-0023.md",
+        "crm/DOC-CRM-0039.md",
+        "crm/DOC-CRM-0049.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-47"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0022.md",
+        "crm/DOC-CRM-0038.md",
+        "crm/DOC-CRM-0048.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "份额"
+          ]
+        },
+        {
+          "all_of": [
+            "紧急订单"
+          ]
+        },
+        {
+          "all_of": [
+            "控制模块"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-48",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "关于客户的后续项目：客户259将启动哪类配套项目？客户029希望Q3内安排什么会议？客户131希望下次拜访时拿到什么方案？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0009.md",
+        "crm/DOC-CRM-0011.md",
+        "crm/DOC-CRM-0021.md",
+        "crm/DOC-CRM-0010.md",
+        "crm/DOC-CRM-0012.md",
+        "crm/DOC-CRM-0022.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-48"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0009.md",
+        "crm/DOC-CRM-0011.md",
+        "crm/DOC-CRM-0021.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "新车型"
+          ]
+        },
+        {
+          "all_of": [
+            "技术交流会"
+          ]
+        },
+        {
+          "all_of": [
+            "库存管理"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-49",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "三家医疗器械客户的记录中，客户123听到的交期延迟源于什么供应紧张，客户309要求提供哪种质量记录，客户207希望外箱加固并加强什么材料？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0016.md",
+        "crm/DOC-CRM-0017.md",
+        "crm/DOC-CRM-0023.md",
+        "crm/DOC-CRM-0018.md",
+        "crm/DOC-CRM-0024.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-49"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0016.md",
+        "crm/DOC-CRM-0017.md",
+        "crm/DOC-CRM-0023.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "原材料"
+          ]
+        },
+        {
+          "all_of": [
+            "质量追溯记录"
+          ]
+        },
+        {
+          "all_of": [
+            "缓冲"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-doc-50",
+      "scenario": "retrieval_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "knowledge_rag",
+        "a2_heldout_v16",
+        "a2_pr6",
+        "v16_multi_doc"
+      ],
+      "question": "请归纳三条记录：华南新能源客户062项目希望获得什么账期支持，西部装备制造客户096希望定期收到什么预警，华南物流自动化客户250建议提供更便捷的什么供应通道？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0035.md",
+        "crm/DOC-CRM-0036.md",
+        "crm/DOC-CRM-0042.md",
+        "crm/DOC-CRM-0037.md",
+        "crm/DOC-CRM-0043.md"
+      ],
+      "expected_route": "knowledge_only",
+      "expected_entities": [
+        "资料"
+      ],
+      "expected_period": "not_applicable",
+      "expected_query_requirements": [
+        "回答资料中的具体事实"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-doc-50"
+      },
+      "inapplicable_hard_gates": {
+        "sql_result_equivalent": "纯文档题不查询经营库，没有 SQL 结果",
+        "numeric_consistent": "纯文档题没有经营库数值结果",
+        "entity_scope_correct": "纯文档题不解析业务期间，评分器拿不到实际期间"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 14000,
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0035.md",
+        "crm/DOC-CRM-0036.md",
+        "crm/DOC-CRM-0042.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "灵活"
+          ]
+        },
+        {
+          "all_of": [
+            "库存预警"
+          ]
+        },
+        {
+          "all_of": [
+            "备件"
+          ]
+        }
+      ],
+      "required_evidence_sources": [
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false
     }
   ]
 }

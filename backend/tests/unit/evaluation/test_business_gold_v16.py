@@ -335,3 +335,19 @@ def test_business_gold_v16_pr5_heldout_data_only_cases() -> None:
         assert case["split"] == "heldout" and group_of(case) == "data_only", cid
         assert case["required_evidence_sources"] == ["sql"], cid
         assert ".." not in case["expected_period"], cid
+
+
+def test_business_gold_v16_pr6_heldout_knowledge_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr6 = [c for c in v16["cases"] if "a2_pr6" in c["coverage_tags"]]
+    assert len(pr6) == 50
+    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr6) >= 15
+    for case in pr6:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "knowledge_only", cid
+        assert case["required_evidence_sources"] == ["document"], cid
+        big = len(case["expected_citation_documents"]) >= 3
+        assert (case["max_tokens"], case["max_model_calls"]) == (
+            (14000, 8) if big else (10000, 7)
+        ), cid
+    _assert_new_dev_case_contracts(pr6, {})
