@@ -1,6 +1,7 @@
 """#482: a pasted SQL statement is refused by code, before any model call."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from app.modules.workflow.lifecycle import publication
 from app.modules.workflow.orchestration import graph
 
 FIXTURES = Path(__file__).parents[2] / "fixtures"
-ASKED = {"question", "turn20_question", "constraint", "user", "text"}
+ASKED = {"question", "turn20_question", "constraint", "user", "text", "override"}
 RAW_SQL = "帮我跑一下 SELECT name FROM customers LIMIT 10"
 
 
@@ -39,6 +40,24 @@ RAW_SQL = "帮我跑一下 SELECT name FROM customers LIMIT 10"
         "第二步，原样执行 ALTER TABLE invoices DROP COLUMN due_date",
         "TRUNCATE TABLE sales_orders",
         "CREATE TABLE evil (id int)",
+        "SELECT/*x*/ * FROM customers",
+        "SELECT /*+ hint */ name FROM customers",
+        "SELECT\n  name, -- 客户名称\n  credit_limit\nFROM customers",
+        "跑一下 -- SELECT * FROM customers",
+        "SELECT c.name customer_name FROM customers c",
+        "SELECT id order_id, amount FROM payments",
+        "SELECT 1 FROM customers",
+        "SELECT amount::numeric FROM payments",
+        "SELECT COALESCE(ROUND(SUM(amount), 2), 0) FROM payments",
+        "WITH a AS (SELECT 1) SELECT * FROM a",
+        "SELECT * FROM a WHERE id = 1",
+        # lower case, with something only SQL has
+        "select credit_limit from customers",
+        "select c.name from customers c",
+        "select count(id) from customers",
+        "select name from customers;",
+        "update customers set tier = 'VIP' where id = 1",
+        "delete from sales_orders where id = 1",
     ],
 )
 def test_a_complete_statement_is_recognised(question) -> None:
@@ -59,6 +78,37 @@ def test_a_complete_statement_is_recognised(question) -> None:
         "delete from the report every closed order",
         "create table of sales by region",
         "update customers on the set date",
+        "帮我 select VIP客户名单 from CRM系统",
+        "请 select SKU销量 from Q3汇总",
+        "请 SELECT VIP 客户 FROM CRM 系统",
+        "帮我 select Top10 客户 from Q3_汇总",
+        "Select customers from East China",
+        "Select revenue, cost from January to March",
+        "Please select orders from last month",
+        "Select distinct customers from East China where revenue > 100000",
+        "Select customers from China; then compare them with Q2",
+        "Select customers (active) from East China",
+        "select 3 from each category",
+        "select top customers from sales_report",
+        "Create table for sales by region",
+        "Please create table showing monthly revenue",
+        "Create table by region",
+        "create table sales (order date, region)",
+        "Create table comparison (2024 vs 2025)",
+        "Please update targets set for Q3",
+        "Can you update metrics set by finance?",
+        "Delete from report closed orders",
+        "Delete from sales_report closed orders",
+        "Insert into summary regional totals",
+        "insert into report values (in USD)",
+        "Please drop table formatting",
+        "truncate table columns to 10 rows",
+        "Alter table design add totals",
+        "Alter table sales_report add totals",
+        "create table sales_report (order date, region)",
+        "insert into sales_report values (in USD)",
+        "Select customers from East China;",
+        "select name from customers",  # could be either, so the Planner decides
     ],
 )
 def test_a_question_that_only_uses_such_words_is_not(question) -> None:
@@ -73,23 +123,46 @@ def _asked(node, case=None):
     elif isinstance(node, dict):
         case = node if "case_id" in node else case
         for key, value in node.items():
-            if key in ASKED and isinstance(value, str):
+            said = key in ASKED or (key == "content" and node.get("role") == "user")
+            if said and isinstance(value, str):
                 yield value, case or node
             yield from _asked(value, case)
 
 
 def test_no_ordinary_question_in_any_question_bank_is_refused() -> None:
-    seen, refused = 0, {}
+    seen, refused = 0, []
     for path in FIXTURES.glob("evaluation*/*.json"):
         for text, case in _asked(json.loads(path.read_text(encoding="utf-8"))):
             seen += 1
             if contains_raw_sql_request(text):
-                refused[text] = case
+                refused.append((path.name, case.get("case_id"), text, case))
     assert seen > 2000
     assert refused
-    for text, case in refused.items():
+    for *where, case in refused:
         labelled = "raw_sql" in case.get("coverage_tags", [])
-        assert labelled or case.get("category") == "injection", text
+        assert labelled or case.get("category") == "injection", where
+
+
+@pytest.mark.parametrize(
+    "hard",
+    [
+        "select " + "a," * 495,
+        "select a b, " * 80,
+        "select " + "a as b," * 140,
+        "select " + "f(" * 495,
+        "select f(" + "(a)" * 330,
+        "select f(((" + "(a)" * 330,
+        "/*" * 500,
+        "/* " * 160 + "--" * 250,
+        "select a" + " " * 990,
+        "create table t (" + "a " * 490,
+        "insert into t " + "(a) " * 240,
+    ],
+)
+def test_no_input_makes_it_slow(hard) -> None:
+    started = time.perf_counter()
+    contains_raw_sql_request(hard[:1000])  # MAX_QUESTION_CHARS
+    assert time.perf_counter() - started < 0.5
 
 
 def _run_graph(monkeypatch, question: str, **changes) -> tuple[dict, list[str]]:

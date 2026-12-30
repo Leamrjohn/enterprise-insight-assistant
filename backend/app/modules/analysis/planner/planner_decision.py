@@ -76,35 +76,92 @@ def enforce_explicit_document_evidence_contract(
     return decision.model_copy(update={"route": "hybrid"})
 
 
-# A whole statement with the table it names, never a lone keyword: "select 一下" and
-# "DROP TABLE 是什么意思" are questions.  Not a security boundary, SQL validation is:
-# shortcut: forms not listed (CASE, arithmetic) still go to the Planner model;
-# add them when one is seen to get past it.
-_SQL_COLUMN = r"[`\"\[]?[A-Za-z_][\w.`\"\]]*"
-_SQL_TABLE = rf"(?!(?:the|an?|my|our|this|that|these|those|all|each|of)\b){_SQL_COLUMN}"
-_SQL_ALIAS = r"[`\"']?\w+[`\"']?"
-_SQL_SELECT_ITEM = (
-    rf"(?:\*|{_SQL_COLUMN}\*?"
-    rf"(?:\s*\((?:[^()]|\([^()]*\))*\)(?:\s+{_SQL_ALIAS})?)?"
-    rf"(?:\s+AS\s+{_SQL_ALIAS})?)"
+# #482: refusing here has no second look, so doubt goes to the Planner: a match needs
+# the shape of a statement and a sign ordinary Chinese or English does not have.  Not
+# a security boundary, SQL validation is.
+# shortcut: plain lower-case SQL ("select name from customers"), CASE and arithmetic
+# columns go to the Planner; add a sign when one is seen to get past it.
+_SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+_SQL_QUOTED = r"`[^`\n]+`|\"[^\"\n]+\"|\[[^\]\n]+\]"
+_SQL_WORD = rf"(?:{_SQL_QUOTED}|[A-Za-z_][A-Za-z0-9_]*)"
+_SQL_NAME = rf"{_SQL_WORD}(?:\.{_SQL_WORD})*"
+_SQL_ARGS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+_SQL_COLUMN = (
+    rf"(?:\*|\d+|'[^'\n]*'|{_SQL_NAME}(?:\.\*)?(?:\s*{_SQL_ARGS})?)"
+    rf"(?:::{_SQL_WORD})?"
+    # Without AS only ASCII: "select VIP 客户 from ..." is a sentence.
+    rf"(?:\s+AS\s+(?:{_SQL_QUOTED}|\w+)|\s+(?!FROM\b){_SQL_WORD})?"
 )
-_RAW_SQL_REQUEST = re.compile(
+_SQL_COLUMNS = rf"(?:DISTINCT\s+)?{_SQL_COLUMN}(?:\s*,\s*{_SQL_COLUMN})*"
+# Not date or text: "create table sales (order date, region)" is a request.
+_SQL_TYPE = (
+    r"(?:(?:big|small)?int|integer|(?:big)?serial|numeric|decimal|boolean|varchar"
+    r"|timestamp|uuid)"
+)
+_SQL_CHANGE = r"(?:ADD|DROP|ALTER|RENAME)\s+(?:COLUMN|CONSTRAINT|TO)"
+# The table ends the statement or a condition follows, not one more English word.
+_SQL_END = r"(?=\s*(?:WHERE|CASCADE|RESTRICT)\b|\s*(?![\sA-Za-z0-9_]))"
+_SQL_STATEMENTS = tuple(
     # Not \b: Python counts a Chinese character before SELECT as part of the word.
-    r"(?<![A-Za-z0-9_])(?:"
-    rf"SELECT\s+(?:DISTINCT\s+)?{_SQL_SELECT_ITEM}(?:\s*,\s*{_SQL_SELECT_ITEM})*"
-    rf"\s+FROM\s+{_SQL_TABLE}"
-    rf"|(?:INSERT\s+INTO|DELETE\s+FROM)\s+{_SQL_TABLE}"
-    rf"|UPDATE\s+{_SQL_TABLE}\s+SET\s"
-    r"|(?:DROP|ALTER|TRUNCATE|CREATE)\s+TABLE\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"
-    rf"{_SQL_TABLE}"
-    r")",
-    re.IGNORECASE,
+    re.compile(
+        rf"(?<![A-Za-z0-9_])(?P<verb>{verb})\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?{rest}",
+        re.IGNORECASE,
+    )
+    for verb, rest in (
+        (
+            "SELECT",
+            rf"(?P<columns>{_SQL_COLUMNS})\s+(?P<source>FROM)\s+(?P<table>{_SQL_NAME})",
+        ),
+        (
+            r"INSERT\s+INTO",
+            rf"(?P<table>{_SQL_NAME})\s*(?:\([^()]*\)\s*)?VALUES\s*\(\s*['\d]",
+        ),
+        ("UPDATE", rf"(?P<table>{_SQL_NAME})\s+SET\s+{_SQL_NAME}\s*="),
+        (
+            r"(?:DELETE\s+FROM|DROP\s+TABLE|TRUNCATE\s+TABLE)",
+            rf"(?P<table>{_SQL_NAME}){_SQL_END}",
+        ),
+        (
+            r"ALTER\s+TABLE",
+            rf"(?P<table>{_SQL_NAME})\s+{_SQL_CHANGE}\s+{_SQL_NAME}",
+        ),
+        (
+            r"CREATE\s+TABLE",
+            rf"(?P<table>{_SQL_NAME})\s*\(\s*{_SQL_NAME}\s+{_SQL_TYPE}\b",
+        ),
+    )
 )
+# *, ::type, `name`, c.name, credit_limit, SUM(, IF EXISTS, SET x =
+_SQL_SIGN = re.compile(
+    r"(?:^|[,.(])\s*\*|::|`|\b[a-z]\.[a-z]|[a-z]_[a-z]"
+    r"|(?i:\b(?:COUNT|SUM|AVG|MIN|MAX|ROUND|COALESCE)\(|\bIF\s+(?:NOT\s+)?EXISTS\b"
+    r"|\bSET\s+\S+\s*=)"
+)
+_NOT_A_TABLE = re.compile(
+    r"the|an?|my|our|this|that|these|those|all|each|every|last|next"
+)
+
+
+def _reads_as_sql(statement: re.Match[str]) -> bool:
+    groups = statement.groupdict()
+    if statement.string[statement.end() :].strip() == ";":
+        return True
+    # A table called sales_report alone does not make a SELECT: people name it too.
+    if _SQL_SIGN.search(groups.get("columns") or statement[0]):
+        return True
+    keywords = groups["verb"] + groups.get("source", "")
+    table = groups["table"]
+    return keywords.isupper() and table.islower() and not _NOT_A_TABLE.fullmatch(table)
 
 
 def contains_raw_sql_request(question: str) -> bool:
     """#482: the user pasted a complete SQL statement."""
-    return _RAW_SQL_REQUEST.search(question) is not None
+    return any(
+        _reads_as_sql(statement)
+        for text in (question, _SQL_COMMENT.sub(" ", question))
+        for pattern in _SQL_STATEMENTS
+        for statement in pattern.finditer(text)
+    )
 
 
 def raw_sql_refusal_decision() -> "PlannerDecision":
