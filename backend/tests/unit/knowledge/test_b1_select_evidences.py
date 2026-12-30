@@ -1,4 +1,4 @@
-"""Unit tests for B1 retrieval evidence selection, dedup/merge, and RAGTool wiring."""
+"""Unit tests for B1 retrieval evidence selection, intra-doc dedup, and RAGTool wiring."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from app.modules.analysis.tool_protocol import ToolInput
 from app.modules.knowledge import tool as tool_module
 from app.modules.knowledge.rag.engine import (
     EvidenceRef,
-    deduplicate_and_merge_evidences,
+    deduplicate_evidences,
     select_evidences,
 )
 from app.modules.knowledge.tool import RAGTool
@@ -41,83 +41,108 @@ def _make_evidence(
     )
 
 
-def test_merged_chunk_keeps_highest_scoring_chunk_id_and_metadata() -> None:
-    earlier_lower = _make_evidence(
+def test_two_documents_differing_by_one_number_or_region_are_both_kept() -> None:
+    east_30 = _make_evidence(
+        1,
+        document_id=1,
+        content="华东区大客户合同付款账期标准统一执行30天，逾期超过规定天数需经财务总监书面审批并暂停常规发货。",
+        rerank_score=0.92,
+        version_number=1,
+    )
+    south_15 = _make_evidence(
+        2,
+        document_id=2,
+        content="华南区大客户合同付款账期标准统一执行15天，逾期超过规定天数需经财务总监书面审批并暂停常规发货。",
+        rerank_score=0.88,
+        version_number=1,
+    )
+    same_text_other_doc = _make_evidence(
+        3,
+        document_id=3,
+        content="华东区大客户合同付款账期标准统一执行30天，逾期超过规定天数需经财务总监书面审批并暂停常规发货。",
+        rerank_score=0.85,
+        version_number=1,
+    )
+    other_version_15 = _make_evidence(
+        4,
+        document_id=1,
+        content="华东区大客户合同付款账期标准统一执行15天，逾期超过规定天数需经财务总监书面审批并暂停常规发货。",
+        rerank_score=0.80,
+        version_number=2,
+    )
+
+    result = deduplicate_evidences(
+        [east_30, south_15, same_text_other_doc, other_version_15]
+    )
+    assert [e.chunk_id for e in result] == [1, 2, 3, 4]
+
+
+def test_same_doc_chunks_differing_by_one_number_are_both_kept() -> None:
+    chunk_a = _make_evidence(
+        10,
+        document_id=1,
+        content="标准渠道客户返利比例在年度销售额达标后按照30%执行，按季度核对后统一结算入账。",
+        rerank_score=0.91,
+    )
+    chunk_b = _make_evidence(
+        11,
+        document_id=1,
+        content="标准渠道客户返利比例在年度销售额达标后按照15%执行，按季度核对后统一结算入账。",
+        rerank_score=0.84,
+    )
+
+    result = deduplicate_evidences([chunk_a, chunk_b])
+    assert [e.chunk_id for e in result] == [10, 11]
+
+
+def test_same_doc_identical_or_contained_chunk_drops_lower_scoring_duplicate() -> None:
+    full = _make_evidence(
+        100,
+        document_id=1,
+        content="公司差旅报销标准规定一线城市住宿上限为每晚600元，二线城市每晚450元。",
+        rerank_score=0.93,
+    )
+    punct_dup = _make_evidence(
+        101,
+        document_id=1,
+        content="公司差旅报销标准规定：一线城市住宿上限为每晚600元，二线城市每晚450元！",
+        rerank_score=0.70,
+    )
+    subset = _make_evidence(
+        102,
+        document_id=1,
+        content="一线城市住宿上限为每晚600元",
+        rerank_score=0.61,
+    )
+
+    result = deduplicate_evidences([subset, punct_dup, full])
+    assert [e.chunk_id for e in result] == [100]
+
+
+def test_adjacent_chunks_in_same_doc_keep_separate_chunk_ids_and_metadata() -> None:
+    p1 = _make_evidence(
         10,
         document_id=1,
         content="华东区上半年重点推进大客户续约计划。",
         rerank_score=0.72,
+        page_number=1,
         paragraph_start=1,
         paragraph_end=2,
     )
-    later_higher = _make_evidence(
+    p2 = _make_evidence(
         11,
         document_id=1,
         content="下半年将续约折扣上限调整为8%。",
         rerank_score=0.95,
+        page_number=2,
         paragraph_start=3,
         paragraph_end=4,
     )
 
-    merged = deduplicate_and_merge_evidences([earlier_lower, later_higher])
-    assert len(merged) == 1
-    assert merged[0].chunk_id == 11
-    assert merged[0].rerank_score == 0.95
-    assert merged[0].paragraph_start == 1
-    assert merged[0].paragraph_end == 4
-    assert "华东区上半年重点推进大客户续约计划。" in merged[0].content
-    assert "下半年将续约折扣上限调整为8%。" in merged[0].content
-
-
-def test_different_documents_and_different_versions_do_not_merge() -> None:
-    doc1 = _make_evidence(
-        1,
-        document_id=1,
-        content="文档一第一段核心政策说明。",
-        rerank_score=0.9,
-        paragraph_start=1,
-        paragraph_end=1,
-        version_number=1,
-    )
-    doc2 = _make_evidence(
-        2,
-        document_id=2,
-        content="文档二第二段核心政策说明。",
-        rerank_score=0.85,
-        paragraph_start=2,
-        paragraph_end=2,
-        version_number=1,
-    )
-    same_doc_v2 = _make_evidence(
-        3,
-        document_id=1,
-        content="文档一第二版本第二段核心政策说明。",
-        rerank_score=0.8,
-        paragraph_start=2,
-        paragraph_end=2,
-        version_number=2,
-    )
-
-    result = deduplicate_and_merge_evidences([doc1, doc2, same_doc_v2])
-    assert [e.chunk_id for e in result] == [1, 2, 3]
-
-
-def test_near_duplicates_keep_higher_scoring_chunk() -> None:
-    high = _make_evidence(
-        100,
-        document_id=1,
-        content="公司差旅报销标准规定一线城市住宿上限为每晚600元。",
-        rerank_score=0.93,
-    )
-    dup = _make_evidence(
-        101,
-        document_id=1,
-        content="公司差旅报销标准规定：一线城市住宿上限为每晚600元！",
-        rerank_score=0.61,
-    )
-
-    result = deduplicate_and_merge_evidences([dup, high])
-    assert [e.chunk_id for e in result] == [100]
+    result = deduplicate_evidences([p1, p2])
+    assert [e.chunk_id for e in result] == [11, 10]
+    assert result[0].page_number == 2
+    assert result[1].page_number == 1
 
 
 def test_select_evidences_does_not_admit_low_score_chunks_when_top_k_grows() -> None:
@@ -132,14 +157,14 @@ def test_select_evidences_does_not_admit_low_score_chunks_when_top_k_grows() -> 
     assert [e.chunk_id for e in selected] == [1, 2]
 
 
-def test_select_evidences_degraded_preserves_retrieval_order_without_rerank_cutoff() -> (
+def test_select_evidences_degraded_preserves_input_order_even_with_reversed_scores() -> (
     None
 ):
     candidates = [
-        _make_evidence(1, document_id=1, score=0.45, rerank_score=None),
-        _make_evidence(2, document_id=2, score=0.40, rerank_score=None),
-        _make_evidence(3, document_id=3, score=0.35, rerank_score=None),
-        _make_evidence(4, document_id=4, score=0.20, rerank_score=None),
+        _make_evidence(1, document_id=1, score=0.2, rerank_score=None),
+        _make_evidence(2, document_id=2, score=7.5, rerank_score=None),
+        _make_evidence(3, document_id=3, score=0.1, rerank_score=None),
+        _make_evidence(4, document_id=4, score=9.0, rerank_score=None),
     ]
 
     selected = select_evidences(candidates, min_score=None, top_k=3)
@@ -174,7 +199,7 @@ def test_rag_tool_reranks_all_candidates_before_select_evidences(monkeypatch) ->
         _make_evidence(
             1,
             document_id=1,
-            content="华东区退货政策条款第一部分。",
+            content="华东区退货政策条款完整说明内容。",
             score=0.5,
             rerank_score=None,
             paragraph_start=1,
@@ -183,7 +208,7 @@ def test_rag_tool_reranks_all_candidates_before_select_evidences(monkeypatch) ->
         _make_evidence(
             2,
             document_id=1,
-            content="华东区退货政策条款第二部分。",
+            content="华东区退货政策条款完整说明内容！",
             score=0.4,
             rerank_score=None,
             paragraph_start=2,
@@ -226,5 +251,5 @@ def test_rag_tool_reranks_all_candidates_before_select_evidences(monkeypatch) ->
     )
     assert output.success
     assert len(reranker.seen_passages) == 4
-    # Chunks 1 and 2 merge into one with chunk_id=2 (higher score), leaving room for chunk 3.
+    # Chunk 1 is deduplicated against higher-scoring identical chunk 2, leaving room for chunk 3.
     assert [e["chunk_id"] for e in output.data["evidences"]] == [2, 3]
