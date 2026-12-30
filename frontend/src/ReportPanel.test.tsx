@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { citationSource, ReportView } from "./components/ReportPanel";
 import type { Report, Task } from "./types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("shows document findings with their citations in the full report", () => {
   const report: Report = {
@@ -43,4 +46,53 @@ it("names the cited document, and falls back to its id in older reports", () => 
     }),
   ).toBe("差旅制度.md · 第 2 版 · 有效期至 2025-12-31");
   expect(citationSource(citation)).toBe("文档 #5");
+});
+
+it("shows trace copy button in report and answer cards and copies trace_id", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const traceId = "0123456789abcdef0123456789abcdef";
+  const report: Report = { executive_summary: "华东区销售额下降 10%。" };
+
+  render(
+    <ReportView
+      report={report}
+      task={{ status: "completed", render_mode: "report", trace_id: traceId } as Task}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "复制追踪编号" }));
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(traceId);
+    expect(screen.getByRole("status").textContent).toContain("已复制追踪编号");
+  });
+
+  cleanup();
+  writeText.mockClear();
+
+  render(
+    <ReportView
+      report={report}
+      task={{ status: "completed", render_mode: "answer", trace_id: traceId } as Task}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "复制追踪编号" }));
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith(traceId);
+    expect(screen.getByRole("status").textContent).toContain("已复制追踪编号");
+  });
+});
+
+it("hides trace copy button when task has no trace_id", () => {
+  const report: Report = { executive_summary: "旧任务报告" };
+  render(
+    <ReportView
+      report={report}
+      task={{ status: "completed", render_mode: "report", trace_id: null } as Task}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "复制追踪编号" })).toBeNull();
 });

@@ -328,6 +328,69 @@ function ReportFeedbackBar({
   );
 }
 
+function TraceIdFooter({ traceId }: { traceId?: string | null }) {
+  const [copyStatus, setCopyStatus] = useState<"" | "copied" | "failed">("");
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  if (!traceId) {
+    return null;
+  }
+
+  async function handleCopy() {
+    if (!traceId) return;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    try {
+      const writeText = navigator.clipboard?.writeText;
+      if (typeof writeText !== "function") {
+        setCopyStatus("failed");
+        return;
+      }
+      await writeText.call(navigator.clipboard, traceId);
+      setCopyStatus("copied");
+      timerRef.current = window.setTimeout(() => {
+        setCopyStatus("");
+      }, 2000);
+    } catch {
+      setCopyStatus("failed");
+    }
+  }
+
+  return (
+    <div className="v3-report-trace">
+      <span className="v3-report-trace-label">
+        追踪编号：<code className="v3-mono">{traceId}</code>
+      </span>
+      <button
+        type="button"
+        className="v3-btn-secondary v3-trace-copy-btn"
+        onClick={() => void handleCopy()}
+      >
+        复制追踪编号
+      </button>
+      {copyStatus === "copied" && (
+        <span className="v3-trace-copy-status" role="status">
+          已复制追踪编号
+        </span>
+      )}
+      {copyStatus === "failed" && (
+        <span className="v3-trace-copy-status v3-trace-copy-status-error" role="status">
+          复制失败，请手动复制
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ReportView({
   report,
   task,
@@ -492,6 +555,7 @@ export function ReportView({
             onSubmitFeedback={onSubmitFeedback}
           />
         )}
+        <TraceIdFooter traceId={task.trace_id} />
       </section>
     );
   }
@@ -710,6 +774,7 @@ export function ReportView({
           onSubmitFeedback={onSubmitFeedback}
         />
       )}
+      <TraceIdFooter traceId={task.trace_id} />
     </section>
   );
 }
