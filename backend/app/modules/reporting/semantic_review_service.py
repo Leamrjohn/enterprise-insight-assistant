@@ -129,10 +129,19 @@ def _review_history(
         and initial_question["content"].strip()
         else []
     )
+    initial_id = (
+        initial_question.get("id")
+        if initial and isinstance(initial_question, dict)
+        else None
+    )
     # Standing constraints are all older than the messages; both run oldest first.
     statements = (
         initial
-        + [c["content"] for c in context.get("standing_constraints") or []]
+        + [
+            c["content"]
+            for c in context.get("standing_constraints") or []
+            if initial_id is None or c.get("id") != initial_id
+        ]
         + [m["content"] for m in context.get("messages") or [] if m["role"] == "user"]
     )
     kept: list[str] = []

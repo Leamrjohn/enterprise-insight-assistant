@@ -524,6 +524,20 @@ def planner_context(
                 conversation_context=incomplete_history(inputs.conversation_context),
             ),
         )
+    if (
+        not build.fits
+        and inputs.conversation_context
+        and "initial_user_question" in inputs.conversation_context
+    ):
+        # B2c: an extra anchor must never fail a question that fit without it.
+        without_initial = {
+            k: v
+            for k, v in inputs.conversation_context.items()
+            if k != "initial_user_question"
+        }
+        return planner_context(
+            question, inputs._replace(conversation_context=without_initial)
+        )
     payload = require_fit(build)
     return PlannerInputs(
         **{name: payload.get(value) for name, value in _SECTIONS.items()}

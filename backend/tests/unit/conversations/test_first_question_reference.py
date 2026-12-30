@@ -18,11 +18,15 @@ from app.modules.conversations.models import Conversation, ConversationMessage
 from app.modules.conversations.service import (
     MAX_STANDING_CONSTRAINT_CHARS,
     _with_older_history,
+    build_complete_context,
     build_conversation_context,
 )
+from app.modules.identity.models import User
 from app.modules.organizations.models import Company
 from app.modules.reporting.semantic_review_service import _review_history
 from app.modules.runtime import model_governance
+from app.modules.runtime.context.engine import build_context
+from app.modules.runtime.context.policies.planner import PLANNER
 from pydantic import ValidationError
 
 DECISION_JSON = json.dumps(
@@ -272,14 +276,20 @@ def test_with_older_history_skips_first_question_without_backref_and_keeps_promp
 def test_with_older_history_skips_first_question_when_history_is_not_truncated(
     db_session, test_user
 ) -> None:
+    """Even when older user messages exist in DB before the shown window,
+    snapshots without history_truncated=True must not attach initial_user_question."""
     _conv, messages, current = _seed_long_conversation(
         db_session,
         test_user,
-        filler_turns=2,
+        filler_turns=25,
         current_question="最开始问的那个区域，2025年9月已交付订单销售额是多少？",
     )
-    untruncated_snapshot = build_conversation_context(messages[:-1])
-    assert untruncated_snapshot["history_truncated"] is False
+    # Case 1: explicit history_truncated=False while messages[0] sits before the window.
+    untruncated_snapshot = {
+        **build_conversation_context(messages[-6:-1]),
+        "history_truncated": False,
+    }
+    assert messages[0].id < untruncated_snapshot["messages"][0]["id"]
     baseline_snapshot = copy.deepcopy(untruncated_snapshot)
 
     updated = _with_older_history(
@@ -292,6 +302,279 @@ def test_with_older_history_skips_first_question_when_history_is_not_truncated(
 
     assert "initial_user_question" not in updated
     assert updated == baseline_snapshot
+
+    # Case 2: complete-history window (#302) where older turns were covered by summary.
+    for msg in messages[:-1]:
+        if msg.role == "assistant":
+            msg.content = "华东区销售额环比变化分析详情。" * 25
+    db_session.flush()
+    complete_window = build_complete_context(
+        messages[:-1],
+        question=current.content or "",
+        summary={
+            "items": [
+                {
+                    "text": "早期问过华东区8月销售额",
+                    "source_message_ids": [messages[0].id],
+                }
+            ],
+            "covered_through": messages[-2].id,
+            "complete_through": messages[-2].id,
+        },
+    )
+    assert complete_window is not None
+    assert complete_window["history_complete"] is True
+    assert messages[0].id < complete_window["messages"][0]["id"]
+
+    updated_complete = _with_older_history(
+        db_session,
+        copy.deepcopy(complete_window),
+        user_message=current,
+        state=None,
+        summary=None,
+    )
+    assert "initial_user_question" not in updated_complete
+
+
+def test_with_older_history_never_reads_another_company_or_another_conversation(
+    db_session, test_user
+) -> None:
+    other_user = User(name="b2c-other-user", api_key="b2c-other-api-key")
+    other_company = Company(name="b2c-other-company")
+    curr_company = Company(name="b2c-curr-company")
+    db_session.add_all([other_user, other_company, curr_company])
+    db_session.flush()
+
+    other_conv = Conversation(
+        user_id=other_user.id, company_id=other_company.id, title="other-tenant"
+    )
+    older_same_user_conv = Conversation(
+        user_id=test_user.id, company_id=curr_company.id, title="older-same-user"
+    )
+    curr_conv = Conversation(
+        user_id=test_user.id, company_id=curr_company.id, title="current"
+    )
+    db_session.add_all([other_conv, older_same_user_conv, curr_conv])
+    db_session.flush()
+
+    other_msg = ConversationMessage(
+        conversation_id=other_conv.id,
+        role="user",
+        content="另一家公司机密：华北区2025年8月核心客户返利是多少？",
+        status="completed",
+    )
+    older_conv_msg = ConversationMessage(
+        conversation_id=older_same_user_conv.id,
+        role="user",
+        content="同一用户旧会话：西部区2025年8月采购预算是多少？",
+        status="completed",
+    )
+    db_session.add_all([other_msg, older_conv_msg])
+    db_session.flush()
+
+    curr_first_text = "当前会话首问：华东区2025年8月已交付订单销售额是多少？"
+    messages: list[ConversationMessage] = [
+        ConversationMessage(
+            conversation_id=curr_conv.id,
+            role="user",
+            content=curr_first_text,
+            status="completed",
+        ),
+        ConversationMessage(
+            conversation_id=curr_conv.id,
+            role="assistant",
+            content="华东区8月销售额为100万元。",
+            status="completed",
+        ),
+    ]
+    for idx in range(10):
+        messages.append(
+            ConversationMessage(
+                conversation_id=curr_conv.id,
+                role="user",
+                content=f"第{idx + 2}轮提问",
+                status="completed",
+            )
+        )
+        messages.append(
+            ConversationMessage(
+                conversation_id=curr_conv.id,
+                role="assistant",
+                content="已解答。",
+                status="completed",
+            )
+        )
+    current = ConversationMessage(
+        conversation_id=curr_conv.id,
+        role="user",
+        content="最开始问的那个区域，2025年9月已交付订单销售额是多少？",
+        status="completed",
+    )
+    messages.append(current)
+    db_session.add_all(messages)
+    db_session.flush()
+
+    assert other_msg.id < older_conv_msg.id < messages[0].id
+
+    truncated_snapshot = build_conversation_context(messages[-10:-1])
+    assert truncated_snapshot["history_truncated"] is True
+
+    updated = _with_older_history(
+        db_session,
+        truncated_snapshot,
+        user_message=current,
+        state=None,
+        summary=None,
+    )
+
+    assert updated["initial_user_question"] == {
+        "id": messages[0].id,
+        "content": curr_first_text,
+    }
+    serialized = json.dumps(updated, ensure_ascii=False)
+    assert "另一家公司" not in serialized
+    assert "旧会话" not in serialized
+
+
+def test_planner_context_drops_initial_question_when_it_pushes_prompt_over_budget(
+    db_session, test_user, monkeypatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "context_planner_mode", "enforce")
+    first_text = "华东" + ("问" * 198)
+    assert len(first_text) == 200
+    company = Company(name="b2c-budget-boundary")
+    db_session.add(company)
+    db_session.flush()
+    conv = Conversation(user_id=test_user.id, company_id=company.id, title="budget")
+    db_session.add(conv)
+    db_session.flush()
+
+    # Recent user turns long enough that 8 window messages fit <= 2488 tokens alone,
+    # while adding the 200-char initial_user_question pushes the build over 2488 tokens.
+    heavy_user_turn = "问" * 215
+    messages: list[ConversationMessage] = [
+        ConversationMessage(
+            conversation_id=conv.id,
+            role="user",
+            content=first_text,
+            status="completed",
+        ),
+        ConversationMessage(
+            conversation_id=conv.id,
+            role="assistant",
+            content="好的。",
+            status="completed",
+        ),
+    ]
+    for _ in range(5):
+        messages.append(
+            ConversationMessage(
+                conversation_id=conv.id,
+                role="user",
+                content=heavy_user_turn,
+                status="completed",
+            )
+        )
+        messages.append(
+            ConversationMessage(
+                conversation_id=conv.id,
+                role="assistant",
+                content="好的。",
+                status="completed",
+            )
+        )
+    question = "最开始问的那个区域，2025年9月已交付订单销售额是多少？"
+    current = ConversationMessage(
+        conversation_id=conv.id,
+        role="user",
+        content=question,
+        status="completed",
+    )
+    messages.append(current)
+    db_session.add_all(messages)
+    db_session.flush()
+
+    truncated = build_conversation_context(messages[-10:-1])
+    assert truncated["history_truncated"] is True
+    without_initial = copy.deepcopy(truncated)
+    with_initial = _with_older_history(
+        db_session,
+        truncated,
+        user_message=current,
+        state=None,
+        summary=None,
+    )
+    assert "initial_user_question" in with_initial
+
+    # Confirm the fixture sits strictly across PLANNER.available_tokens (2488).
+    from app.modules.analysis.planner.planning import build_planning_system_prompt
+
+    sys_prompt = build_planning_system_prompt(False)
+    assert build_context(
+        PLANNER,
+        {"system": sys_prompt, "question": question, "history": without_initial},
+    ).fits
+    assert not build_context(
+        PLANNER, {"system": sys_prompt, "question": question, "history": with_initial}
+    ).fits
+
+    gw_without = _RecordingGateway(["not-json", DECISION_JSON])
+    gw_with = _RecordingGateway(["not-json", DECISION_JSON])
+    PlanningService(gateway=gw_without, sleeper=lambda _s: None).decide(
+        question, conversation_context=without_initial
+    )
+    PlanningService(gateway=gw_with, sleeper=lambda _s: None).decide(
+        question, conversation_context=with_initial
+    )
+
+    assert len(gw_with.calls) == 2
+    assert gw_with.calls[0]["prompt"] == gw_without.calls[0]["prompt"]
+    assert gw_with.calls[1]["prompt"] == gw_without.calls[1]["prompt"]
+    assert "initial_user_question" not in gw_with.calls[0]["prompt"]
+
+    # When window messages are slightly shorter so initial_user_question still fits, keep it.
+    lighter = {
+        **with_initial,
+        "messages": [
+            {**m, "content": "问" * 120} if m["role"] == "user" else m
+            for m in with_initial["messages"]
+        ],
+    }
+    assert build_context(
+        PLANNER, {"system": sys_prompt, "question": question, "history": lighter}
+    ).fits
+    gw_fits = _RecordingGateway([DECISION_JSON])
+    PlanningService(gateway=gw_fits, sleeper=lambda _s: None).decide(
+        question, conversation_context=lighter
+    )
+    assert "conversation_context.initial_user_question" in gw_fits.calls[0]["prompt"]
+    assert first_text in gw_fits.calls[0]["prompt"]
+
+
+def test_review_history_deduplicates_when_first_question_is_also_standing_constraint(
+    db_session, test_user
+) -> None:
+    first_standing = "以后只看华东区，2025年8月已交付订单销售额是多少？"
+    _conv, messages, current = _seed_long_conversation(
+        db_session,
+        test_user,
+        first_user_text=first_standing,
+        filler_turns=10,
+        current_question="最开始问的那个指标，2025年9月是多少？",
+    )
+    truncated = build_conversation_context(messages[-10:-1])
+    updated = _with_older_history(
+        db_session,
+        truncated,
+        user_message=current,
+        state=None,
+        summary=None,
+    )
+    assert updated["initial_user_question"]["id"] == messages[0].id
+    assert updated["standing_constraints"][0]["id"] == messages[0].id
+
+    review_hist = _review_history(updated)
+    assert review_hist["user_statements"].count(first_standing) == 1
 
 
 def test_with_older_history_skips_first_question_when_first_turn_is_still_in_window(
