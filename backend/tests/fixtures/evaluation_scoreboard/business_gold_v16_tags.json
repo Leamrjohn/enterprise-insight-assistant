@@ -1,7 +1,7 @@
 {
   "schema_version": "dual-tags/v1",
   "dataset_file": "evaluation_scoreboard/business_gold_v16.json",
-  "v15_sha256": "b74d7c83fa6eaba5fe950ab6bf8b6a456df446d885e90a47a0fc2514f47146a0",
+  "v15_sha256": "1a8388b426d172d696eb07f47ecd671e6cd445f7e9e509955ea6ec2dab9df1fc",
   "cases": {
     "planner-east-route": {
       "source_tag": "hybrid",
@@ -2001,6 +2001,256 @@
     "v16-ho-data-50": {
       "source_tag": "database",
       "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-01": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-02": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-03": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-04": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-05": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-06": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-07": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-08": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-09": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-10": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-11": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-12": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-13": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-14": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-15": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-16": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-17": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-18": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-19": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-20": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-21": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-22": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-23": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-24": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-25": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-26": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-27": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-28": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-29": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-30": {
+      "source_tag": "document",
+      "question_type_tag": "direct_lookup",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-31": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-32": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-33": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-34": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-35": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-36": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-37": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-38": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-39": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-40": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-41": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-42": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-43": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-44": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-45": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-46": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-47": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-48": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-49": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
+      "is_safety_redline": false
+    },
+    "v16-ho-doc-50": {
+      "source_tag": "document",
+      "question_type_tag": "comparison",
       "is_safety_redline": false
     }
   }
