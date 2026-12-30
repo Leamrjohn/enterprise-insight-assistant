@@ -11,9 +11,13 @@ from pathlib import Path
 
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.data.sql_validator import validate_sql
-from app.modules.evaluation.business import _normalize_term_text
+from app.modules.evaluation.business import (
+    _contains_document_term,
+    _normalize_term_text,
+)
 from app.modules.evaluation.business_schemas import EvaluationFixture
 from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tags
+from scripts.evaluation.run_scoreboard import group_of
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_scoreboard"
@@ -323,3 +327,52 @@ def test_business_gold_v16_reference_sqls_valid_and_complete() -> None:
         sql = entry["reference_sql"]
         assert isinstance(sql, str) and sql.strip(), cid
         validate_sql(sql, allowed_tables)
+
+
+def test_business_gold_v16_pr5_heldout_data_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr5 = [c for c in v16["cases"] if "a2_pr5" in c["coverage_tags"]]
+    assert len(pr5) == 50
+    for case in pr5:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "data_only", cid
+        assert case["required_evidence_sources"] == ["sql"], cid
+        assert ".." not in case["expected_period"], cid
+
+
+def test_business_gold_v16_pr6_heldout_knowledge_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr6 = [c for c in v16["cases"] if "a2_pr6" in c["coverage_tags"]]
+    assert len(pr6) == 50
+    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr6) >= 15
+    for case in pr6:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "knowledge_only", cid
+        assert case["required_evidence_sources"] == ["document"], cid
+        big = len(case["expected_citation_documents"]) >= 3
+        assert (case["max_tokens"], case["max_model_calls"]) == (
+            (14000, 8) if big else (10000, 7)
+        ), cid
+    _assert_new_dev_case_contracts(pr6, {})
+
+
+def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr7 = [c for c in v16["cases"] if "a2_pr7" in c["coverage_tags"]]
+    assert len(pr7) == 50
+    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr7) >= 15
+    for case in pr7:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "hybrid", cid
+        assert case["required_evidence_sources"] == ["sql", "document"], cid
+        assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
+        assert ".." not in case["expected_period"], cid
+        assert "未来" not in case["question"], cid
+        rows = case["expected_reference_rows"]
+        assert len(rows) == 1 and len(rows[0]) == 1, cid
+        cites = case["expected_citation_documents"]
+        assert set(cites) <= set(case["document_scope"]), cid
+        texts = [(CORPUS_DIR / p).read_text(encoding="utf-8") for p in cites]
+        for req in case["expected_document_claim_terms"]:
+            for term in req["all_of"]:
+                assert any(_contains_document_term(term, t) for t in texts), cid
