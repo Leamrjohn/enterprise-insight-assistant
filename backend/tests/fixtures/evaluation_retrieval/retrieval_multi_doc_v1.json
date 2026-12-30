@@ -1,0 +1,751 @@
+{
+  "version": "retrieval-multi-doc-v1",
+  "status": "draft_pending_user_review",
+  "note": "人工阅读 data/business_knowledge_base 语料后编写的 24 道多文档检索题（每题 2-5 篇相关文档，development/heldout 各 12 道）。每篇 relevant 文档均对应一条逐字出现在原文中的 answer 及同义写法 aliases。",
+  "cases": [
+    {
+      "case_id": "multi-cust-0006-profile",
+      "split": "development",
+      "question": "结合应收风险提示与客户账户复盘，华南装备制造客户006（CUST-0006）的历史累计销售额和未收余额分别是多少？",
+      "relevant": [
+        "sales/DOC-AR-0003.md",
+        "finance/DOC-FR-0003.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-AR-0003.md",
+          "answer": "¥3,449,438.34",
+          "aliases": ["3,449,438.34", "3449438.34元"]
+        },
+        {
+          "document": "finance/DOC-FR-0003.md",
+          "answer": "¥594,445.48",
+          "aliases": ["594,445.48", "594445.48元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cust-0013-profile",
+      "split": "development",
+      "question": "对比华东汽车零部件客户013（CUST-0013）的账户复盘和应收风险提示，其累计订单数与逾期发票张数各是多少？",
+      "relevant": [
+        "sales/DOC-AR-0004.md",
+        "finance/DOC-FR-0014.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-AR-0004.md",
+          "answer": "累计订单数为17笔",
+          "aliases": ["17笔", "17 笔订单"]
+        },
+        {
+          "document": "finance/DOC-FR-0014.md",
+          "answer": "逾期发票共计4张",
+          "aliases": ["4张", "4 张逾期发票"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cust-0008-profile",
+      "split": "heldout",
+      "question": "汇总西部新能源客户008（CUST-0008）的账户复盘与应收风险提示，该客户历史累计销售额与当前未收余额各是多少？",
+      "relevant": [
+        "sales/DOC-AR-0008.md",
+        "finance/DOC-FR-0012.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-AR-0008.md",
+          "answer": "¥3,010,779.12",
+          "aliases": ["3,010,779.12", "3010779.12元"]
+        },
+        {
+          "document": "finance/DOC-FR-0012.md",
+          "answer": "¥340,834.34",
+          "aliases": ["340,834.34", "340834.34元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-suzhou-safety-suppliers",
+      "split": "heldout",
+      "question": "对比苏州安全防护供应有限公司两份年度评估报告（SUP-005与SUP-010），它们各自的年度质量评分是多少？",
+      "relevant": [
+        "procurement/DOC-SE-0002.md",
+        "procurement/DOC-SE-0011.md"
+      ],
+      "answers": [
+        {
+          "document": "procurement/DOC-SE-0002.md",
+          "answer": "4.10/5.0",
+          "aliases": ["4.1分", "4.10分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0011.md",
+          "answer": "4.00/5.0",
+          "aliases": ["4.0分", "4分"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cust-0001-full-view",
+      "split": "development",
+      "question": "综合华东区销售复盘、应收风险提示与账户复盘，华东精密制造有限公司（CUST-0001）的合同到期时间、未收余额和历史累计销售额分别是什么？",
+      "relevant": [
+        "events/2025-08-east-sales-review.md",
+        "finance/DOC-FR-0008.md",
+        "sales/DOC-AR-0009.md"
+      ],
+      "answers": [
+        {
+          "document": "events/2025-08-east-sales-review.md",
+          "answer": "2025 年 7 月到期",
+          "aliases": ["2025年7月到期", "2025-07到期"]
+        },
+        {
+          "document": "finance/DOC-FR-0008.md",
+          "answer": "¥388,006.60",
+          "aliases": ["388,006.60", "388006.60元"]
+        },
+        {
+          "document": "sales/DOC-AR-0009.md",
+          "answer": "¥2,912,659.74",
+          "aliases": ["2,912,659.74", "2912659.74元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cust-0004-full-view",
+      "split": "development",
+      "question": "结合CRM沟通记录、应收风险提示和账户复盘，西部物流自动化客户004（CUST-0004）面临的订单延迟风险、未收余额以及历史累计销售额各是多少？",
+      "relevant": [
+        "crm/DOC-CRM-0038.md",
+        "finance/DOC-FR-0006.md",
+        "sales/DOC-AR-0015.md"
+      ],
+      "answers": [
+        {
+          "document": "crm/DOC-CRM-0038.md",
+          "answer": "3-5天的延迟风险",
+          "aliases": ["延迟3-5天", "3至5天延迟"]
+        },
+        {
+          "document": "finance/DOC-FR-0006.md",
+          "answer": "390,308.98元",
+          "aliases": ["¥390,308.98", "390308.98元"]
+        },
+        {
+          "document": "sales/DOC-AR-0015.md",
+          "answer": "¥3,988,358.70",
+          "aliases": ["3,988,358.70", "3988358.70元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-sup-003-full-view",
+      "split": "development",
+      "question": "综合供应商年度评估与两次专项事件复盘，SUP-003的年度综合质量评分、5到6月传感器质量异常背景以及2025年10月采购价上调幅度分别是什么？",
+      "relevant": [
+        "procurement/DOC-SE-0003.md",
+        "events/2025-05-06-quality-review.md",
+        "events/2025-q4-transmission-margin-review.md"
+      ],
+      "answers": [
+        {
+          "document": "procurement/DOC-SE-0003.md",
+          "answer": "3.90/5.0",
+          "aliases": ["3.9分", "3.90分"]
+        },
+        {
+          "document": "events/2025-05-06-quality-review.md",
+          "answer": "传感器批次被记录为存在稳定性异常",
+          "aliases": ["传感器批次稳定性异常", "稳定性异常"]
+        },
+        {
+          "document": "events/2025-q4-transmission-margin-review.md",
+          "answer": "上调约 12%",
+          "aliases": ["+12%", "涨价约12%"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cust-0034-full-view",
+      "split": "heldout",
+      "question": "整合CRM现场走访记录、应收风险提示与账户复盘，华南物流自动化客户034（CUST-0034）反馈的包装问题、未收余额和历史累计销售额分别是多少？",
+      "relevant": [
+        "crm/DOC-CRM-0012.md",
+        "finance/DOC-FR-0005.md",
+        "sales/DOC-AR-0005.md"
+      ],
+      "answers": [
+        {
+          "document": "crm/DOC-CRM-0012.md",
+          "answer": "包装标识不够清晰",
+          "aliases": ["包装标识不清晰", "标识不清"]
+        },
+        {
+          "document": "finance/DOC-FR-0005.md",
+          "answer": "413,794.66元",
+          "aliases": ["¥413,794.66", "413794.66元"]
+        },
+        {
+          "document": "sales/DOC-AR-0005.md",
+          "answer": "¥1,905,712.38",
+          "aliases": ["1,905,712.38", "1905712.38元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-tianjin-fluid-suppliers",
+      "split": "heldout",
+      "question": "比较天津流体系统供应有限公司名下三份年度评估报告（SUP-003、SUP-008、SUP-023），它们各自的质量评分是多少？",
+      "relevant": [
+        "procurement/DOC-SE-0003.md",
+        "procurement/DOC-SE-0005.md",
+        "procurement/DOC-SE-0012.md"
+      ],
+      "answers": [
+        {
+          "document": "procurement/DOC-SE-0003.md",
+          "answer": "3.90/5.0",
+          "aliases": ["3.9分", "3.90分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0005.md",
+          "answer": "4.20/5.0",
+          "aliases": ["4.2分", "4.20分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0012.md",
+          "answer": "3.90/5.0",
+          "aliases": ["3.9分", "3.90分"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-cs-and-quality-may-jun",
+      "split": "heldout",
+      "question": "结合2025年5月与6月客服月度分析及传感器质量事件复盘，这两个月各自的退货退款金额以及质量事件期间累计服务工单件数各是多少？",
+      "relevant": [
+        "operations/DOC-CS-0001.md",
+        "operations/DOC-CS-0002.md",
+        "events/2025-05-06-quality-review.md"
+      ],
+      "answers": [
+        {
+          "document": "operations/DOC-CS-0001.md",
+          "answer": "¥65,901.00",
+          "aliases": ["65,901.00", "65901元"]
+        },
+        {
+          "document": "operations/DOC-CS-0002.md",
+          "answer": "¥13,563.00",
+          "aliases": ["13,563.00", "13563元"]
+        },
+        {
+          "document": "events/2025-05-06-quality-review.md",
+          "answer": "服务工单 48 件",
+          "aliases": ["48件工单", "48件"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-quarterly-sales-2025",
+      "split": "development",
+      "question": "汇总2025年四个季度的季度经营复盘报告，Q1到Q4各季度的公司总销售额分别是多少？",
+      "relevant": [
+        "sales/DOC-QR-Q1.md",
+        "sales/DOC-QR-Q2.md",
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-QR-Q1.md",
+          "answer": "¥30,141,205.14",
+          "aliases": ["30,141,205.14", "30141205.14元"]
+        },
+        {
+          "document": "sales/DOC-QR-Q2.md",
+          "answer": "26,688,214.68元",
+          "aliases": ["¥26,688,214.68", "26688214.68元"]
+        },
+        {
+          "document": "sales/DOC-QR-Q3.md",
+          "answer": "¥27,385,514.88",
+          "aliases": ["27,385,514.88", "27385514.88元"]
+        },
+        {
+          "document": "sales/DOC-QR-Q4.md",
+          "answer": "¥27,233,060.76",
+          "aliases": ["27,233,060.76", "27233060.76元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-regional-strategy-focus",
+      "split": "development",
+      "question": "对比华东、华北、华南、西部四份区域销售策略备忘录，各区域围绕重点客户或行业制定的量化推进目标分别是什么？",
+      "relevant": [
+        "sales/DOC-RS-EAST.md",
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-RS-WEST.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-RS-EAST.md",
+          "answer": "针对前15家重点客户制定一对一跟进计划",
+          "aliases": ["前15家重点客户一对一跟进", "深耕前15家重点客户"]
+        },
+        {
+          "document": "sales/DOC-RS-NORTH.md",
+          "answer": "力争在Q3内签署至少2份框架协议",
+          "aliases": ["Q3签署至少2份框架协议", "签署2份框架协议"]
+        },
+        {
+          "document": "sales/DOC-RS-SOUTH.md",
+          "answer": "力争下半年实现该行业营收增长12%",
+          "aliases": ["电子行业营收增长12%", "+12%"]
+        },
+        {
+          "document": "sales/DOC-RS-WEST.md",
+          "answer": "对15家大型客户逐一制定专属服务方案",
+          "aliases": ["15家大型客户专属服务方案", "维护15家大型客户"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-inventory-amount-2025-05-to-08",
+      "split": "development",
+      "question": "根据2025-05 to 2025-08四个月的库存物流简报，各月末的库存总金额分别是多少？",
+      "relevant": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "answers": [
+        {
+          "document": "operations/DOC-IV-0001.md",
+          "answer": "全库库存金额为2,847万元",
+          "aliases": ["2,847万元", "2847万元"]
+        },
+        {
+          "document": "operations/DOC-IV-0002.md",
+          "answer": "整体库存金额为2,847万元",
+          "aliases": ["2,847万元", "2847万元"]
+        },
+        {
+          "document": "operations/DOC-IV-0003.md",
+          "answer": "4,286万元",
+          "aliases": ["4286万元", "4,286万"]
+        },
+        {
+          "document": "operations/DOC-IV-0004.md",
+          "answer": "1,260万元",
+          "aliases": ["1260万元", "1,260万"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-shenzhen-transmission-suppliers",
+      "split": "development",
+      "question": "汇总深圳传动控制供应有限公司四份供应商年度评估（SUP-002、SUP-012、SUP-017、SUP-022），各供应商的年度质量评分分别是多少？",
+      "relevant": [
+        "procurement/DOC-SE-0001.md",
+        "procurement/DOC-SE-0004.md",
+        "procurement/DOC-SE-0006.md",
+        "procurement/DOC-SE-0007.md"
+      ],
+      "answers": [
+        {
+          "document": "procurement/DOC-SE-0001.md",
+          "answer": "4.00/5.0",
+          "aliases": ["4.0分", "4.00分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0004.md",
+          "answer": "4.20/5.0",
+          "aliases": ["4.2分", "4.20分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0006.md",
+          "answer": "4.10/5.0",
+          "aliases": ["4.1分", "4.10分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0007.md",
+          "answer": "4.00/5.0",
+          "aliases": ["4.0分", "4.00分"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-quarterly-rhythm-and-gaps-2025",
+      "split": "heldout",
+      "question": "查看2025年Q1到Q4四份季度经营复盘，各季度对总体走势或冲刺目标达成情况的评价分别是什么？",
+      "relevant": [
+        "sales/DOC-QR-Q1.md",
+        "sales/DOC-QR-Q2.md",
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-QR-Q1.md",
+          "answer": "两端强、中间弱",
+          "aliases": ["两端强中间弱", "2月阶段性回落"]
+        },
+        {
+          "document": "sales/DOC-QR-Q2.md",
+          "answer": "距离季度冲刺目标仍有约3.2%的缺口",
+          "aliases": ["缺口约3.2%", "3.2%缺口"]
+        },
+        {
+          "document": "sales/DOC-QR-Q3.md",
+          "answer": "距离冲刺目标仍存在约4%的缺口",
+          "aliases": ["缺口约4%", "4%缺口"]
+        },
+        {
+          "document": "sales/DOC-QR-Q4.md",
+          "answer": "完成了季度既定目标",
+          "aliases": ["达成季度目标", "完成既定目标"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-regional-customer-structure",
+      "split": "heldout",
+      "question": "梳理四份区域销售策略备忘录，华东、华北、华南、西部各自提到的客户结构或活跃度特征分别是什么？",
+      "relevant": [
+        "sales/DOC-RS-EAST.md",
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-RS-WEST.md"
+      ],
+      "answers": [
+        {
+          "document": "sales/DOC-RS-EAST.md",
+          "answer": "贡献了区域约70%的营收",
+          "aliases": ["前15家重点客户贡献约70%营收", "营收占比约70%"]
+        },
+        {
+          "document": "sales/DOC-RS-NORTH.md",
+          "answer": "制造业客户（约占45%）",
+          "aliases": ["制造业客户占45%", "45%"]
+        },
+        {
+          "document": "sales/DOC-RS-SOUTH.md",
+          "answer": "约占总客户数的六成",
+          "aliases": ["中型制造企业占六成", "约60%"]
+        },
+        {
+          "document": "sales/DOC-RS-WEST.md",
+          "answer": "客户活跃度约为七成",
+          "aliases": ["活跃度约70%", "七成活跃"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-inventory-turnover-2025-09-to-12",
+      "split": "heldout",
+      "question": "查阅2025-09 to 2025-12四个月的库存物流简报，各月整体库存金额和库存周转天数分别是多少？",
+      "relevant": [
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "answers": [
+        {
+          "document": "operations/DOC-IV-0005.md",
+          "answer": "2,860万元",
+          "aliases": ["2860万元", "58天"]
+        },
+        {
+          "document": "operations/DOC-IV-0006.md",
+          "answer": "库存周转天数为46天",
+          "aliases": ["46天", "2,847万元"]
+        },
+        {
+          "document": "operations/DOC-IV-0007.md",
+          "answer": "整体库存金额为2,847万元",
+          "aliases": ["2847万元", "58天"]
+        },
+        {
+          "document": "operations/DOC-IV-0008.md",
+          "answer": "整体库存金额为3,820万元",
+          "aliases": ["3820万元", "58天"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-ningbo-automation-suppliers",
+      "split": "heldout",
+      "question": "对比宁波工业自动化供应有限公司四份年度评估（SUP-001、SUP-006、SUP-011、SUP-016），它们的年度质量综合评分分别是多少？",
+      "relevant": [
+        "procurement/DOC-SE-0010.md",
+        "procurement/DOC-SE-0009.md",
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0014.md"
+      ],
+      "answers": [
+        {
+          "document": "procurement/DOC-SE-0010.md",
+          "answer": "4.10/5.0",
+          "aliases": ["4.1分", "4.10分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0009.md",
+          "answer": "4.00/5.0",
+          "aliases": ["4.0分", "4.00分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0008.md",
+          "answer": "3.90/5.0",
+          "aliases": ["3.9分", "3.90分"]
+        },
+        {
+          "document": "procurement/DOC-SE-0014.md",
+          "answer": "4.20/5.0",
+          "aliases": ["4.2分", "4.20分"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-quality-reports-refunds",
+      "split": "development",
+      "question": "汇总五份流体系统组件质量分析报告（SKU-3-0103、0028、0003、0053、0078），各产品事件对应的累计退款金额分别是多少？",
+      "relevant": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "answers": [
+        {
+          "document": "quality/DOC-QR-0001.md",
+          "answer": "¥200,940.00",
+          "aliases": ["200,940.00", "200940元"]
+        },
+        {
+          "document": "quality/DOC-QR-0002.md",
+          "answer": "¥161,226.00",
+          "aliases": ["161,226.00", "161226元"]
+        },
+        {
+          "document": "quality/DOC-QR-0003.md",
+          "answer": "93,976.00元",
+          "aliases": ["¥93,976.00", "93976元"]
+        },
+        {
+          "document": "quality/DOC-QR-0004.md",
+          "answer": "¥165,760.00",
+          "aliases": ["165,760.00", "165760元"]
+        },
+        {
+          "document": "quality/DOC-QR-0005.md",
+          "answer": "¥138,688.00",
+          "aliases": ["138,688.00", "138688元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-regions-owners-and-strategies",
+      "split": "development",
+      "question": "结合经营主数据目录与四大区域销售策略备忘录，说明华东、华北、华南、西部四个大区的区域负责人及各自面临的主要回款或竞争风险。",
+      "relevant": [
+        "reference/master_data_catalog.md",
+        "sales/DOC-RS-EAST.md",
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-RS-WEST.md"
+      ],
+      "answers": [
+        {
+          "document": "reference/master_data_catalog.md",
+          "answer": "| NORTH | 华北 | 李文博 | 80 |",
+          "aliases": ["华北负责人李文博", "李文博"]
+        },
+        {
+          "document": "sales/DOC-RS-EAST.md",
+          "answer": "两家全国性分销商及三家本地供应商",
+          "aliases": ["2家全国性分销商和3家本地供应商", "主要竞争对手"]
+        },
+        {
+          "document": "sales/DOC-RS-NORTH.md",
+          "answer": "应收账龄超过90天的客户名单",
+          "aliases": ["账龄超90天", "逾期超90天"]
+        },
+        {
+          "document": "sales/DOC-RS-SOUTH.md",
+          "answer": "对账期超过60天的客户进行信用复核",
+          "aliases": ["账期超60天信用复核", "账期超过60天"]
+        },
+        {
+          "document": "sales/DOC-RS-WEST.md",
+          "answer": "竞争加剧可能导致毛利率进一步收窄",
+          "aliases": ["毛利率收窄", "控制销售折扣幅度"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-monthly-revenue-2025-01-to-05",
+      "split": "development",
+      "question": "按月梳理2025-01 to 2025-05五份经营月度事实包，这五个月各自的月度销售额分别是多少？",
+      "relevant": [
+        "monthly/2025-01.md",
+        "monthly/2025-02.md",
+        "monthly/2025-03.md",
+        "monthly/2025-04.md",
+        "monthly/2025-05.md"
+      ],
+      "answers": [
+        {
+          "document": "monthly/2025-01.md",
+          "answer": "¥10,367,686.08",
+          "aliases": ["10,367,686.08", "10367686.08元"]
+        },
+        {
+          "document": "monthly/2025-02.md",
+          "answer": "¥9,449,349.90",
+          "aliases": ["9,449,349.90", "9449349.90元"]
+        },
+        {
+          "document": "monthly/2025-03.md",
+          "answer": "¥10,324,169.16",
+          "aliases": ["10,324,169.16", "10324169.16元"]
+        },
+        {
+          "document": "monthly/2025-04.md",
+          "answer": "¥7,319,913.30",
+          "aliases": ["7,319,913.30", "7319913.30元"]
+        },
+        {
+          "document": "monthly/2025-05.md",
+          "answer": "¥10,427,002.62",
+          "aliases": ["10,427,002.62", "10427002.62元"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-quality-reports-suppliers",
+      "split": "heldout",
+      "question": "列出五份流体系统组件质量分析报告（SKU-3-0103、0028、0003、0053、0078）各自对应的供货供应商名称。",
+      "relevant": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md",
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md"
+      ],
+      "answers": [
+        {
+          "document": "quality/DOC-QR-0001.md",
+          "answer": "深圳传动控制供应有限公司",
+          "aliases": ["深圳传动控制"]
+        },
+        {
+          "document": "quality/DOC-QR-0002.md",
+          "answer": "成都检测仪表供应有限公司",
+          "aliases": ["成都检测仪表"]
+        },
+        {
+          "document": "quality/DOC-QR-0003.md",
+          "answer": "天津流体系统供应有限公司",
+          "aliases": ["天津流体系统"]
+        },
+        {
+          "document": "quality/DOC-QR-0004.md",
+          "answer": "苏州安全防护供应有限公司",
+          "aliases": ["苏州安全防护"]
+        },
+        {
+          "document": "quality/DOC-QR-0005.md",
+          "answer": "宁波工业自动化供应有限公司",
+          "aliases": ["宁波工业自动化"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-monthly-margin-2025-08-to-12",
+      "split": "heldout",
+      "question": "跟踪2025-08 to 2025-12五份经营月度事实包，这五个月的毛利率走势分别是多少？",
+      "relevant": [
+        "monthly/2025-08.md",
+        "monthly/2025-09.md",
+        "monthly/2025-10.md",
+        "monthly/2025-11.md",
+        "monthly/2025-12.md"
+      ],
+      "answers": [
+        {
+          "document": "monthly/2025-08.md",
+          "answer": "26.55%",
+          "aliases": ["毛利率26.55%", "26.55个百分点"]
+        },
+        {
+          "document": "monthly/2025-09.md",
+          "answer": "26.56%",
+          "aliases": ["毛利率26.56%", "26.56个百分点"]
+        },
+        {
+          "document": "monthly/2025-10.md",
+          "answer": "24.35%",
+          "aliases": ["毛利率24.35%", "24.35个百分点"]
+        },
+        {
+          "document": "monthly/2025-11.md",
+          "answer": "24.85%",
+          "aliases": ["毛利率24.85%", "24.85个百分点"]
+        },
+        {
+          "document": "monthly/2025-12.md",
+          "answer": "24.53%",
+          "aliases": ["毛利率24.53%", "24.53个百分点"]
+        }
+      ]
+    },
+    {
+      "case_id": "multi-inventory-slow-categories-2025-05-to-09",
+      "split": "heldout",
+      "question": "连续查看2025-05 to 2025-09五个月的库存物流简报，各月在重点关注品类中点名周转偏慢的品类及周转天数分别是什么？",
+      "relevant": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "answers": [
+        {
+          "document": "operations/DOC-IV-0001.md",
+          "answer": "周转天数达76天",
+          "aliases": ["五金工具类76天", "76天"]
+        },
+        {
+          "document": "operations/DOC-IV-0002.md",
+          "answer": "库存周转天数为76天",
+          "aliases": ["气动元件类76天", "76天"]
+        },
+        {
+          "document": "operations/DOC-IV-0003.md",
+          "answer": "68天",
+          "aliases": ["电气元器件类68天", "周转天数68天"]
+        },
+        {
+          "document": "operations/DOC-IV-0004.md",
+          "answer": "67天",
+          "aliases": ["电机及传动部件67天", "周转天数67天"]
+        },
+        {
+          "document": "operations/DOC-IV-0005.md",
+          "answer": "库存周转天数达76天",
+          "aliases": ["传动配件类76天", "76天"]
+        }
+      ]
+    }
+  ]
+}
