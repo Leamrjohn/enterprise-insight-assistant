@@ -23879,6 +23879,2399 @@
       ],
       "expected_output_mode": "answer",
       "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-data-01",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年第二季度，战略级客户一共下了多少笔已交付订单？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q2",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-01"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          56
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-02",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "装备制造行业的客户在2024年为公司贡献了多少已交付销售额？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-02"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          17825261.28
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-03",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华北区重点客户（key级）2025年第三季度的已交付订单金额有多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-Q3",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-03"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          3178327.68
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-04",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年11月，全公司平均每笔已交付订单的金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-04"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          61470.46
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-05",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华南区在2025年5月开出了多少张发票？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-05"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          41
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-06",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年第一季度通过银行承兑汇票收到的回款有多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q1",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-06"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          11128738.7
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-07",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "西部客户在2024年下半年一共回了多少款？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-07 to 2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-07"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          11407797.61
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-08",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "目前系统里每个行业各有多少家客户？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "not_specified",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-08"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "食品加工",
+          53
+        ],
+        [
+          "装备制造",
+          53
+        ],
+        [
+          "新能源",
+          54
+        ],
+        [
+          "汽车零部件",
+          54
+        ],
+        [
+          "物流自动化",
+          53
+        ],
+        [
+          "医疗器械",
+          53
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-09",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "客户档案中，重点级别（key）的客户总共有几家？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "not_specified",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-09"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          60
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-10",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "流体系统这个品类目前有多少个在售产品？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "流体系统"
+      ],
+      "expected_period": "not_specified",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-10"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          24
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-11",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "各品类产品的平均目录价分别是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "not_specified",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-11"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "流体系统",
+          4209.0
+        ],
+        [
+          "安全防护",
+          4071.0
+        ],
+        [
+          "传动控制",
+          3657.0
+        ],
+        [
+          "工业自动化",
+          3105.0
+        ],
+        [
+          "检测仪表",
+          4761.0
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-12",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "检测仪表品类在2024年第四季度卖出了多少件（按已交付订单）？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "检测仪表"
+      ],
+      "expected_period": "2024-Q4",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-12"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          1407
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-13",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "流体系统类产品2025年下半年的毛利有多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "流体系统"
+      ],
+      "expected_period": "2025-07 to 2025-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-13"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          3220130.68
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-14",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年全年，安全防护品类的已交付订单明细金额合计是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "安全防护"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-14"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          22140315.66
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-15",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "SKU-2-0042这个产品2025年累计销售了多少件？只算已交付订单。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "SKU-2-0042"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-15"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          197
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-16",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年销售件数排名前三的产品是哪几个，各卖了多少件？只算已交付订单，件数相同时按产品名称升序排。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-16"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "传动控制组件 017",
+          402
+        ],
+        [
+          "传动控制组件 022",
+          339
+        ],
+        [
+          "工业自动化组件 086",
+          329
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-17",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年下半年华南区已交付销售额最高的三家客户是谁，金额各是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-07 to 2025-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-17"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          "华南装备制造客户006",
+          994445.94
+        ],
+        [
+          "华南物流自动化客户010",
+          941035.8
+        ],
+        [
+          "华南物流自动化客户034",
+          741846.6
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-18",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "CUST-0005这家客户2024年的已交付订单总额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "CUST-0005"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-18"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          2041097.28
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-19",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "客户编号CUST-0008在2025年的回款总额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "CUST-0008"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-19"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          1376991.04
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-20",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华东精密制造有限公司在2025年1月到7月期间的毛利贡献是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东精密制造有限公司"
+      ],
+      "expected_period": "2025-01 to 2025-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-20"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          317674.52
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-21",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年第二季度有多少家不同的客户产生过已交付订单？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q2",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-21"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          249
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-22",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年12月，四个区域各有多少家下过已交付订单的客户？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-22"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "EAST",
+          36
+        ],
+        [
+          "NORTH",
+          32
+        ],
+        [
+          "SOUTH",
+          32
+        ],
+        [
+          "WEST",
+          33
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-23",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年8月金额超过10万元的已交付订单有几笔？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-23"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          31
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-24",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年单笔金额最大的已交付订单，订单号和金额是什么？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-24"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "SO-202505-02326",
+          232663.86
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-25",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "战略客户在2025年上半年享受到的订单折扣总共是多少钱？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-01 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-25"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          325416.42
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-26",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华东区2025年第四季度给出的订单折扣合计是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-Q4",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-26"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          164516.7
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-27",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "新能源行业客户2025年开票金额一共多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-27"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          17668312.5
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-28",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年4月至9月，医疗器械行业客户的已交付订单笔数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-04 to 2025-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-28"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          135
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-29",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "汽车零部件行业在2024年下半年的毛利是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-07 to 2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-29"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          2542052.06
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-30",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年各客户等级分别实现了多少已交付销售额？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-30"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "key",
+          48910506.48
+        ],
+        [
+          "standard",
+          40488429.96
+        ],
+        [
+          "strategic",
+          20467461.72
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-31",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年第三季度各区域的开票金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-Q3",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-31"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "EAST",
+          6607020.48
+        ],
+        [
+          "NORTH",
+          7368372.0
+        ],
+        [
+          "SOUTH",
+          7468644.18
+        ],
+        [
+          "WEST",
+          6027543.3
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-32",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年两种回款方式各发生了多少笔回款？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-32"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "bank_acceptance",
+          784
+        ],
+        [
+          "bank_transfer",
+          747
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-33",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年第二季度新增的售后工单里，高严重度的有多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q2",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-33"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          36
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-34",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年高严重度售后工单平均几天解决？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-34"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          7.56
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-35",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年新增的售后工单按产品品类分，各有多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-35"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "流体系统",
+          48
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-36",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华东区客户在2025年上半年提交了多少件售后工单？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-01 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-36"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          26
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-37",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年提交售后工单最多的客户是哪家，有多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-37"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "华东精密制造有限公司",
+          20
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-38",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年解决耗时超过7天的售后工单有几件？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-38"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          21
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-39",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "对比一下战略客户2025年第三季度和第二季度的已交付销售额。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q3 compared_to 2025-Q2",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-39"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "2025-Q2",
+          5311966.38
+        ],
+        [
+          "2025-Q3",
+          4503987.42
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-40",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "检测仪表品类2024年6月的已交付明细金额比5月多了还是少了？请给出两个月的数。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "检测仪表"
+      ],
+      "expected_period": "2024-06 compared_to 2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-40"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          "2024-05",
+          2194912.08
+        ],
+        [
+          "2024-06",
+          2070318.78
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-41",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "把华南区2025年和2024年全年的已交付订单笔数放在一起比一比。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025 compared_to 2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-41"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          "2024",
+          414
+        ],
+        [
+          "2025",
+          440
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-42",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "公司2024年6月的回款额和5月的差距有多大？列出两个月各自的金额。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-06 compared_to 2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-42"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "2024-05",
+          9720423.86
+        ],
+        [
+          "2024-06",
+          7970143.91
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-43",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "食品加工行业客户2025年第三季度的开票额相对第二季度有什么变化？给出两个季度的金额。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q3 compared_to 2025-Q2",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-43"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "2025-Q2",
+          4422343.86
+        ],
+        [
+          "2025-Q3",
+          4626645.96
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-44",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年哪个产品品类的毛利最低？给出品类名称和毛利。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-44"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "工业自动化",
+          4504481.1
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-45",
+      "scenario": "sql_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年上半年哪个区域的回款金额最多，是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-01 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-45"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": true,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          "NORTH",
+          14030029.74
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-46",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2025年第一季度开出的发票里，截至目前还有多少钱没有收回？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-Q1",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-46"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      },
+      "expected_reference_rows": [
+        [
+          3209447.21
+        ]
+      ]
+    },
+    {
+      "case_id": "v16-ho-data-47",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "我想看看公司在2023年这一整年靠已经交付的订单一共做了多大的生意。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2023",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-47"
+      },
+      "expected_outcome": "insufficient_evidence",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "no_data",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-ho-data-48",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "请查一下2026年第一季度各品类的已交付销量。",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2026-Q1",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-48"
+      },
+      "expected_outcome": "insufficient_evidence",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "no_data",
+      "reference_rows_ordered": false,
+      "reference_compare_text": true,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档",
+        "entity_scope_correct": "问题没有指定具体区域或对象，系统不记录实体"
+      }
+    },
+    {
+      "case_id": "v16-ho-data-49",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "华东精密制造有限公司在2025年第四季度的开票金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东精密制造有限公司"
+      ],
+      "expected_period": "2025-Q4",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-49"
+      },
+      "expected_outcome": "insufficient_evidence",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "no_data",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      }
+    },
+    {
+      "case_id": "v16-ho-data-50",
+      "scenario": "sql_reference",
+      "complexity": "simple",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "data_sql",
+        "a2_heldout_v16",
+        "a2_pr5"
+      ],
+      "question": "2024年上半年，华东区一共开出过几张发票？",
+      "company_scope": "acme-demo",
+      "document_scope": [],
+      "expected_route": "data_only",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-01 to 2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-data-50"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 8,
+      "max_tokens": 16000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "inapplicable_hard_gates": {
+        "citation_scope_correct": "纯数据题不引用文档"
+      },
+      "expected_reference_rows": [
+        [
+          220
+        ]
+      ]
     }
   ]
 }

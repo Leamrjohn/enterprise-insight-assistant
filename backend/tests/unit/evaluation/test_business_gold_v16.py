@@ -14,6 +14,7 @@ from app.modules.analysis.data.sql_validator import validate_sql
 from app.modules.evaluation.business import _normalize_term_text
 from app.modules.evaluation.business_schemas import EvaluationFixture
 from app.modules.evaluation.slice_gate import evaluate_slice_gate, load_dual_tags
+from scripts.evaluation.run_scoreboard import group_of
 
 FIXTURES_DIR = (
     Path(__file__).resolve().parents[2] / "fixtures" / "evaluation_scoreboard"
@@ -323,3 +324,14 @@ def test_business_gold_v16_reference_sqls_valid_and_complete() -> None:
         sql = entry["reference_sql"]
         assert isinstance(sql, str) and sql.strip(), cid
         validate_sql(sql, allowed_tables)
+
+
+def test_business_gold_v16_pr5_heldout_data_only_cases() -> None:
+    v16 = _load("business_gold_v16.json")
+    pr5 = [c for c in v16["cases"] if "a2_pr5" in c["coverage_tags"]]
+    assert len(pr5) == 50
+    for case in pr5:
+        cid = case["case_id"]
+        assert case["split"] == "heldout" and group_of(case) == "data_only", cid
+        assert case["required_evidence_sources"] == ["sql"], cid
+        assert ".." not in case["expected_period"], cid
