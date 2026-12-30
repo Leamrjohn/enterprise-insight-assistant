@@ -27,8 +27,9 @@ NO_PERIOD_RULE = _STATIC_PROMPTS.text("planner.no_period_rule")
 
 _JOINED = re.compile(r"\s+(?:compared_to|to)\s+")
 _HALF_YEAR = re.compile(r"(20\d{2})\s*年?\s*(上|下)半年")
+_HALF_YEAR_BOUNDARY = re.compile(r"\s*(?:结束)?(?:之|以)?(?:后|起|前)")
 _OTHER_PERIOD = re.compile(
-    r"全年|整年|(?:上|下|上下)半年"
+    r"全年|整年|(?:上|下|上下|前|后)半年|季|个月"
     r"|(?<![A-Za-z\d])[Hh][12](?!\d)"
     r"|(?<![\d年])(?:1[0-2]|[1-9]|十[一二]?|[一二三四五六七八九])\s*月(?![度报活均])"
     r"|至今|以来|迄今|到现在|到目前为止"
@@ -48,6 +49,8 @@ def restore_half_year(question: str, plan: dict) -> dict:
         return plan
     matches = list(_HALF_YEAR.finditer(question))
     if len(matches) != 1:
+        return plan
+    if _HALF_YEAR_BOUNDARY.match(question[matches[0].end() :]):
         return plan
     year, half = matches[0].group(1), matches[0].group(2)
     if _single_period_months(period) != (f"{year}-01", f"{year}-12"):
