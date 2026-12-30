@@ -31,6 +31,7 @@ from app.core.gateway.base import (
     ToolCall,
     ToolChatResponse,
     create_completion,
+    extract_response_details,
 )
 from app.core.settings import get_settings
 from app.core.tokenizer import count_tokens
@@ -81,17 +82,9 @@ def classify_provider_error_code(exc: BaseException) -> str:
     return "provider_temporary_error"
 
 
-def _response_details(response, usage) -> dict:
+def _response_details(response, usage) -> dict[str, str | int]:
     """What the provider says beyond tokens: was it cut off, who answered, cache use."""
-    details = {
-        "finish_reason": getattr(response.choices[0], "finish_reason", None),
-        "served_model": getattr(response, "model", None),
-        "prompt_cache_hit_tokens": getattr(usage, "prompt_cache_hit_tokens", None),
-        "prompt_cache_miss_tokens": getattr(usage, "prompt_cache_miss_tokens", None),
-    }
-    return {
-        key: value for key, value in details.items() if isinstance(value, (str, int))
-    }
+    return extract_response_details(response, usage)
 
 
 class DeepSeekGateway(ModelGateway):

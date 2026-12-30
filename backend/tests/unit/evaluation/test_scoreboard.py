@@ -521,3 +521,354 @@ def test_non_business_failures_count_system_failures_only() -> None:
 
     assert summary["non_business_failures"] == 5
     assert summary["non_business_rate"] == round(5 / 8, 3)
+
+
+def test_scoreboard_requires_split_and_refuses_empty_after_filter(tmp_path) -> None:
+    from scripts.evaluation import run_scoreboard
+
+    with pytest.raises(SystemExit) as exc:
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/business_gold_v15.json",
+                "--run-id",
+                "missing-split",
+                "--allow-dirty",
+            ]
+        )
+    assert exc.value.code == 2
+
+    # Filter yields empty when --split development + heldout --case-id.
+    with pytest.raises(SystemExit, match="no cases to run"):
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/business_gold_v15.json",
+                "--split",
+                "development",
+                "--case-id",
+                "data-heldout-margin",
+                "--run-id",
+                "empty-after-split",
+                "--allow-dirty",
+            ]
+        )
+
+    # --limit 0 also produces empty and fails.
+    with pytest.raises(SystemExit, match="no cases to run"):
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/business_gold_v15.json",
+                "--split",
+                "development",
+                "--limit",
+                "0",
+                "--run-id",
+                "empty-limit-zero",
+                "--allow-dirty",
+            ]
+        )
+
+
+def test_scoreboard_refuses_repeat_with_persist_db_and_heldout_without_confirm() -> (
+    None
+):
+    from scripts.evaluation import run_scoreboard
+
+    with pytest.raises(SystemExit) as exc:
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/business_gold_v15.json",
+                "--split",
+                "development",
+                "--repeat",
+                "2",
+                "--persist-db",
+                "--run-id",
+                "bad-persist",
+                "--allow-dirty",
+            ]
+        )
+    assert exc.value.code == 2
+
+    # Selecting a heldout case via --split all + --case-id requires heldout guard.
+    with pytest.raises(SystemExit) as exc2:
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/business_gold_v15.json",
+                "--split",
+                "all",
+                "--case-id",
+                "data-heldout-margin",
+                "--run-id",
+                "unguarded-heldout",
+                "--allow-dirty",
+            ]
+        )
+    assert exc2.value.code == 2
+
+
+def test_scoreboard_repeat_writes_round_events_and_slices_json(
+    tmp_path, monkeypatch
+) -> None:
+    import io
+
+    from app.modules.evaluation.slice_gate import DualTagEntry, DualTagManifest
+    from scripts.evaluation import run_scoreboard, smoke_runtime_identity
+
+    # Synthetic fixture with 1 dev + 1 heldout case in temp repo layout.
+    fake_root = tmp_path
+    fixtures_dir = fake_root / "backend/tests/fixtures/evaluation_scoreboard"
+    fixtures_dir.mkdir(parents=True)
+    cases = [
+        {
+            "case_id": "dev-1",
+            "scenario": "s",
+            "complexity": "simple",
+            "split": "development",
+            "question": "q1",
+            "company_scope": "c",
+            "expected_route": "data_only",
+            "expected_entities": ["华东"],
+            "expected_period": "2025-08",
+            "expected_query_requirements": ["r"],
+            "expected_result_fingerprint": {"scenario": "s"},
+            "expected_outcome": "completed",
+            "max_model_calls": 4,
+            "max_tokens": 8000,
+        },
+        {
+            "case_id": "held-1",
+            "scenario": "s",
+            "complexity": "simple",
+            "split": "heldout",
+            "question": "q2",
+            "company_scope": "c",
+            "expected_route": "data_only",
+            "expected_entities": ["华东"],
+            "expected_period": "2025-08",
+            "expected_query_requirements": ["r"],
+            "expected_result_fingerprint": {"scenario": "s"},
+            "expected_outcome": "completed",
+            "max_model_calls": 4,
+            "max_tokens": 8000,
+        },
+    ]
+    cases_file = fixtures_dir / "tiny.json"
+    cases_bytes = json.dumps({"cases": cases, "documents": []}).encode("utf-8")
+    cases_file.write_bytes(cases_bytes)
+    tags = DualTagManifest(
+        schema_version="dual-tags/v1",
+        dataset_file="evaluation_scoreboard/tiny.json",
+        v15_sha256=hashlib.sha256(cases_bytes).hexdigest(),
+        cases={
+            "dev-1": DualTagEntry(
+                source_tag="database",
+                question_type_tag="direct_lookup",
+                is_safety_redline=False,
+            ),
+            "held-1": DualTagEntry(
+                source_tag="database",
+                question_type_tag="direct_lookup",
+                is_safety_redline=False,
+            ),
+        },
+    )
+    (fixtures_dir / "tiny_tags.json").write_bytes(
+        tags.model_dump_json().encode("utf-8")
+    )
+    corpus_dir = fake_root / "data/business_knowledge_base"
+    corpus_dir.mkdir(parents=True)
+    (corpus_dir / "manifest.json").write_text('{"artifacts":[]}', encoding="utf-8")
+
+    # Point run_scoreboard's __file__ root resolution to fake_root.
+    fake_script = fake_root / "backend/scripts/evaluation/run_scoreboard.py"
+    fake_script.parent.mkdir(parents=True, exist_ok=True)
+    fake_script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(run_scoreboard, "__file__", str(fake_script))
+    monkeypatch.setattr(
+        run_scoreboard.subprocess,
+        "check_output",
+        lambda cmd, **kw: "" if "status" in cmd else "deadbeef",
+    )
+    monkeypatch.setattr(
+        smoke_runtime_identity, "collect_runtime_identity", lambda root: {"ok": True}
+    )
+
+    class _FakeProc:
+        def __init__(self, cid: str) -> None:
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO(
+                json.dumps(
+                    {
+                        "event": "result",
+                        "case_id": cid,
+                        "group": "data_only",
+                        "split": "development",
+                        "task_id": 1,
+                        "status": "completed",
+                        "passed": True,
+                        "violations": [],
+                        "unknown_checks": [],
+                        "first_failure": "passed",
+                        "cost": "0.001",
+                        "seconds": 1.0,
+                    }
+                )
+                + "\n"
+            )
+
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(run_scoreboard, "_worker_command", lambda mode: ["fake", mode])
+    monkeypatch.setattr(
+        run_scoreboard.subprocess, "Popen", lambda *a, **kw: _FakeProc("dev-1")
+    )
+    rc = run_scoreboard.main(
+        [
+            "--cases",
+            "evaluation_scoreboard/tiny.json",
+            "--split",
+            "development",
+            "--repeat",
+            "2",
+            "--run-id",
+            "r-test",
+        ]
+    )
+    assert rc == 0
+    lines = [
+        json.loads(line)
+        for line in (fake_root / "artifacts/scoreboard/r-test.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    result_events = [e for e in lines if e.get("event") == "result"]
+    assert [e["round"] for e in result_events] == [1, 2]
+    slices_doc = json.loads(
+        (fake_root / "artifacts/scoreboard/r-test.slices.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert slices_doc["repeat_runs"] == 2
+    assert slices_doc["gate_enforced"] is False
+
+    # Heldout run writes heldout_audit.jsonl.
+    monkeypatch.setattr(
+        run_scoreboard.subprocess, "Popen", lambda *a, **kw: _FakeProc("held-1")
+    )
+    rc_h = run_scoreboard.main(
+        [
+            "--cases",
+            "evaluation_scoreboard/tiny.json",
+            "--split",
+            "heldout",
+            "--confirm-heldout-gate",
+            "--heldout-purpose",
+            "final_acceptance",
+            "--heldout-approval-ref",
+            "PR-A1a",
+            "--run-id",
+            "r-held",
+        ]
+    )
+    assert rc_h == 0
+    audit_lines = (
+        (fake_root / "artifacts/scoreboard/heldout_audit.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert len(audit_lines) == 1
+    assert json.loads(audit_lines[0])["approval_ref"] == "PR-A1a"
+    md_text = (fake_root / "artifacts/scoreboard/r-test.md").read_text(encoding="utf-8")
+    assert "题次" in md_text
+    assert "不能按独立题目解读" in md_text
+
+    # _persist_from_events refuses multi-repeat runs.
+    with pytest.raises(SystemExit, match="multi-repeat"):
+        run_scoreboard._persist_from_events("r-test")
+
+
+def test_scoreboard_stops_on_failed_round_and_warns_without_tags(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    import io
+
+    from scripts.evaluation import run_scoreboard, smoke_runtime_identity
+
+    fake_root = tmp_path
+    fixtures_dir = fake_root / "backend/tests/fixtures/evaluation_scoreboard"
+    fixtures_dir.mkdir(parents=True)
+    case = {
+        "case_id": "dev-1",
+        "scenario": "s",
+        "complexity": "simple",
+        "split": "development",
+        "question": "q1",
+        "company_scope": "c",
+        "expected_route": "data_only",
+        "expected_entities": ["华东"],
+        "expected_period": "2025-08",
+        "expected_query_requirements": ["r"],
+        "expected_result_fingerprint": {"scenario": "s"},
+        "expected_outcome": "completed",
+        "max_model_calls": 4,
+        "max_tokens": 8000,
+    }
+    (fixtures_dir / "notags.json").write_text(
+        json.dumps({"cases": [case], "documents": []}), encoding="utf-8"
+    )
+    corpus_dir = fake_root / "data/business_knowledge_base"
+    corpus_dir.mkdir(parents=True)
+    (corpus_dir / "manifest.json").write_text('{"artifacts":[]}', encoding="utf-8")
+    fake_script = fake_root / "backend/scripts/evaluation/run_scoreboard.py"
+    fake_script.parent.mkdir(parents=True, exist_ok=True)
+    fake_script.write_text("", encoding="utf-8")
+    monkeypatch.setattr(run_scoreboard, "__file__", str(fake_script))
+    monkeypatch.setattr(
+        run_scoreboard.subprocess,
+        "check_output",
+        lambda cmd, **kw: "" if "status" in cmd else "deadbeef",
+    )
+    monkeypatch.setattr(
+        smoke_runtime_identity, "collect_runtime_identity", lambda root: {"ok": True}
+    )
+    monkeypatch.setattr(run_scoreboard, "_worker_command", lambda mode: ["fake", mode])
+
+    popen_calls = 0
+
+    class _FailProc:
+        def __init__(self) -> None:
+            self.stdin = io.StringIO()
+            self.stdout = io.StringIO("")
+
+        def wait(self) -> int:
+            return 1
+
+    def _popen(*a, **kw):
+        nonlocal popen_calls
+        popen_calls += 1
+        return _FailProc()
+
+    monkeypatch.setattr(run_scoreboard.subprocess, "Popen", _popen)
+    rc = run_scoreboard.main(
+        [
+            "--cases",
+            "evaluation_scoreboard/notags.json",
+            "--split",
+            "development",
+            "--repeat",
+            "3",
+            "--run-id",
+            "r-fail",
+        ]
+    )
+    assert rc == 1
+    assert popen_calls == 1
+    out = capsys.readouterr().out
+    assert "没有标签文件，本次没有运行切片和安全门禁" in out
+    assert "不能按独立题目解读" in out
