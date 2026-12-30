@@ -41,6 +41,8 @@ class WriteHandler:
     # T14: runs once when the proposal is first recorded, before any approval;
     # a WriteRejected here fails the request at once instead of waiting.
     on_propose: Callable[[Session, WriteOperation], None] | None = None
+    # Optional hook invoked when an identical applied low-risk operation replays.
+    on_replay: Callable[[Session, WriteOperation], None] | None = None
 
 
 # T11c and T11d register their tools here, next to the catalog entry.
@@ -166,6 +168,14 @@ def propose(
             return operation
     if inserted is not None and definition.risk == "low":
         _apply(db, operation, now=now or _now())
+    elif (
+        inserted is None
+        and definition.risk == "low"
+        and operation.status == "applied"
+        and handler is not None
+        and handler.on_replay is not None
+    ):
+        handler.on_replay(db, operation)
     db.flush()
     return operation
 

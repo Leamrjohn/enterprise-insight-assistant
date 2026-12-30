@@ -44,6 +44,7 @@ from app.modules.organizations.access import (
 from app.modules.runtime.model_governance import ModelBudgetExceeded
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.writes import service as writes_service
+from app.modules.runtime.writes.feedback_snapshot import extract_trace_id
 from app.modules.runtime.writes.platform_models import ReportFeedback
 from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.delivery.outbox import publish_analysis_task_event
@@ -174,6 +175,7 @@ def _conversation_task_out(db: Session, task) -> ConversationTaskOut:
         can_retry=task_can_retry(task),
         budget_wait=task.budget_wait,
         review=review,
+        trace_id=extract_trace_id(getattr(task, "trace_context", None)),
         observability=_task_observability(db, task),
         created_at=task.created_at,
         updated_at=task.updated_at,
@@ -485,13 +487,15 @@ def submit_task_feedback_endpoint(
             )
         raise HTTPException(status_code=409, detail="feedback could not be recorded")
     feedback_id = (operation.result or {}).get("feedback_id")
-    if (
-        not isinstance(feedback_id, int)
-        or db.query(ReportFeedback.id)
+    if not isinstance(feedback_id, int):
+        savepoint.rollback()
+        raise HTTPException(status_code=409, detail="feedback could not be recorded")
+    feedback_row = (
+        db.query(ReportFeedback.id, ReportFeedback.trace_id)
         .filter(ReportFeedback.id == feedback_id, ReportFeedback.deleted_at.is_(None))
         .first()
-        is None
-    ):
+    )
+    if feedback_row is None:
         savepoint.rollback()
         raise HTTPException(status_code=409, detail="feedback could not be recorded")
     savepoint.commit()
@@ -503,6 +507,7 @@ def submit_task_feedback_endpoint(
         kind=payload.kind,
         comment=payload.comment,
         status=operation.status,
+        trace_id=feedback_row.trace_id,
     )
 
 
