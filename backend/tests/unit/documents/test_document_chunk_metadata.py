@@ -772,3 +772,121 @@ def test_duplicate_truncated_column_names_get_bounded_column_numbers() -> None:
         own = [line for line in lines if line.startswith(f"客户编号：{row[0]}")]
         pairs = {pair for line in own for pair in line.split("；")}
         assert pairs == {f"{name}：{cell}" for name, cell in zip(rendered_names, row)}
+
+
+def _passage_bodies(paragraph: str) -> list[str]:
+    assert "\n\n" not in paragraph and len(paragraph.split()) > 512
+    passages = chunk_text_with_passages(paragraph, document_name="经营表")
+    bodies = [passage.content.split("\n", 1)[1] for passage in passages]
+    assert all(len(body) <= 160 for body in bodies)
+    return bodies
+
+
+def _row(cells: list[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _assert_rows_use_columns(
+    paragraph: str, columns: list[str], rows: list[list[str]]
+) -> None:
+    """Every row is found under exactly these column names, narrow table or wide."""
+    bodies = _passage_bodies(paragraph)
+    lines = [line for body in bodies for line in body.split("\n")]
+    for row in rows:
+        holders = [body for body in bodies if _row(row) in body.split("\n")]
+        if holders:
+            assert all(body.startswith(f"{_row(columns)}\n") for body in holders), row
+            continue
+        own = [line for line in lines if line.startswith(f"{columns[0]}：{row[0]}")]
+        pairs = {pair for line in own for pair in line.split("；")}
+        assert pairs == {f"{name}：{cell}" for name, cell in zip(columns, row)}
+
+
+@pytest.mark.parametrize("column_count", [6, 12])
+def test_tables_directly_below_each_other_keep_their_own_headers(
+    column_count: int,
+) -> None:
+    tables = []
+    for label, prefix, base in (
+        ("销售额", "SALE", 1_000_000),
+        ("成本", "COST", 2_000_000),
+        ("2025年", "PLAN", 3_000_000),
+    ):
+        columns = ["客户编号", *(f"{label}列{c:02d}" for c in range(1, column_count))]
+        tables.append((columns, *_named_table(columns, prefix, 45, base)))
+    paragraph = "\n".join(table for _, table, _ in tables)
+
+    for columns, _, rows in tables:
+        _assert_rows_use_columns(paragraph, columns, rows)
+
+
+@pytest.mark.parametrize("column_count", [6, 12])
+@pytest.mark.parametrize("unit", ["", "万元"])
+def test_separator_above_a_total_does_not_start_a_table(
+    column_count: int, unit: str
+) -> None:
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    table, plain_rows = _wide_table(columns)
+    separator = table.split("\n")[1]
+    rows = [[row[0], *(f"{cell}{unit}" for cell in row[1:])] for row in plain_rows]
+    total = ["合计", *(f"{998877 + c}{unit}" for c in range(1, column_count))]
+    lines = [_row(columns), separator, *map(_row, rows), separator, _row(total)]
+
+    _assert_rows_use_columns("\n".join(lines), columns, [*rows, total])
+
+
+@pytest.mark.parametrize("column_count", [6, 12])
+@pytest.mark.parametrize(
+    "above",
+    [
+        ["二〇二五年销售表", "单位：万元"],
+        ["二〇二五年销售表", "单位：万元", "口径：含税"],
+        [f"{mark}：{'详细口径' * 14}{mark}" for mark in ("说明一", "说明二", "说明三")],
+    ],
+)
+def test_title_rows_above_an_overlong_table_stay_searchable(
+    column_count: int, above: list[str]
+) -> None:
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    table, rows = _wide_table(columns)
+    paragraph = "\n".join([*(f"| {text} | |" for text in above), table])
+
+    text = "\n".join(_passage_bodies(paragraph))
+
+    assert all(title in text for title in above)
+    _assert_rows_use_columns(paragraph, columns, rows)
+
+
+@pytest.mark.parametrize("column_count", [2, 6, 12])
+@pytest.mark.parametrize(
+    "header_only",
+    [["合计", "998877"], ["客户编号", "退货额"], ["本期无退货记录", ""]],
+)
+@pytest.mark.parametrize("between", ["", "以下为销售明细"])
+def test_table_with_only_a_header_is_kept_and_not_lent_to_the_next_table(
+    column_count: int, header_only: list[str], between: str
+) -> None:
+    columns = ["客户编号", *(f"销售额列{c:02d}" for c in range(1, column_count))]
+    table, rows = _wide_table(columns, row_count=200)
+    first = f"{_row(header_only)}\n| --- | --- |"
+    paragraph = "\n".join(part for part in (first, between, table) if part)
+
+    text = "\n".join(_passage_bodies(paragraph))
+
+    assert all(cell in text for cell in header_only)
+    _assert_rows_use_columns(paragraph, columns, rows)
+
+
+def test_rows_divided_by_separators_stay_in_their_table() -> None:
+    columns = ["客户", "状态", "说明"]
+    rows = [
+        [f"{first}{second}公司", "正常", "按期回款"]
+        for first in "甲乙丙丁戊己庚辛壬癸"
+        for second in "东南西北中上下左右前"
+    ]
+    separator = _row(["---"] * 3)
+    lines = [_row(columns), separator]
+    for row in rows:
+        lines += [_row(row), separator]
+
+    _assert_rows_use_columns("\n".join(lines), columns, rows)

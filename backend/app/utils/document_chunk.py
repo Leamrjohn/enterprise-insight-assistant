@@ -322,9 +322,11 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
     never separated from its column or from the row it belongs to.
     """
     names = _column_names(lines[0])
-    # Without a separator line the second line is data, not part of the header.
-    rows = lines[1:] if lines[1].strip("|:- \t") else lines[2:]
-    units: list[str] = []
+    # Without a separator line the second line is data, and the first may be a
+    # title rather than column names, so it is also kept as text.
+    has_separator = not lines[1].strip("|:- \t")
+    rows = lines[2:] if has_separator else lines[1:]
+    units = [] if has_separator else _split_line(lines[0], max_chars)
     for row in rows:
         if not row.startswith("|"):
             units.extend(_split_line(row, max_chars))
@@ -355,6 +357,55 @@ def _is_table_separator(line: str) -> bool:
     return line.startswith("|") and "-" in line and not line.strip("|:- \t")
 
 
+_AMOUNT = re.compile(r"[-+]?[¥$]?\d[\d,]*(?:\.\d+)?%?")
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+_DIGITS = re.compile(r"\d[\d,.]*")
+
+
+def _holds_amount(cells: list[str]) -> bool:
+    return any(_AMOUNT.fullmatch(cell) and not _YEAR.fullmatch(cell) for cell in cells)
+
+
+def _named_width(cells: list[str]) -> int:
+    """The number of cells up to the last one with text."""
+    return max((i for i, cell in enumerate(cells, start=1) if cell), default=0)
+
+
+def _is_next_header(lines: list[str], start: int, index: int) -> bool:
+    """Whether a row of the table at ``start`` is the header of another table.
+
+    A separator may also just divide rows, e.g. above a total: the row before it
+    then holds amounts, or numbers written like those right above it (CUST-0044
+    and CUST-0045, 12万元 and 15万元), or itself follows a separator.
+    """
+    if (
+        index + 1 >= len(lines)
+        or not _is_table_separator(lines[index + 1])
+        or _is_table_separator(lines[index])
+    ):
+        return False
+    cells = _table_cells(lines[index])
+    if _holds_amount(cells) or any(
+        _DIGITS.search(cell)
+        and not _YEAR.fullmatch(cell)
+        and _DIGITS.sub("0", cell) == _DIGITS.sub("0", above)
+        for cell, above in zip(cells, _table_cells(lines[index - 1]))
+    ):
+        return False
+    if not _is_table_separator(lines[index - 1]):
+        return True
+    # Between two separators: a new table only if it plainly has other columns.
+    # shortcut: a same-width table sharing no column name reads as rows, e.g. a row
+    # of units; revisit if real documents put such tables after a separator.
+    header = _table_cells(lines[start])
+    separator_width = len(_table_cells(lines[index + 1]))
+    return (
+        _named_width(cells) == separator_width != _named_width(header)
+        or _holds_amount(header)
+        or any(cell and cell in header for cell in cells)
+    )
+
+
 def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
     """Split an overlong paragraph into prose runs and header+separator tables."""
     parts: list[list[str]] = []
@@ -370,7 +421,11 @@ def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
                 parts.append(prose)
                 prose = []
             end = index + 2
-            while end < len(lines) and lines[end].startswith("|"):
+            while (
+                end < len(lines)
+                and lines[end].startswith("|")
+                and not _is_next_header(lines, index, end)
+            ):
                 end += 1
             parts.append(lines[index:end])
             index = end
@@ -386,6 +441,9 @@ def _body_units(
     lines: list[str], max_chars: int, *, overlong: bool = False
 ) -> tuple[list[str], str]:
     """The units to pack, and the header a table's pieces must each repeat."""
+    if overlong and len(lines) == 2:
+        # A header with no rows under it, or two title rows: keep them as text.
+        return [piece for line in lines for piece in _split_line(line, max_chars)], ""
     is_table = len(lines) >= 2 and all(line.startswith("|") for line in lines[:2])
     header = "\n".join(lines[:2]) if is_table else ""
     rows = lines[2:] if is_table else lines
