@@ -121,10 +121,20 @@ def _review_history(
     assumed = [a["message"] for a in assumptions or [] if a.get("message")]
     if assumed:
         history["time_assumption"] = assumed
+    initial_question = context.get("initial_user_question")
+    initial = (
+        [initial_question["content"]]
+        if isinstance(initial_question, dict)
+        and isinstance(initial_question.get("content"), str)
+        and initial_question["content"].strip()
+        else []
+    )
     # Standing constraints are all older than the messages; both run oldest first.
-    statements = [c["content"] for c in context.get("standing_constraints") or []] + [
-        m["content"] for m in context.get("messages") or [] if m["role"] == "user"
-    ]
+    statements = (
+        initial
+        + [c["content"] for c in context.get("standing_constraints") or []]
+        + [m["content"] for m in context.get("messages") or [] if m["role"] == "user"]
+    )
     kept: list[str] = []
     for statement in reversed(statements):
         candidate = [statement[:_REVIEW_STATEMENT_CHARS], *kept]
