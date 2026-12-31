@@ -277,6 +277,26 @@ def passage_char_limit(content_length: int) -> int:
     )
 
 
+@dataclass
+class _Allowance:
+    """What the chunks of one strategy may still hold together."""
+
+    chars: float
+    chunks: float
+
+    def take(self, chunk: ChunkText) -> None:
+        # Every chunk stores its headings too, however little text it has.
+        self.chars -= len(chunk.content) + sum(map(len, chunk.heading_path))
+        self.chunks -= 1
+        if self.chars < 0 or self.chunks < 0:
+            raise DocumentTooLargeError("Document is too large once cut into passages")
+
+    def give_back(self, chunks: Iterable[ChunkText]) -> None:
+        for chunk in chunks:
+            self.chars += len(chunk.content) + sum(map(len, chunk.heading_path))
+            self.chunks += 1
+
+
 def _title_sections(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
     """Group numbered paragraphs under their top-level title.
 
@@ -995,6 +1015,7 @@ class _Packer:
     limit: int
     count: Callable[[str], int]
     heading_path: tuple[str, ...]
+    left: _Allowance
     chunks: list[ChunkText] = field(default_factory=list)
     key: tuple[str, int, int | None] = ("", 0, None)
     lines: list[str] = field(default_factory=list)
@@ -1047,6 +1068,7 @@ class _Packer:
         if self.current:
             content = _join(self.key[0], *self.lines)
             self.chunks.append(replace(self.current, content=content))
+            self.left.take(self.chunks[-1])
         self.current = None
         self.lines = []
 
@@ -1148,6 +1170,7 @@ def _child_chunks(
     max_tokens: int,
     count: Callable[[str], int],
     overlap: int,
+    left: _Allowance,
 ) -> list[ChunkText]:
     label = section.label
     path = tuple(
@@ -1155,7 +1178,7 @@ def _child_chunks(
         for part in (section.title, *section.headings)
         if part
     )
-    packer = _Packer(max_tokens, count, path)
+    packer = _Packer(max_tokens, count, path, left)
     for part in parts:
         above = part.context_block
         if part.table:
@@ -1223,6 +1246,7 @@ def chunk_blocks(
     count: Callable[[str], int],
     parent_chars: int,
     overlap_sentences: int = 0,
+    char_limit: int | None = None,
 ) -> tuple[list[ChunkText], list[ChunkText]]:
     """Split a parsed document into (children to search, parents to read).
 
@@ -1230,7 +1254,9 @@ def chunk_blocks(
     no child is longer than ``max_tokens``.  A parent is a whole section, or a
     part of about ``parent_chars`` characters of a long one.  A child belongs to
     one parent at most: a parent that would only repeat its single child is not
-    returned.  A child never spans two sections or two pages.
+    returned.  A child never spans two sections or two pages.  With ``char_limit``,
+    raises DocumentTooLargeError once the children, or the parents, hold more
+    characters than that, their headings included, or are more than MAX_PASSAGES.
     """
     if min(max_tokens, parent_chars) < MIN_BLOCK_CHUNK_TOKENS or overlap_sentences < 0:
         raise ValueError("block chunk bounds are invalid")
@@ -1248,6 +1274,8 @@ def chunk_blocks(
 
     children: list[ChunkText] = []
     parents: list[ChunkText] = []
+    limits = (inf, inf) if char_limit is None else (char_limit, MAX_PASSAGES)
+    children_left, parents_left = _Allowance(*limits), _Allowance(*limits)
     table_numbers = counter(1)
     for section in _block_sections(
         blocks, document_name, lambda section: label_for(section, max_tokens, count)
@@ -1265,6 +1293,7 @@ def chunk_blocks(
             max_tokens=max_tokens,
             count=count,
             overlap=overlap_sentences,
+            left=children_left,
         )
         children_of = [cut(parts) for parts in groups]
         if (
@@ -1282,6 +1311,7 @@ def chunk_blocks(
             heading = replace(section.heading, kind="paragraph", level=0)
             part = _Part(heading, heading.paragraph, "", None, heading.text)
             groups[0] = [part, *groups[0]]
+            children_left.give_back(children_of[0])
             children_of[0] = cut(groups[0])
         for parts, pieces in zip(groups, children_of):
             parent = _parent_chunk(parts, parent_label, pieces[0].heading_path)
@@ -1295,6 +1325,7 @@ def chunk_blocks(
                 replace(piece, parent_index=len(parents)) for piece in pieces
             )
             parents.append(parent)
+            parents_left.take(parent)
     return children, parents
 
 

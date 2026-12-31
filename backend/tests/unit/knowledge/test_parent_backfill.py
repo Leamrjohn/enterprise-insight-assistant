@@ -536,10 +536,24 @@ def test_an_older_source_is_stored_as_before() -> None:
     assert CitationSource.model_validate(old).model_dump(mode="json") == old
 
 
+def test_too_long_a_heading_path_gives_up_its_outer_headings_visibly() -> None:
+    def shown(*path: str) -> list[str]:
+        evidence = _plain(1, 50, 0.9, meta={"heading_path": list(path)})
+        return evidence_payload(evidence)["source"]["heading_path"]
+
+    usual = ["员工手册", "第三章 差旅", "3.2 住宿标准", "一线城市"]
+    assert shown(*usual) == usual
+    long = [f"{n}{'员工手册' * 10}" for n in range(7)]
+    assert shown(*long) == ["…", long[-1][:40] + "…"]
+    # The nearest heading stays even when it is over the limit alone.
+    assert shown("手册", "龘靐齉爩" * 10) == ["…", "龘靐齉爩" * 10]
+
+
+@pytest.mark.parametrize("heading", ["员工手册" * 20, "龘靐齉爩" * 20])
 @pytest.mark.parametrize("count", [1, 6])
-def test_a_full_fill_stays_within_every_budget(count) -> None:
+def test_a_full_fill_stays_within_every_budget(count, heading) -> None:
     """The mixed question at its worst: 2700 characters of the real corpus, five
-    confirmed facts, and six levels of headings longer than are kept."""
+    confirmed facts, and seven levels of headings longer than are kept."""
     corpus = "\n\n".join(
         path.read_text(encoding="utf-8") for path in sorted(CORPUS_ROOT.rglob("*.md"))
     )
@@ -564,7 +578,7 @@ def test_a_full_fill_stays_within_every_budget(count) -> None:
                 chunk_strategy=SECTION_CHUNK_STRATEGY,
                 retrieval_strategies=("passage_v2", "keyword:passage_v2"),
                 matched_chunk_ids=(200_000 + n, 300_000 + n),
-                meta={"page_end": 4, "heading_path": ["员工手册" * 20] * 6},
+                meta={"page_end": 4, "heading_path": [heading] * 7},
             )
             for n in range(count)
         ]

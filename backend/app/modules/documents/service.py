@@ -1,3 +1,4 @@
+from app.core.settings import get_settings
 from app.modules.documents.ingestion import check_passages, title_from_name
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
@@ -85,7 +86,11 @@ def update_document_service(
 ):
     content = _normalize_line_endings(content)
     # Raises DocumentTooLargeError here, while the text it would replace still stands.
-    check_passages(paragraph_groups(content), document_name=title_from_name(name, None))
+    check_passages(
+        paragraph_groups(content),
+        document_name=title_from_name(name, None),
+        with_blocks=get_settings().rag_index_passage_v2,
+    )
     record = update_document(
         db=db,
         document_id=document_id,

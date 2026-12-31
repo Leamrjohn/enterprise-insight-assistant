@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from app.core.exceptions import DocumentTooLargeError
+from app.modules.documents.ingestion import build_chunks, check_passages
+from app.utils import document_chunk
 from app.utils.document_blocks import (
     Block,
     parse_markdown,
@@ -19,6 +21,7 @@ from app.utils.document_chunk import (
     chunk_blocks,
     chunk_text_with_passages,
     chunk_text_with_sliding_window,
+    paragraph_groups,
     split_paragraphs,
 )
 
@@ -602,3 +605,59 @@ def test_corpus_keeps_every_rule_and_its_passage_v1_bytes() -> None:
 def test_parents_are_not_searchable() -> None:
     assert "passage_v2" in SUPPORTED_CHUNK_STRATEGIES
     assert "section_v1" not in SUPPORTED_CHUNK_STRATEGIES
+
+
+def _many_sections(count: int) -> str:
+    """Little text under a long title, which every chunk repeats."""
+    return "\n\n".join(["# " + "长" * 200, *["## 甲\n\n乙"] * count])
+
+
+def test_blocks_within_the_limits_are_cut_as_without_them() -> None:
+    content = _many_sections(20) + "\n\n" + _table(["名称", "数量"], [["甲", "1"]] * 90)
+    free = _chunks(content)
+    assert free[1]
+    size = max(
+        sum(len(c.content) + sum(map(len, c.heading_path)) for c in chunks)
+        for chunks in free
+    )
+    assert _chunks(content, char_limit=size) == free
+    with pytest.raises(DocumentTooLargeError):
+        _chunks(content, char_limit=size - 1)
+
+
+def test_children_and_parents_are_each_limited_in_number(monkeypatch) -> None:
+    content = "\n\n".join(f"## {n}\n\n{'甲乙丙。' * 60}" for n in range(5))
+    children, parents = _chunks(content)
+    assert len(children) > len(parents) == 5
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGES", len(children))
+    assert _chunks(content, char_limit=10**6) == (children, parents)
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGES", len(children) - 1)
+    with pytest.raises(DocumentTooLargeError):
+        _chunks(content, char_limit=10**6)
+
+
+@pytest.mark.parametrize("count", [len, lambda text: len(text) // 4 + 1])
+@pytest.mark.parametrize("sections", [5, 200])
+def test_the_check_before_indexing_agrees_with_indexing(
+    monkeypatch, count, sections: int
+) -> None:
+    """Whatever the model counts: the API checks an edit without the model."""
+    monkeypatch.setattr(document_chunk, "MIN_PASSAGE_CHAR_LIMIT", 5000)
+    groups = paragraph_groups(_many_sections(sections))
+    options = {"document_name": "手册", "file_type": ".md"}
+    # The older chunks alone are within the limit either way.
+    check_passages(groups, **options)
+    build_chunks(groups, **options)
+    if sections == 5:
+        check_passages(groups, **options, with_blocks=True)
+        assert build_chunks(groups, **options, count=count)[1]["passage_v2"]
+        return
+    with pytest.raises(DocumentTooLargeError):
+        check_passages(groups, **options, with_blocks=True)
+    with pytest.raises(DocumentTooLargeError):
+        build_chunks(groups, **options, count=count)
+
+
+def test_long_list_of_short_sections_is_still_accepted_as_blocks() -> None:
+    groups = paragraph_groups("## 编号\n\n说明一二三四五六七八\n\n" * 40_000)
+    check_passages(groups, document_name="清单", file_type=".md", with_blocks=True)

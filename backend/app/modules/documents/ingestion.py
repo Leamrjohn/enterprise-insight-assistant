@@ -45,6 +45,7 @@ from app.utils.document_chunk import (
     file_paragraph_groups,
     page_paragraph_groups,
     paragraph_groups,
+    passage_char_limit,
     split_paragraph_groups,
     split_paragraphs,
 )
@@ -172,7 +173,9 @@ def read_document_file(
                 (page, render_blocks(list(run)))
                 for page, run in groupby(blocks, key=_single_page)
             )
-            check_passages(groups, document_name=document_name)
+            check_passages(
+                groups, document_name=document_name, with_blocks=True, blocks=blocks
+            )
             return DocumentText(groups, blocks, ParseReport.model_validate(report))
         except PdfTextError as exc:
             warnings.append(exc.reason)
@@ -241,10 +244,56 @@ def _cleaned_text(
     return cleaned_groups, full_text, pages
 
 
-def check_passages(raw_groups: Sequence[ChunkText], *, document_name: str) -> None:
-    """Raise what build_chunks would for a text it refuses, before data changes."""
-    _, full_text, pages = _cleaned_text(raw_groups)
+def _chunk_blocks(
+    blocks: Sequence[Block],
+    *,
+    document_name: str,
+    count: Callable[[str], int],
+    char_limit: int | None = None,
+) -> tuple[list[ChunkText], list[ChunkText]]:
+    return chunk_blocks(
+        blocks,
+        document_name=document_name,
+        max_tokens=PASSAGE_V2_MAX_TOKENS,
+        count=count,
+        parent_chars=SECTION_MAX_CHARS,
+        overlap_sentences=PASSAGE_V2_OVERLAP_SENTENCES,
+        char_limit=char_limit,
+    )
+
+
+def _check_blocks(blocks: Sequence[Block], full_text: str, document_name: str) -> None:
+    """Refuse a text whose passage_v2 or section_v1 chunks pass the passage limits.
+
+    Counts a character as a token: the API checks an edit without the embedding
+    model, and what it accepts must not be refused when it is indexed.
+    """
+    _chunk_blocks(
+        blocks,
+        document_name=document_name,
+        count=len,
+        char_limit=passage_char_limit(len(full_text)),
+    )
+
+
+def check_passages(
+    raw_groups: Sequence[ChunkText],
+    *,
+    document_name: str,
+    file_type: str | None = None,
+    with_blocks: bool = False,
+    blocks: Sequence[Block] | None = None,
+) -> None:
+    """Raise what build_chunks would for a text it refuses, before data changes.
+
+    ``with_blocks`` checks passage_v2 and section_v1 too, as when it has ``count``.
+    """
+    cleaned_groups, full_text, pages = _cleaned_text(raw_groups)
     chunk_text_with_passages(full_text, document_name=document_name, pages=pages)
+    if with_blocks:
+        if blocks is None:
+            blocks = _parsed_blocks(cleaned_groups, file_type)
+        _check_blocks(blocks, full_text, document_name)
 
 
 def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
@@ -289,13 +338,9 @@ def build_chunks(
     if count is not None:
         if blocks is None:
             blocks = _parsed_blocks(cleaned_groups, file_type)
-        children, parents = chunk_blocks(
-            blocks,
-            document_name=document_name,
-            max_tokens=PASSAGE_V2_MAX_TOKENS,
-            count=count,
-            parent_chars=SECTION_MAX_CHARS,
-            overlap_sentences=PASSAGE_V2_OVERLAP_SENTENCES,
+        _check_blocks(blocks, full_text, document_name)
+        children, parents = _chunk_blocks(
+            blocks, document_name=document_name, count=count
         )
         # Text made only of rules (---) has no blocks; see passage_records.
         by_strategy[PASSAGE_V2_CHUNK_STRATEGY] = children or chunk_records

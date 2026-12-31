@@ -575,6 +575,8 @@ def _imported_document(
                 document_name=title_from_name(
                     name or stored.original_name, stored.extension
                 ),
+                file_type=stored.extension,
+                with_blocks=settings.rag_index_passage_v2,
             )
         except EmptyDocumentError as error:
             raise service.WriteRejected("import_file_not_text") from error
@@ -888,10 +890,13 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     if document.status == "completed":
         # Indexed before passages had a limit: a refused run would leave it failed
         # and out of every search, so it keeps the index it has.
+        settings = get_settings()
         try:
             check_passages(
-                read_document_groups(document, get_settings()),
+                read_document_groups(document, settings),
                 document_name=title_from_name(document.name, document.file_type),
+                file_type=document.file_type,
+                with_blocks=settings.rag_index_passage_v2,
             )
         except DocumentTooLargeError as error:
             raise service.WriteRejected("document_too_large") from error
