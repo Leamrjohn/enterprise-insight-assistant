@@ -58,6 +58,7 @@ def compose_report(
     data_result: dict,
     knowledge_result: dict,
     route: str | None,
+    data_fallback: dict | None = None,
 ) -> FinalAnalysisReport:
     data_evidence = build_data_evidence(data_result)
     facts = build_confirmed_facts(data_evidence)
@@ -107,6 +108,7 @@ def compose_report(
         search_interrupted=bool(
             (knowledge_result.get("attempts") or {}).get("search_interrupted")
         ),
+        data_fallback=bool(data_fallback),
     )
     if unverified and document_findings:
         # Decision 55 item 8: not a note, so the report is partial.
@@ -371,8 +373,18 @@ def _limitations(
     sentences_removed: int = 0,
     not_reranked: bool = False,
     search_interrupted: bool = False,
+    data_fallback: bool = False,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
+    if data_fallback and not facts and route != "data_only":
+        # B3b: a note, not a gap; data_only hit a dead end and fell back to documents.
+        limitations.append(
+            Limitation(
+                code="answered_from_documents",
+                message="经营库没有查到，以下来自公司资料",
+                next_step="如需经营库数字，请核对数据源或调整指标与范围后重试。",
+            )
+        )
     if sentences_removed and citations:
         # W2-4: a gap, so the report is partial.
         limitations.append(

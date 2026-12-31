@@ -523,6 +523,7 @@ class ReviewerAgent(Agent):
             data_result=data_result,
             knowledge_result=knowledge_result,
             route=plan.get("route"),
+            data_fallback=input.context.get("data_fallback"),
         )
         proposed = self._propose_inferences(input, report)
         output = self._review(input, report, proposed)
