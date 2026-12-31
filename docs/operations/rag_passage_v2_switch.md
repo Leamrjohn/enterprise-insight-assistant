@@ -35,11 +35,11 @@ docker compose up -d --no-deps --force-recreate api worker tools report-worker b
 git status --short --untracked-files=no
 git rev-parse HEAD   # 旧提交号，记下来
 foreach ($name in 'api', 'worker', 'tools', 'report-worker', 'beat') {
-  docker tag "agent-$name" "agent-${name}:before-r9"
+  docker tag (docker inspect "agent-$name-1" --format '{{.Image}}') "agent-${name}:before-r9"
 }
 ```
 
-正在跑的容器可能是用更早的提交构建的，所以要留住镜像本身，不能只记提交号。留镜像只在构建新镜像之前做一次，构建后再做会把旧镜像换成新的。
+正在跑的容器可能是用更早的提交构建的，所以要留住它正在用的镜像，不能只记提交号。留镜像只在重建容器之前做一次，重建后再做会把旧镜像换成新的。
 
 **再更新到最新 `main`，构建，看清要跑哪些迁移：**
 
@@ -156,7 +156,11 @@ docker compose exec worker python -c "from app.main import app; from app.tool_se
 
 新代码起不来，或者新代码本身有问题时，用这个办法。
 
-1. 开关已经改过的，先改回 `RAG_RETRIEVAL_POLICY=passage_jieba_rrf_rerank_v1` 和 `RAG_INDEX_PASSAGE_V2=false`。旧代码可能不认识新策略的名字，不改回会启动失败。
+1. 先改 `backend/.env`。旧代码遇到不认识的配置名或策略名会拒绝启动，所以：
+   - `RAG_RETRIEVAL_POLICY` 改回 `passage_jieba_rrf_rerank_v1`。
+   - `RAG_INDEX_PASSAGE_V2` 和 `RAG_PARENT_MODE` **整行删掉，不是改成 `false` 或 `off`**。
+
+   重建容器后，日志里如果还报 `Unknown configuration keys`，把它列出的那几行也删掉，再重建一次。删之前记下来，以后换回新代码时要加回去。
 2. 检出第 2 步记下的旧提交，换回留住的旧镜像，重建容器：
 
    ```powershell
@@ -176,7 +180,7 @@ docker compose exec worker python -c "from app.main import app; from app.tool_se
 
 ### 不要降级迁移
 
-退回不需要降级。降级会删掉新加的列和里面的内容，属于删除数据，要先问主人。真要降级，顺序是先改回两个开关，再把所有服务换回旧代码，最后才用新代码的 `migrate` 镜像降级。
+退回不需要降级。降级会删掉新加的列和里面的内容，属于删除数据，要先问主人。真要降级，顺序是先照上一节把所有服务换回旧代码，最后才用新代码的 `migrate` 镜像降级。
 
 ## 切换后实际生效的数值
 
