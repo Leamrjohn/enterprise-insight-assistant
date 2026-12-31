@@ -379,6 +379,24 @@ def test_long_column_names_are_whole_once_and_do_not_multiply() -> None:
     assert parents[-1].tables[-1].row_end == 9000
 
 
+@pytest.mark.parametrize("many", [False, True], ids=["one_long", "many_names"])
+def test_a_long_header_is_not_read_again_for_every_part(many: bool) -> None:
+    def seconds(size: int) -> float:
+        names = ["列名"] * (size // 5) if many else ["长" * size, "数量"]
+        rows = [["甲", str(row)] for row in range(size // 10)]
+        blocks = parse_markdown(_table(names, rows))
+        options = {"document_name": "", "count": len, "parent_chars": 600}
+        taken = []
+        for _ in range(2):
+            started = time.process_time()
+            chunk_blocks(blocks, max_tokens=128, **options)
+            taken.append(time.process_time() - started)
+        return min(taken)
+
+    # In proportion it is 4 times; reading the header for every part, 16 times.
+    assert seconds(400_000) < 9 * seconds(100_000)
+
+
 def test_ordinary_column_names_are_repeated_whole() -> None:
     columns = [f"第{number}个比较长的列名" for number in range(1, 13)]
     rows = [[f"{row}行{column}" for column in range(12)] for row in range(40)]

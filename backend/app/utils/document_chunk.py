@@ -856,6 +856,17 @@ def _block_sections(
     return result
 
 
+@dataclass
+class _ColumnNames:
+    """What the parts of one table share, so that long names are read only once."""
+
+    header: str
+    head_fits: bool | None = None
+    # As they open a "column：value" pair; empty until a row needs them.
+    names: list[str] = field(default_factory=list)
+    short_names: list[str] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class _Part:
     """A block, or the piece of an overlong one that fits in a parent."""
@@ -870,6 +881,7 @@ class _Part:
     table: int = 0
     first_row: int = 0
     last_row: int = 0
+    columns: _ColumnNames = field(default_factory=lambda: _ColumnNames(""))
 
     def page(self, row: int) -> int | None:
         pages = self.block.row_pages
@@ -965,10 +977,12 @@ def _parent_groups(
         if block.kind == "table":
             if not any(cell for row in block.rows for cell in row):
                 continue
-            part = replace(part, table=next(table_numbers))
             lines = _table_lines(block.rows)
             first = last = min(1, len(block.rows) - 1)
             header = _join(*lines[:2])
+            part = replace(
+                part, table=next(table_numbers), columns=_ColumnNames(header)
+            )
             named: float = inf
             length = len(header)
             for row in range(1, len(block.rows)):
@@ -1086,40 +1100,40 @@ def _table_units(
     limit, count, fits = packer.limit, packer.count, packer.fits
     too_long = limit * MAX_TOKEN_CHARS + 1
     rows = part.block.rows
-    names_line, rule = _table_lines(rows[:1])
-    header = _join(names_line, rule)
-    head = _join(label, part.context, header)
+    columns = part.columns
+    # The label and the context are the same for every part of the table.
+    if columns.head_fits is None:
+        columns.head_fits = fits(label, part.context, columns.header)
     if not part.last_row:
-        if fits(label, part.context, header):
-            yield _join(label, part.context), header, 0
+        if columns.head_fits:
+            yield _join(label, part.context), columns.header, 0
             return
-        for piece in _cut(names_line, lambda text: fits(label, text)):
+        for piece in _cut(_table_row(rows[0]), lambda text: fits(label, text)):
             yield label, piece, 0
         return
 
-    # Only as much of a name as shows that it fits nowhere: rows repeat it.
-    names = [f"{name[:too_long]}：" if name else "" for name in rows[0]]
-    head_fits = fits(head)
-    short_names: list[str] = []
+    head = _join(label, part.context, columns.header) if columns.head_fits else ""
+    if not columns.names:
+        # Only as much of a name as shows that it fits nowhere: rows repeat it.
+        columns.names = [f"{name[:too_long]}：" if name else "" for name in rows[0]]
 
     def shorten_names() -> list[str]:
         size = limit // 4
         while True:
-            short = _column_names(names_line, size)
+            short = _shorten_column_names(rows[0], size)
             if size <= 4 or all(count(name) <= limit // 4 for name in short):
                 return [f"{name}：" if name else "" for name in short]
             size = size * 3 // 4
 
     def name_of(column: int, short: bool = False) -> str:
-        nonlocal short_names
-        if short and not short_names:
-            short_names = shorten_names()
-        all_names = short_names if short else names
+        if short and not columns.short_names:
+            columns.short_names = shorten_names()
+        all_names = columns.short_names if short else columns.names
         return all_names[column] if column < len(all_names) else ""
 
     for row in range(part.first_row, part.last_row + 1):
         line = _table_row(rows[row])
-        if head_fits and fits(head, line):
+        if head and fits(head, line):
             yield head, line, row
             continue
         opening = unit = ""
