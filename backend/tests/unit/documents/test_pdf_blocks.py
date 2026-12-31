@@ -17,7 +17,7 @@ from app.modules.documents.ingestion import (
     read_document_file,
 )
 from app.modules.documents.schemas import DocumentOut
-from app.utils import pdf_blocks, pdf_layout, pdf_text
+from app.utils import pdf_blocks, pdf_layout
 from app.utils.document_blocks import Block, render_blocks
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
@@ -480,15 +480,14 @@ def test_no_service_loads_pdfplumber_itself() -> None:
     assert completed.stdout.strip().splitlines()[-1] == "False"
 
 
-@pytest.mark.parametrize("module", [pdf_layout, pdf_text])
-def test_a_child_prints_nothing_but_its_result(tmp_path, module) -> None:
+def test_the_layout_process_prints_nothing_but_its_result(tmp_path) -> None:
     path = tmp_path / "odd.pdf"
     odd = b"BT /F1 12 Tf 72 700 Td (Quarterly revenue) Tj ET\n"
     odd += (b"(" + b"A" * 200_000 + b") w\n") * 10
     _draw(path, odd)
 
     completed = subprocess.run(
-        [sys.executable, "-I", str(module.__file__), str(path)],
+        [sys.executable, "-I", str(pdf_layout.__file__), str(path)],
         capture_output=True,
         check=True,
     )
