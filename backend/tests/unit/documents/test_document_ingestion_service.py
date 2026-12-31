@@ -912,6 +912,14 @@ def test_evaluation_indexes_the_same_chunks_as_ingestion(
     db_session: Session, test_user: User, monkeypatch
 ) -> None:
     # M3 holds a table over 512 words, where a private copy of the pipeline drifted.
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    for module in (document_ingestion_service, run_retrieval_evaluation):
+        monkeypatch.setattr(module, "LocalEmbeddingProvider", FakeEmbeddingProvider)
+
     rel = "samples/M3_wide_long_tables.md"
     document = _create_pending_document(db_session, test_user, "parity")
     document.name = "M3_wide_long_tables.md"
