@@ -105,6 +105,7 @@ NOTE_CODES = frozenset(
         "facts_first_rows",
         "documents_not_reranked",
         "metric_unregistered",
+        "answered_from_documents",
         *WATERMARK_CODES,
     }
 )

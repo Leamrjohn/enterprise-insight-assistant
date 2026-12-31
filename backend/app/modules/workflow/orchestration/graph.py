@@ -111,9 +111,13 @@ def _route_after_planner(
 def _route_after_data(
     state: WorkflowState,
 ) -> Literal["knowledge_node", "reviewer_node"]:
-    """Continue to knowledge only for an LLM-approved hybrid plan."""
+    """Continue to knowledge for a hybrid plan or a data-to-document fallback."""
     plan = state.get("plan") or {}
-    return "knowledge_node" if plan.get("route") == "hybrid" else "reviewer_node"
+    return (
+        "knowledge_node"
+        if plan.get("route") in {"hybrid", "knowledge_only"}
+        else "reviewer_node"
+    )
 
 
 def _route_after_smart_router(

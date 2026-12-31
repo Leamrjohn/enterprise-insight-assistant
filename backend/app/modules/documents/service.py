@@ -9,6 +9,10 @@ from app.modules.documents.repository import (
 from sqlalchemy.orm import Session
 
 
+def _normalize_line_endings(content: str) -> str:
+    return content.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def save_document_service(
     db: Session,
     uploaded_by_user_id: int,
@@ -22,7 +26,7 @@ def save_document_service(
         db=db,
         uploaded_by_user_id=uploaded_by_user_id,
         name=name,
-        content=content,
+        content=_normalize_line_endings(content),
         source=source,
         company_id=company_id,
         min_view_role=min_view_role,
@@ -81,7 +85,7 @@ def update_document_service(
         db=db,
         document_id=document_id,
         name=name,
-        content=content,
+        content=_normalize_line_endings(content),
         source=source,
         company_id=company_id,
         role=role,

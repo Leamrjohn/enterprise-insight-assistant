@@ -79,8 +79,10 @@ def test_business_gold_v16_skeleton_preserves_v15_dev_and_excludes_v14_heldout()
     v16_heldout = [c for c in v16["cases"] if c["split"] == "heldout"]
 
     assert v16_dev[: len(v15_dev)] == v15_dev
-    assert 290 <= len(v16_dev) <= 350
-    assert len(v16_heldout) <= 350
+    assert len(v16_dev) == 350
+    assert len(v16_heldout) == 350
+    per_group = Counter(group_of(c) for c in v16_heldout)
+    assert len(per_group) == 7 and set(per_group.values()) == {50}
     assert len(v16_dev) + len(v16_heldout) == len(v16["cases"])
 
     v16_ids = {c["case_id"] for c in v16["cases"]}
@@ -157,7 +159,8 @@ def test_business_gold_v16_heldout_frozen() -> None:
     heldout = {c["case_id"]: _sha(c) for c in v16["cases"] if c["split"] == "heldout"}
 
     assert manifest["dataset"] == "business_gold_v16.json"
-    assert len(heldout) == manifest["heldout_count"]
+    # 350 写死在这里：题库和清单一起删题也要失败
+    assert len(heldout) == manifest["heldout_count"] == 350
     assert heldout == manifest["cases"]
 
 
