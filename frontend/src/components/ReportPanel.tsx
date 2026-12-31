@@ -3,12 +3,18 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { DocumentCitation, FeedbackKind, Report, Task, TaskStatus, UnfinishedExplanation } from "../types";
 
-/** The cited document as it was when retrieved: name, version, page, validity. */
+/** The cited document as it was when retrieved: name, version, place, validity. */
 export function citationSource({ document_id, source }: DocumentCitation): string {
+  const [title, ...headings] = source?.heading_path ?? [];
+  // The title usually repeats the file name.
+  if (title && title !== source?.document_name?.replace(/\.[^.]+$/, "")) headings.unshift(title);
   return [
     source?.document_name ?? `文档 #${document_id ?? "未知"}`,
     source?.version_number && `第 ${source.version_number} 版`,
-    source?.page_number && `第 ${source.page_number} 页`,
+    source?.page_number &&
+      `第 ${source.page_number}${source.page_end && source.page_end !== source.page_number ? `–${source.page_end}` : ""} 页`,
+    headings.join(" > "),
+    source?.ocr && "扫描识别",
     (source?.effective_from || source?.effective_to) &&
       `有效期${source.effective_from ? ` ${source.effective_from} ` : ""}至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
   ]

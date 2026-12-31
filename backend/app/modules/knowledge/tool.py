@@ -12,6 +12,8 @@ from app.modules.knowledge.rag.embeddings_local import (
 from app.modules.knowledge.rag.engine import (
     build_prompt,
     check_sufficiency,
+    evidence_payload,
+    expand_to_parents,
     fit_evidences,
     select_evidences,
 )
@@ -24,7 +26,7 @@ from app.modules.knowledge.rag.reranker import (
     Reranker,
     rerank_evidences,
 )
-from app.modules.knowledge.rag.retrieval import retrieve_evidence
+from app.modules.knowledge.rag.retrieval import retrieve_evidence, retrieve_parents
 from app.modules.knowledge.rag.validity import ValidityWindow, business_today
 from app.modules.runtime.model_governance import (
     ModelBudgetExceeded,
@@ -255,6 +257,23 @@ class RAGTool(Tool):
                         **({"unindexed_document_ids": unindexed} if unindexed else {}),
                     },
                 )
+            # After the check above, which judges what the search itself found.
+            if (
+                input.parameters.get("expand_parents") is True
+                and settings.rag_parent_mode != "off"
+                and not degraded
+            ):
+                evidences = expand_to_parents(
+                    evidences,
+                    retrieve_parents(
+                        db,
+                        evidences,
+                        company_id,
+                        document_ids=document_ids,
+                        validity=validity,
+                    ),
+                    mode=settings.rag_parent_mode,
+                )
             # C7: an excerpted chunk carries the words the answer read, so the
             # support check, the citations and the number check see them too.
             fitted = {e.chunk_id: e for e in fit_evidences(question, evidences)}
@@ -270,36 +289,7 @@ class RAGTool(Tool):
                     "retrieval_policy_id": self._retrieval_policy.policy_id,
                     **({"degraded": True} if degraded else {}),
                     **({"unindexed_document_ids": unindexed} if unindexed else {}),
-                    "evidences": [
-                        {
-                            "chunk_id": evidence.chunk_id,
-                            "document_id": evidence.document_id,
-                            "content": evidence.content,
-                            "document_name": evidence.document_name,
-                            "document_type": evidence.document_type,
-                            "page_number": evidence.page_number,
-                            "paragraph_start": evidence.paragraph_start,
-                            "paragraph_end": evidence.paragraph_end,
-                            "score": evidence.score,
-                            "rerank_score": evidence.rerank_score,
-                            "chunk_strategy": evidence.chunk_strategy,
-                            "retrieval_strategies": list(evidence.retrieval_strategies),
-                            "effective_from": evidence.effective_from,
-                            "effective_to": evidence.effective_to,
-                            "applies_to": evidence.applies_to,
-                            # W2-2: what the report's citation freezes.
-                            "source": {
-                                "document_name": evidence.document_name,
-                                "version_number": evidence.version_number,
-                                "page_number": evidence.page_number,
-                                "effective_from": evidence.effective_from,
-                                "effective_to": evidence.effective_to,
-                                "document_sha256": evidence.document_sha256,
-                                "content_sha256": evidence.content_sha256,
-                            },
-                        }
-                        for evidence in evidences
-                    ],
+                    "evidences": [evidence_payload(e) for e in evidences],
                     "system_prompt": system_prompt,
                     "user_prompt": user_prompt,
                     "allowed_chunk_ids": sorted(allowed_chunk_ids),

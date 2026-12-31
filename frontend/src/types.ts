@@ -150,6 +150,10 @@ export interface DocumentCitation {
     document_name: string | null;
     version_number: number | null;
     page_number: number | null;
+    /** The last page, its headings from the title down, and whether it was scanned. */
+    page_end?: number;
+    heading_path?: string[];
+    ocr?: boolean;
     effective_from: string | null;
     effective_to: string | null;
   } | null;

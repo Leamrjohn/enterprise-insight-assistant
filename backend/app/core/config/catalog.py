@@ -85,6 +85,11 @@ COMMENTS = {
         "分块长度定下来之前不要打开；切到 passage_v2 检索策略前必须先打开并补齐存量",
         "回退：先把 RAG_RETRIEVAL_POLICY 改回旧策略，再改成 false，重启 API 和 Worker；已写的新分块留着，不影响旧策略",
     ],
+    "RAG_PARENT_MODE": [
+        "整题检索后是否用整个小节（父块）换下命中的分块；默认 off（不换）",
+        "shared 为同一小节命中两块以上、或命中被切开的表格和列表时才换；room 为放得下就换",
+        "只对 passage_v2 检索策略有效；改后重启 API、Worker 和工具服务生效，回退改回 off",
+    ],
     "REVIEW_QUALIFICATION_MODE": [
         (
             "证据复核标出文档限定条件的方式：sentence_ref（默认）让模型只返回句子编号；"

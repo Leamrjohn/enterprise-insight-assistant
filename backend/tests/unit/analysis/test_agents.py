@@ -424,8 +424,10 @@ def test_knowledge_agent_retries_the_same_question_and_scope_without_feedback_in
     )
 
     parameters = dict(rag_tool.inputs[0].parameters)
-    # The only addition is the document validity window computed by code.
+    # The only additions, both by code: the document validity window, and that
+    # whole sections may stand in for passages (RAG R5).
     assert len(parameters.pop("validity_window")) == 2
+    assert parameters.pop("expand_parents") is True
     assert parameters == {
         "question": "销售为什么下降？",
         "company_id": 3,
