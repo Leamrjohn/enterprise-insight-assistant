@@ -16,11 +16,17 @@ if TYPE_CHECKING:
 PARAGRAPH_CHUNK_STRATEGY = "paragraph_v1"
 SLIDING_WINDOW_CHUNK_STRATEGY = "sliding_window_v1"
 PASSAGE_CHUNK_STRATEGY = "passage_v1"
-# The children and the parents of chunk_blocks; nothing stores or searches them yet.
+# The children and the parents of chunk_blocks.
 PASSAGE_V2_CHUNK_STRATEGY = "passage_v2"
 SECTION_CHUNK_STRATEGY = "section_v1"
+# What a search may name.  Parents are read through their children, never searched.
 SUPPORTED_CHUNK_STRATEGIES = frozenset(
-    {PARAGRAPH_CHUNK_STRATEGY, SLIDING_WINDOW_CHUNK_STRATEGY, PASSAGE_CHUNK_STRATEGY}
+    {
+        PARAGRAPH_CHUNK_STRATEGY,
+        SLIDING_WINDOW_CHUNK_STRATEGY,
+        PASSAGE_CHUNK_STRATEGY,
+        PASSAGE_V2_CHUNK_STRATEGY,
+    }
 )
 
 

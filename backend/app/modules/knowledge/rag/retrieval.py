@@ -6,7 +6,7 @@ from app.core.exceptions import EmbeddingError, VectorSearchError
 from app.modules.documents.chunk_repository import passage_versions
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.rrf import fuse_rrf
-from app.modules.documents.search_tokens import TOKENIZERS
+from app.modules.documents.search_tokens import TOKENIZERS, identifier_tokens
 from app.modules.documents.vector_repository import (
     search_keyword_chunks,
     search_similar_chunks,
@@ -36,6 +36,7 @@ def retrieve_evidence(
     chunk_strategies: tuple[str, ...] = ("paragraph_v1",),
     validity: ValidityWindow | None = None,
     keyword_tokenizer: str | None = None,
+    identifier_route: bool = False,
     unindexed: list[int] | None = None,
 ) -> list[EvidenceRef]:
     """为指定公司内已冻结的文档范围检索证据。"""
@@ -88,6 +89,9 @@ def retrieve_evidence(
         keyword_tokens = (
             TOKENIZERS[keyword_tokenizer](question) if keyword_tokenizer else []
         )
+        keyword_routes = [("keyword", keyword_tokens)] if keyword_tokenizer else []
+        if identifier_route and (identifiers := identifier_tokens(question)):
+            keyword_routes.append(("identifier", identifiers))
         # One ranked list per route, labelled with how it found its chunks.
         routes: list[tuple[str, list[dict]]] = []
         for strategy in chunk_strategies:
@@ -107,13 +111,13 @@ def retrieve_evidence(
                     ),
                 )
             )
-            if keyword_tokenizer:
+            for name, tokens in keyword_routes:
                 routes.append(
                     (
-                        f"keyword:{strategy}",
+                        f"{name}:{strategy}",
                         search_keyword_chunks(
                             db=db,
-                            tokens=keyword_tokens,
+                            tokens=tokens,
                             embedding=embedding,
                             company_id=company_id,
                             top_k=top_k,

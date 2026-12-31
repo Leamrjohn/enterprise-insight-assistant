@@ -535,5 +535,6 @@ def test_corpus_keeps_every_rule_and_its_passage_v1_bytes() -> None:
     )
 
 
-def test_new_strategies_are_not_searchable_yet() -> None:
-    assert not {"passage_v2", "section_v1"} & SUPPORTED_CHUNK_STRATEGIES
+def test_parents_are_not_searchable() -> None:
+    assert "passage_v2" in SUPPORTED_CHUNK_STRATEGIES
+    assert "section_v1" not in SUPPORTED_CHUNK_STRATEGIES

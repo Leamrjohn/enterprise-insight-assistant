@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import sys
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from statistics import fmean
@@ -22,8 +23,9 @@ from time import perf_counter
 from app.core.exceptions import EmptyDocumentError
 from app.core.settings import get_settings
 from app.db.session import engine, set_tenant_scope
+from app.modules.documents.chunk_repository import add_chunk
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.ingestion import build_chunks
+from app.modules.documents.ingestion import build_chunks, chunk_rows, embed_rows
 from app.modules.documents.models import Documents
 from app.modules.documents.search_tokens import search_vector_expression
 from app.modules.documents.versioning import register_document_version
@@ -53,6 +55,7 @@ from app.modules.knowledge.rag.policy import (
     DUAL_CHUNK_RETRIEVAL_POLICY,
     HYBRID_RETRIEVAL_POLICY,
     PASSAGE_RETRIEVAL_POLICY,
+    PASSAGE_V2_RETRIEVAL_POLICY,
     RetrievalPolicy,
 )
 from app.modules.knowledge.rag.reranker import (
@@ -79,9 +82,10 @@ from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.result_size import result_tokens
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
-    chunk_text_for_strategy,
     file_paragraph_groups,
+    paragraph_groups,
 )
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -140,6 +144,7 @@ POLICIES = (
     ),
     HYBRID_RETRIEVAL_POLICY,
     PASSAGE_RETRIEVAL_POLICY,
+    PASSAGE_V2_RETRIEVAL_POLICY,
 )
 
 VOLUME_DOCUMENTS = 8
@@ -309,6 +314,27 @@ def evaluate_multi_doc_prompt_hits(rows: list[dict]) -> dict:
     }
 
 
+def _token_counter(strategies: tuple[str, ...]) -> Callable[[str], int] | None:
+    """What build_chunks needs for passage_v2; nothing else loads the model early."""
+    if PASSAGE_V2_CHUNK_STRATEGY not in strategies:
+        return None
+    return LocalEmbeddingProvider().count_tokens
+
+
+def _store_rows(db: Session, company_id: int, rows: list[tuple[int, dict]]) -> None:
+    """Embed the chunks of all documents at once; _index_keywords adds the words."""
+    if not rows:
+        return
+    embed_rows([row for _, row in rows], LocalEmbeddingProvider().embed_batch)
+    for document_id, row in rows:
+        add_chunk(
+            db,
+            document_id=document_id,
+            company_id=company_id,
+            **{**row, "keyword_tokenizer": None},
+        )
+
+
 def _index_corpus(
     db: Session,
     *,
@@ -337,14 +363,20 @@ def _index_corpus(
     sources += [(f"trap:{doc['key']}", doc["content"]) for doc in trap_documents]
     trap_by_path = {f"trap:{doc['key']}": doc for doc in trap_documents}
     document_ids: dict[str, int] = {}
-    texts: list[str] = []
-    metadata: list[tuple[int, str, int, str, int, int]] = []
+    rows: list[tuple[int, dict]] = []
+    count = _token_counter(strategies)
     for relative_path, content in sources:
+        full_text, by_strategy = build_chunks(
+            paragraph_groups(content),
+            document_name=Path(relative_path).stem,
+            file_type=".md",
+            count=count,
+        )
         document = Documents(
             uploaded_by_user_id=user_id,
             company_id=company_id,
             name=relative_path,
-            content=content,
+            content=full_text,
             source=f"evaluation:{relative_path}",
             file_type=".md",
             file_size=len(content.encode("utf-8")),
@@ -363,37 +395,9 @@ def _index_corpus(
                 version_number=trap["version"],
                 effective_from=date.fromisoformat(trap["effective_from"]),
             )
-        for strategy in strategies:
-            for index, chunk in enumerate(chunk_text_for_strategy(content, strategy)):
-                texts.append(chunk.content)
-                metadata.append(
-                    (
-                        document.id,
-                        strategy,
-                        index,
-                        chunk.content,
-                        chunk.paragraph_start,
-                        chunk.paragraph_end,
-                    )
-                )
-    embeddings = LocalEmbeddingProvider().embed_batch(texts)
-    db.add_all(
-        DocumentChunk(
-            document_id=document_id,
-            company_id=company_id,
-            chunk_strategy=strategy,
-            chunk_index=index,
-            content=content,
-            token_count=len(content.split()),
-            embedding=embedding,
-            paragraph_start=start,
-            paragraph_end=end,
-        )
-        for embedding, (document_id, strategy, index, content, start, end) in zip(
-            embeddings, metadata, strict=True
-        )
-    )
-    db.flush()
+        wanted = {strategy: by_strategy[strategy] for strategy in strategies}
+        rows += [(document.id, row) for row in chunk_rows(wanted, count=count)]
+    _store_rows(db, company_id, rows)
     # Questions name the original files; each now lives inside a volume.
     document_ids.update(
         {path: document_ids[volume] for path, volume in volume_of.items()}
@@ -416,8 +420,8 @@ def _index_format_samples(
     """
     document_ids: dict[str, int] = {}
     skipped: list[str] = []
-    texts: list[str] = []
-    metadata: list[tuple[int, str, int, str, int | None, int, int]] = []
+    rows: list[tuple[int, dict]] = []
+    count = _token_counter(strategies)
     for sample in load_format_samples(formats_root):
         rel = sample["path"]
         file_type = sample["file_type"].lower()
@@ -429,7 +433,10 @@ def _index_format_samples(
         raw_bytes = file_path.read_bytes()
         try:
             full_text, by_strategy = build_chunks(
-                file_paragraph_groups(file_path), document_name=Path(rel).stem
+                file_paragraph_groups(file_path),
+                document_name=Path(rel).stem,
+                file_type=file_type,
+                count=count,
             )
         except EmptyDocumentError:
             skipped.append(rel)
@@ -448,49 +455,9 @@ def _index_format_samples(
         db.add(document)
         db.flush()
         document_ids[key] = document.id
-        for strategy in strategies:
-            records = by_strategy.get(strategy) or chunk_text_for_strategy(
-                full_text, strategy
-            )
-            for index, record in enumerate(records):
-                texts.append(record.content)
-                metadata.append(
-                    (
-                        document.id,
-                        strategy,
-                        index,
-                        record.content,
-                        record.page_number,
-                        record.paragraph_start,
-                        record.paragraph_end,
-                    )
-                )
-    if texts:
-        embeddings = LocalEmbeddingProvider().embed_batch(texts)
-        db.add_all(
-            DocumentChunk(
-                document_id=document_id,
-                company_id=company_id,
-                chunk_strategy=strategy,
-                chunk_index=index,
-                content=content,
-                token_count=len(content.split()),
-                embedding=embedding,
-                page_number=page_number,
-                paragraph_start=start,
-                paragraph_end=end,
-            )
-            for embedding, (
-                document_id,
-                strategy,
-                index,
-                content,
-                page_number,
-                start,
-                end,
-            ) in zip(embeddings, metadata, strict=True)
-        )
-        db.flush()
+        wanted = {strategy: by_strategy[strategy] for strategy in strategies}
+        rows += [(document.id, row) for row in chunk_rows(wanted, count=count)]
+    _store_rows(db, company_id, rows)
     return document_ids, skipped
 
 
@@ -621,11 +588,15 @@ def worst_case_hybrid_budget(
     }
 
 
-def _index_keywords(db: Session, company_id: int, tokenizer: str) -> None:
-    """Rebuild the keyword index with this policy's tokenizer."""
+def _index_keywords(db: Session, company_id: int, policy: RetrievalPolicy) -> None:
+    """Rebuild the keyword index of the policy's own chunks with its tokenizer."""
+    tokenizer = policy.keyword_tokenizer
+    if not tokenizer:
+        return
     chunks = db.execute(
         select(DocumentChunk.id, DocumentChunk.content).where(
-            DocumentChunk.company_id == company_id
+            DocumentChunk.company_id == company_id,
+            DocumentChunk.chunk_strategy.in_(policy.chunk_strategies),
         )
     ).all()
     for chunk_id, content in chunks:
@@ -656,8 +627,7 @@ def _evaluate_policy(
 ) -> dict:
     started = perf_counter()
     print(f"evaluating {policy.policy_id}", file=sys.stderr, flush=True)
-    if policy.keyword_tokenizer:
-        _index_keywords(db, company_id, policy.keyword_tokenizer)
+    _index_keywords(db, company_id, policy)
     candidates: list[RankedRetrievalCase] = []
     finals: list[RankedRetrievalCase] = []
     answers: list[dict] = []
@@ -692,6 +662,7 @@ def _evaluate_policy(
             # The same code path as production, not the fixture's label.
             validity=resolve_validity_window(question, business_today()),
             keyword_tokenizer=policy.keyword_tokenizer,
+            identifier_route=policy.identifier_route,
         )
         if policy.rerank_enabled:
             ranked_all = rerank_evidences(

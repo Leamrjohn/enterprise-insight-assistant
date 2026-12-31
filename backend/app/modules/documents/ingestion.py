@@ -1,25 +1,32 @@
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
 from app.core.settings import Settings
 from app.core.text import strip_invisible_chars
 from app.modules.documents.chunk_repository import add_chunk
+from app.modules.documents.chunk_schemas import ChunkMeta
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
     get_document_by_sha256,
 )
+from app.modules.documents.search_tokens import index_tokenizer
 from app.modules.documents.storage import save_document_file
 from app.modules.knowledge.rag.embeddings_local import LocalEmbeddingProvider
+from app.utils.document_blocks import parse_markdown, parse_plain_text
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
+    chunk_blocks,
     chunk_text_for_strategy,
     chunk_text_with_passages,
     file_paragraph_groups,
@@ -32,6 +39,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+# shortcut: untuned, RAG R8 sets both.  128 tokens is all the embedding model
+# reads.  Once such chunks are stored, new values need a new strategy name.
+PASSAGE_V2_MAX_TOKENS = 128
+SECTION_MAX_CHARS = 600
+_BLOCK_STRATEGIES = (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
 
 
 def upload_document_service(
@@ -80,10 +93,10 @@ def upload_document_service(
         raise
 
 
-def _title_from_name(document: Documents) -> str:
+def title_from_name(name: str, file_type: str | None) -> str:
     """The document's name as a one-line title, without its file extension."""
-    name = " ".join(strip_invisible_chars(document.name).split())
-    extension = document.file_type or ""
+    name = " ".join(strip_invisible_chars(name).split())
+    extension = file_type or ""
     if extension and name.lower().endswith(extension.lower()):
         name = name[: -len(extension)].strip()
     return name
@@ -107,12 +120,47 @@ def passage_records(
     )
 
 
+def _block_chunks(
+    groups: Sequence[ChunkText],
+    *,
+    document_name: str,
+    file_type: str | None,
+    count: Callable[[str], int],
+) -> tuple[list[ChunkText], list[ChunkText]]:
+    """The passage_v2 children and section_v1 parents of the cleaned text."""
+    # As the parsers do, so that both count the same paragraphs.
+    texts = [g.content.replace("\r\n", "\n").replace("\r", "\n") for g in groups]
+    pages = [
+        group.page_number
+        for group, text in zip(groups, texts)
+        for _ in split_paragraphs(text)
+    ]
+    is_markdown = (file_type or "").lower() in (".md", ".markdown")
+    parse = parse_markdown if is_markdown else parse_plain_text
+    return chunk_blocks(
+        [
+            replace(block, page=pages[block.paragraph - 1])
+            for block in parse("\n\n".join(texts))
+        ],
+        document_name=document_name,
+        max_tokens=PASSAGE_V2_MAX_TOKENS,
+        count=count,
+        parent_chars=SECTION_MAX_CHARS,
+    )
+
+
 def build_chunks(
-    raw_groups: Sequence[ChunkText | str], *, document_name: str
+    raw_groups: Sequence[ChunkText | str],
+    *,
+    document_name: str,
+    file_type: str | None = None,
+    count: Callable[[str], int] | None = None,
 ) -> tuple[str, dict[str, list[ChunkText]]]:
     """Cleaned full text and every strategy's chunks for one document.
 
-    Shared with the retrieval evaluation so it measures the chunks production indexes.
+    Shared by ingestion, the backfill and the retrieval evaluation, so that all
+    of them index the same chunks.  ``count``, the embedding model's own token
+    count, adds passage_v2 and section_v1.
     """
     cleaned_groups: list[ChunkText] = []
     for index, record in enumerate(raw_groups):
@@ -139,7 +187,7 @@ def build_chunks(
         for _ in split_paragraphs(group.content)
     ]
     chunk_records = split_paragraph_groups(cleaned_groups)
-    return full_text, {
+    by_strategy = {
         PARAGRAPH_CHUNK_STRATEGY: chunk_records,
         PASSAGE_CHUNK_STRATEGY: passage_records(
             full_text,
@@ -152,6 +200,62 @@ def build_chunks(
             full_text, SLIDING_WINDOW_CHUNK_STRATEGY
         ),
     }
+    if count is not None:
+        children, parents = _block_chunks(
+            cleaned_groups,
+            document_name=document_name,
+            file_type=file_type,
+            count=count,
+        )
+        # Text made only of rules (---) has no blocks; see passage_records.
+        by_strategy[PASSAGE_V2_CHUNK_STRATEGY] = children or chunk_records
+        by_strategy[SECTION_CHUNK_STRATEGY] = parents
+    return full_text, by_strategy
+
+
+def chunk_rows(
+    by_strategy: Mapping[str, Sequence[ChunkText]],
+    *,
+    count: Callable[[str], int] | None = None,
+) -> list[dict[str, Any]]:
+    """The add_chunk arguments of every chunk, before embed_rows."""
+    return [
+        {
+            "chunk_strategy": strategy,
+            "chunk_index": index,
+            "content": record.content,
+            "token_count": (
+                count(record.content)
+                if count and strategy in _BLOCK_STRATEGIES
+                else len(record.content.split())
+            ),
+            "embedding": None,
+            "page_number": record.page_number,
+            "paragraph_start": record.paragraph_start,
+            "paragraph_end": record.paragraph_end,
+            "meta": (
+                ChunkMeta.model_validate(record)
+                if strategy in _BLOCK_STRATEGIES
+                else None
+            ),
+            "keyword_tokenizer": index_tokenizer(strategy),
+        }
+        for strategy, records in by_strategy.items()
+        for index, record in enumerate(records)
+    ]
+
+
+def embed_rows(
+    rows: Sequence[dict[str, Any]],
+    embed_batch: Callable[[list[str]], list[list[float]]],
+) -> None:
+    """Embed every row but the parents, which no search may find."""
+    searched = [row for row in rows if row["chunk_strategy"] != SECTION_CHUNK_STRATEGY]
+    embeddings = embed_batch([row["content"] for row in searched])
+    if len(embeddings) != len(searched):
+        raise RuntimeError("Embedding count does not match document chunk count")
+    for row, embedding in zip(searched, embeddings):
+        row["embedding"] = embedding
 
 
 def process_document_chunks(
@@ -182,20 +286,19 @@ def process_document_chunks(
             raw_groups = paragraph_groups(document.content)
         else:
             raise ValueError("Document has neither a file nor text content")
-        full_text, chunk_records_by_strategy = build_chunks(
-            raw_groups, document_name=_title_from_name(document)
+        count = (
+            LocalEmbeddingProvider().count_tokens
+            if settings.rag_index_passage_v2
+            else None
         )
-        indexed_chunks = [
-            (strategy, index, record)
-            for strategy, records in chunk_records_by_strategy.items()
-            for index, record in enumerate(records)
-        ]
-        chunk_texts = [record.content for _strategy, _index, record in indexed_chunks]
-
-        embeddings = LocalEmbeddingProvider().embed_batch(chunk_texts)
-
-        if len(embeddings) != len(chunk_texts):
-            raise RuntimeError("Embedding count does not match document chunk count")
+        full_text, chunk_records_by_strategy = build_chunks(
+            raw_groups,
+            document_name=title_from_name(document.name, document.file_type),
+            file_type=document.file_type,
+            count=count,
+        )
+        rows = chunk_rows(chunk_records_by_strategy, count=count)
+        embed_rows(rows, LocalEmbeddingProvider().embed_batch)
         if not _still_this_version(db, document_id, claimed_version):
             db.rollback()
             logger.info(
@@ -205,21 +308,9 @@ def process_document_chunks(
         db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).delete(
             synchronize_session=False
         )
-        for (strategy, index, chunk_record), embedding in zip(
-            indexed_chunks, embeddings
-        ):
+        for row in rows:
             add_chunk(
-                db=db,
-                document_id=document_id,
-                company_id=document.company_id,
-                chunk_strategy=strategy,
-                chunk_index=index,
-                content=chunk_record.content,
-                token_count=len(chunk_record.content.split()),
-                embedding=embedding,
-                page_number=chunk_record.page_number,
-                paragraph_start=chunk_record.paragraph_start,
-                paragraph_end=chunk_record.paragraph_end,
+                db=db, document_id=document_id, company_id=document.company_id, **row
             )
         document.status = "completed"
         document.content = full_text
