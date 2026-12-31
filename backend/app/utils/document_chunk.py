@@ -1,13 +1,16 @@
 import re
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import count as counter
-from itertools import takewhile
+from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.core.exceptions import DocumentTooLargeError
+from app.utils.html_blocks import HTML_EXTENSIONS, extract_html_text
 from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
 
 if TYPE_CHECKING:
@@ -214,14 +217,7 @@ def chunk_text_with_sliding_window(
             )
 
     def paragraph_number(position: int) -> int:
-        return max(
-            (
-                index
-                for index, start in enumerate(paragraph_starts, start=1)
-                if start <= position
-            ),
-            default=1,
-        )
+        return max(bisect_right(paragraph_starts, position), 1)
 
     chunks: list[ChunkText] = []
     start = 0
@@ -259,10 +255,26 @@ MAX_PASSAGE_COLUMN_CHARS = 24
 MAX_PASSAGE_ROW_KEY_CHARS = 40
 # The word limit of paragraph_groups: a longer paragraph is a group of its own.
 MAX_PARAGRAPH_WORDS = 512
+# Passages repeat titles and table headers; see passage_char_limit.
+MIN_PASSAGE_CHAR_LIMIT = 10_000_000
+MAX_PASSAGE_CHAR_LIMIT = 50_000_000
+MAX_PASSAGE_CHAR_RATIO = 8
+# Each passage also costs a row and an embedding, however short it is.  A 20 MB file
+# gives about 65,000 of them as prose and 340,000 as a list of one-line sections.
+MAX_PASSAGES = 400_000
 _CELL_BORDER = re.compile(r"(?<!\\)\|")
-_IDENTIFIER = re.compile(r"[A-Z]{2,}-\d[\dA-Z-]*")
+# The lookbehind changes no match; it keeps a long run of capitals from being rescanned.
+_IDENTIFIER = re.compile(r"(?<![A-Z])[A-Z]{2,}-\d[\dA-Z-]*")
 _SENTENCE_END = re.compile(r"(?<=[。！？；;])")
 _PADDED_MONTH = re.compile(r"(\d{4}年)0(\d月)")
+
+
+def passage_char_limit(content_length: int) -> int:
+    """The most characters all passages of a text this long may hold together."""
+    return min(
+        max(MIN_PASSAGE_CHAR_LIMIT, MAX_PASSAGE_CHAR_RATIO * content_length),
+        MAX_PASSAGE_CHAR_LIMIT,
+    )
 
 
 def _title_sections(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
@@ -301,18 +313,18 @@ def _section_context(
     )
 
 
-def _split_line(line: str, max_chars: int) -> list[str]:
+def _split_line(line: str, max_chars: int) -> Iterator[str]:
     """Keep a line whole when it fits; otherwise cut at sentence ends, then by length."""
     if len(line) <= max_chars:
-        return [line]
-    pieces: list[str] = []
+        yield line
+        return
     for sentence in _SENTENCE_END.split(line):
-        while len(sentence) > max_chars:
-            pieces.append(sentence[:max_chars])
-            sentence = sentence[max_chars:]
-        if sentence.strip():
-            pieces.append(sentence)
-    return pieces
+        start = 0
+        while len(sentence) - start > max_chars:
+            yield sentence[start : start + max_chars]
+            start += max_chars
+        if sentence[start:].strip():
+            yield sentence[start:]
 
 
 def _table_cells(line: str) -> list[str]:
@@ -348,7 +360,10 @@ def _column_names(
     header_line: str, max_chars: int = MAX_PASSAGE_COLUMN_CHARS
 ) -> list[str]:
     """Shorten long column names while keeping both ends; number any that collide."""
-    raw_names = _table_cells(header_line)
+    return _shorten_column_names(_table_cells(header_line), max_chars)
+
+
+def _shorten_column_names(raw_names: Sequence[str], max_chars: int) -> list[str]:
     short_names = [_shorten_column_name(name, max_chars) for name in raw_names]
     counts = Counter(name for name in short_names if name)
     return [
@@ -359,7 +374,7 @@ def _column_names(
     ]
 
 
-def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
+def _labelled_rows(lines: list[str], max_chars: int) -> Iterator[str]:
     """Each table row as "column：value" pairs that make sense without the header.
 
     A row that needs several units repeats its first pair in each, so a value is
@@ -370,10 +385,11 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
     # title rather than column names, so it is also kept as text.
     has_separator = not lines[1].strip("|:- \t")
     rows = lines[2:] if has_separator else lines[1:]
-    units = [] if has_separator else _split_line(lines[0], max_chars)
+    if not has_separator:
+        yield from _split_line(lines[0], max_chars)
     for row in rows:
         if not row.startswith("|"):
-            units.extend(_split_line(row, max_chars))
+            yield from _split_line(row, max_chars)
             continue
         key = unit = ""
         for index, cell in enumerate(_table_cells(row)):
@@ -390,11 +406,10 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
                 elif len(unit) + 1 + len(pair) <= max_chars:
                     unit = f"{unit}；{pair}"
                 else:
-                    units.append(unit)
+                    yield unit
                     unit = f"{key}；{pair}"
         if unit:
-            units.append(unit)
-    return units
+            yield unit
 
 
 def _is_table_separator(line: str) -> bool:
@@ -415,8 +430,12 @@ def _named_width(cells: list[str]) -> int:
     return max((i for i, cell in enumerate(cells, start=1) if cell), default=0)
 
 
-def _is_next_header(lines: list[str], start: int, index: int) -> bool:
-    """Whether a row of the table at ``start`` is the header of another table.
+def _is_next_header(
+    lines: list[str], index: int, header: frozenset[str], width: int, has_amount: bool
+) -> bool:
+    """Whether a row is the header of another table than the one it follows.
+
+    ``header``, ``width`` and ``has_amount`` describe that table's own header.
 
     A separator may also just divide rows, e.g. above a total: the row before it
     then holds amounts, or numbers written like those right above it (CUST-0044
@@ -441,11 +460,10 @@ def _is_next_header(lines: list[str], start: int, index: int) -> bool:
     # Between two separators: a new table only if it plainly has other columns.
     # shortcut: a same-width table sharing no column name reads as rows, e.g. a row
     # of units; revisit if real documents put such tables after a separator.
-    header = _table_cells(lines[start])
     separator_width = len(_table_cells(lines[index + 1]))
     return (
-        _named_width(cells) == separator_width != _named_width(header)
-        or _holds_amount(header)
+        _named_width(cells) == separator_width != width
+        or has_amount
         or any(cell and cell in header for cell in cells)
     )
 
@@ -465,10 +483,14 @@ def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
                 parts.append(prose)
                 prose = []
             end = index + 2
+            header = _table_cells(lines[index])
+            # Read once: a long header above many separators is slow to read again.
+            names = frozenset(header)
+            width, has_amount = _named_width(header), _holds_amount(header)
             while (
                 end < len(lines)
                 and lines[end].startswith("|")
-                and not _is_next_header(lines, index, end)
+                and not _is_next_header(lines, end, names, width, has_amount)
             ):
                 end += 1
             parts.append(lines[index:end])
@@ -483,20 +505,23 @@ def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
 
 def _body_units(
     lines: list[str], max_chars: int, *, overlong: bool = False
-) -> tuple[list[str], str]:
-    """The units to pack, and the header a table's pieces must each repeat."""
+) -> tuple[Iterable[str], str]:
+    """The units to pack, and the header a table's pieces must each repeat.
+
+    The units are made as they are packed, so a refused text never holds them all.
+    """
     if overlong and len(lines) == 2:
         # A header with no rows under it, or two title rows: keep them as text.
-        return [piece for line in lines for piece in _split_line(line, max_chars)], ""
+        return (piece for line in lines for piece in _split_line(line, max_chars)), ""
     is_table = len(lines) >= 2 and all(line.startswith("|") for line in lines[:2])
     header = "\n".join(lines[:2]) if is_table else ""
     rows = lines[2:] if is_table else lines
     limit = max_chars - len(header) - 1 if header else max_chars
     if header and overlong and any(len(row) > limit for row in rows):
         return _labelled_rows(lines, max_chars), ""
-    return [
+    return (
         piece for line in rows for piece in _split_line(line, max(limit, 1))
-    ], header
+    ), header
 
 
 def _section_passages(
@@ -504,15 +529,18 @@ def _section_passages(
     max_chars: int,
     default_title: str,
     pages: Sequence[int | None],
-) -> list[ChunkText]:
+    chunks: list[ChunkText],
+    chars_left: int,
+) -> int:
+    """Add the passages of one section; returns how many characters are left."""
     title, identifiers = _section_context(section, default_title)
-    chunks: list[ChunkText] = []
     heading = ""
     table_header = ""
     buffer: list[str] = []
     start = end = 0
 
     def flush() -> None:
+        nonlocal chars_left
         if not buffer:
             return
         # Under the title with no section yet, the heading is the title itself.
@@ -521,11 +549,11 @@ def _section_passages(
         # People ask about 2025年7月 or 2025年07月, so the label says both.
         label = _PADDED_MONTH.sub(r"\1\2（\g<0>）", label)
         body = "\n".join(([table_header] if table_header else []) + buffer)
-        chunks.append(
-            ChunkText(
-                f"{label}\n{body}" if label else body, start, end, pages[start - 1]
-            )
-        )
+        text = f"{label}\n{body}" if label else body
+        chars_left -= len(text)
+        if chars_left < 0 or len(chunks) >= MAX_PASSAGES:
+            raise DocumentTooLargeError("Document is too large once cut into passages")
+        chunks.append(ChunkText(text, start, end, pages[start - 1]))
         buffer.clear()
 
     for number, paragraph in section:
@@ -559,7 +587,7 @@ def _section_passages(
                 buffer.append(unit)
                 end = number
     flush()
-    return chunks
+    return chars_left
 
 
 def chunk_text_with_passages(
@@ -575,7 +603,9 @@ def chunk_text_with_passages(
     enough for the embedding model to read all of it.  Cutting a document apart
     loses what its opening said, so every passage repeats the title, the section
     heading and the document's identifiers.  A document with no title of its own
-    uses ``document_name``.  ``pages`` is the page number of each paragraph.
+    uses ``document_name``.  ``pages`` is the page number of each paragraph.  Raises
+    DocumentTooLargeError past MAX_PASSAGES passages, or past passage_char_limit
+    characters in all of them.
     """
     if max_chars <= 0:
         raise ValueError("passage bound is invalid")
@@ -588,19 +618,24 @@ def chunk_text_with_passages(
     if any(paragraph.startswith("# ") for paragraph in paragraphs):
         document_name = ""
     resolved_pages = pages if pages is not None else [None] * len(paragraphs)
-    return [
-        chunk
-        for section in _title_sections(paragraphs)
-        for chunk in _section_passages(
-            section, max_chars, document_name, resolved_pages
+    chunks: list[ChunkText] = []
+    chars_left = passage_char_limit(len(content))
+    for section in _title_sections(paragraphs):
+        chars_left = _section_passages(
+            section, max_chars, document_name, resolved_pages, chunks, chars_left
         )
-    ]
+    return chunks
 
 
 MIN_BLOCK_CHUNK_TOKENS = 48
+# Text with more characters than this for each token allowed is taken as too long
+# without running the tokenizer, which is slow on it.
+MAX_TOKEN_CHARS = 16
 # A line above a table (its name or unit), or above a list ("要求如下："), that
 # every piece of that table or list repeats.
 MAX_CONTEXT_CHARS = 40
+# Every chunk stores the headings above it, so an endless one is cut there.
+MAX_PATH_HEADING_CHARS = 200
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？；;\n])")
 _LINE_BOUNDARY = re.compile(r"(?<=\n)")
 LIST_ITEM = re.compile(
@@ -723,15 +758,12 @@ class _Section:
     label: str = ""
 
 
-def _is_shown(heading: str, sections: Sequence[_Section], index: int) -> bool:
-    """Whether a label of this section, or of one under it, has the whole heading."""
-    path = sections[index].headings
-    return any(
-        section.blocks and _double_months(heading) in section.label
-        for section in takewhile(
-            lambda section: section.headings[: len(path)] == path,
-            (sections[i] for i in range(index, len(sections))),
-        )
+def _is_shown(heading: str, section: _Section) -> bool:
+    """Whether the label of this section, if it has one, has the whole heading."""
+    return (
+        bool(section.blocks)
+        and len(heading) <= len(section.label)
+        and _double_months(heading) in section.label
     )
 
 
@@ -785,12 +817,21 @@ def _block_sections(
 
         for section in sections:
             section.label = make_label(section)
-        for index in range(len(sections) - 1, -1, -1):
-            section = sections[index]
-            if section.heading and not _is_shown(section.heading.text, sections, index):
+        # From the end: whether each open heading is shown in full from here on.
+        shown: dict[tuple[str, ...], bool] = {}
+        for section in reversed(sections):
+            path = section.headings
+            if section.heading and not (
+                shown.get(path) or _is_shown(section.heading.text, section)
+            ):
                 section.blocks.insert(
                     0, replace(section.heading, kind="paragraph", level=0)
                 )
+            shown = {
+                path[:depth]: shown.get(path[:depth], False)
+                or _is_shown(path[depth - 1] if depth else title, section)
+                for depth in range(len(path) + 1)
+            }
         result.extend(section for section in sections if section.blocks)
     return result
 
@@ -837,13 +878,32 @@ def _repeated_line(above: "Block", kind: str) -> str:
 
 
 def _list_items(text: str) -> list[str]:
-    items: list[str] = []
+    items: list[list[str]] = []
     for line in text.split("\n"):
         if items and not LIST_ITEM.match(line):
-            items[-1] += f"\n{line}"
+            items[-1].append(line)
         else:
-            items.append(line)
-    return items
+            items.append([line])
+    return ["\n".join(lines) for lines in items]
+
+
+def _repeated_header(
+    lines: Sequence[str], rows: Sequence[Sequence[str]], row: int, room: int
+) -> tuple[str, float]:
+    """The header of a further part of a table, and how many columns it names.
+
+    Short next to the rows under it, or a few long names above many short rows
+    would make the parts of a table far larger than the table.
+    """
+    limit = max(room // 2, 4 * len(lines[row + 1]))
+    if len(lines[0]) + len(lines[1]) < limit:
+        return _join(*lines[:2]), inf
+    names = rows[0][: max(len(rows[row]), 1)]
+    # Beside its name, a column takes three characters of the first line and four
+    # of the rule.
+    size = max(limit // len(names) - 7, 1)
+    short = _table_lines([_shorten_column_names(names, size)])
+    return _join(*short), len(names)
 
 
 def _parent_groups(
@@ -852,6 +912,7 @@ def _parent_groups(
     """Pack the blocks of one section into parents, cutting only overlong blocks.
 
     One table row with its column names is never cut, even when it is too long.
+    Column names much longer than the rows are whole in the first part only.
     """
     groups: list[list[_Part]] = []
     size = 0
@@ -887,17 +948,20 @@ def _parent_groups(
             part = replace(part, table=next(table_numbers))
             lines = _table_lines(block.rows)
             first = last = min(1, len(block.rows) - 1)
-            length = header_length = len(lines[0]) + len(lines[1]) + 1
+            header = _join(*lines[:2])
+            named: float = inf
+            length = len(header)
             for row in range(1, len(block.rows)):
                 length += len(lines[row + 1]) + 1
-                if length > room and row > first:
-                    text = _join(*lines[:2], *lines[first + 1 : row + 1])
+                if row > first and (length > room or len(block.rows[row]) > named):
+                    text = _join(header, *lines[first + 1 : row + 1])
                     add(replace(part, text=text, first_row=first, last_row=last))
                     first = row
-                    length = header_length + len(lines[row + 1]) + 1
+                    header, named = _repeated_header(lines, block.rows, row, room)
+                    length = len(header) + len(lines[row + 1]) + 1
                 last = row
             # Without data rows (first is 0) only the names and the rule are left.
-            text = _join(*lines[:2], *lines[max(first, 1) + 1 :])
+            text = _join(header, *lines[max(first, 1) + 1 :])
             add(replace(part, text=text, first_row=first, last_row=last))
             continue
 
@@ -998,6 +1062,7 @@ def _table_units(
     the first pair, the length of the column names.
     """
     limit, count, fits = packer.limit, packer.count, packer.fits
+    too_long = limit * MAX_TOKEN_CHARS + 1
     rows = part.block.rows
     names_line, rule = _table_lines(rows[:1])
     header = _join(names_line, rule)
@@ -1010,7 +1075,9 @@ def _table_units(
             yield label, piece, 0
         return
 
-    names = [f"{name}：" if name else "" for name in rows[0]]
+    # Only as much of a name as shows that it fits nowhere: rows repeat it.
+    names = [f"{name[:too_long]}：" if name else "" for name in rows[0]]
+    head_fits = fits(head)
     short_names: list[str] = []
 
     def shorten_names() -> list[str]:
@@ -1030,7 +1097,7 @@ def _table_units(
 
     for row in range(part.first_row, part.last_row + 1):
         line = _table_row(rows[row])
-        if fits(head, line):
+        if head_fits and fits(head, line):
             yield head, line, row
             continue
         opening = unit = ""
@@ -1042,14 +1109,15 @@ def _table_units(
                 continue
             if unit:
                 yield opening, unit, row
-            key = f"{name_of(0)}{cells[0]}；" if column else ""
+            first_cell = cells[0][:too_long]
+            key = f"{name_of(0)}{first_cell}；" if column else ""
             lead = ""
             for step in range(5):
                 opening = (_join(label, part.context), label, title_label)[min(step, 2)]
                 if step == 3 and key:
                     name = _shorten_column_name(rows[0][0], limit // 8)
                     key = _clip(
-                        f"{name}：{cells[0]}" if name else cells[0],
+                        f"{name}：{first_cell}" if name else first_cell,
                         lambda text: count(text) <= limit // 4,
                     )
                     key = f"{key}；"
@@ -1082,7 +1150,11 @@ def _child_chunks(
     overlap: int,
 ) -> list[ChunkText]:
     label = section.label
-    path = tuple(part for part in (section.title, *section.headings) if part)
+    path = tuple(
+        part[:MAX_PATH_HEADING_CHARS]
+        for part in (section.title, *section.headings)
+        if part
+    )
     packer = _Packer(max_tokens, count, path)
     for part in parts:
         above = part.context_block
@@ -1139,6 +1211,10 @@ def _parent_chunk(
     )
 
 
+def _quick_count(count: Callable[[str], int], max_chars: int) -> Callable[[str], int]:
+    return lambda text: len(text) if len(text) > max_chars else count(text)
+
+
 def chunk_blocks(
     blocks: "Sequence[Block]",
     *,
@@ -1158,11 +1234,17 @@ def chunk_blocks(
     """
     if min(max_tokens, parent_chars) < MIN_BLOCK_CHUNK_TOKENS or overlap_sentences < 0:
         raise ValueError("block chunk bounds are invalid")
+    count = _quick_count(count, max_tokens * MAX_TOKEN_CHARS)
+
+    # What is longer never fits in a label, so its end is not worth reading.
+    longest = max(max_tokens * MAX_TOKEN_CHARS, parent_chars) + 1
 
     def label_for(section: _Section, limit: int, count: Callable[[str], int]) -> str:
-        return _block_label(
-            section.title, section.identifiers, section.headings, limit // 3, count
+        title, identifiers, *headings = (
+            text[:longest]
+            for text in (section.title, section.identifiers, *section.headings)
         )
+        return _block_label(title, identifiers, headings, limit // 3, count)
 
     children: list[ChunkText] = []
     parents: list[ChunkText] = []
@@ -1170,7 +1252,9 @@ def chunk_blocks(
     for section in _block_sections(
         blocks, document_name, lambda section: label_for(section, max_tokens, count)
     ):
-        title_label = _block_label(section.title, "", (), max_tokens // 3, count)
+        title_label = _block_label(
+            section.title[:longest], "", (), max_tokens // 3, count
+        )
         parent_label = label_for(section, parent_chars, len)
         room = parent_chars - len(parent_label) - 1
         groups = _parent_groups(section.blocks, room, table_numbers)
@@ -1258,12 +1342,18 @@ def page_paragraph_groups(
     return groups
 
 
-def file_paragraph_groups(file_path: Path, *, max_tokens: int = 512) -> list[ChunkText]:
-    """读取文件并按段落分组，保留超长段落原文。"""
+def file_paragraph_groups(
+    file_path: Path, *, max_tokens: int = 512, pdf_pages: list[str] | None = None
+) -> list[ChunkText]:
+    """读取文件并按段落分组，保留超长段落原文；PDF 已读出各页文字时用 pdf_pages 传入。"""
     if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
+        if pdf_pages is None:
+            pdf_pages = extract_pdf_pages(file_path)
         return page_paragraph_groups(
-            enumerate(extract_pdf_pages(file_path), start=1), max_tokens=max_tokens
+            enumerate(pdf_pages, start=1), max_tokens=max_tokens
         )
+    if file_path.suffix.lower() in HTML_EXTENSIONS:
+        return paragraph_groups(extract_html_text(file_path), max_tokens=max_tokens)
     return paragraph_groups(read_utf8_text_file(file_path), max_tokens=max_tokens)
 
 

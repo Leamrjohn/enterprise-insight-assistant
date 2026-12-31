@@ -13,11 +13,13 @@ from app.core.settings import get_settings
 from app.modules.documents import ingestion
 from app.modules.documents.ingestion import (
     build_chunks,
+    check_passages,
     process_document_chunks,
     read_document_file,
+    read_document_groups,
 )
 from app.modules.documents.schemas import DocumentOut
-from app.utils import pdf_blocks, pdf_layout
+from app.utils import document_chunk, pdf_blocks, pdf_layout
 from app.utils.document_blocks import Block, render_blocks
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
@@ -128,7 +130,7 @@ def test_every_labelled_table_cell_is_right_and_on_its_page(parsed) -> None:
 def test_table_over_three_pages_keeps_column_names_and_pages_in_every_chunk(
     parsed,
 ) -> None:
-    source = read_document_file(_sample("P2"), as_blocks=True)
+    source = read_document_file(_sample("P2"), document_name="", as_blocks=True)
     content, by_strategy = build_chunks(
         source.groups,
         document_name="台账",
@@ -431,13 +433,13 @@ def test_text_beside_the_cells_of_a_half_ruled_table_is_kept(tmp_path) -> None:
 def test_a_pdf_the_parser_fails_on_is_read_as_before(monkeypatch, tmp_path) -> None:
     path = tmp_path / "plain.pdf"
     _write_pages(path, ["Travel allowance", None, "Tier three 304"])
-    before = read_document_file(path, as_blocks=False)
+    before = read_document_file(path, document_name="", as_blocks=False)
 
     def fail(*_args, **_kwargs):
         raise PdfTextError("pdf_timeout")
 
     monkeypatch.setattr(ingestion, "parse_pdf", fail)
-    after = read_document_file(path, as_blocks=True)
+    after = read_document_file(path, document_name="", as_blocks=True)
 
     assert after.groups == before.groups
     assert after.blocks is None
@@ -461,7 +463,7 @@ def test_without_pdfplumber_a_pdf_is_still_read(monkeypatch, tmp_path) -> None:
     )
     monkeypatch.setattr(pdf_blocks, "_LAYOUT_SCRIPT", script)
 
-    source_text = read_document_file(path, as_blocks=True)
+    source_text = read_document_file(path, document_name="", as_blocks=True)
 
     assert [group.content for group in source_text.groups] == ["Quarterly revenue"]
     assert source_text.parse_report
@@ -509,7 +511,7 @@ def test_an_encrypted_pdf_is_refused_with_the_same_code(tmp_path, password) -> N
     with pytest.raises(PdfTextError):
         parse_pdf(path)
     with pytest.raises(PdfTextError, match="pdf_encrypted"):
-        read_document_file(path, as_blocks=True)
+        read_document_file(path, document_name="", as_blocks=True)
 
 
 def test_too_many_pages_are_refused_with_the_same_code(tmp_path) -> None:
@@ -520,7 +522,10 @@ def test_too_many_pages_are_refused_with_the_same_code(tmp_path) -> None:
     with path.open("wb") as target:
         writer.write(target)
 
-    for read in (parse_pdf, lambda p: read_document_file(p, as_blocks=True)):
+    for read in (
+        parse_pdf,
+        lambda p: read_document_file(p, document_name="", as_blocks=True),
+    ):
         with pytest.raises(PdfTextError, match="pdf_page_budget_exceeded"):
             read(path)
 
@@ -532,9 +537,9 @@ def test_a_file_without_text_or_structure_is_refused(tmp_path) -> None:
     broken.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
 
     with pytest.raises(PdfTextError, match="pdf_no_text"):
-        read_document_file(blank, as_blocks=True)
+        read_document_file(blank, document_name="", as_blocks=True)
     with pytest.raises(PdfTextError, match="pdf_structure_invalid"):
-        read_document_file(broken, as_blocks=True)
+        read_document_file(broken, document_name="", as_blocks=True)
 
 
 def test_a_parser_that_hangs_is_killed(monkeypatch, tmp_path) -> None:
@@ -629,3 +634,30 @@ def test_ingestion_changes_the_stored_text_only_with_the_switch(
     db_session.flush()
     process_document_chunks(db=db_session, document=document, settings=get_settings())
     assert document.parse_report is None
+
+
+def test_a_pdf_import_accepts_is_indexed_even_when_its_tables_exceed_the_limit(
+    db_session, test_user, monkeypatch
+) -> None:
+    """A refusal here would come after the new version replaced the old one."""
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _FakeEmbedder)
+    # The passages repeat column names: about 15,000 characters, 4,500 without them.
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGE_CHAR_LIMIT", 8000)
+    document = _create_pending_document(db_session, test_user, "pdf-over-limit")
+    document.name, document.file_type = "台账.pdf", ".pdf"
+    document.file_path = str(_sample("P2"))
+    db_session.flush()
+    settings = get_settings().model_copy(update={"rag_index_passage_v2": True})
+    checked = read_document_groups(document, settings)
+    check_passages(checked, document_name="台账")
+
+    process_document_chunks(db=db_session, document=document, settings=settings)
+
+    assert document.status == "completed"
+    assert document.content == "\n\n".join(group.content for group in checked)
+    report = DocumentOut.model_validate(document).parse_report
+    assert report is not None
+    assert (report.parser, report.warnings) == (
+        "pypdf_fallback",
+        ["document_too_large"],
+    )

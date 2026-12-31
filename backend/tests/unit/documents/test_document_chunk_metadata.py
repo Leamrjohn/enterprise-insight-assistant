@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
+from app.core.exceptions import DocumentTooLargeError
 from app.core.text import strip_invisible_chars
 from app.utils import pdf_text
 from app.utils.document_chunk import (
@@ -16,6 +17,7 @@ from app.utils.document_chunk import (
     chunk_text_with_metadata,
     chunk_text_with_passages,
     paragraph_groups,
+    passage_char_limit,
     split_paragraph_groups,
     split_paragraphs,
 )
@@ -890,3 +892,66 @@ def test_rows_divided_by_separators_stay_in_their_table() -> None:
         lines += [_row(row), separator]
 
     _assert_rows_use_columns("\n".join(lines), columns, rows)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60),
+        "\n\n".join(
+            f"# 第{part}篇\n\n|{'长' * 40_000}|\n|---|\n|{'字' * 50}|"
+            for part in range(6)
+        ),
+        "# AB-" + "1" * 200_000 + "\n\n" + "\n\n".join(["正文" * 80] * 60),
+    ],
+    ids=["one_table", "many_sections", "label"],
+)
+def test_passages_that_repeat_too_much_are_refused(content: str) -> None:
+    with pytest.raises(DocumentTooLargeError):
+        chunk_text_with_passages(content)
+
+
+def test_long_text_that_repeats_little_keeps_every_character() -> None:
+    row = "字" * 1_000_000
+    pieces = chunk_text_with_passages(row)
+    assert "".join(piece.content for piece in pieces) == row
+
+    table = f"|{'长' * 160}|\n|---|\n|{'字' * 20_000}|"
+    body = "".join(piece.content[-1] for piece in chunk_text_with_passages(table))
+    assert body == f"|{'字' * 20_000}|"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "A" * 400_000,
+        f"|{'长' * 250_000}|b|\n|---|---|\n" + "|---|---|\n| 甲 | 乙 |\n" * 12_000,
+        "|" + "列|" * 100_000 + "\n|---|---|\n" + "|---|---|\n| 甲 |\n" * 12_000,
+    ],
+    ids=["capitals", "long_name", "many_columns"],
+)
+def test_long_text_is_cut_in_linear_time(content: str) -> None:
+    started = time.monotonic()
+    assert chunk_text_with_passages(content)
+    assert time.monotonic() - started < 20
+
+
+def test_passages_are_limited_in_number_across_sections(monkeypatch) -> None:
+    content = "\n\n".join(f"# {part}\n\n甲" for part in range(50))
+    monkeypatch.setattr("app.utils.document_chunk.MAX_PASSAGES", 50)
+    assert len(chunk_text_with_passages(content)) == 50
+    with pytest.raises(DocumentTooLargeError):
+        chunk_text_with_passages(content + "\n\n# 末\n\n乙")
+
+
+def test_long_list_of_short_sections_is_still_accepted() -> None:
+    content = "## 编号\n\n说明一二三四五六七八\n\n" * 340_000
+    assert len(chunk_text_with_passages(content)) == 340_000
+
+
+def test_passage_limit_grows_with_the_text_up_to_a_ceiling() -> None:
+    assert [passage_char_limit(size) for size in (0, 2_000_000, 20_000_000)] == [
+        10_000_000,
+        16_000_000,
+        50_000_000,
+    ]

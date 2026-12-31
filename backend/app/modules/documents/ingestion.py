@@ -7,7 +7,11 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
+from app.core.exceptions import (
+    DocumentTooLargeError,
+    DuplicateDocumentError,
+    EmptyDocumentError,
+)
 from app.core.settings import Settings
 from app.core.text import strip_invisible_chars
 from app.modules.documents.chunk_repository import add_chunk
@@ -44,6 +48,7 @@ from app.utils.document_chunk import (
     split_paragraph_groups,
     split_paragraphs,
 )
+from app.utils.html_blocks import HTML_EXTENSIONS
 from app.utils.pdf_blocks import parse_pdf
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
 from sqlalchemy import select
@@ -147,11 +152,14 @@ def _single_page(block: Block) -> int | None:
     return block.page if len({block.page, *block.row_pages}) == 1 else None
 
 
-def read_document_file(file_path: Path, *, as_blocks: bool) -> DocumentText:
+def read_document_file(
+    file_path: Path, *, document_name: str, as_blocks: bool
+) -> DocumentText:
     """Read an imported file; ``as_blocks`` finds a PDF's headings and tables.
 
-    When that fails, the PDF is read page by page as without ``as_blocks``, and a
-    PDF nobody may read (encrypted, too many pages) is refused there.
+    When that fails, or gives more than may be indexed, the PDF is read page by page
+    as without ``as_blocks``.  That is the text an import was checked on, so what is
+    refused here (encrypted, too many pages) was refused there.
     """
     if file_path.suffix.lower() != ".pdf" or not is_pdf_file_header(file_path):
         return DocumentText(file_paragraph_groups(file_path))
@@ -159,20 +167,20 @@ def read_document_file(file_path: Path, *, as_blocks: bool) -> DocumentText:
     if as_blocks:
         try:
             blocks, report = parse_pdf(file_path)
-            return DocumentText(
-                page_paragraph_groups(
-                    (page, render_blocks(list(run)))
-                    for page, run in groupby(blocks, key=_single_page)
-                ),
-                blocks,
-                ParseReport.model_validate(report),
+            groups = page_paragraph_groups(
+                (page, render_blocks(list(run)))
+                for page, run in groupby(blocks, key=_single_page)
             )
+            check_passages(groups, document_name=document_name)
+            return DocumentText(groups, blocks, ParseReport.model_validate(report))
         except PdfTextError as exc:
-            logger.warning("PDF layout not read (%s); using plain text", exc.reason)
             warnings.append(exc.reason)
+        except DocumentTooLargeError:
+            warnings.append("document_too_large")
+        logger.warning("PDF layout not used (%s); using plain text", warnings[0])
     pages = extract_pdf_pages(file_path)
     return DocumentText(
-        page_paragraph_groups(enumerate(pages, start=1)),
+        file_paragraph_groups(file_path, pdf_pages=pages),
         parse_report=ParseReport(
             parser="pypdf_fallback" if as_blocks else "pypdf",
             parser_version=version("pypdf"),
@@ -192,7 +200,8 @@ def _parsed_blocks(groups: Sequence[ChunkText], file_type: str | None) -> list[B
         for group, text in zip(groups, texts)
         for _ in split_paragraphs(text)
     ]
-    is_markdown = (file_type or "").lower() in (".md", ".markdown")
+    # The stored text of a web page is Markdown too.
+    is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
     parse = parse_markdown if is_markdown else parse_plain_text
     return [
         replace(block, page=pages[block.paragraph - 1])
@@ -200,21 +209,10 @@ def _parsed_blocks(groups: Sequence[ChunkText], file_type: str | None) -> list[B
     ]
 
 
-def build_chunks(
+def _cleaned_text(
     raw_groups: Sequence[ChunkText | str],
-    *,
-    document_name: str,
-    file_type: str | None = None,
-    count: Callable[[str], int] | None = None,
-    blocks: Sequence[Block] | None = None,
-) -> tuple[str, dict[str, list[ChunkText]]]:
-    """Cleaned full text and every strategy's chunks for one document.
-
-    Shared by ingestion, the backfill and the retrieval evaluation, so that all
-    of them index the same chunks.  ``count``, the embedding model's own token
-    count, adds passage_v2 and section_v1.  ``blocks`` are those the groups were
-    rendered from, if the file was read as blocks.
-    """
+) -> tuple[list[ChunkText], str, list[int | None]]:
+    """The cleaned groups, their full text, and the page of each paragraph in it."""
     cleaned_groups: list[ChunkText] = []
     for index, record in enumerate(raw_groups):
         is_chunk = isinstance(record, ChunkText)
@@ -239,6 +237,40 @@ def build_chunks(
         for group in cleaned_groups
         for _ in split_paragraphs(group.content)
     ]
+    return cleaned_groups, full_text, pages
+
+
+def check_passages(raw_groups: Sequence[ChunkText], *, document_name: str) -> None:
+    """Raise what build_chunks would for a text it refuses, before data changes."""
+    _, full_text, pages = _cleaned_text(raw_groups)
+    chunk_text_with_passages(full_text, document_name=document_name, pages=pages)
+
+
+def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
+    """What indexing reads of a document: its file, or else its stored text."""
+    if document.file_path is not None:
+        return file_paragraph_groups(settings.storage_dir / document.file_path)
+    if document.content:
+        return paragraph_groups(document.content)
+    raise ValueError("Document has neither a file nor text content")
+
+
+def build_chunks(
+    raw_groups: Sequence[ChunkText | str],
+    *,
+    document_name: str,
+    file_type: str | None = None,
+    count: Callable[[str], int] | None = None,
+    blocks: Sequence[Block] | None = None,
+) -> tuple[str, dict[str, list[ChunkText]]]:
+    """Cleaned full text and every strategy's chunks for one document.
+
+    Shared by ingestion, the backfill and the retrieval evaluation, so that all
+    of them index the same chunks.  ``count``, the embedding model's own token
+    count, adds passage_v2 and section_v1.  ``blocks`` are those the groups were
+    rendered from, if the file was read as blocks.
+    """
+    cleaned_groups, full_text, pages = _cleaned_text(raw_groups)
     chunk_records = split_paragraph_groups(cleaned_groups)
     by_strategy = {
         PARAGRAPH_CHUNK_STRATEGY: chunk_records,
@@ -335,16 +367,16 @@ def process_document_chunks(
     # W0-12: an edit bumps updated_at; the result is written only if the row
     # is still the version this run read.
     try:
+        title = title_from_name(document.name, document.file_type)
         if document.file_path is not None:
-            absolute_path = settings.storage_dir / document.file_path
             # The same switch as passage_v2: a PDF's stored text changes only with it.
             source = read_document_file(
-                absolute_path, as_blocks=settings.rag_index_passage_v2
+                settings.storage_dir / document.file_path,
+                document_name=title,
+                as_blocks=settings.rag_index_passage_v2,
             )
-        elif document.content:
-            source = DocumentText(paragraph_groups(document.content))
         else:
-            raise ValueError("Document has neither a file nor text content")
+            source = DocumentText(read_document_groups(document, settings))
         count = (
             LocalEmbeddingProvider().count_tokens
             if settings.rag_index_passage_v2
@@ -352,7 +384,7 @@ def process_document_chunks(
         )
         full_text, chunk_records_by_strategy = build_chunks(
             source.groups,
-            document_name=title_from_name(document.name, document.file_type),
+            document_name=title,
             file_type=document.file_type,
             count=count,
             blocks=source.blocks,

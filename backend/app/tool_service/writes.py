@@ -25,8 +25,12 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import Settings, get_settings
-from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.documents.ingestion import (
+    check_passages,
+    read_document_groups,
+    title_from_name,
+)
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
@@ -85,8 +89,9 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import read_utf8_text_file
-from app.utils.pdf_text import PdfTextError, extract_pdf_text
+from app.utils.document_chunk import file_paragraph_groups
+from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextError
+from app.utils.pdf_text import PdfTextError, is_pdf_file_header
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -490,12 +495,14 @@ def _clear_pending_indexing(session: Session) -> None:
         session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
-_PDF_INVALID_REASONS = frozenset(
-    {"pdf_page_budget_exceeded", "pdf_text_budget_exceeded", "pdf_timeout"}
-)
+_INVALID_REASONS = HTML_LIMIT_REASONS | {
+    "pdf_page_budget_exceeded",
+    "pdf_text_budget_exceeded",
+    "pdf_timeout",
+}
 
 
-def _scan_imported_pdf(file_path: Path, settings: Settings) -> ScanResult:
+def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
     return ClamDScanner(
         host=settings.input_artifact_clamd_host,
         port=settings.input_artifact_clamd_port,
@@ -517,6 +524,10 @@ def _imported_document(
     path = (folder / file_name).resolve()
     if path.parent != folder or not path.is_file():
         raise service.WriteRejected("import_file_missing")
+    is_html = path.suffix.lower() in HTML_EXTENSIONS
+    # The same switch as passage_v2: without it a web page is an unsupported type.
+    if is_html and not settings.rag_index_passage_v2:
+        raise service.WriteRejected("import_file_invalid")
     try:
         with path.open("rb") as stream:
             stored = save_document_file(
@@ -532,8 +543,8 @@ def _imported_document(
         raise service.WriteRejected("import_file_invalid") from error
     copied_path = stored.absolute_path
     try:
-        if stored.extension == ".pdf":
-            scan = _scan_imported_pdf(copied_path, settings)
+        if is_html or stored.extension == ".pdf":
+            scan = _scan_imported_file(copied_path, settings)
             if scan.disposition != "clean":
                 code = (
                     "import_file_malware_detected"
@@ -542,21 +553,33 @@ def _imported_document(
                 )
                 raise service.WriteRejected(code)
             try:
-                content = extract_pdf_text(copied_path)
-            except PdfTextError as error:
+                if not is_html and not is_pdf_file_header(copied_path):
+                    raise PdfTextError("pdf_magic_invalid")
+                groups = file_paragraph_groups(copied_path)
+            except (HtmlTextError, PdfTextError) as error:
                 code = (
                     "import_file_invalid"
-                    if error.reason in _PDF_INVALID_REASONS
+                    if error.reason in _INVALID_REASONS
                     else "import_file_not_text"
                 )
                 raise service.WriteRejected(code) from error
         else:
             try:
-                content = read_utf8_text_file(copied_path)
+                groups = file_paragraph_groups(copied_path)
             except (UnicodeDecodeError, ValueError) as error:
                 raise service.WriteRejected("import_file_not_text") from error
-        if not strip_invisible_chars(content).strip():
-            raise service.WriteRejected("import_file_not_text")
+        # Indexing would refuse it too, but only after it replaced the old version.
+        try:
+            check_passages(
+                groups,
+                document_name=title_from_name(
+                    name or stored.original_name, stored.extension
+                ),
+            )
+        except EmptyDocumentError as error:
+            raise service.WriteRejected("import_file_not_text") from error
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("import_file_invalid") from error
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
             raise service.WriteRejected("document_duplicate")
         document = add_uploaded_document(
@@ -862,6 +885,16 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     document = _writable_document(db, operation)
     if document.status in {"pending", "processing"}:
         raise service.WriteRejected("document_busy")
+    if document.status == "completed":
+        # Indexed before passages had a limit: a refused run would leave it failed
+        # and out of every search, so it keeps the index it has.
+        try:
+            check_passages(
+                read_document_groups(document, get_settings()),
+                document_name=title_from_name(document.name, document.file_type),
+            )
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("document_too_large") from error
     document.status = "pending"
     db.flush()
     _index_after_commit(db, document)
