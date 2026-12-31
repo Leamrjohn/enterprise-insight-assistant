@@ -494,6 +494,22 @@ LONG_CELLS = "".join(
     + _text(320, 700 - 14 * row, f"b{row} ".ljust(42 - 6 * row, "0"))
     for row in range(4)
 )
+# Cells of one length end in line, as prose does.
+EQUAL_CELLS = "".join(
+    _text(50, 700 - 14 * row, f"a{row} ".ljust(24, "0"))
+    + _text(320, 700 - 14 * row, f"b{row} ".ljust(24, "0"))
+    for row in range(4)
+)
+PARTIES = "".join(
+    _text(50, 700 - 14 * row, f"a{row} {left}") + _text(320, 700 - 14 * row, right)
+    for row, (left, right) in enumerate(
+        [
+            ("Party A Xingchen Technology", "b0 Party B Shanghai Trading Co"),
+            ("Address 1 Jiangnan Avenue", "b1 Address 2 Century Avenue"),
+            ("Telephone 0571 1234 5678", "b2 Telephone 021 1234 5678"),
+        ]
+    )
+)
 TABLE_IN_A_COLUMN = (
     _columns((50, "a"), (320, "b"), top=700)
     + "50 600 100 20 re S\n150 600 100 20 re S\n"
@@ -502,22 +518,23 @@ TABLE_IN_A_COLUMN = (
 )
 
 
-@pytest.mark.parametrize("drawing", [THREE_COLUMNS, LONG_CELLS, TABLE_IN_A_COLUMN])
+def _document(tmp_path: Path, *drawings: str) -> Path:
+    writer = PdfWriter()
+    for number, drawing in enumerate(drawings):
+        _draw(tmp_path / f"{number}.pdf", drawing.encode())
+        writer.append(tmp_path / f"{number}.pdf")
+    writer.write(tmp_path / "all.pdf")
+    return tmp_path / "all.pdf"
+
+
+@pytest.mark.parametrize(
+    "drawing",
+    [THREE_COLUMNS, LONG_CELLS, EQUAL_CELLS, PARTIES, TABLE_IN_A_COLUMN],
+)
 def test_only_a_page_with_unclear_columns_is_read_as_before(
     monkeypatch, tmp_path, drawing: str
 ) -> None:
-    parts = []
-    for name, content in (
-        ("clear", _text(50, 700, "Quarterly revenue")),
-        ("unclear", drawing),
-    ):
-        parts.append(tmp_path / f"{name}.pdf")
-        _draw(parts[-1], content.encode())
-    writer = PdfWriter()
-    for part in parts:
-        writer.append(part)
-    path = tmp_path / "both.pdf"
-    writer.write(path)
+    path = _document(tmp_path, _text(50, 700, "Quarterly revenue"), drawing)
 
     source = read_document_file(path, document_name="", as_blocks=True)
 
@@ -535,6 +552,66 @@ def test_only_a_page_with_unclear_columns_is_read_as_before(
     kept = render_blocks(parse_pdf(path)[0])
     words = set(re.findall(r"\b[abc]\d\b", drawing))
     assert words and words <= set(re.findall(r"\b[abc]\d\b", kept))
+
+
+@pytest.mark.parametrize("drawing", [EQUAL_CELLS, PARTIES])
+def test_cells_of_one_row_stay_together(tmp_path, drawing: str) -> None:
+    content = render_blocks(parse_pdf(_document(tmp_path, drawing))[0])
+
+    rows = drawing.count("BT") // 2
+    assert re.findall(r"\b[ab]\d\b", content) == [
+        f"{side}{row}" for row in range(rows) for side in "ab"
+    ]
+
+
+def _title(y: int, value: str, size: int = 14) -> str:
+    return _text(50, y, value).replace("/F1 10", f"/F1 {size}")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "title"),
+    [
+        (_title(740, "Rules"), _title(740, "Travel"), "Travel"),
+        (
+            _title(740, "Rules"),
+            _title(754, "Travel " + "m" * 40) + _title(738, "and hotels"),
+            "Travel " + "m" * 40 + " and hotels",
+        ),
+        (_text(50, 740, "1.1 Rules"), _text(50, 740, "1.2 Travel"), "1.2 Travel"),
+        # Read straight across, the layout does not see this one; pypdf does.
+        (
+            _title(740, "1.1 Rules"),
+            _text(50, 740, "1.2 Travel")
+            + _text(50, 100, "end")
+            + _text(320, 740, "beside"),
+            "1.2 Travel",
+        ),
+    ],
+)
+def test_a_heading_on_an_unclear_page_opens_its_section(
+    tmp_path, first: str, second: str, title: str
+) -> None:
+    body = "".join(_text(50, 600 - 40 * n, f"Sentence {n}.") for n in range(3))
+    path = _document(tmp_path, first + body, second + LONG_CELLS, body)
+
+    source = read_document_file(path, document_name="", as_blocks=True)
+    _, by_strategy = build_chunks(
+        source.groups,
+        document_name="",
+        file_type=".pdf",
+        count=len,
+        blocks=source.blocks,
+    )
+
+    assert source.parse_report and source.blocks
+    assert source.parse_report.warnings == ["pdf_columns_unclear:2"]
+    assert [b.paragraph for b in source.blocks] == [*range(1, len(source.blocks) + 1)]
+    paths = {
+        (chunk.page_number, chunk.heading_path)
+        for chunk in by_strategy[PASSAGE_V2_CHUNK_STRATEGY]
+    }
+    old = "1.1 Rules" if "1.1" in first else "Rules"
+    assert paths == {(1, (old,)), (2, (title,)), (3, (title,))}
 
 
 def test_rows_of_short_cells_stay_rows(tmp_path) -> None:

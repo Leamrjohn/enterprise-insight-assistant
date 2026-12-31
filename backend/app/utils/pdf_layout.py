@@ -13,6 +13,7 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable
 from itertools import pairwise
+from statistics import median
 from typing import Any
 
 MAX_PAGES = 500
@@ -27,7 +28,10 @@ _COLUMN_GAP = 1.5
 # Text set in two columns, all in font sizes.  Shorter pieces side by side are a table.
 # shortcut: columns less than one size apart, on the same baselines, still read as one
 # line; find the gutter from the whole page's empty strips if real documents have them.
+# shortcut: a table of equally long cells closer than _MAX_GUTTER reads as two columns;
+# compare where rows start on both sides if real documents have such tables.
 _GUTTER = 1.0
+_MAX_GUTTER = 4
 _PROSE_WIDTH = 10
 _RAGGED = 2
 _MIN_PAIRS = 3
@@ -108,8 +112,9 @@ def _read_lines(
         return across, False
     low = max(left["x1"] for left, _ in pairs)
     high = min(right["x0"] for _, right in pairs)
-    # Three columns, or a gutter that moves.
-    if high - low < _GUTTER / 2 * pairs[0][0]["size"]:
+    size = median(left["size"] for left, _ in pairs)
+    # Three columns, a gutter that moves, or cells of a table far apart.
+    if not _GUTTER / 2 * size <= high - low <= _MAX_GUTTER * size:
         return across, True
     middle, margin = (low + high) / 2, (high - low) / 4
 

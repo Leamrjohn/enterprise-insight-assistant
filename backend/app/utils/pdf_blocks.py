@@ -10,14 +10,13 @@ from statistics import median
 from typing import Any
 
 from app.core.text import strip_invisible_chars
-from app.utils.document_blocks import Block, BlockKind, _numbered_rank
-from app.utils.document_chunk import (
-    _DIGITS,
-    _YEAR,
-    LIST_ITEM,
-    _table_lines,
-    split_paragraphs,
+from app.utils.document_blocks import (
+    Block,
+    BlockKind,
+    _numbered_rank,
+    parse_plain_text,
 )
+from app.utils.document_chunk import _DIGITS, _YEAR, LIST_ITEM, _table_lines
 from app.utils.pdf_text import (
     PDF_EXTRACT_TIMEOUT_SECONDS,
     PdfTextError,
@@ -348,19 +347,59 @@ def _text_kind(text: str) -> BlockKind:
     return "list" if LIST_ITEM.match(text) else "paragraph"
 
 
+def _plain_blocks(
+    plain: str, known: dict[str, int], ranks: dict[int, int]
+) -> Iterator[Block]:
+    """A page as pypdf reads it, with headings on the levels of the other pages.
+
+    ``known`` has the level of each heading the layout shows on this page, by its
+    text without spaces; ``ranks`` that of each numbering, e.g. 第一章, seen so far.
+    """
+    lines = plain.split("\n")
+    run: list[str] = []
+
+    def flush() -> Iterator[Block]:
+        for block in parse_plain_text("\n".join(run)):
+            if block.kind == "heading":
+                rank = _numbered_rank(block.text)
+                if _DOT_LEADER.search(block.text):
+                    block = replace(block, kind="paragraph", level=0)
+                elif rank is not None:
+                    outer = [level for r, level in ranks.items() if r < rank]
+                    level = max(outer, default=block.level - 1) + 1
+                    block = replace(block, level=ranks.setdefault(rank, min(level, 6)))
+            yield block
+        run.clear()
+
+    index = 0
+    while index < len(lines):
+        # A long heading takes several lines.
+        for count in (3, 2, 1):
+            title = " ".join(lines[index : index + count])
+            level = known.get("".join(title.split()))
+            if level:
+                yield from flush()
+                yield Block("heading", _clean(title), 0, level=level)
+                break
+        else:
+            run.append(lines[index])
+        index += count
+    yield from flush()
+
+
 def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
     """Blocks in reading order, each a paragraph of its own in documents.content."""
-    paged = list(
-        _items(
-            [
-                replace(page, lines=[], tables=[]) if page.plain else page
-                for page in _without_running_lines(pages)
-            ]
-        )
-    )
+    paged = list(_items(_without_running_lines(pages)))
     headings = _Headings(
         [item for _, items in paged for item in items if isinstance(item, _Text)]
     )
+    ranks: dict[int, int] = {}
+    for _, items in paged:
+        for item in items:
+            if isinstance(item, _Text) and (level := headings.level(item)):
+                rank = _numbered_rank(item.text)
+                if rank is not None:
+                    ranks.setdefault(rank, level)
     blocks: list[Block] = []
     # The columns of the last table, while it is the last thing on its page.
     open_lefts: list[float] | None = None
@@ -370,8 +409,20 @@ def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
         blocks.append(Block(kind, text, len(blocks) + 1, page=page, **fields))
 
     for page, items in paged:
-        for text in split_paragraphs(pages[page - 1].plain):
-            add("paragraph", text, page)
+        if plain := pages[page - 1].plain:
+            known = {
+                "".join(item.text.split()): headings.level(item)
+                for item in items
+                if isinstance(item, _Text)
+            }
+            for block in _plain_blocks(plain, known, ranks):
+                # A blank line in code would shift the paragraphs after it.
+                text = re.sub(r"\n{2,}", "\n", block.text)
+                row_pages = (page,) * len(block.rows)
+                fields = {"level": block.level, "rows": block.rows}
+                add(block.kind, text, page, row_pages=row_pages, **fields)
+            open_lefts = None
+            continue
         for index, item in enumerate(items):
             if isinstance(item, _Text):
                 level = headings.level(item)
