@@ -7,8 +7,11 @@ library and pdfplumber.  It decides nothing about headings or paragraphs.
 from __future__ import annotations
 
 import json
+import logging
 import sys
+from bisect import bisect_right
 from collections import Counter
+from collections.abc import Callable
 from itertools import pairwise
 from typing import Any
 
@@ -62,8 +65,14 @@ def _line(line: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _table(table: Any, budget: _Budget) -> dict[str, Any] | None:
-    """The table's full grid; a merged cell repeats its text in all it covers."""
+def _table(
+    table: Any, budget: _Budget
+) -> tuple[dict[str, Any], Callable[[float, float], bool]] | None:
+    """The table's full grid, and whether a point is inside one of its cells.
+
+    A merged cell repeats its text in all it covers.  The outline of a table can
+    hold text that no cell does, e.g. beside rows with only their first cell ruled.
+    """
     texts = {
         cell: text or ""
         for row, row_texts in zip(table.rows, table.extract())
@@ -76,13 +85,17 @@ def _table(table: Any, budget: _Budget) -> dict[str, Any] | None:
     budget.spend(items=(len(xs) - 1) * (len(ys) - 1))
     column_of = {x: index for index, x in enumerate(xs)}
     row_of = {y: index for index, y in enumerate(ys)}
-    grid = [[""] * (len(xs) - 1) for _ in ys[1:]]
+    grid: list[list[str | None]] = [[None] * (len(xs) - 1) for _ in ys[1:]]
     for (x0, top, x1, bottom), text in texts.items():
         for row in range(row_of[top], row_of[bottom]):
             for column in range(column_of[x0], column_of[x1]):
                 budget.spend(chars=len(text))
                 grid[row][column] = text
-    rows = [row for row in grid if any(cell.strip() for cell in row)]
+    rows = [
+        row
+        for row in ([cell or "" for cell in cells] for cells in grid)
+        if any(cell.strip() for cell in row)
+    ]
     kept = [
         column
         for column, (left, right) in enumerate(pairwise(xs))
@@ -91,42 +104,43 @@ def _table(table: Any, budget: _Budget) -> dict[str, Any] | None:
     # One column is a box drawn around text, not a table.
     if not rows or len(kept) < 2:
         return None
+
+    def holds(x: float, y: float) -> bool:
+        if not (xs[0] <= x < xs[-1] and ys[0] <= y < ys[-1]):
+            return False
+        return grid[bisect_right(ys, y) - 1][bisect_right(xs, x) - 1] is not None
+
     return {
         "top": ys[0],
         "lefts": [xs[column] for column in kept],
         "rows": [[row[column] for column in kept] for row in rows],
-    }
-
-
-def _inside(char: dict[str, Any], box: tuple[float, float, float, float]) -> bool:
-    x = (char["x0"] + char["x1"]) / 2
-    y = (char["top"] + char["bottom"]) / 2
-    return box[0] <= x < box[2] and box[1] <= y < box[3]
+    }, holds
 
 
 def _page(page: Any, budget: _Budget) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
-    boxes: list[tuple[float, float, float, float]] = []
+    holders: list[Callable[[float, float], bool]] = []
+
+    def is_read(box: tuple[float, float, float, float]) -> bool:
+        x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        return any(holds(x, y) for holds in holders)
+
     found = page.find_tables() if page.chars else []
     # Largest first: a table inside a cell is part of that cell's text.
     for table in sorted(
         found,
         key=lambda t: (t.bbox[0] - t.bbox[2]) * (t.bbox[3] - t.bbox[1]),
     ):
-        x0, top, x1, bottom = table.bbox
-        if any(
-            box[0] <= (x0 + x1) / 2 < box[2] and box[1] <= (top + bottom) / 2 < box[3]
-            for box in boxes
-        ):
+        if is_read(table.bbox):
             continue
         parsed = _table(table, budget)
         if parsed:
-            tables.append(parsed)
-            boxes.append(table.bbox)
+            tables.append(parsed[0])
+            holders.append(parsed[1])
     rest = page.filter(
         lambda item: (
             item["object_type"] == "char"
-            and not any(_inside(item, box) for box in boxes)
+            and not is_read((item["x0"], item["top"], item["x1"], item["bottom"]))
         )
     )
     lines = []
@@ -178,4 +192,6 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # The parent keeps all this process prints, and only the last line has a use.
+    logging.disable()
     raise SystemExit(main(sys.argv))

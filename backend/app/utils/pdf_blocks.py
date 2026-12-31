@@ -112,26 +112,36 @@ def _read_page(page: dict[str, Any]) -> _Page:
 
 
 def _without_running_lines(pages: Sequence[_Page]) -> list[_Page]:
-    """Drop headers and footers: margin lines that repeat, page numbers aside."""
+    """Drop headers and footers: margin lines that repeat, page numbers aside.
 
-    def key(page: _Page, line: _Line) -> str | None:
+    A line that looks the same, size included, anywhere between the margins is
+    text: rows of a long list reach into narrow margins and differ only in numbers.
+    """
+
+    def look(line: _Line) -> tuple[str, float]:
+        return re.sub(r"\d+", "#", line.text), line.size
+
+    def in_margin(page: _Page, line: _Line) -> bool:
         margin = page.height * _MARGIN_SHARE
-        if line.bottom > margin and line.top < page.height - margin:
-            return None
-        return re.sub(r"\d+", "#", line.text)
+        return line.bottom <= margin or line.top >= page.height - margin
 
     counts = Counter(
-        text
+        found
         for page in pages
-        for text in {key(page, line) for line in page.lines}
-        if text is not None
+        for found in {look(line) for line in page.lines if in_margin(page, line)}
     )
+    body = {
+        look(line) for page in pages for line in page.lines if not in_margin(page, line)
+    }
     needed = max(_MIN_REPEATED_PAGES, len(pages) // 2 + 1)
+    running = {found for found, count in counts.items() if count >= needed} - body
     return [
         replace(
             page,
             lines=[
-                line for line in page.lines if counts[key(page, line) or ""] < needed
+                line
+                for line in page.lines
+                if not (in_margin(page, line) and look(line) in running)
             ],
         )
         for page in pages

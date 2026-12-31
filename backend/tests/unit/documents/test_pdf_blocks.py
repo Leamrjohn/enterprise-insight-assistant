@@ -17,7 +17,7 @@ from app.modules.documents.ingestion import (
     read_document_file,
 )
 from app.modules.documents.schemas import DocumentOut
-from app.utils import pdf_blocks, pdf_layout
+from app.utils import pdf_blocks, pdf_layout, pdf_text
 from app.utils.document_blocks import Block, render_blocks
 from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
@@ -27,6 +27,7 @@ from app.utils.document_chunk import (
 from app.utils.pdf_blocks import _join, _Line, _Page, _Table, layout_blocks, parse_pdf
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages
 from pypdf import PdfWriter
+from pypdf.generic import NameObject, StreamObject
 from tests.unit.documents.test_document_ingestion_service import (
     _create_pending_document,
     _write_pages,
@@ -325,6 +326,30 @@ def test_running_lines_go_only_when_they_repeat_in_the_margin() -> None:
     assert "内部资料" in render_blocks(layout_blocks([page(0), page(1)]))
 
 
+def test_rows_of_a_list_that_reach_into_the_margins_stay() -> None:
+    rows = [f"EQ-{n:03d} 2026-01-{n % 28 + 1:02d} {n / 2}" for n in range(192)]
+    pages = [
+        _page(
+            *(_line(row, 40 + 15 * n) for n, row in enumerate(rows[start : start + 48]))
+        )
+        for start in range(0, 192, 48)
+    ]
+
+    assert [block.text for block in layout_blocks(pages)] == rows
+
+
+def test_a_header_that_repeats_the_title_in_small_print_goes() -> None:
+    pages = [
+        _page(_line("费用管理制度", 20), _line(f"正文第{n}句，见附件。", 200))
+        for n in "一二三四"
+    ]
+    pages[0].lines.insert(1, _line("费用管理制度", 90, size=20))
+
+    texts = [block.text for block in layout_blocks(pages)]
+
+    assert texts.count("费用管理制度") == 1
+
+
 def test_headings_by_size_and_number_without_contents_lines_or_figures() -> None:
     body = [_line("这是正文的一句话，说明制度的内容。", 300 + 40 * n) for n in range(4)]
     blocks = layout_blocks(
@@ -359,6 +384,45 @@ def test_chapters_without_a_title_leave_level_one_to_the_document_name() -> None
     blocks = layout_blocks([_page(*lines)])
 
     assert [b.level for b in blocks if b.kind == "heading"] == [2, 2]
+
+
+def _draw(path: Path, content: bytes) -> None:
+    """A one-page PDF with this drawing."""
+    one_page = path.with_suffix(".page")
+    _write_text_pdf(one_page, "x")
+    writer = PdfWriter(clone_from=one_page)
+    stream = StreamObject()
+    stream.set_data(content)
+    writer.pages[0][NameObject("/Contents")] = writer._add_object(stream.flate_encode())
+    writer.write(path)
+
+
+def test_text_beside_the_cells_of_a_half_ruled_table_is_kept(tmp_path) -> None:
+    def text(x: int, y: int, value: str) -> str:
+        return f"BT /F1 10 Tf {x} {y} Td ({value}) Tj ET\n"
+
+    # Three ruled column names, then rows with only their first cell ruled.
+    drawing = "".join(f"{50 + 100 * n} 700 100 20 re S\n" for n in range(3))
+    drawing += "".join(
+        text(55 + 100 * n, 706, name)
+        for n, name in enumerate(("id", "owner", "amount"))
+    )
+    for row in (1, 2):
+        y = 700 - 20 * row
+        drawing += f"50 {y} 100 20 re S\n"
+        for n, name in enumerate(("row", "owner", "amount")):
+            drawing += text(55 + 100 * n, y + 6, f"{name}{row}")
+    path = tmp_path / "half-ruled.pdf"
+    _draw(path, drawing.encode())
+
+    blocks, report = parse_pdf(path)
+
+    assert report["tables"] == 1
+    words = re.findall(r"\w+", render_blocks(blocks))
+    assert sorted(words) == sorted(
+        ["id", "owner", "amount"]
+        + [f"{name}{row}" for row in (1, 2) for name in ("row", "owner", "amount")]
+    )
 
 
 # --- untrusted files
@@ -414,6 +478,24 @@ def test_no_service_loads_pdfplumber_itself() -> None:
         cwd=Path(pdf_blocks.__file__).parents[2],
     )
     assert completed.stdout.strip().splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("module", [pdf_layout, pdf_text])
+def test_a_child_prints_nothing_but_its_result(tmp_path, module) -> None:
+    path = tmp_path / "odd.pdf"
+    odd = b"BT /F1 12 Tf 72 700 Td (Quarterly revenue) Tj ET\n"
+    odd += (b"(" + b"A" * 200_000 + b") w\n") * 10
+    _draw(path, odd)
+
+    completed = subprocess.run(
+        [sys.executable, "-I", str(module.__file__), str(path)],
+        capture_output=True,
+        check=True,
+    )
+
+    assert b"Quarterly revenue" in completed.stdout
+    assert len(completed.stdout) < 10_000
+    assert completed.stderr == b""
 
 
 @pytest.mark.parametrize("password", ["secret", ""])
