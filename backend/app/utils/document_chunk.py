@@ -2,6 +2,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from itertools import count as counter
 from itertools import takewhile
 from pathlib import Path
@@ -1166,10 +1167,33 @@ def chunk_blocks(
         title_label = _block_label(section.title, "", (), max_tokens // 3, count)
         parent_label = label_for(section, parent_chars, len)
         room = parent_chars - len(parent_label) - 1
-        for parts in _parent_groups(section.blocks, room, table_numbers):
-            pieces = _child_chunks(
-                parts, section, title_label, max_tokens, count, overlap_sentences
+        groups = _parent_groups(section.blocks, room, table_numbers)
+        cut = partial(
+            _child_chunks,
+            section=section,
+            title_label=title_label,
+            max_tokens=max_tokens,
+            count=count,
+            overlap=overlap_sentences,
+        )
+        children_of = [cut(parts) for parts in groups]
+        if (
+            groups
+            and section.heading
+            and section.headings
+            and not any(
+                piece.content.startswith(section.label)
+                for pieces in children_of
+                for piece in pieces
             )
+        ):
+            # Every piece is of a table that gave up its headings for room, so
+            # the heading becomes text, which always keeps the full label.
+            heading = replace(section.heading, kind="paragraph", level=0)
+            part = _Part(heading, heading.paragraph, "", None, heading.text)
+            groups[0] = [part, *groups[0]]
+            children_of[0] = cut(groups[0])
+        for parts, pieces in zip(groups, children_of):
             parent = _parent_chunk(parts, parent_label, pieces[0].heading_path)
             if len(pieces) == 1 and (
                 pieces[0].content.removeprefix(section.label)

@@ -39,7 +39,6 @@ class Block:
 
 # "##小节" without a space is common in Chinese documents; "#1 机组" is not a heading.
 _HEADING = re.compile(r"(#{2,6}(?!#)|#(?=\s))\s*(\S.*)")
-_CLOSING_MARKS = re.compile(r"\s+#+$")
 _FENCE = re.compile(r"(`{3,}|~{3,})[^`]*")
 _THEMATIC_BREAK = re.compile(r"([-*_])(?:\s*\1){2,}")
 MAX_NUMBERED_HEADING_CHARS = 40
@@ -54,6 +53,12 @@ _NUMBERED_HEADINGS = (
     re.compile(r"\d{1,2}\.\d{1,2}\s*[^\d\s.%]"),
     re.compile(r"\d{1,2}(?:\.\d{1,2}){2,}\s*[^\d\s.%]"),
 )
+
+
+def _heading_text(text: str) -> str:
+    """Without the closing marks of "## 小节 ##"; the mark in "C#" is no such mark."""
+    title = text.rstrip("#")
+    return title.rstrip() if title[-1:].isspace() else text
 
 
 def _prose_kind(line: str) -> BlockKind:
@@ -76,21 +81,45 @@ def _prose_blocks(lines: Sequence[str], number: int) -> Iterator[Block]:
             yield Block(kind, "\n".join(run), number)
             run = []
         if heading:
-            title = _CLOSING_MARKS.sub("", heading[2])
+            title = _heading_text(heading[2])
             yield Block("heading", title, number, level=len(heading[1]))
         elif line is not None:
             kind = line_kind
             run.append(line)
 
 
+def _dash_rows(lines: Sequence[str]) -> set[int]:
+    """Rows such as "| - | - |" inside a table: missing values, not a separator."""
+    found: set[int] = set()
+    in_table = False
+    for index, line in enumerate(lines):
+        if not line.startswith("|"):
+            in_table = False
+        elif not _is_table_separator(line):
+            continue
+        elif not in_table:
+            in_table = index > 0 and lines[index - 1].startswith("|")
+        elif all(cell in ("", "-", "--") for cell in _table_cells(line)):
+            found.add(index)
+    return found
+
+
 def _text_blocks(lines: Sequence[str], number: int) -> Iterator[Block]:
     """The blocks of consecutive lines of one paragraph that hold no code."""
-    for part in _split_overlong_parts(list(lines)):
+    dashes = _dash_rows(lines)
+    # Read as zeros while tables are told apart, so that they count as data.
+    masked = [
+        line.replace("-", "0") if index in dashes else line
+        for index, line in enumerate(lines)
+    ]
+    end = 0
+    for part in _split_overlong_parts(masked):
+        start, end = end, end + len(part)
         if len(part) > 1 and part[0][0] == "|" and _is_table_separator(part[1]):
             rows = tuple(
-                tuple(_table_cells(line))
-                for line in part
-                if not _is_table_separator(line)
+                tuple(_table_cells(lines[index]))
+                for index in range(start, end)
+                if index in dashes or not _is_table_separator(lines[index])
             )
             if rows:
                 yield Block("table", "\n".join(_table_lines(rows)), number, rows=rows)

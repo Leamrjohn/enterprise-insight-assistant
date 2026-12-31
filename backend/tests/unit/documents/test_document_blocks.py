@@ -1,5 +1,6 @@
 import hashlib
 import random
+import time
 from collections.abc import Callable
 from itertools import pairwise
 from pathlib import Path
@@ -81,6 +82,34 @@ def test_heading_marks_may_miss_their_space_but_one_mark_may_not() -> None:
         ("heading", "小节", 2, 1),
         ("paragraph", "#1 机组\n####### 七个", 0, 1),
     ]
+
+
+def test_closing_marks_go_but_a_mark_in_the_title_stays() -> None:
+    lines = "## 小节 ##\n## C#\n## C# ##\n## # #"
+    texts = [block.text for block in parse_markdown(lines)]
+    assert texts == ["小节", "C#", "C#", "#"]
+
+
+def test_heading_with_a_long_gap_is_parsed_quickly() -> None:
+    gap = " " * 50_000
+    begin = time.perf_counter()
+    (block,) = parse_markdown(f"# 甲{gap}乙")
+    # Quadratic matching took over ten seconds here.
+    assert time.perf_counter() - begin < 2
+    assert block.text == f"甲{gap}乙"
+
+
+@pytest.mark.parametrize("dashes", ["| - | - |", "| -- | - |", "| - |  |"])
+def test_row_of_dashes_is_data_and_starts_no_table(dashes: str) -> None:
+    rows = "| 甲 | 正常 |\n| 乙 | 正常 |"
+    table = f"| 客户 | 状态 |\n| - | - |\n{rows}\n{dashes}\n| 丙 | 停用 |"
+
+    (block,) = parse_markdown(table)
+    cells = tuple(cell.strip() for cell in dashes.strip("|").split("|"))
+    assert block.rows[3:] == (cells, ("丙", "停用"))
+    # A drawn separator below new names still starts another table.
+    other = "| 产品 | 库存 |\n|---|---|\n| 丁 | 充足 |"
+    assert len(parse_markdown(f"{table}\n{other}")) == 2
 
 
 def test_blank_line_with_spaces_does_not_start_a_paragraph() -> None:
@@ -282,6 +311,18 @@ def test_label_drops_outer_headings_before_the_nearest_one() -> None:
     assert "一个相当长的中间层级名称" in children[0].content
 
 
+def test_heading_is_searchable_when_its_table_has_no_room_for_it() -> None:
+    names = ["很长的列名" * 9, "另一列名称" * 9]
+    content = f"# 手册\n\n## 华东区\n\n### 退货细则\n\n{_table(names, [['甲', '7天']])}"
+
+    children, parents = _chunks(content, 48)
+
+    assert children[0].content == "手册｜华东区 > 退货细则\n退货细则"
+    assert all(child.content.startswith("手册\n") for child in children[1:])
+    assert {child.parent_index for child in children} == {0} and len(parents) == 1
+    assert all(len(child.content) <= 48 for child in children)
+
+
 def test_pages_split_children_but_not_parents() -> None:
     rows = (("客户", "金额"), *((f"客户{i}", str(i)) for i in range(1, 9)))
     blocks = [
@@ -433,10 +474,9 @@ def _assert_holds(
     for block in blocks:
         text = block.text
         if block.kind == "heading":
-            # A tight limit leaves pieces of a table only the title for a label.
             assert any(
                 block.text in part.content or block.text[:7] in part.content
-                for part in (*children, *parents)
+                for part in children
             )
             continue
         if block.kind == "table":
