@@ -17,6 +17,7 @@ from app.utils.document_chunk import (
     ChunkText,
     chunk_blocks,
     chunk_text_with_passages,
+    chunk_text_with_sliding_window,
     split_paragraphs,
 )
 
@@ -359,6 +360,71 @@ def test_no_parent_when_it_would_only_repeat_its_child() -> None:
     children, parents = _chunks(f"{content}\n\n{table}")
     assert [child.parent_index for child in children] == [0, 0]
     assert [parent.content for parent in parents] == [f"手册｜退货\n7 天内。\n{table}"]
+
+
+def test_long_column_names_are_whole_once_and_do_not_multiply() -> None:
+    name = "长" * 400_000
+    page = _table([name, "数量"], [["甲", str(row)] for row in range(9000)])
+    started = time.monotonic()
+    children, parents = _chunks(page, max_tokens=128, parent_chars=600)
+    assert time.monotonic() - started < 30
+    assert sum(name in parent.content for parent in parents) == 1
+    assert sum(len(chunk.content) for chunk in (*children, *parents)) < 3 * len(page)
+    # The later parts still say which columns they are of.
+    assert all("长" in p.content and "数量" in p.content for p in parents)
+    assert parents[-1].tables[-1].row_end == 9000
+
+
+def test_ordinary_column_names_are_repeated_whole() -> None:
+    columns = [f"第{number}个比较长的列名" for number in range(1, 13)]
+    rows = [[f"{row}行{column}" for column in range(12)] for row in range(40)]
+    _, parents = _chunks(_table(columns, rows), max_tokens=128, parent_chars=600)
+    assert len(parents) > 3
+    assert all(column in p.content for column in columns for p in parents)
+
+
+def test_long_headings_do_not_multiply() -> None:
+    page = f"# {'题' * 300_000}\n\n" + "## 甲\n\n乙\n\n" * 3000
+    started = time.monotonic()
+    children, parents = _chunks(page, max_tokens=128, parent_chars=600)
+    assert time.monotonic() - started < 30
+    for chunk in (*children, *parents):
+        assert len(chunk.content) + sum(map(len, chunk.heading_path)) < 1000
+    # Cut in the labels, the title is whole as text.
+    assert sum(chunk.content.count("题") for chunk in parents) >= 300_000
+
+
+def test_many_headings_with_one_name_are_chunked_quickly() -> None:
+    started = time.monotonic()
+    children, _ = _chunks("## 甲\n\n" * 30_000 + "乙")
+    assert time.monotonic() - started < 30
+    assert [chunk.content for chunk in children] == ["甲\n乙"]
+
+
+def test_heading_repeated_after_another_section_is_kept_as_text() -> None:
+    children, _ = _chunks("## 甲\n\n## 丙\n\n正文\n\n## 甲\n\n乙")
+    assert [chunk.content for chunk in children] == [
+        "甲\n甲",
+        "丙\n正文",
+        "甲\n乙",
+    ]
+
+
+def test_passages_and_windows_of_huge_text_are_quick_and_bounded() -> None:
+    page = _table(["长" * 1_000_000, "数量"], [["甲", "1"]] * 90)
+    with pytest.raises(ValueError, match="repeats too much"):
+        chunk_text_with_passages(page, max_total_chars=5_000_000)
+    small = _table(["名称", "数量"], [["甲", "1"]] * 90)
+    assert chunk_text_with_passages(
+        small, max_total_chars=5_000_000
+    ) == chunk_text_with_passages(small)
+
+    started = time.monotonic()
+    pieces = chunk_text_with_passages("长" * 1_000_000)
+    assert "".join(piece.content for piece in pieces) == "长" * 1_000_000
+    windows = chunk_text_with_sliding_window("甲\n\n" * 50_000)
+    assert windows[-1].paragraph_end == 50_000
+    assert time.monotonic() - started < 30
 
 
 @pytest.mark.parametrize("content", ["", " \n\n\t\n", "---\n\n***", "|---|\n|---|"])

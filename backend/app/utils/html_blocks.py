@@ -5,13 +5,13 @@ The page is untrusted.  It is read by this file run as a child process
 only the standard library may be imported at the top.  Nothing is ever fetched:
 links, images, scripts and style sheets are dropped, never followed.
 
-Known limit: text hidden by a style sheet, not on the element, is kept.
+Known limit: text hidden by a style sheet, not on the element, is kept.  A page
+with text of its own inside a <form> is refused, not imported without it.
 """
 
 from __future__ import annotations
 
 import re
-import subprocess
 import sys
 from collections import Counter
 from collections.abc import Collection, Sequence
@@ -28,6 +28,7 @@ MAX_MEMORY_BYTES = 2 * 1024**3
 MAX_DEPTH = 1000
 # All three count the whole page; cells are counted with merged cells filled in.
 MAX_CHARS = 10_000_000
+MAX_OUTPUT_BYTES = 4 * MAX_CHARS  # a character takes four bytes at most
 MAX_TABLE_CELLS = 20_000
 MAX_TABLE_COLUMNS = 100
 # A longer merged cell is written once; the other cells it covers refer to it.
@@ -45,6 +46,7 @@ HTML_LIMIT_REASONS = frozenset(
 )
 _KNOWN_ERROR_CODES = HTML_LIMIT_REASONS | {
     "html_encoding_unsupported",
+    "html_form_text",
     "html_structure_invalid",
 }
 
@@ -138,7 +140,10 @@ _IMPLIED_ENDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "tr": (_CELLS | {"tr"}, frozenset({"table"})),
     **dict.fromkeys(_SECTIONS | {"caption"}, (_TABLE_PARTS, frozenset({"table"}))),
 }
+# What a form asks for, not what the page says.
+_FORM_CONTROLS = ("label", "legend", "select", "textarea", "datalist", "output")
 _HIDDEN = "#hidden"
+_FORM = "#form"
 _ARTICLE_HEADER = "#article-header"
 
 _META_CHARSET = re.compile(
@@ -233,6 +238,8 @@ class _PageReader(HTMLParser):
         self.pieces: list[_Piece] = []
         self.title: list[str] = []
         self.articles = 0
+        # Where text was dropped with a form: (in <main>, in <article>).
+        self.form_text: set[tuple[bool, bool]] = set()
         self._out = self.pieces
         self._chars = 0
         self._table_cells = 0
@@ -250,9 +257,15 @@ class _PageReader(HTMLParser):
 
     @property
     def _skipping(self) -> bool:
-        return self._open[_HIDDEN] > 0 or (
-            self._open[_ARTICLE_HEADER] > 0 and not self._open["h1"]
+        return (
+            self._open[_HIDDEN] > 0
+            or self._open[_FORM] > 0
+            or (self._open[_ARTICLE_HEADER] > 0 and not self._open["h1"])
         )
+
+    @property
+    def _place(self) -> tuple[bool, bool]:
+        return self._open["main"] > 0, self._open["article"] > 0
 
     def _spend(self, *, chars: int = 0, cells: int = 0) -> None:
         self._chars += chars
@@ -262,11 +275,9 @@ class _PageReader(HTMLParser):
         if self._table_cells > MAX_TABLE_CELLS:
             raise HtmlTextError("html_table_budget_exceeded")
 
-    def _emit(self, kind: str, text: str) -> None:
-        self._spend(chars=len(text))
-        self._out.append(
-            _Piece(kind, text, self._open["main"] > 0, self._open["article"] > 0)
-        )
+    def _emit(self, kind: str, text: str, *, spent: int = 0) -> None:
+        self._spend(chars=len(text) - spent)
+        self._out.append(_Piece(kind, text, *self._place))
         if kind in ("heading", "table", "code"):
             self._items = [None] * len(self._items)
 
@@ -291,16 +302,28 @@ class _PageReader(HTMLParser):
         elif self._items and (marker := self._items[-1]) is not None:
             indent = "  " * (len(self._items) - 1)
             blank = " " * len(marker)
-            self._emit("list", indent + marker + f"\n{indent}{blank}".join(lines))
+            # Counted before it is built: deep items repeat much more than they say.
+            spent = (len(indent) + len(marker)) * len(lines)
+            self._spend(chars=spent)
+            text = indent + marker + f"\n{indent}{blank}".join(lines)
+            self._emit("list", text, spent=spent)
             self._items[-1] = blank
         else:
             self._emit("paragraph", "\n".join(lines))
 
     def handle_data(self, data: str) -> None:
         if self._open["title"] and not self._open[_HIDDEN]:
+            self._spend(chars=len(data))
             self.title.append(data)
         elif not self._skipping:
             self._lines[-1].append(data)
+        elif (
+            self._open[_FORM]
+            and not self._open[_HIDDEN]
+            and not any(self._open[tag] for tag in _FORM_CONTROLS)
+            and data.strip()
+        ):
+            self.form_text.add(self._place)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # Outside drawings and formulas "<div hidden/>" stays open, as in a browser.
@@ -326,7 +349,7 @@ class _PageReader(HTMLParser):
         elif tag == "header" and self._open["article"]:
             dropped = _ARTICLE_HEADER  # its h1 is the title of the article
         elif tag in _DROPPED:
-            dropped = _HIDDEN
+            dropped = _FORM if tag == "form" else _HIDDEN
         self._stack.append((tag, dropped))
         self._open[tag] += 1
         if dropped:
@@ -540,13 +563,21 @@ def html_to_markdown(page: str) -> str:
     reader._pop_to(0)
     reader._flush()
     pieces = [piece for piece in reader.pieces if piece.in_main]
-    if not pieces and reader.articles == 1:
-        pieces = [piece for piece in reader.pieces if piece.in_article]
+    lost = any(in_main for in_main, _ in reader.form_text)
+    if not pieces and not lost:
+        if reader.articles == 1:
+            pieces = [piece for piece in reader.pieces if piece.in_article]
+        lost = any(in_article or not pieces for _, in_article in reader.form_text)
+    if lost:
+        raise HtmlTextError("html_form_text")
     pieces = pieces or reader.pieces
     title = " ".join("".join(reader.title).split())
     if pieces and title and not any(piece.text.startswith("# ") for piece in pieces):
         pieces = [_Piece("heading", f"# {title}", False, False), *pieces]
-    return _markdown(pieces)
+    text = _markdown(pieces)
+    if len(text) > MAX_CHARS:  # with the marks and blank lines Markdown adds
+        raise HtmlTextError("html_text_budget_exceeded")
+    return text
 
 
 def _decode(raw: bytes) -> str:
@@ -566,22 +597,29 @@ def extract_html_text(
     file_path: Path, *, timeout_seconds: float = HTML_EXTRACT_TIMEOUT_SECONDS
 ) -> str:
     """The page as Markdown, read in an isolated subprocess with a hard timeout."""
+    from app.utils.child_process import (
+        ChildOutputError,
+        ChildTimeoutError,
+        run_isolated,
+    )
     from app.utils.document_chunk import _BINARY_CONTROL_RE
 
     try:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).resolve()), str(file_path)],
-            capture_output=True,
-            check=False,
-            timeout=timeout_seconds,
+        exit_code, output = run_isolated(
+            Path(__file__),
+            file_path,
+            timeout_seconds=timeout_seconds,
+            max_output_bytes=MAX_OUTPUT_BYTES,
         )
-    except subprocess.TimeoutExpired as exc:
+    except ChildTimeoutError as exc:
         raise HtmlTextError("html_timeout") from exc
-    if completed.returncode != 0:
-        lines = completed.stderr.decode("utf-8", errors="replace").split()
-        known = lines and lines[-1] in _KNOWN_ERROR_CODES
-        raise HtmlTextError(lines[-1] if known else "html_structure_invalid")
-    text = completed.stdout.decode("utf-8")
+    except ChildOutputError as exc:
+        raise HtmlTextError("html_text_budget_exceeded") from exc
+    if exit_code != 0:
+        reason = output[:100].decode("ascii", errors="replace")
+        known = reason in _KNOWN_ERROR_CODES
+        raise HtmlTextError(reason if known else "html_structure_invalid")
+    text = output.decode("utf-8")
     if _BINARY_CONTROL_RE.search(text):
         raise HtmlTextError("html_binary_control_chars")
     if not text.strip():
@@ -612,7 +650,7 @@ def _main(argv: list[str]) -> int:
     else:
         sys.stdout.buffer.write(output)
         return 0
-    sys.stderr.buffer.write(f"\n{reason}\n".encode())
+    sys.stdout.buffer.write(reason.encode())
     return 1
 
 
