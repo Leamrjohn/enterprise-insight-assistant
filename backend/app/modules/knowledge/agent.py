@@ -340,7 +340,11 @@ class KnowledgeAgent(Agent):
             room = EVIDENCE_MAX_CHARS - len(points_rule) - len(listed)
             result = self._search_points(points, parameters, room)
         else:
-            result = found or self._tools.call("rag_search", parameters)
+            # Only here: the other searches merge or cut what several calls found,
+            # where a whole section would push out other passages.
+            result = found or self._tools.call(
+                "rag_search", {**parameters, "expand_parents": True}
+            )
         if not result.success:
             return AgentOutput(
                 success=False,

@@ -1,6 +1,6 @@
 """Keyword recall, and fusing it with vector recall."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 from app.db.session import set_tenant_scope
@@ -244,6 +244,87 @@ def test_only_the_new_policy_searches_whole_identifiers(
     # Without an identifier the new policy asks no third time.
     run(PASSAGE_V2_RETRIEVAL_POLICY, "说明")
     assert len(searched) == 1
+
+
+def test_identifier_route_stays_inside_the_access_scope(company_with_chunks):
+    db, company, add = company_with_chunks
+    today = date(2026, 11, 2)
+
+    def add_named(name: str, owner: Company = company) -> Documents:
+        document = Documents(
+            uploaded_by_user_id=user_id,
+            company_id=owner.id,
+            name=name,
+            content="客户 CUST-0153",
+            source="test",
+            status="completed",
+        )
+        db.add(document)
+        db.flush()
+        add_chunk(
+            db,
+            document_id=document.id,
+            company_id=owner.id,
+            chunk_strategy="passage_v2",
+            chunk_index=0,
+            # Not the same words, or fusion would take them for one passage.
+            content=f"客户 CUST-0153 {name}",
+            token_count=1,
+            embedding=FAR,
+            keyword_tokenizer="jieba_v2",
+        )
+        return document
+
+    user_id = add("other text", "无关", FAR).uploaded_by_user_id
+    documents = {
+        name: add_named(name)
+        for name in ("mine", "out of scope", "retired", "pending", "expired", "future")
+    }
+    documents["retired"].retired_at = datetime.now(UTC)
+    documents["pending"].status = "pending"
+    documents["expired"].effective_from = date(2023, 1, 1)
+    documents["expired"].effective_to = date(2024, 12, 31)
+    documents["future"].effective_from = date(2027, 1, 1)
+    outsider = Company(name="identifier-outsider")
+    db.add(outsider)
+    db.flush()
+    set_tenant_scope(db, outsider.id)
+    theirs = add_named("theirs", outsider)
+
+    def found(company_id: int, **scope) -> set[str | None]:
+        evidences = retrieve_evidence(
+            db,
+            "CUST-0153 是谁",
+            company_id,
+            _FixedEmbedder(),
+            # No keyword route, and no chunk is close enough for the vector one.
+            min_score=0.5,
+            chunk_strategies=("passage_v2",),
+            identifier_route=True,
+            **{"validity": ValidityWindow(today, today), **scope},
+        )
+        assert all(
+            e.retrieval_strategies == ("identifier:passage_v2",) for e in evidences
+        )
+        return {evidence.document_name for evidence in evidences}
+
+    assert found(outsider.id) == {"theirs"}
+    # Row level security shows theirs here; the query's own filter does not.
+    assert found(company.id) == set()
+
+    set_tenant_scope(db, company.id)
+    assert found(outsider.id) == set()
+    assert found(company.id) == {"mine", "out of scope"}
+    # A stale scope may still name documents that may not be read any more.
+    named = [d.id for name, d in documents.items() if name != "out of scope"]
+    assert found(company.id, document_ids=[*named, theirs.id]) == {"mine"}
+    # Without the date filter the expired and the future one are there to find.
+    assert found(company.id, validity=None) == {
+        "mine",
+        "out of scope",
+        "expired",
+        "future",
+    }
 
 
 def _row(chunk_id, content, score=0.5):

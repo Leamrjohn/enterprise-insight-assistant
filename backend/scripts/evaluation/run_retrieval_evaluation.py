@@ -14,11 +14,12 @@ import argparse
 import hashlib
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 from statistics import fmean
 from time import perf_counter
+from typing import Literal
 
 from app.core.exceptions import EmptyDocumentError
 from app.core.settings import get_settings
@@ -52,6 +53,8 @@ from app.modules.knowledge.rag.embeddings_local import (
 from app.modules.knowledge.rag.engine import (
     EvidenceRef,
     build_prompt,
+    evidence_payload,
+    expand_to_parents,
     fit_evidences,
     select_evidences,
 )
@@ -67,7 +70,7 @@ from app.modules.knowledge.rag.reranker import (
     LocalCrossEncoderReranker,
     rerank_evidences,
 )
-from app.modules.knowledge.rag.retrieval import retrieve_evidence
+from app.modules.knowledge.rag.retrieval import retrieve_evidence, retrieve_parents
 from app.modules.knowledge.rag.support import (
     _render_material as render_support_material,
 )
@@ -88,6 +91,7 @@ from app.modules.runtime.tools.result_size import result_tokens
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     paragraph_groups,
 )
@@ -272,8 +276,11 @@ def select_prompt_evidences(
     rerank_enabled: bool,
     min_rerank_score: float,
     final_k: int,
+    expand: Callable[[list[EvidenceRef]], list[EvidenceRef]] = list,
 ) -> list[EvidenceRef]:
-    """Exact same post-rerank selection and fitting pipeline as RAGTool."""
+    """Exact same post-rerank selection and fitting pipeline as RAGTool.
+
+    ``expand`` puts parents in place of the chunks they are of."""
     selected = select_evidences(
         ranked_evidences,
         min_score=min_rerank_score if rerank_enabled else None,
@@ -281,7 +288,7 @@ def select_prompt_evidences(
     )
     if not selected:
         return []
-    return fit_evidences(question, selected)
+    return fit_evidences(question, expand(selected))
 
 
 def evaluate_multi_doc_prompt_hits(rows: list[dict]) -> dict:
@@ -529,35 +536,7 @@ def worst_case_hybrid_budget(
             "confirmed_facts": list(confirmed_facts),
         },
     )
-    evidence_dicts = [
-        {
-            "chunk_id": evidence.chunk_id,
-            "document_id": evidence.document_id,
-            "content": evidence.content,
-            "document_name": evidence.document_name,
-            "document_type": evidence.document_type,
-            "page_number": evidence.page_number,
-            "paragraph_start": evidence.paragraph_start,
-            "paragraph_end": evidence.paragraph_end,
-            "score": evidence.score,
-            "rerank_score": evidence.rerank_score,
-            "chunk_strategy": evidence.chunk_strategy,
-            "retrieval_strategies": list(evidence.retrieval_strategies),
-            "effective_from": evidence.effective_from,
-            "effective_to": evidence.effective_to,
-            "applies_to": evidence.applies_to,
-            "source": {
-                "document_name": evidence.document_name,
-                "version_number": evidence.version_number,
-                "page_number": evidence.page_number,
-                "effective_from": evidence.effective_from,
-                "effective_to": evidence.effective_to,
-                "document_sha256": evidence.document_sha256,
-                "content_sha256": evidence.content_sha256,
-            },
-        }
-        for evidence in sent
-    ]
+    evidence_dicts = [evidence_payload(evidence) for evidence in sent]
     support_build = build_context(
         SUPPORT,
         {
@@ -592,6 +571,14 @@ def worst_case_hybrid_budget(
         "support_tokens": support_build.tokens,
         "tool_result_tokens": tool_tokens,
     }
+
+
+def _pages_of(evidence: EvidenceRef) -> Sequence[int | None]:
+    """Every page a citation of the evidence names; a parent may span several."""
+    first = evidence.page_number
+    if first is None:
+        return [None]
+    return range(first, ((evidence.meta or {}).get("page_end") or first) + 1)
 
 
 def _index_keywords(db: Session, company_id: int, policy: RetrievalPolicy) -> None:
@@ -630,6 +617,7 @@ def _evaluate_policy(
     min_retrieval_score: float,
     min_rerank_score: float,
     format_questions: list[dict] | None = None,
+    parent_mode: Literal["off", "shared", "room"] = "off",
 ) -> dict:
     started = perf_counter()
     print(f"evaluating {policy.policy_id}", file=sys.stderr, flush=True)
@@ -646,12 +634,21 @@ def _evaluate_policy(
     def in_prompt(question: str, ranked_all: list[EvidenceRef]) -> list[EvidenceRef]:
         """What the model would really read: the steps RAGTool runs after reranking,
         with the words of an excerpted chunk, not its whole text (C8a)."""
+
+        def expand(selected: list[EvidenceRef]) -> list[EvidenceRef]:
+            if parent_mode == "off":
+                return selected
+            validity = resolve_validity_window(question, business_today())
+            parents = retrieve_parents(db, selected, company_id, validity=validity)
+            return expand_to_parents(selected, parents, mode=parent_mode)
+
         return select_prompt_evidences(
             question,
             ranked_all,
             rerank_enabled=policy.rerank_enabled,
             min_rerank_score=min_rerank_score,
             final_k=final_k,
+            expand=expand,
         )
 
     def retrieve_ranked(
@@ -798,9 +795,10 @@ def _evaluate_policy(
             primary_hit = same_hit if item["span_mode"] == "same_evidence" else any_hit
             expected_pages = item["expected_pages"]
             relevant_evidences = [
-                (e.content, e.page_number)
+                (e.content, page)
                 for e in sent
                 if e.document_id in relevant_ids
+                for page in _pages_of(e)
             ]
             matched_pages = span_evidence_pages(
                 item["required_spans"],
@@ -943,6 +941,11 @@ def main() -> None:
                 strategy for policy in selected for strategy in policy.chunk_strategies
             )
         )
+        if (
+            settings.rag_parent_mode != "off"
+            and PASSAGE_V2_CHUNK_STRATEGY in strategies
+        ):
+            strategies += (SECTION_CHUNK_STRATEGY,)
         document_ids = _index_corpus(
             db,
             company_id=company.id,
@@ -988,6 +991,11 @@ def main() -> None:
             "reranker_model": settings.reranker_model,
             "candidate_k": candidate_k,
             "final_k": final_k,
+            **(
+                {"parent_mode": settings.rag_parent_mode}
+                if settings.rag_parent_mode != "off"
+                else {}
+            ),
             "indexing_ms": indexing_ms,
             "policies": [
                 _evaluate_policy(
@@ -1004,6 +1012,7 @@ def main() -> None:
                     candidate_k=candidate_k,
                     min_retrieval_score=settings.rag_retrieval_min_score,
                     min_rerank_score=settings.rag_rerank_min_score,
+                    parent_mode=settings.rag_parent_mode,
                     format_questions=format_questions or None,
                 )
                 for policy in selected
