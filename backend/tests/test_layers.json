@@ -35,6 +35,11 @@
     "trigger": "ci",
     "how": "runs in CI (Linux); only the memory limit case is skipped on Windows"
   },
+  "tests/unit/documents/test_pdf_blocks.py": {
+    "layer": "unit",
+    "trigger": "ci",
+    "how": "runs in CI (Linux); only the memory limit case is skipped on Windows"
+  },
   "tests/unit/evaluation/test_full_corpus_retrieval_evaluation.py": {
     "layer": "slow (full-corpus retrieval evaluation)",
     "trigger": "manual",

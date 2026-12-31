@@ -10,3 +10,5 @@ sentence-transformers==5.7.0
 transformers==5.27.1
 # The worker's document parser (OCR input images).
 Pillow==13.0.0
+# The worker's PDF parser (tables and font sizes); MIT, like its pdfminer.six.
+pdfplumber==0.11.11

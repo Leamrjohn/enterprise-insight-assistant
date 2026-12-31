@@ -662,6 +662,13 @@ export function DocumentsWorkspacePage({
                   </div>
                 </header>
 
+                {selected.status === "completed" &&
+                  !!selected.parse_report?.empty_pages.length && (
+                    <p role="note" style={{ color: "var(--v3-warning)" }}>
+                      第 {selected.parse_report.empty_pages.join("、")} 页没有可读取的文字（可能是扫描图片），内容没有收录。
+                    </p>
+                  )}
+
                 {editing ? (
                   renderForm("edit")
                 ) : selected.status === "pending" ||

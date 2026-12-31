@@ -1,10 +1,17 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
+from importlib.metadata import version
+from itertools import groupby
+from pathlib import Path
 from typing import Any, BinaryIO
 
-from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
+from app.core.exceptions import (
+    DocumentTooLargeError,
+    DuplicateDocumentError,
+    EmptyDocumentError,
+)
 from app.core.settings import Settings
 from app.core.text import strip_invisible_chars
 from app.modules.documents.chunk_repository import add_chunk
@@ -15,10 +22,16 @@ from app.modules.documents.repository import (
     add_uploaded_document,
     get_document_by_sha256,
 )
+from app.modules.documents.schemas import ParseReport
 from app.modules.documents.search_tokens import index_tokenizer
 from app.modules.documents.storage import save_document_file
 from app.modules.knowledge.rag.embeddings_local import LocalEmbeddingProvider
-from app.utils.document_blocks import parse_markdown, parse_plain_text
+from app.utils.document_blocks import (
+    Block,
+    parse_markdown,
+    parse_plain_text,
+    render_blocks,
+)
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_CHUNK_STRATEGY,
@@ -30,11 +43,14 @@ from app.utils.document_chunk import (
     chunk_text_for_strategy,
     chunk_text_with_passages,
     file_paragraph_groups,
+    page_paragraph_groups,
     paragraph_groups,
     split_paragraph_groups,
     split_paragraphs,
 )
 from app.utils.html_blocks import HTML_EXTENSIONS
+from app.utils.pdf_blocks import parse_pdf
+from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -121,14 +137,62 @@ def passage_records(
     )
 
 
-def _block_chunks(
-    groups: Sequence[ChunkText],
-    *,
-    document_name: str,
-    file_type: str | None,
-    count: Callable[[str], int],
-) -> tuple[list[ChunkText], list[ChunkText]]:
-    """The passage_v2 children and section_v1 parents of the cleaned text."""
+@dataclass(frozen=True)
+class DocumentText:
+    """A document as read: its paragraph groups and, for a PDF, how it was read."""
+
+    groups: Sequence[ChunkText | str]
+    # Only a PDF read by pdf_blocks has them; build_chunks parses the rest.
+    blocks: Sequence[Block] | None = None
+    parse_report: ParseReport | None = None
+
+
+def _single_page(block: Block) -> int | None:
+    """None for a table over several pages: older chunks cannot say which row is where."""
+    return block.page if len({block.page, *block.row_pages}) == 1 else None
+
+
+def read_document_file(
+    file_path: Path, *, document_name: str, as_blocks: bool
+) -> DocumentText:
+    """Read an imported file; ``as_blocks`` finds a PDF's headings and tables.
+
+    When that fails, or gives more than may be indexed, the PDF is read page by page
+    as without ``as_blocks``.  That is the text an import was checked on, so what is
+    refused here (encrypted, too many pages) was refused there.
+    """
+    if file_path.suffix.lower() != ".pdf" or not is_pdf_file_header(file_path):
+        return DocumentText(file_paragraph_groups(file_path))
+    warnings: list[str] = []
+    if as_blocks:
+        try:
+            blocks, report = parse_pdf(file_path)
+            groups = page_paragraph_groups(
+                (page, render_blocks(list(run)))
+                for page, run in groupby(blocks, key=_single_page)
+            )
+            check_passages(groups, document_name=document_name)
+            return DocumentText(groups, blocks, ParseReport.model_validate(report))
+        except PdfTextError as exc:
+            warnings.append(exc.reason)
+        except DocumentTooLargeError:
+            warnings.append("document_too_large")
+        logger.warning("PDF layout not used (%s); using plain text", warnings[0])
+    pages = extract_pdf_pages(file_path)
+    return DocumentText(
+        file_paragraph_groups(file_path, pdf_pages=pages),
+        parse_report=ParseReport(
+            parser="pypdf_fallback" if as_blocks else "pypdf",
+            parser_version=version("pypdf"),
+            pages=len(pages),
+            empty_pages=[n for n, text in enumerate(pages, start=1) if not text],
+            warnings=warnings,
+        ),
+    )
+
+
+def _parsed_blocks(groups: Sequence[ChunkText], file_type: str | None) -> list[Block]:
+    """The blocks of the cleaned text, with the pages of its groups."""
     # As the parsers do, so that both count the same paragraphs.
     texts = [g.content.replace("\r\n", "\n").replace("\r", "\n") for g in groups]
     pages = [
@@ -139,16 +203,10 @@ def _block_chunks(
     # The stored text of a web page is Markdown too.
     is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
     parse = parse_markdown if is_markdown else parse_plain_text
-    return chunk_blocks(
-        [
-            replace(block, page=pages[block.paragraph - 1])
-            for block in parse("\n\n".join(texts))
-        ],
-        document_name=document_name,
-        max_tokens=PASSAGE_V2_MAX_TOKENS,
-        count=count,
-        parent_chars=SECTION_MAX_CHARS,
-    )
+    return [
+        replace(block, page=pages[block.paragraph - 1])
+        for block in parse("\n\n".join(texts))
+    ]
 
 
 def _cleaned_text(
@@ -203,12 +261,14 @@ def build_chunks(
     document_name: str,
     file_type: str | None = None,
     count: Callable[[str], int] | None = None,
+    blocks: Sequence[Block] | None = None,
 ) -> tuple[str, dict[str, list[ChunkText]]]:
     """Cleaned full text and every strategy's chunks for one document.
 
     Shared by ingestion, the backfill and the retrieval evaluation, so that all
     of them index the same chunks.  ``count``, the embedding model's own token
-    count, adds passage_v2 and section_v1.
+    count, adds passage_v2 and section_v1.  ``blocks`` are those the groups were
+    rendered from, if the file was read as blocks.
     """
     cleaned_groups, full_text, pages = _cleaned_text(raw_groups)
     chunk_records = split_paragraph_groups(cleaned_groups)
@@ -226,11 +286,14 @@ def build_chunks(
         ),
     }
     if count is not None:
-        children, parents = _block_chunks(
-            cleaned_groups,
+        if blocks is None:
+            blocks = _parsed_blocks(cleaned_groups, file_type)
+        children, parents = chunk_blocks(
+            blocks,
             document_name=document_name,
-            file_type=file_type,
+            max_tokens=PASSAGE_V2_MAX_TOKENS,
             count=count,
+            parent_chars=SECTION_MAX_CHARS,
         )
         # Text made only of rules (---) has no blocks; see passage_records.
         by_strategy[PASSAGE_V2_CHUNK_STRATEGY] = children or chunk_records
@@ -304,17 +367,27 @@ def process_document_chunks(
     # W0-12: an edit bumps updated_at; the result is written only if the row
     # is still the version this run read.
     try:
-        raw_groups = read_document_groups(document, settings)
+        title = title_from_name(document.name, document.file_type)
+        if document.file_path is not None:
+            # The same switch as passage_v2: a PDF's stored text changes only with it.
+            source = read_document_file(
+                settings.storage_dir / document.file_path,
+                document_name=title,
+                as_blocks=settings.rag_index_passage_v2,
+            )
+        else:
+            source = DocumentText(read_document_groups(document, settings))
         count = (
             LocalEmbeddingProvider().count_tokens
             if settings.rag_index_passage_v2
             else None
         )
         full_text, chunk_records_by_strategy = build_chunks(
-            raw_groups,
-            document_name=title_from_name(document.name, document.file_type),
+            source.groups,
+            document_name=title,
             file_type=document.file_type,
             count=count,
+            blocks=source.blocks,
         )
         rows = chunk_rows(chunk_records_by_strategy, count=count)
         embed_rows(rows, LocalEmbeddingProvider().embed_batch)
@@ -333,6 +406,9 @@ def process_document_chunks(
             )
         document.status = "completed"
         document.content = full_text
+        document.parse_report = (
+            source.parse_report.model_dump() if source.parse_report else None
+        )
         db.commit()
         db.refresh(document)
         return document

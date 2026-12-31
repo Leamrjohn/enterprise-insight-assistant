@@ -624,11 +624,10 @@ def test_pages_stay_right_when_cleaning_drops_a_paragraph(monkeypatch) -> None:
 
     monkeypatch.setattr(
         document_ingestion_service,
-        "file_paragraph_groups",
-        lambda _, **__: [
-            ChunkText("甲\n\n\u200b", 1, 2, 1),
-            ChunkText("乙", 3, 3, 2),
-        ],
+        "read_document_file",
+        lambda _, **__: document_ingestion_service.DocumentText(
+            [ChunkText("甲\n\n\u200b", 1, 2, 1), ChunkText("乙", 3, 3, 2)]
+        ),
     )
     monkeypatch.setattr(
         document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
@@ -846,8 +845,6 @@ def test_overlong_pdf_page_preserves_newlines_and_page_number(
 ) -> None:
     from datetime import UTC, datetime
 
-    from app.utils import document_chunk
-
     long_page = "\n".join(
         f"| ITEM-{i:03d} | alpha beta gamma delta epsilon zeta eta |" for i in range(60)
     )
@@ -878,7 +875,9 @@ def test_overlong_pdf_page_preserves_newlines_and_page_number(
             return [[0.1] * 384 for _ in texts]
 
     monkeypatch.setattr(
-        document_chunk, "extract_pdf_pages", lambda _path: ["Page one", long_page]
+        document_ingestion_service,
+        "extract_pdf_pages",
+        lambda _path: ["Page one", long_page],
     )
     monkeypatch.setattr(
         document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
