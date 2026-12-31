@@ -837,20 +837,22 @@ def test_ingestion_changes_the_stored_text_only_with_the_switch(
     assert document.parse_report is None
 
 
+# The passages repeat column names: about 15,000 characters, 4,500 without them; the
+# new chunks also repeat headings: 22,000 against 6,700.
+@pytest.mark.parametrize("limit", [8000, 18_000])
 def test_a_pdf_import_accepts_is_indexed_even_when_its_tables_exceed_the_limit(
-    db_session, test_user, monkeypatch
+    db_session, test_user, monkeypatch, limit: int
 ) -> None:
     """A refusal here would come after the new version replaced the old one."""
     monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _FakeEmbedder)
-    # The passages repeat column names: about 15,000 characters, 4,500 without them.
-    monkeypatch.setattr(document_chunk, "MAX_PASSAGE_CHAR_LIMIT", 8000)
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGE_CHAR_LIMIT", limit)
     document = _create_pending_document(db_session, test_user, "pdf-over-limit")
     document.name, document.file_type = "台账.pdf", ".pdf"
     document.file_path = str(_sample("P2"))
     db_session.flush()
     settings = get_settings().model_copy(update={"rag_index_passage_v2": True})
     checked = read_document_groups(document, settings)
-    check_passages(checked, document_name="台账")
+    check_passages(checked, document_name="台账", file_type=".pdf", with_blocks=True)
 
     process_document_chunks(db=db_session, document=document, settings=settings)
 

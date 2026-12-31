@@ -4,6 +4,7 @@
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from html import escape
 from itertools import groupby
@@ -11,6 +12,7 @@ from typing import Any, Literal
 
 from app.modules.runtime.context.compressors import excerpt
 from app.modules.runtime.prompts import get_prompt_registry, inside_tag
+from app.modules.runtime.tools.result_size import result_tokens
 from app.utils.document_chunk import LIST_ITEM
 
 
@@ -70,18 +72,33 @@ def _pages(evidence: EvidenceRef) -> str | int:
 
 
 MAX_HEADING_CHARS = 40
+# For all headings of one evidence.  Six evidences with 2700 characters of the densest
+# text in the corpus take about 6600 of a tool result's 8000 tokens without headings.
+MAX_HEADING_PATH_TOKENS = 64
+
+
+def _shown_headings(heading_path: Sequence[str]) -> list[str]:
+    """The headings as returned; "…" stands for what was cut, outer headings first.
+
+    A document may call any line a heading; a result too long is refused whole.
+    """
+    headings = [
+        heading
+        if len(heading) <= MAX_HEADING_CHARS
+        else f"{heading[:MAX_HEADING_CHARS]}…"
+        for heading in heading_path
+    ]
+    shown = headings
+    while len(headings) > 1 and result_tokens(shown) > MAX_HEADING_PATH_TOKENS:
+        headings = headings[1:]
+        shown = ["…", *headings]
+    return shown
 
 
 def evidence_payload(evidence: EvidenceRef) -> dict[str, Any]:
     """One evidence as rag_search returns it."""
     meta = evidence.meta or {}
-    # A document may call any line a heading; a result too long is refused whole.
-    headings = [
-        heading
-        if len(heading) <= MAX_HEADING_CHARS
-        else f"{heading[:MAX_HEADING_CHARS]}…"
-        for heading in meta.get("heading_path", ())
-    ]
+    headings = _shown_headings(meta.get("heading_path", ()))
     return {
         "chunk_id": evidence.chunk_id,
         "document_id": evidence.document_id,

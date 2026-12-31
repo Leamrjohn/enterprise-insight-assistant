@@ -22,6 +22,7 @@ from app.modules.workflow.delivery.outbox import MEMORY_EMBEDDING_REQUESTED
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import writes
+from app.utils import document_chunk
 from app.utils.document_chunk import chunk_text_with_passages
 from app.utils.pdf_text import PdfTextError
 from pypdf import PdfWriter
@@ -987,6 +988,57 @@ def test_reindex_leaves_a_stored_document_over_the_limit_as_it_was(world):
     assert (operation.status, operation.error_code) == ("failed", "document_too_large")
     assert (own.status, own.content) == ("completed", _repeating_table())
     assert world["indexed"] == []
+
+
+@pytest.fixture
+def long_titled(monkeypatch) -> str:
+    """Only the new chunks repeat all of a long title, so only they are too many."""
+    monkeypatch.setattr(document_chunk, "MIN_PASSAGE_CHAR_LIMIT", 5000)
+    return "\n\n".join(["# " + "长" * 200, *["## 甲\n\n乙"] * 200])
+
+
+def test_import_over_the_limit_of_the_new_chunks_keeps_the_old_version(
+    html_world, long_titled
+):
+    db, own = html_world["db"], html_world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields, before = _snapshot_fields(own), db.query(Documents).count()
+    (html_world["import_dir"] / "细则.md").write_text(long_titled, encoding="utf-8")
+
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="细则.md"),
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == ("failed", "import_file_invalid")
+    assert _snapshot_fields(own) == before_fields
+    _assert_nothing_was_kept(html_world, before)
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_reindex_checks_the_new_chunks_only_with_the_switch(
+    world, monkeypatch, long_titled, on: bool
+):
+    settings = get_settings().model_copy(update={"rag_index_passage_v2": on})
+    monkeypatch.setattr(writes, "get_settings", lambda: settings)
+    own = world["own"]
+    own.content, own.file_type = long_titled, ".md"
+    world["db"].flush()
+    operation = _approve(world, _write(world, "doc_reindex", document_id=own.id))
+    world["db"].commit()
+
+    if on:
+        assert (operation.status, operation.error_code) == (
+            "failed",
+            "document_too_large",
+        )
+        assert (own.status, own.content) == ("completed", long_titled)
+        assert world["indexed"] == []
+    else:
+        assert operation.status == "applied"
+        assert world["indexed"] == [own.id]
 
 
 def _finished(world, user) -> AnalysisTask:

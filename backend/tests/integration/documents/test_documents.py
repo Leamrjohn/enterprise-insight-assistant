@@ -1,9 +1,12 @@
 import pytest
+from app.core.settings import get_settings
 from app.main import app
 from app.modules.documents import api as document_api
+from app.modules.documents import service as document_service
 from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
+from app.utils import document_chunk
 from fastapi.testclient import TestClient
 
 
@@ -169,6 +172,33 @@ def test_edit_that_repeats_too_much_is_refused_and_keeps_the_text(
     assert response.status_code == 422
     assert "超过处理上限" in response.json()["message"]
     assert client.get(f"/documents/{created['id']}").json() == created
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_edit_is_checked_for_the_new_chunks_only_with_the_switch(
+    client: TestClient, monkeypatch, on: bool
+) -> None:
+    created = client.post(
+        "/documents",
+        json={"name": "表", "content": "原来的正文。", "source": "pytest"},
+    ).json()
+    settings = get_settings().model_copy(update={"rag_index_passage_v2": on})
+    monkeypatch.setattr(document_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(document_chunk, "MIN_PASSAGE_CHAR_LIMIT", 2000)
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGE_CHAR_RATIO", 2)
+    # Only the new chunks keep a title this long.
+    edit = {"name": "长" * 200, "content": "正文甲乙。" * 200, "source": "pytest"}
+
+    response = client.put(f"/documents/{created['id']}", json=edit)
+
+    stored = client.get(f"/documents/{created['id']}").json()
+    if on:
+        assert response.status_code == 422
+        assert "超过处理上限" in response.json()["message"]
+        assert stored == created
+    else:
+        assert response.status_code == 202
+        assert stored["content"] == edit["content"]
 
 
 def test_user_cannot_access_another_users_document(

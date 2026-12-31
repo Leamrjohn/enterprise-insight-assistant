@@ -277,6 +277,26 @@ def passage_char_limit(content_length: int) -> int:
     )
 
 
+@dataclass
+class _Allowance:
+    """What the chunks of one strategy may still hold together."""
+
+    chars: float
+    chunks: float
+
+    def take(self, chunk: ChunkText) -> None:
+        # Every chunk stores its headings too, however little text it has.
+        self.chars -= len(chunk.content) + sum(map(len, chunk.heading_path))
+        self.chunks -= 1
+        if self.chars < 0 or self.chunks < 0:
+            raise DocumentTooLargeError("Document is too large once cut into passages")
+
+    def give_back(self, chunks: Iterable[ChunkText]) -> None:
+        for chunk in chunks:
+            self.chars += len(chunk.content) + sum(map(len, chunk.heading_path))
+            self.chunks += 1
+
+
 def _title_sections(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
     """Group numbered paragraphs under their top-level title.
 
@@ -836,6 +856,17 @@ def _block_sections(
     return result
 
 
+@dataclass
+class _ColumnNames:
+    """What the parts of one table share, so that long names are read only once."""
+
+    header: str
+    head_fits: bool | None = None
+    # As they open a "column：value" pair; empty until a row needs them.
+    names: list[str] = field(default_factory=list)
+    short_names: list[str] = field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class _Part:
     """A block, or the piece of an overlong one that fits in a parent."""
@@ -850,6 +881,7 @@ class _Part:
     table: int = 0
     first_row: int = 0
     last_row: int = 0
+    columns: _ColumnNames = field(default_factory=lambda: _ColumnNames(""))
 
     def page(self, row: int) -> int | None:
         pages = self.block.row_pages
@@ -945,10 +977,12 @@ def _parent_groups(
         if block.kind == "table":
             if not any(cell for row in block.rows for cell in row):
                 continue
-            part = replace(part, table=next(table_numbers))
             lines = _table_lines(block.rows)
             first = last = min(1, len(block.rows) - 1)
             header = _join(*lines[:2])
+            part = replace(
+                part, table=next(table_numbers), columns=_ColumnNames(header)
+            )
             named: float = inf
             length = len(header)
             for row in range(1, len(block.rows)):
@@ -995,6 +1029,7 @@ class _Packer:
     limit: int
     count: Callable[[str], int]
     heading_path: tuple[str, ...]
+    left: _Allowance
     chunks: list[ChunkText] = field(default_factory=list)
     key: tuple[str, int, int | None] = ("", 0, None)
     lines: list[str] = field(default_factory=list)
@@ -1047,6 +1082,7 @@ class _Packer:
         if self.current:
             content = _join(self.key[0], *self.lines)
             self.chunks.append(replace(self.current, content=content))
+            self.left.take(self.chunks[-1])
         self.current = None
         self.lines = []
 
@@ -1064,40 +1100,40 @@ def _table_units(
     limit, count, fits = packer.limit, packer.count, packer.fits
     too_long = limit * MAX_TOKEN_CHARS + 1
     rows = part.block.rows
-    names_line, rule = _table_lines(rows[:1])
-    header = _join(names_line, rule)
-    head = _join(label, part.context, header)
+    columns = part.columns
+    # The label and the context are the same for every part of the table.
+    if columns.head_fits is None:
+        columns.head_fits = fits(label, part.context, columns.header)
     if not part.last_row:
-        if fits(label, part.context, header):
-            yield _join(label, part.context), header, 0
+        if columns.head_fits:
+            yield _join(label, part.context), columns.header, 0
             return
-        for piece in _cut(names_line, lambda text: fits(label, text)):
+        for piece in _cut(_table_row(rows[0]), lambda text: fits(label, text)):
             yield label, piece, 0
         return
 
-    # Only as much of a name as shows that it fits nowhere: rows repeat it.
-    names = [f"{name[:too_long]}：" if name else "" for name in rows[0]]
-    head_fits = fits(head)
-    short_names: list[str] = []
+    head = _join(label, part.context, columns.header) if columns.head_fits else ""
+    if not columns.names:
+        # Only as much of a name as shows that it fits nowhere: rows repeat it.
+        columns.names = [f"{name[:too_long]}：" if name else "" for name in rows[0]]
 
     def shorten_names() -> list[str]:
         size = limit // 4
         while True:
-            short = _column_names(names_line, size)
+            short = _shorten_column_names(rows[0], size)
             if size <= 4 or all(count(name) <= limit // 4 for name in short):
                 return [f"{name}：" if name else "" for name in short]
             size = size * 3 // 4
 
     def name_of(column: int, short: bool = False) -> str:
-        nonlocal short_names
-        if short and not short_names:
-            short_names = shorten_names()
-        all_names = short_names if short else names
+        if short and not columns.short_names:
+            columns.short_names = shorten_names()
+        all_names = columns.short_names if short else columns.names
         return all_names[column] if column < len(all_names) else ""
 
     for row in range(part.first_row, part.last_row + 1):
         line = _table_row(rows[row])
-        if head_fits and fits(head, line):
+        if head and fits(head, line):
             yield head, line, row
             continue
         opening = unit = ""
@@ -1148,6 +1184,7 @@ def _child_chunks(
     max_tokens: int,
     count: Callable[[str], int],
     overlap: int,
+    left: _Allowance,
 ) -> list[ChunkText]:
     label = section.label
     path = tuple(
@@ -1155,7 +1192,7 @@ def _child_chunks(
         for part in (section.title, *section.headings)
         if part
     )
-    packer = _Packer(max_tokens, count, path)
+    packer = _Packer(max_tokens, count, path, left)
     for part in parts:
         above = part.context_block
         if part.table:
@@ -1223,6 +1260,7 @@ def chunk_blocks(
     count: Callable[[str], int],
     parent_chars: int,
     overlap_sentences: int = 0,
+    char_limit: int | None = None,
 ) -> tuple[list[ChunkText], list[ChunkText]]:
     """Split a parsed document into (children to search, parents to read).
 
@@ -1230,7 +1268,9 @@ def chunk_blocks(
     no child is longer than ``max_tokens``.  A parent is a whole section, or a
     part of about ``parent_chars`` characters of a long one.  A child belongs to
     one parent at most: a parent that would only repeat its single child is not
-    returned.  A child never spans two sections or two pages.
+    returned.  A child never spans two sections or two pages.  With ``char_limit``,
+    raises DocumentTooLargeError once the children, or the parents, hold more
+    characters than that, their headings included, or are more than MAX_PASSAGES.
     """
     if min(max_tokens, parent_chars) < MIN_BLOCK_CHUNK_TOKENS or overlap_sentences < 0:
         raise ValueError("block chunk bounds are invalid")
@@ -1248,6 +1288,8 @@ def chunk_blocks(
 
     children: list[ChunkText] = []
     parents: list[ChunkText] = []
+    limits = (inf, inf) if char_limit is None else (char_limit, MAX_PASSAGES)
+    children_left, parents_left = _Allowance(*limits), _Allowance(*limits)
     table_numbers = counter(1)
     for section in _block_sections(
         blocks, document_name, lambda section: label_for(section, max_tokens, count)
@@ -1265,6 +1307,7 @@ def chunk_blocks(
             max_tokens=max_tokens,
             count=count,
             overlap=overlap_sentences,
+            left=children_left,
         )
         children_of = [cut(parts) for parts in groups]
         if (
@@ -1282,6 +1325,7 @@ def chunk_blocks(
             heading = replace(section.heading, kind="paragraph", level=0)
             part = _Part(heading, heading.paragraph, "", None, heading.text)
             groups[0] = [part, *groups[0]]
+            children_left.give_back(children_of[0])
             children_of[0] = cut(groups[0])
         for parts, pieces in zip(groups, children_of):
             parent = _parent_chunk(parts, parent_label, pieces[0].heading_path)
@@ -1295,6 +1339,7 @@ def chunk_blocks(
                 replace(piece, parent_index=len(parents)) for piece in pieces
             )
             parents.append(parent)
+            parents_left.take(parent)
     return children, parents
 
 
