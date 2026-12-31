@@ -39,6 +39,7 @@ docs/
 | 为什么选这个组件 | `design/adr/` |
 | 某次部署后冒烟的结果 | `smoke_results/<工单>-deploy-r<轮次>.md` |
 | 出故障先做什么 | [operations/alert_runbook.md](operations/alert_runbook.md)、[operations/single_node_runbook.md](operations/single_node_runbook.md) |
+| 检索怎么切到新分块、怎么退回 | [operations/rag_passage_v2_switch.md](operations/rag_passage_v2_switch.md) |
 | 读懂 R3 之前的代码 | [learning/pre_r3_runtime_guide.md](learning/pre_r3_runtime_guide.md)、[learning/pre_r3_function_index.md](learning/pre_r3_function_index.md) |
 | 已删除的旧计划和旧调查 | [history/archive_summary_2026-11-27.md](history/archive_summary_2026-11-27.md) |
 
