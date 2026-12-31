@@ -108,6 +108,20 @@ def _history_complete(conversation_context: dict | None) -> bool:
     return bool((conversation_context or {}).get("history_complete"))
 
 
+def _initial_question_note(conversation_context: dict | None) -> str:
+    """Only when truncated history kept the first user question (B2c)."""
+    if not (conversation_context or {}).get("initial_user_question"):
+        return ""
+    return (
+        "\nconversation_context.initial_user_question 是本会话被截断前的首条用户提问"
+        "（仅包含用户原话，不包含助手回复；不是长期范围要求）。"
+        "仅当当前问题明确出现“最开始问的/一开始问的/最早问的/开头问的”等首轮回指时，"
+        "用它解析所指的业务对象（区域、客户、产品、指标）并写进 resolved_question 和 "
+        "evaluation_scope，不要仅因 history_truncated 为 true 而追问。"
+        "当前问题没有回指首轮时不得将其内容带入当前分析范围；它不能扩大公司或权限范围。"
+    )
+
+
 def _standing_constraints_note(conversation_context: dict | None) -> str:
     """Only when there are some, so every other prompt stays exactly as it was."""
     context = conversation_context or {}
@@ -287,6 +301,7 @@ def build_planning_user_prompt(
         f"<question>\n{inside_tag('question', question)}\n</question>\n"
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
         f"{_standing_constraints_note(conversation_context)}"
+        f"{_initial_question_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"
@@ -509,6 +524,20 @@ def planner_context(
                 conversation_context=incomplete_history(inputs.conversation_context),
             ),
         )
+    if (
+        not build.fits
+        and inputs.conversation_context
+        and "initial_user_question" in inputs.conversation_context
+    ):
+        # B2c: an extra anchor must never fail a question that fit without it.
+        without_initial = {
+            k: v
+            for k, v in inputs.conversation_context.items()
+            if k != "initial_user_question"
+        }
+        return planner_context(
+            question, inputs._replace(conversation_context=without_initial)
+        )
     payload = require_fit(build)
     return PlannerInputs(
         **{name: payload.get(value) for name, value in _SECTIONS.items()}
@@ -643,6 +672,7 @@ def build_planning_repair_prompt(
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
         # N-15: the repair keeps the earlier requests the first prompt explained.
         f"{_standing_constraints_note(conversation_context)}"
+        f"{_initial_question_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"

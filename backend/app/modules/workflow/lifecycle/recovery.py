@@ -53,6 +53,8 @@ RESUME_STATE_KEYS: tuple[str, ...] = (
     "unclear",
     # W3-8: never invalidated: its attempt_id says whether it is this attempt's own.
     "data_watermark",
+    # B3b: kept across resumes and replans so a task falls back to documents at most once.
+    "data_fallback",
 )
 
 _DOWNSTREAM_OF_PLANNING = [

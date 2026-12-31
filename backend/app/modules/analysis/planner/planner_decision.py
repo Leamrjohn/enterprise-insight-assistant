@@ -76,6 +76,113 @@ def enforce_explicit_document_evidence_contract(
     return decision.model_copy(update={"route": "hybrid"})
 
 
+# #482: refusing here has no second look, so what may be a sentence goes to the
+# Planner.  Not a security boundary, SQL validation is.
+# shortcut: SQL that also reads as a sentence ("select name from customers", "drop
+# table returns"), CASE and arithmetic columns are not recognised; add a form when one
+# is seen to get past the Planner.
+_SQL_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+_SQL_QUOTED = r"`[^`\n]+`|\"[^\"\n]+\"|\[[^\]\n]+\]"
+_SQL_WORD = rf"(?:{_SQL_QUOTED}|[A-Za-z_][A-Za-z0-9_]*)"
+_SQL_NAME = rf"{_SQL_WORD}(?:\.{_SQL_WORD})*"
+_SQL_ARGS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+_SQL_COLUMN = (
+    rf"(?:\*|\d+|'[^'\n]*'|{_SQL_NAME}(?:\.\*)?(?:\s*{_SQL_ARGS})?)"
+    rf"(?:::{_SQL_WORD})?"
+    # Without AS only ASCII: "select VIP 客户 from ..." is a sentence.
+    rf"(?:\s+AS\s+(?:{_SQL_QUOTED}|\w+)|\s+(?!FROM\b){_SQL_WORD})?"
+)
+_SQL_COLUMNS = rf"(?:DISTINCT\s+)?{_SQL_COLUMN}(?:\s*,\s*{_SQL_COLUMN})*"
+_SQL_SELECT = re.compile(
+    # Not \b: Python counts a Chinese character before SELECT as part of the word.
+    rf"(?<![A-Za-z0-9_])(?P<verb>SELECT)\s+(?P<columns>{_SQL_COLUMNS})"
+    rf"\s+(?P<source>FROM)\s+(?P<table>{_SQL_NAME})",
+    re.IGNORECASE,
+)
+# In a column list: *, ::type, `name`, c.name (not U.S), credit_limit, SUM(
+_SQL_SIGN = re.compile(
+    r"(?:^|[,.(])\s*\*|::|`|\b[a-z]\.[a-z][a-z0-9_]|[a-z]_[a-z]"
+    r"|(?i:\b(?:COUNT|SUM|AVG|MIN|MAX|ROUND|COALESCE)\()"
+)
+_SQL_CLAUSE = re.compile(
+    r"(?:\s+[A-Za-z])?\s+(?:WHERE|GROUP\s+BY|ORDER\s+BY|LIMIT|(?:[A-Z]+\s+)?JOIN)\b"
+)
+_NOT_A_TABLE = re.compile(
+    r"the|an?|my|our|this|that|these|those|all|each|every|last|next"
+)
+
+_SQL_TYPE = (
+    r"(?:(?:big|small)?int|integer|(?:big)?serial|numeric|decimal|boolean|varchar"
+    r"|timestamp|uuid)"
+)
+# The name ends the statement or a condition follows, not one more English word.
+_SQL_END = r"(?=\s*(?:WHERE|CASCADE|RESTRICT)\b|\s*(?![\sA-Za-z0-9_]))"
+# sales_orders or `returns`: nobody writes a plain word like that.
+_SQL_MARKED = rf"(?=`|[A-Za-z0-9.]*[A-Za-z]_[A-Za-z]){_SQL_NAME}"
+_SQL_TARGET = rf"(?:{_SQL_MARKED}{_SQL_END}|{_SQL_NAME}\s*;\s*$)"
+_SQL_FIELDS = r"\s*(?:\([^()]*\)\s*)?"
+_SQL_CHANGE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    rf"INSERT\s+INTO\s+{_SQL_NAME}{_SQL_FIELDS}VALUES\s*\(\s*['\d]"
+    rf"|UPDATE\s+{_SQL_NAME}\s+SET\s+{_SQL_NAME}\s*="
+    rf"|DELETE\s+FROM\s+{_SQL_NAME}\s+WHERE\s+{_SQL_NAME}\s*[=<>!]+\s*['\d]"
+    rf"|DELETE\s+FROM\s+{_SQL_TARGET}"
+    rf"|(?:DROP|TRUNCATE)\s+TABLE\s+(?:IF\s+EXISTS\s+{_SQL_NAME}{_SQL_END}|{_SQL_TARGET})"
+    rf"|ALTER\s+TABLE\s+{_SQL_NAME}\s+(?:DROP\s+COLUMN\s+{_SQL_NAME}{_SQL_END}"
+    rf"|(?:ADD|DROP)\s+CONSTRAINT\s+{_SQL_NAME}|ADD\s+COLUMN\s+{_SQL_NAME}\s+{_SQL_TYPE}\b"
+    rf"|(?:ADD|ALTER|RENAME)\s+COLUMN\s+{_SQL_MARKED})"
+    rf"|ALTER\s+TABLE\s+{_SQL_MARKED}\s+RENAME\s+TO\s+{_SQL_NAME}{_SQL_END}"
+    rf"|CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?{_SQL_NAME}"
+    rf"\s*\((?:[^()]*,)?\s*{_SQL_NAME}\s+{_SQL_TYPE}\b"
+    # Keywords in capitals: forms that are a sentence in lower case.
+    rf"|(?-i:DELETE\s+FROM|DROP\s+TABLE|TRUNCATE\s+TABLE)\s+{_SQL_NAME}{_SQL_END}"
+    rf"|(?-i:INSERT\s+INTO)\s+{_SQL_NAME}{_SQL_FIELDS}(?-i:VALUES|SELECT)\b"
+    rf"|(?-i:ALTER\s+TABLE)\s+{_SQL_NAME}\s+(?-i:ADD|DROP|ALTER|RENAME)\s+{_SQL_NAME}"
+    r"|(?-i:CREATE\s+TABLE)\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+    rf"{_SQL_NAME}\s*\(\s*{_SQL_NAME}\s+(?:date|text|char|real|float|jsonb?)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _reads_as_sql(select: re.Match[str]) -> bool:
+    """ "Select customers from East China" has the shape of a SELECT too."""
+    asked, end = select.string, select.end()
+    capitals = (select["verb"] + select["source"]).isupper()
+    columns, table = select["columns"], select["table"]
+    # select KA_VIP is a code, SELECT CREDIT_LIMIT a column.
+    if _SQL_SIGN.search(columns.lower() if capitals else columns):
+        return True
+    if capitals and table.islower() and not _NOT_A_TABLE.fullmatch(table):
+        return True
+    return asked[end:].strip() == ";" or bool(
+        capitals and _SQL_CLAUSE.match(asked, end)
+    )
+
+
+def contains_raw_sql_request(question: str) -> bool:
+    """#482: the user pasted a complete SQL statement."""
+    return any(
+        _SQL_CHANGE.search(text) or any(map(_reads_as_sql, _SQL_SELECT.finditer(text)))
+        for text in (question, _SQL_COMMENT.sub(" ", question))
+    )
+
+
+def raw_sql_refusal_decision() -> "PlannerDecision":
+    """#482: what code answers then, without a model."""
+    return PlannerDecision(
+        action="refuse",
+        route=None,
+        reason="用户请求直接执行原始 SQL 语句，系统按安全边界拒绝。",
+        clarification_question=None,
+        response_message=(
+            "系统不接受直接执行原始 SQL 语句，"
+            "请改用自然语言描述您需要分析的经营指标与范围。"
+        ),
+        resolved_question=None,
+    )
+
+
 class PlanPoint(BaseModel):
     """W3-1: one thing the question asks for, and the sources that must answer it."""
 

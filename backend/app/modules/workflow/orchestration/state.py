@@ -38,6 +38,8 @@ class WorkflowState(TypedDict):
     assumptions: NotRequired[list[dict]]
     # W3-8: {"attempt_id", "tables": {table: {"latest", "rows"}}}, read before the data.
     data_watermark: NotRequired[dict | None]
+    # B3b: {"from_error_code": ...} when a data_only dead end fell back to documents once.
+    data_fallback: NotRequired[dict | None]
     # W3-1: what the question asks for, one entry per point; absent when not split.
     points: NotRequired[list[dict] | None]
     # #305: the part left out of the plan, with what the user is told about it.
