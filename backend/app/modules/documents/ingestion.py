@@ -51,9 +51,12 @@ from app.utils.document_chunk import (
 )
 from app.utils.docx_blocks import DOCX_EXTENSION
 from app.utils.html_blocks import HTML_EXTENSIONS
+from app.utils.image_ocr import TesseractImageOcr
 from app.utils.pdf_blocks import parse_pdf
+from app.utils.pdf_ocr import PdfOcr
+from app.utils.pdf_render import PopplerPdfPageRenderer
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -65,6 +68,16 @@ PASSAGE_V2_MAX_TOKENS = 128
 SECTION_MAX_CHARS = 600
 PASSAGE_V2_OVERLAP_SENTENCES = 0
 _BLOCK_STRATEGIES = (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
+# What the documents page shows for a PDF of pictures only.
+_SCAN_MESSAGES = {
+    "pdf_no_text": "PDF 里没有可读取的文字，可能整份都是扫描图片。",
+    "pdf_ocr_no_text": (
+        "扫描识别后没有可用文字，图片可能是空白的或不够清楚。"
+        "请换一份更清楚的扫描件重新导入。"
+    ),
+    "pdf_ocr_incomplete": "扫描识别没有完成，文字没有收录。请稍后重建索引再试。",
+}
+_KEPT_MESSAGE = "重建时扫描识别没有完成，仍在用原来的内容，请稍后再试。"
 
 
 def upload_document_service(
@@ -155,10 +168,27 @@ def _single_page(block: Block) -> int | None:
     return block.page if len({block.page, *block.row_pages}) == 1 else None
 
 
+def _pdf_ocr(settings: Settings) -> PdfOcr:
+    return PdfOcr(
+        renderer=PopplerPdfPageRenderer(
+            timeout_seconds=settings.input_artifact_pdf_render_timeout_seconds,
+            max_side_pixels=settings.input_artifact_pdf_render_max_side_pixels,
+        ),
+        engine=TesseractImageOcr(
+            languages=settings.input_artifact_ocr_languages,
+            timeout_seconds=settings.input_artifact_ocr_timeout_seconds,
+        ),
+        max_pages=settings.input_artifact_pdf_max_ocr_pages,
+        minimum_confidence=settings.input_artifact_ocr_minimum_confidence,
+    )
+
+
 def read_document_file(
-    file_path: Path, *, document_name: str, as_blocks: bool
+    file_path: Path, *, document_name: str, as_blocks: bool, ocr: PdfOcr | None = None
 ) -> DocumentText:
     """Read an imported file; ``as_blocks`` finds a PDF's headings and tables.
+
+    ``ocr`` then also reads its pages that are pictures.
 
     When that fails, or gives more than may be indexed, the PDF is read page by page
     as without ``as_blocks``.  That is the text an import was checked on, so what is
@@ -169,7 +199,7 @@ def read_document_file(
     warnings: list[str] = []
     if as_blocks:
         try:
-            blocks, report = parse_pdf(file_path)
+            blocks, report = parse_pdf(file_path, ocr=ocr)
             groups = page_paragraph_groups(
                 (page, render_blocks(list(run)))
                 for page, run in groupby(blocks, key=_single_page)
@@ -179,6 +209,9 @@ def read_document_file(
             )
             return DocumentText(groups, blocks, ParseReport.model_validate(report))
         except PdfTextError as exc:
+            # Page numbers may be all the text there is: no document to fall back to.
+            if exc.reason.startswith("pdf_ocr_"):
+                raise
             warnings.append(exc.reason)
         except DocumentTooLargeError:
             warnings.append("document_too_large")
@@ -354,8 +387,12 @@ def chunk_rows(
     by_strategy: Mapping[str, Sequence[ChunkText]],
     *,
     count: Callable[[str], int] | None = None,
+    ocr_pages: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
-    """The add_chunk arguments of every chunk, before embed_rows."""
+    """The add_chunk arguments of every chunk, before embed_rows.
+
+    Chunks of ``ocr_pages`` say so whichever strategy retrieval uses.
+    """
     return [
         {
             "chunk_strategy": strategy,
@@ -373,6 +410,8 @@ def chunk_rows(
             "meta": (
                 ChunkMeta.model_validate(record)
                 if strategy in _BLOCK_STRATEGIES
+                else ChunkMeta(ocr=True)
+                if record.page_number in ocr_pages
                 else None
             ),
             "keyword_tokenizer": index_tokenizer(strategy),
@@ -423,7 +462,11 @@ def process_document_chunks(
                 settings.storage_dir / document.file_path,
                 document_name=title,
                 as_blocks=settings.rag_index_passage_v2,
+                ocr=_pdf_ocr(settings),
             )
+            report = source.parse_report
+            if _recognized_pages(document) - set(report.ocr_pages if report else ()):
+                raise PdfTextError("pdf_ocr_incomplete")
         else:
             source = DocumentText(read_document_groups(document, settings))
         count = (
@@ -438,7 +481,11 @@ def process_document_chunks(
             count=count,
             blocks=source.blocks,
         )
-        rows = chunk_rows(chunk_records_by_strategy, count=count)
+        rows = chunk_rows(
+            chunk_records_by_strategy,
+            count=count,
+            ocr_pages=source.parse_report.ocr_pages if source.parse_report else (),
+        )
         embed_rows(rows, LocalEmbeddingProvider().embed_batch)
         if not _still_this_version(db, document_id, claimed_version):
             db.rollback()
@@ -467,10 +514,35 @@ def process_document_chunks(
         if _still_this_version(db, document_id, claimed_version):
             failed_document = db.get(Documents, document_id)
             assert failed_document is not None
+            if _keeps_index(db, failed_document, exc):
+                failed_document.status = "completed"
+                failed_document.error_message = _KEPT_MESSAGE
+                db.commit()
+                logger.warning("Document %s keeps its index: %s", document_id, exc)
+                return failed_document
             failed_document.status = "failed"
-            failed_document.error_message = str(exc)
+            failed_document.error_message = _SCAN_MESSAGES.get(str(exc), str(exc))
         db.commit()
         raise
+
+
+def _recognized_pages(document: Documents) -> set[int]:
+    """The scanned pages its index holds."""
+    return set((document.parse_report or {}).get("ocr_pages", ()))
+
+
+def _keeps_index(db: Session, document: Documents, error: Exception) -> bool:
+    """Whether the chunks of an earlier run outlive this one.
+
+    An imported file never changes, so they still say what it says; that a scan
+    could not be read this time is no reason to lose them.
+    """
+    is_scan_failure = isinstance(error, PdfTextError) and (
+        error.reason.startswith("pdf_ocr_") or bool(_recognized_pages(document))
+    )
+    return is_scan_failure and bool(
+        db.scalar(select(exists().where(DocumentChunk.document_id == document.id)))
+    )
 
 
 def _still_this_version(

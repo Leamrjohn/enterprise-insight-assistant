@@ -17,10 +17,20 @@ from app.utils.document_blocks import (
     parse_plain_text,
 )
 from app.utils.document_chunk import _DIGITS, _YEAR, LIST_ITEM, _table_lines
+from app.utils.pdf_ocr import (
+    LOW_CONFIDENCE,
+    NO_TEXT,
+    PAGE_BUDGET,
+    OcrPages,
+    PdfOcr,
+    character_count,
+)
 from app.utils.pdf_text import (
+    MIN_PAGE_LETTERS,
     PDF_EXTRACT_TIMEOUT_SECONDS,
     PdfTextError,
     extract_pdf_pages,
+    letter_count,
     run_pdf_child,
 )
 
@@ -69,8 +79,11 @@ class _Page:
     height: float
     lines: list[_Line]
     tables: list[_Table] = field(default_factory=list)
-    # The page as pypdf reads it, used instead when its columns cannot be told apart.
+    # The page as pypdf reads it, used instead when its columns cannot be told apart;
+    # or as recognized, when it is a picture.
     plain: str = ""
+    ocr: bool = False
+    is_picture: bool = False
 
 
 @dataclass(frozen=True)
@@ -119,6 +132,7 @@ def _read_page(page: dict[str, Any]) -> _Page:
             )
             for table in page["tables"]
         ],
+        is_picture=page["is_picture"],
     )
 
 
@@ -350,7 +364,7 @@ def _text_kind(text: str) -> BlockKind:
 def _plain_blocks(
     plain: str, known: dict[str, int], ranks: dict[int, int]
 ) -> Iterator[Block]:
-    """A page as pypdf reads it, with headings on the levels of the other pages.
+    """A page of plain text, with headings on the levels of the other pages.
 
     ``known`` has the level of each heading the layout shows on this page, by its
     text without spaces; ``ranks`` that of each numbering, e.g. 第一章, seen so far.
@@ -420,6 +434,7 @@ def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
                 text = re.sub(r"\n{2,}", "\n", block.text)
                 row_pages = (page,) * len(block.rows)
                 fields = {"level": block.level, "rows": block.rows}
+                fields["ocr"] = pages[page - 1].ocr
                 add(block.kind, text, page, row_pages=row_pages, **fields)
             open_lefts = None
             continue
@@ -458,10 +473,41 @@ def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
     ]
 
 
+def _empty_pages(blocks: Sequence[Block], count: int) -> list[int]:
+    with_text = {page for block in blocks for page in (block.page, *block.row_pages)}
+    return [number for number in range(1, count + 1) if number not in with_text]
+
+
+def _scanned_pages(pages: Sequence[_Page], empty: Sequence[int]) -> dict[int, int]:
+    """The pages to recognize, each with the characters it already has as text.
+
+    A page is a scan too when only a stamp or a scanner's mark is text on it.
+    """
+
+    def text(page: _Page) -> str:
+        cells = [cell for table in page.tables for row in table.rows for cell in row]
+        return " ".join([*(line.text for line in page.lines), *cells])
+
+    own_text = map(text, _without_running_lines(pages))
+    return {
+        number: character_count(text(page))
+        for number, (page, own) in enumerate(zip(pages, own_text), start=1)
+        if number in empty or (page.is_picture and letter_count(own) < MIN_PAGE_LETTERS)
+    }
+
+
 def parse_pdf(
-    file_path: Path, *, timeout_seconds: float = PDF_EXTRACT_TIMEOUT_SECONDS
+    file_path: Path,
+    *,
+    timeout_seconds: float = PDF_EXTRACT_TIMEOUT_SECONDS,
+    ocr: PdfOcr | None = None,
 ) -> tuple[list[Block], dict[str, Any]]:
-    """The PDF's blocks and its parse report; PdfTextError when it cannot be read."""
+    """The PDF's blocks and its parse report; PdfTextError when it cannot be read.
+
+    ``ocr`` reads the pages that are pictures.  Those it cannot read are reported as
+    empty and keep what is text on them: a stamp, or all of a short notice that has
+    a background picture.
+    """
     output = run_pdf_child(_LAYOUT_SCRIPT, file_path, timeout_seconds=timeout_seconds)
     layout = json.loads(output)
     pages = [_read_page(page) for page in layout["pages"]]
@@ -479,16 +525,30 @@ def parse_pdf(
             text = strip_invisible_chars(plain[number - 1]).strip()
             pages[number - 1] = replace(pages[number - 1], plain=text)
     blocks = layout_blocks(pages)
+    recognized = OcrPages()
+    empty = _empty_pages(blocks, len(pages))
+    if ocr and (scanned := _scanned_pages(pages, empty)):
+        recognized = ocr.read(file_path, scanned)
+        for number, text in recognized.texts.items():
+            pages[number - 1] = replace(pages[number - 1], plain=text, ocr=True)
+        blocks = layout_blocks(pages)
+        empty = sorted(page for unread in recognized.unread.values() for page in unread)
     if not blocks:
-        raise PdfTextError("pdf_no_text")
-    with_text = {page for block in blocks for page in (block.page, *block.row_pages)}
+        if not recognized.unread:
+            raise PdfTextError("pdf_no_text")
+        was_read = recognized.unread.keys() <= {NO_TEXT, LOW_CONFIDENCE, PAGE_BUDGET}
+        raise PdfTextError(NO_TEXT if was_read else "pdf_ocr_incomplete")
+    unread = {"pdf_columns_unclear": unclear} if unclear else {}
+    unread |= recognized.unread
     return blocks, {
         "parser": "pdfplumber",
         "parser_version": layout["version"],
         "pages": len(pages),
-        "empty_pages": [n for n in range(1, len(pages) + 1) if n not in with_text],
+        "empty_pages": empty,
+        "ocr_pages": sorted(recognized.texts),
         "tables": sum(block.kind == "table" for block in blocks),
-        "warnings": [f"pdf_columns_unclear:{','.join(map(str, unclear))}"]
-        if unclear
-        else [],
+        "warnings": [
+            f"{reason}:{','.join(map(str, numbers))}"
+            for reason, numbers in unread.items()
+        ],
     }

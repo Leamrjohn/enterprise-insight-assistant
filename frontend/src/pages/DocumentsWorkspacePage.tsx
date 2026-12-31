@@ -665,7 +665,7 @@ export function DocumentsWorkspacePage({
                 {selected.status === "completed" &&
                   !!selected.parse_report?.empty_pages.length && (
                     <p role="note" style={{ color: "var(--v3-warning)" }}>
-                      第 {selected.parse_report.empty_pages.join("、")} 页没有可读取的文字（可能是扫描图片），内容没有收录。
+                      第 {selected.parse_report.empty_pages.join("、")} 页没有可读取的文字，或图片里的文字没能识别，这部分内容没有收录。
                     </p>
                   )}
 

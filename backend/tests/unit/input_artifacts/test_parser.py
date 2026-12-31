@@ -12,8 +12,8 @@ from app.modules.input_artifacts.processing.parser import (
     XlsxParseLimits,
     parse_input_artifact_file,
 )
-from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
 from app.utils import pdf_text
+from app.utils.pdf_render import PdfPageRenderError
 from openpyxl import Workbook
 from PIL import Image
 from pypdf import PdfWriter
@@ -541,7 +541,7 @@ def test_parser_uses_original_filename_when_the_download_path_has_no_extension(
 
 
 def _ocr_result(text: str, mean_confidence: float | None):
-    from app.modules.input_artifacts.processing.image_ocr import ImageOcrResult
+    from app.utils.image_ocr import ImageOcrResult
 
     return ImageOcrResult(text=text, mean_confidence=mean_confidence)
 

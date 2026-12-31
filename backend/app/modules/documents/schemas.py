@@ -36,11 +36,15 @@ class ParseReport(BaseModel):
     parser: str
     parser_version: str
     pages: int
+    # Also pages whose picture could not be read, though a stamp on them is text.
     empty_pages: list[int] = []
+    # Pages that are pictures, whose text was recognized; it may have wrong digits.
+    ocr_pages: list[int] = []
     tables: int | None = None
     # Why the fallback was needed, as a PdfTextError reason; or, with pdfplumber,
     # "pdf_columns_unclear:2,5" for the pages whose text pypdf read instead (where
-    # pypdf finds none, the lines stay as pdfplumber read them, maybe out of order).
+    # pypdf finds none, the lines stay as pdfplumber read them, maybe out of order);
+    # or why recognition left pages in empty_pages: "pdf_ocr_low_confidence:4".
     warnings: list[str] = []
 
 

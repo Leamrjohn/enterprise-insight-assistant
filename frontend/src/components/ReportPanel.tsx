@@ -14,7 +14,7 @@ export function citationSource({ document_id, source }: DocumentCitation): strin
     source?.page_number &&
       `第 ${source.page_number}${source.page_end && source.page_end !== source.page_number ? `–${source.page_end}` : ""} 页`,
     headings.join(" > "),
-    source?.ocr && "扫描识别",
+    source?.ocr && "扫描识别，数字请核对原件",
     (source?.effective_from || source?.effective_to) &&
       `有效期${source.effective_from ? ` ${source.effective_from} ` : ""}至${source.effective_to ? ` ${source.effective_to}` : "今"}`,
   ]

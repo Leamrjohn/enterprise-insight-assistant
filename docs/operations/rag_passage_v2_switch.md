@@ -84,7 +84,7 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2 --dry-run
 
 ### 4. 打开写入开关
 
-这个开关不只管新分块，还会带来下面四个变化，打开前逐条确认：
+这个开关不只管新分块，还会带来下面五个变化，打开前逐条确认：
 
 - **网页：** 会同时放开从导入目录导入网页（`.html`、`.htm`），开关关着时是拒绝的。能导入的内容变多了，要让主人知道。暂时不想收，就从 `ALLOWED_DOCUMENT_EXTENSIONS` 里去掉这两个扩展名。
 - **Word（`.docx`）：** 两个条件都满足就能从导入目录导入：`RAG_INDEX_PASSAGE_V2=true`，并且 `ALLOWED_DOCUMENT_EXTENSIONS` 里有 `.docx`。**代码默认的列表里已经有 `.docx`。所以开关早就打开、配置里又没写 `ALLOWED_DOCUMENT_EXTENSIONS` 的，更新到支持 Word 的代码并重建容器后马上就放开，不用再动任何开关**，要先让主人知道。不想收，就在重建容器之前，在 `backend/.env` 里写一行不含 `.docx` 的列表：
@@ -100,6 +100,14 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2 --dry-run
   docker compose exec worker python -c "import sys; from pathlib import Path; from app.utils.pdf_blocks import parse_pdf; from app.utils.document_blocks import render_blocks; blocks, report = parse_pdf(Path(sys.argv[1])); print(report); print(render_blocks(blocks)[:5000])" storage/import/<公司编号>/<文件名>.pdf
   ```
 
+- **扫描件：** PDF 里没有文字的页会在 `worker` 里用 Tesseract（本地的文字识别程序）识别，不联网、不花钱。整份都是图片的 PDF 从此也能导入，开关关着时是当场拒绝的。**开关早就打开的，更新到支持扫描识别的代码并重建容器后马上就放开，不用再动任何开关**，要先让主人知道。另外：
+  - 一份最多识别 20 页、合计约 3 分钟，这段时间 `worker` 不能做别的分析。实测一页约 1～8 秒，字越多越慢。
+  - 图片占了大半页、页面自带的文字不到 50 个字母或汉字的页（例如扫描后盖了一行字），也当扫描页识别。识别不出更多内容的，保留自带的文字，并列入没读到的页。只有标题和大图的封面、带整页背景图的短通知也会被列入，文字都在，属正常。
+  - 看不清的页、超过 20 页的部分不收录，资料页会列出是哪几页。一页都没读出来、也没有自带文字的，资料显示“处理失败”和原因。盖了字又认不出来的扫描件会显示处理完成，但只收录盖的字，要看没读到的页。
+  - 识别会认错字，引用处会标“扫描识别，数字请核对原件”。分栏的表单可能先读完左栏再读右栏。
+  - **多半是扫描页的 PDF 不能直接替换旧版本**（错误码 `import_scan_as_new_version`）：能不能读出字，要等后台识别完才知道，那时旧版本已经停用了。先当新文档导入，看到处理完成、内容没问题，再停用旧的那份。判断办法：自带文字不到 50 个字母或汉字的页（完全没字的也算）超过总页数一半，就拒绝。多数页上重复的行不计字数，所以很短的普通 PDF、每页只有数字不同的月报也会被拒绝，同样先当新文档导入。扫描页不超过一半的仍能替换，替换后到资料页看有没有没读到的页，有问题就撤销这次操作。
+  - 重新索引时如果有以前识别好的页这次没读出来，会保留原来的内容，资料下面显示“重建时扫描识别没有完成”，过会儿再试。
+  - 不想收扫描件，就在 `backend/.env` 里设 `INPUT_ARTIFACT_OCR_MINIMUM_CONFIDENCE=100` 并重建容器，扫描页会一律按“看不清”处理。以前识别好的照样能搜到，重新索引也会保留原来的内容。
 - **大的文字和表格文件（[#535](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/535)）：** 审批导入或重建时要当场检查一遍，审批的人一直等着。5 MB 的文件实测：中文正文 0.8 秒、中文列表 1.1 秒、英文正文 3.1 秒、中文表格 4.3 秒、英文表格 5.4 秒；接近 20 MB 要几秒到几十秒。上传上限保持 20 MB，**但修好 #535 之前，先不导入、不重建几 MB 以上的 `.md`、`.txt` 和网页。** Word 文件是压缩过的，要看正文多长：100 万字（文件 2 MB）和 2 万格的表都约 1.7 秒，再长就先拆开。PDF 的大小主要来自图片，不受这一条影响。
 
 在 `backend/.env` 里设 `RAG_INDEX_PASSAGE_V2=true`，重建容器，再核对三个容器的值：
@@ -184,6 +192,8 @@ docker compose exec worker python -c "from app.main import app; from app.tool_se
 **换回旧代码后不要跑 `migrate`，也不要漏掉 `--no-deps`：** 旧代码不认识更新的迁移版本，会报 `Can't locate revision`。`verify-stack.ps1` 也会因此停在读迁移版本那一步，不代表服务坏了。
 
 **旧代码还不支持 Word 的，换回去以后不要对 Word 资料点“重新索引”（`doc_reindex`）：** 旧代码会把 `.docx` 当成纯文字读，会报错，这份资料可能变成“处理失败”，就搜不到了。不去动它，已有的分块照常能搜。换回新代码后重新索引就能恢复。
+
+**有扫描页的 PDF 也一样：** 不支持扫描识别的旧代码读不了扫描页，不要对这些 PDF 点“重新索引”。整份扫描的会失败；**只有部分页是扫描的会显示成功，但识别出来的那几页会丢掉，没有提示。** 不去动它，已有的分块照常能搜。
 
 数据库留在新版本，已补的新分块也留着，旧策略不会搜到它们。问题修好后回到 `main`，从第 2 步的“再更新到最新 `main`”接着做，不要重新留镜像。
 

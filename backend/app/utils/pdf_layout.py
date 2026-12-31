@@ -23,6 +23,8 @@ MAX_ITEMS = 200_000
 MAX_MEMORY_BYTES = 2 * 1024**3
 # A double border leaves an empty column this narrow (in points) between its lines.
 _MAX_BORDER_WIDTH = 6
+# Images over this much of a page may be a scan of it; some scanners cut it in strips.
+_SCAN_SHARE = 0.5
 # A wider gap inside a line, in font sizes, stands between two columns.
 _COLUMN_GAP = 1.5
 # Text set in two columns, all in font sizes.  Shorter pieces side by side are a table.
@@ -225,6 +227,16 @@ def _table(
     }, holds
 
 
+def _is_picture(page: Any) -> bool:
+    left, top, right, bottom = page.bbox
+    covered = sum(
+        max(min(image["x1"], right) - max(image["x0"], left), 0)
+        * max(min(image["bottom"], bottom) - max(image["top"], top), 0)
+        for image in page.images
+    )
+    return covered >= _SCAN_SHARE * page.width * page.height
+
+
 def _page(page: Any, budget: _Budget) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     holders: list[Callable[[float, float], bool]] = []
@@ -262,6 +274,7 @@ def _page(page: Any, budget: _Budget) -> dict[str, Any]:
         "lines": lines,
         "tables": tables,
         "columns_unclear": columns_unclear,
+        "is_picture": _is_picture(page),
     }
 
 

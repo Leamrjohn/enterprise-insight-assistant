@@ -810,6 +810,8 @@ def test_ingestion_changes_the_stored_text_only_with_the_switch(
     db_session, test_user, monkeypatch, on: bool
 ) -> None:
     monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _FakeEmbedder)
+    # The same on a machine with Tesseract; test_pdf_ocr.py covers recognition.
+    monkeypatch.setattr(ingestion, "_pdf_ocr", lambda _settings: None)
     document = _create_pending_document(db_session, test_user, f"pdf-blocks-{on}")
     document.name, document.file_type = "环保报告.pdf", ".pdf"
     document.file_path = str(_sample("P4"))

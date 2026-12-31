@@ -68,7 +68,7 @@ it("shows the pages and headings of a cited section, when they are known", () =>
     });
   expect(shown({})).toBe("员工手册.pdf · 第 3–4 页 · 华东区 > 退货");
   expect(shown({ page_end: 3, ocr: true })).toBe(
-    "员工手册.pdf · 第 3 页 · 华东区 > 退货 · 扫描识别",
+    "员工手册.pdf · 第 3 页 · 华东区 > 退货 · 扫描识别，数字请核对原件",
   );
   // A title that is not the file name says something new.
   expect(shown({ heading_path: ["退货制度"] })).toBe("员工手册.pdf · 第 3–4 页 · 退货制度");
