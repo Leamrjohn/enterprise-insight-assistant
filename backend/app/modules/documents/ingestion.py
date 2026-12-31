@@ -20,10 +20,11 @@ from app.utils.document_chunk import (
     PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
-    chunk_file,
     chunk_text_for_strategy,
-    chunk_text_with_metadata,
     chunk_text_with_passages,
+    file_paragraph_groups,
+    paragraph_groups,
+    split_paragraph_groups,
     split_paragraphs,
 )
 from sqlalchemy import select
@@ -129,15 +130,15 @@ def process_document_chunks(
     try:
         if document.file_path is not None:
             absolute_path = settings.storage_dir / document.file_path
-            chunk_records = chunk_file(absolute_path, include_metadata=True)
+            raw_groups: Sequence[ChunkText | str] = file_paragraph_groups(absolute_path)
         elif document.content:
-            chunk_records = chunk_text_with_metadata(document.content)
+            raw_groups = paragraph_groups(document.content)
         else:
             raise ValueError("Document has neither a file nor text content")
-        if not chunk_records:
+        if not raw_groups:
             raise EmptyDocumentError("Document has no extractable text")
-        cleaned_records: list[ChunkText] = []
-        for index, record in enumerate(chunk_records):
+        cleaned_groups: list[ChunkText] = []
+        for index, record in enumerate(raw_groups):
             is_chunk = isinstance(record, ChunkText)
             raw = record.content if is_chunk else record
             cleaned = strip_invisible_chars(raw).strip()
@@ -145,7 +146,7 @@ def process_document_chunks(
                 continue
             start = record.paragraph_start if is_chunk else index + 1
             end = record.paragraph_end if is_chunk else index + 1
-            cleaned_records.append(
+            cleaned_groups.append(
                 ChunkText(
                     content=cleaned,
                     paragraph_start=start,
@@ -153,16 +154,16 @@ def process_document_chunks(
                     page_number=record.page_number if is_chunk else None,
                 )
             )
-        chunk_records = cleaned_records
-        if not chunk_records:
+        if not cleaned_groups:
             raise EmptyDocumentError("Document has no extractable text")
-        full_text = "\n\n".join(record.content for record in chunk_records)
+        full_text = "\n\n".join(group.content for group in cleaned_groups)
         # Counted on the cleaned text: cleaning can add or drop paragraphs.
         pages = [
-            record.page_number
-            for record in chunk_records
-            for _ in split_paragraphs(record.content)
+            group.page_number
+            for group in cleaned_groups
+            for _ in split_paragraphs(group.content)
         ]
+        chunk_records = split_paragraph_groups(cleaned_groups)
         chunk_records_by_strategy = {
             PARAGRAPH_CHUNK_STRATEGY: chunk_records,
             PASSAGE_CHUNK_STRATEGY: passage_records(
