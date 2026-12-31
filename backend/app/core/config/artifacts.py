@@ -18,6 +18,7 @@ class ArtifactConfig(ConfigDomain):
             ".markdown",
             ".html",
             ".htm",
+            ".docx",
         ]
     )
     upload_chunk_size_bytes: int = 1048576

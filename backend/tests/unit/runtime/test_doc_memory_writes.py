@@ -26,6 +26,7 @@ from app.utils import document_chunk
 from app.utils.document_chunk import chunk_text_with_passages
 from app.utils.pdf_text import PdfTextError
 from pypdf import PdfWriter
+from tests.unit.documents.test_docx_blocks import docx_bytes
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
 from tests.unit.memory.test_memory_lifecycle import _report
 
@@ -638,6 +639,7 @@ def test_ingest_refuses_unusable_web_pages(html_world, page, expected_error: str
     _assert_nothing_was_kept(html_world, before)
 
 
+@pytest.mark.parametrize("name", ["制度.html", "制度.docx"])
 @pytest.mark.parametrize(
     ("disposition", "expected_error"),
     [
@@ -645,8 +647,8 @@ def test_ingest_refuses_unusable_web_pages(html_world, page, expected_error: str
         ("failed", "import_scanner_unavailable"),
     ],
 )
-def test_a_web_page_the_scanner_does_not_clear_is_never_parsed(
-    html_world, monkeypatch, disposition: str, expected_error: str
+def test_a_file_the_scanner_does_not_clear_is_never_parsed(
+    html_world, monkeypatch, disposition: str, expected_error: str, name: str
 ):
     parsed: list[Path] = []
     monkeypatch.setattr(
@@ -656,10 +658,110 @@ def test_a_web_page_the_scanner_does_not_clear_is_never_parsed(
     )
     monkeypatch.setattr(writes, "file_paragraph_groups", parsed.append)
     before = html_world["db"].query(Documents).count()
-    operation = _import_page(html_world, HTML_PAGE)
+    operation = _import_page(html_world, HTML_PAGE, name)
     assert (operation.status, operation.error_code) == ("failed", expected_error)
     assert parsed == []
     _assert_nothing_was_kept(html_world, before)
+
+
+def _paragraph(text: str) -> str:
+    return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+
+
+WORD_FILE = docx_bytes(_paragraph("住宿标准每晚 500 元。"))
+
+
+@pytest.mark.parametrize("name", ["制度.docx", "制度.DOCX"])
+def test_a_word_file_is_an_unsupported_type_until_the_switch_is_on(world, name: str):
+    before = world["db"].query(Documents).count()
+    operation = _import_page(world, WORD_FILE, name)
+    assert (operation.status, operation.error_code) == ("failed", "import_file_invalid")
+    _assert_nothing_was_kept(world, before)
+
+
+@pytest.mark.parametrize("name", ["制度.docx", "制度.DOCX"])
+def test_ingest_scans_and_accepts_a_word_file(html_world, monkeypatch, name: str):
+    scanned: list[str] = []
+    monkeypatch.setattr(
+        writes,
+        "_scan_imported_file",
+        lambda path, _settings: scanned.append(path.suffix) or ScanResult("clean"),
+    )
+    operation = _import_page(html_world, WORD_FILE, name)
+    assert operation.status == "applied"
+    document = html_world["db"].get(Documents, operation.result["document_id"])
+    assert (document.file_type, document.status) == (".docx", "pending")
+    assert scanned == [".docx"]
+    assert html_world["indexed"] == [document.id]
+
+
+# Files only reading them can refuse, among others.
+UNUSABLE_WORD_FILES = {
+    "empty": (docx_bytes("<w:p/>"), "import_file_not_text"),
+    "password": (b"\xd0\xcf\x11\xe0 with a password", "import_file_not_text"),
+    "macros": (
+        docx_bytes(_paragraph("正文"), extra={"word/vbaProject.bin": b"macro"}),
+        "import_file_invalid",
+    ),
+    "nesting": (docx_bytes("<w:sdt>" * 5000), "import_file_invalid"),
+    "text": (
+        docx_bytes(_paragraph("".join(f"{n:07}" for n in range(200_000))) * 8),
+        "import_file_invalid",
+    ),
+    "table": (
+        docx_bytes(
+            "<w:tbl>"
+            + "".join(
+                f"<w:tr>{f'<w:tc>{_paragraph(str(n))}</w:tc>' * 50}</w:tr>"
+                for n in range(401)
+            )
+            + "</w:tbl>"
+        ),
+        "import_file_invalid",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", UNUSABLE_WORD_FILES)
+def test_ingest_refuses_unusable_word_files(html_world, name: str):
+    content, expected_error = UNUSABLE_WORD_FILES[name]
+    before = html_world["db"].query(Documents).count()
+    operation = _import_page(html_world, content, "制度.docx")
+    assert (operation.status, operation.error_code) == ("failed", expected_error)
+    _assert_nothing_was_kept(html_world, before)
+
+
+@pytest.mark.parametrize("name", UNUSABLE_WORD_FILES)
+def test_an_unusable_word_file_does_not_replace_the_old_version(html_world, name: str):
+    db, own = html_world["db"], html_world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields, before = _snapshot_fields(own), db.query(Documents).count()
+    content, expected_error = UNUSABLE_WORD_FILES[name]
+    (html_world["import_dir"] / "新版.docx").write_bytes(content)
+
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="新版.docx"),
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == ("failed", expected_error)
+    assert _snapshot_fields(own) == before_fields
+    assert own.status == "completed"
+    _assert_nothing_was_kept(html_world, before)
+
+
+def test_a_good_word_file_replaces_the_old_version(html_world):
+    db, own = html_world["db"], html_world["own"]
+    (html_world["import_dir"] / "新版.docx").write_bytes(WORD_FILE)
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="新版.docx"),
+    )
+    db.commit()
+    assert operation.status == "applied"
+    assert own.superseded_by_document_id == operation.result["document_id"]
 
 
 def test_scan_imported_file_wires_clamd_settings(tmp_path, monkeypatch):

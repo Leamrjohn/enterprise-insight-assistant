@@ -49,6 +49,7 @@ from app.utils.document_chunk import (
     split_paragraph_groups,
     split_paragraphs,
 )
+from app.utils.docx_blocks import DOCX_EXTENSION
 from app.utils.html_blocks import HTML_EXTENSIONS
 from app.utils.pdf_blocks import parse_pdf
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
@@ -204,8 +205,9 @@ def _parsed_blocks(groups: Sequence[ChunkText], file_type: str | None) -> list[B
         for group, text in zip(groups, texts)
         for _ in split_paragraphs(text)
     ]
-    # The stored text of a web page is Markdown too.
-    is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
+    # The stored text of a web page or a Word file is Markdown too.
+    markdown_types = (".md", ".markdown", *HTML_EXTENSIONS, DOCX_EXTENSION)
+    is_markdown = (file_type or "").lower() in markdown_types
     parse = parse_markdown if is_markdown else parse_plain_text
     return [
         replace(block, page=pages[block.paragraph - 1])
