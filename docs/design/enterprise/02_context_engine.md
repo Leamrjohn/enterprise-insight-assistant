@@ -144,7 +144,7 @@ class ContextPack:
 
 **为什么保留原句：** 现有校验要求结论边界和文档逐字一致（`reviewer_agent.py:212`）。只选句、不改写，校验才能继续成立；同时也避免把数字改错。
 
-**历史 `compress_history`：** 先把旧的助手回复截短（现有 `COMPRESSED_ASSISTANT_CHARS`），再丢最旧消息。用户消息不改写。发生截断时标记 `history_truncated`，提示词已有“缺失内容不得推断”的规则（`planning.py:152`）。
+**历史 `compress_history`：** 先把旧的助手回复截短（现有 `COMPRESSED_ASSISTANT_CHARS`），再丢最旧消息。用户消息不改写。发生截断时标记 `history_truncated`，提示词已有“缺失内容不得推断”的规则（`planning.py:152`）。当 `history_truncated` 为真且本轮用户消息明确回指首轮提问时，任务快照额外写入首条非空用户原话 `initial_user_question`（最多 200 字）；若规划器上下文放不下，`planner_context` 先去掉该字段重算，不让原本能跑的任务因它失败。
 
 **记忆 `compress_memories`：** 不截断单条记忆，只按分数整条丢弃。截断可能改变事实的含义。
 
