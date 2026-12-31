@@ -91,6 +91,7 @@ from app.utils.document_chunk import (
     file_paragraph_groups,
     paragraph_groups,
 )
+from app.utils.html_blocks import HTML_EXTENSIONS
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -422,8 +423,8 @@ def _index_format_samples(
 ) -> tuple[dict[str, int], list[str]]:
     """Index R2 format samples through the current file chunking pipeline.
 
-    Unsupported formats (currently .html) are skipped and reported so their
-    questions score 0 in the baseline rather than crashing evaluation.
+    Unsupported formats are skipped and reported so their questions score 0 in
+    the baseline rather than crashing evaluation.
     """
     document_ids: dict[str, int] = {}
     skipped: list[str] = []
@@ -433,7 +434,7 @@ def _index_format_samples(
         rel = sample["path"]
         file_type = sample["file_type"].lower()
         key = f"formats:{rel}"
-        if file_type not in {".md", ".txt", ".markdown", ".pdf"}:
+        if file_type not in {".md", ".txt", ".markdown", ".pdf", *HTML_EXTENSIONS}:
             skipped.append(rel)
             continue
         file_path = formats_root / rel

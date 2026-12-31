@@ -34,6 +34,7 @@ from app.utils.document_chunk import (
     split_paragraph_groups,
     split_paragraphs,
 )
+from app.utils.html_blocks import HTML_EXTENSIONS
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -135,7 +136,8 @@ def _block_chunks(
         for group, text in zip(groups, texts)
         for _ in split_paragraphs(text)
     ]
-    is_markdown = (file_type or "").lower() in (".md", ".markdown")
+    # The stored text of a web page is Markdown too.
+    is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
     parse = parse_markdown if is_markdown else parse_plain_text
     return chunk_blocks(
         [
