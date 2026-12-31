@@ -387,6 +387,7 @@ def _evaluate_policy(
     reranker: LocalCrossEncoderReranker,
     final_k: int,
     candidate_k: int,
+    min_retrieval_score: float,
     min_rerank_score: float,
 ) -> dict:
     started = perf_counter()
@@ -421,7 +422,7 @@ def _evaluate_policy(
             company_id,
             embedder,
             top_k=candidate_k,
-            min_score=-1.0,
+            min_score=min_retrieval_score,
             chunk_strategies=policy.chunk_strategies,
             # The same code path as production, not the fixture's label.
             validity=resolve_validity_window(question, business_today()),
@@ -630,6 +631,7 @@ def main() -> None:
                     reranker=reranker,
                     final_k=final_k,
                     candidate_k=candidate_k,
+                    min_retrieval_score=settings.rag_retrieval_min_score,
                     min_rerank_score=settings.rag_rerank_min_score,
                 )
                 for policy in selected
