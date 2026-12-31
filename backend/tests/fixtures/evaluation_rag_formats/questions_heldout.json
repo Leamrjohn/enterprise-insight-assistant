@@ -54,13 +54,13 @@
       "case_id": "fmt-hold-pdf-prose-03",
       "split": "heldout",
       "category": "pdf_prose",
-      "question": "星辰学院渠道伙伴赋能简报中，代理商年度培养满几名中级认证工程师可以免除诊断软件授权年费？",
+      "question": "渠道伙伴联合交付项目若在试运行阶段因伙伴方接线错误连续停机超过 12 小时，奖金会如何处理，技术总监须在几天内提交整改报告？",
       "relevant": ["samples/P3_borderless_twocol.pdf"],
       "expected_pages": [2],
       "span_mode": "any_prompt",
       "required_spans": [
-        "3 名及以上中级认证工程师",
-        "免除次年 18,000 元"
+        "当期联合交付奖金减半发放",
+        "7 日内提交根因整改报告"
       ]
     },
     {
@@ -150,13 +150,13 @@
       "case_id": "fmt-hold-html-prose-01",
       "split": "heldout",
       "category": "html_prose",
-      "question": "天枢V4工业边缘控制平台的主链路断纤后备用链路多久能无感切换，待机功耗比上一代降低了多少？",
+      "question": "天枢V4配套的旧程序迁移工具箱支持直接导入哪些工程文件，可将单条产线控制柜替换与复产耗时缩短到多久以内？",
       "relevant": ["samples/H1_news_article.html"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "12 毫秒内完成无感切换",
-        "待机功耗降低了 22%"
+        "IEC 61131-3 结构化文本工程文件",
+        "缩短至 16 小时以内"
       ]
     },
     {
@@ -176,27 +176,27 @@
       "case_id": "fmt-hold-html-prose-03",
       "split": "heldout",
       "category": "html_prose",
-      "question": "华南研发中心高压老化测试箱跨夜连续运行超过 12 小时时，电子巡检平板隔多久登记一次，发生电气火情应拨打哪个应急专线？",
+      "question": "研发人员进入华南研发中心 380V 及以上大功率伺服老化测试区作业前，必须持有哪项证件并穿戴什么防护用品？",
       "relevant": ["samples/H3_gbk_notice.html"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "每 2 小时",
-        "0769-88019119"
+        "《研发高压测试上岗证》",
+        "穿戴绝缘鞋"
       ]
     },
     {
       "case_id": "fmt-hold-html-table-01",
       "split": "heldout",
       "category": "html_table",
-      "question": "天枢系列控制器型号 TS-450 的防护等级是什么？",
+      "question": "天枢系列控制器 TS-420 配备了多少个工业以太网口？",
       "relevant": ["samples/H2_spec_comparison.html"],
       "expected_pages": [],
       "span_mode": "same_evidence",
       "required_spans": [
-        "TS-450",
-        "防护等级",
-        "IP30"
+        "TS-420",
+        "工业以太网口",
+        "3个千兆口"
       ]
     },
     {
@@ -273,14 +273,14 @@
       "case_id": "fmt-hold-wide-table-04",
       "split": "heldout",
       "category": "wide_long_table",
-      "question": "季度备件采购价格调整表中，备件料号 SP-SWC-08 的调整后价是多少？",
+      "question": "季度备件采购价格调整表中，备件料号 SP-RLY-06 的变动幅度是多少？",
       "relevant": ["samples/M3_wide_long_tables.md"],
       "expected_pages": [],
       "span_mode": "same_evidence",
       "required_spans": [
-        "SP-SWC-08",
-        "调整后价",
-        "2,260"
+        "SP-RLY-06",
+        "变动幅度",
+        "+5.3%"
       ]
     },
     {
@@ -313,46 +313,46 @@
       "case_id": "fmt-hold-long-cross-01",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华东区客户无理由退货若原厂抗震珍珠棉内衬破损通常怎么扣包材整备费，哪些战略大客户在试机退换时可以免收这项费用？",
+      "question": "华东区客户提交设备退货申请需要走什么流程、附哪些材料？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "按整机含税价的 3% 扣除包材整备费，单台最高扣费不超过 600 元",
-        "仍可免收包材整备费办理等值换货或冲抵下笔货款"
+        "附外箱六面照片与设备序列号标签照片",
+        "单笔退货金额超过 15 万元的大宗批次退货，须追加华东大区销售总监与计划供应链总监双签审批"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-02",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华东区标准整机的默认免费原厂质保期怎么计算，但如果是电网瞬时过压造成电源模块击穿还免费吗？",
+      "question": "华东区普通非签约客户的保内替换件通过什么快递发货，发货时效是多久？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "自出厂之日起 24 个月或现场验收合格之日起 18 个月（以先到者为准）",
-        "按成本价的 75% 收取有偿维修费，不纳入免费质保"
+        "顺丰标快发出，发货时效为工单确认后的次日 12:00 前",
+        "超过 30 个自然日仍未寄回的，按该备件当年目录价的 85% 从客户质保押金或待结算返利中直接扣款"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-03",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华北区设备签收满 7 天未满 15 天且已拆封退货要收多少翻新折旧费，省级核心代理商通过滞销品换货配额退回时能否免收？",
+      "question": "华北区渠道客户退回天津保税仓的设备验收合格后，退款与发票冲销周期是多久？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "按合同含税价的 5% 收取检验翻新折旧费",
-        "免收 5% 的翻新折旧费，但往返物流费用由代理商自行承担"
+        "退款与发票冲销周期为 7 个工作日",
+        "单次退货数量超过 20 台的渠道压货退回，不适用本条标准退货流程"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-04",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华北区签约代理商单季度完成率低于 85% 通常是否计提返利，新签约的空白市场拓展代理商在培育保护期内有什么保底例外？",
+      "question": "华北区签约代理商单季度回款完成率未达到 85% 时，当季返利如何计提？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
@@ -365,33 +365,33 @@
       "case_id": "fmt-hold-long-cross-05",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "大型自动化项目现场因客户原因导致窝工超 3 个工作日时工期和费用怎么处理，若是我方人员触碰安全红线违规停工延误的工期又归谁承担？",
+      "question": "自动化项目现场施工期间发生电气走线或材料成本变更时，三级变更审批权限是如何划分的？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "按每人每日 1,800 元向客户申请窝工补贴",
-        "由此造成的工期延误全部由项目团队自行加班消化"
+        "工期影响在 2 天以内的局部走线变更，由现场项目经理签字留档即可实施",
+        "超过 6% 的超支部分按 20% 比例扣减该项目团队的交付里程碑奖金，确因客户现场二次返工引起的损耗除外"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-06",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "72 小时满载拷机试运行中什么故障会触发计时归零，如果是客户厂区气源气压骤降导致的停机是否也要归零重测？",
+      "question": "联调试运行阶段对视觉定位、伺服压装和流体定量灌装的工艺精度及抽检数量有什么达标要求？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "单次停机排查耗时超过 30 分钟，或者 72 小时内累计发生 3 次及以上同类软件故障，则当前拷机计时立即归零",
-        "停机时段仅做暂停挂起，恢复供能或清理来料后继续累计原拷机时长，无需归零重测"
+        "连续抽检 500 件全数合格方可视为精度达标",
+        "在 48 小时内成立由首席架构师牵头的专项攻坚小组进驻现场"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-07",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "标准大型自动化项目尾款 10% 的质量保证金正常何时付清，合同额超 500 万元的项目能否用银行保函提前替代现金质保金？",
+      "question": "标准大型自动化项目尾款 10% 的质量保证金按规范在什么时候无息付清？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
@@ -404,13 +404,13 @@
       "case_id": "fmt-hold-long-cross-08",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "日常远程程序诊断需要经过什么审批流程且单次会话最长几小时，客户核心产线突发全线停机时如何走应急通道获取临时诊断权限？",
+      "question": "工业物联网网关出厂默认关闭了哪些公网入站端口，允许通过什么方式接入运维堡垒机？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "单次远程会话最长不超过 4 小时",
-        "双人复核密码开启 60 分钟应急只读诊断权限"
+        "出厂关闭所有非必要的公网入站端口（包括 SSH 22 端口与 Telnet 23 端口）",
+        "项目交付结项或外包人员离场后的 24 小时内，项目经理须在统一身份平台强制注销其全部账号并回收实体门禁卡"
       ]
     }
   ]
