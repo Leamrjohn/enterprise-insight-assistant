@@ -107,6 +107,53 @@ def passage_records(
     )
 
 
+def build_chunks(
+    raw_groups: Sequence[ChunkText | str], *, document_name: str
+) -> tuple[str, dict[str, list[ChunkText]]]:
+    """Cleaned full text and every strategy's chunks for one document.
+
+    Shared with the retrieval evaluation so it measures the chunks production indexes.
+    """
+    cleaned_groups: list[ChunkText] = []
+    for index, record in enumerate(raw_groups):
+        is_chunk = isinstance(record, ChunkText)
+        raw = record.content if is_chunk else record
+        cleaned = strip_invisible_chars(raw).strip()
+        if not cleaned:
+            continue
+        cleaned_groups.append(
+            ChunkText(
+                content=cleaned,
+                paragraph_start=record.paragraph_start if is_chunk else index + 1,
+                paragraph_end=record.paragraph_end if is_chunk else index + 1,
+                page_number=record.page_number if is_chunk else None,
+            )
+        )
+    if not cleaned_groups:
+        raise EmptyDocumentError("Document has no extractable text")
+    full_text = "\n\n".join(group.content for group in cleaned_groups)
+    # Counted on the cleaned text: cleaning can add or drop paragraphs.
+    pages = [
+        group.page_number
+        for group in cleaned_groups
+        for _ in split_paragraphs(group.content)
+    ]
+    chunk_records = split_paragraph_groups(cleaned_groups)
+    return full_text, {
+        PARAGRAPH_CHUNK_STRATEGY: chunk_records,
+        PASSAGE_CHUNK_STRATEGY: passage_records(
+            full_text,
+            chunk_records,
+            document_name=document_name,
+            pages=pages,
+        ),
+        # Its windows overlap across pages, so they carry no page number.
+        SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
+            full_text, SLIDING_WINDOW_CHUNK_STRATEGY
+        ),
+    }
+
+
 def process_document_chunks(
     db: Session,
     document: Documents,
@@ -135,48 +182,9 @@ def process_document_chunks(
             raw_groups = paragraph_groups(document.content)
         else:
             raise ValueError("Document has neither a file nor text content")
-        if not raw_groups:
-            raise EmptyDocumentError("Document has no extractable text")
-        cleaned_groups: list[ChunkText] = []
-        for index, record in enumerate(raw_groups):
-            is_chunk = isinstance(record, ChunkText)
-            raw = record.content if is_chunk else record
-            cleaned = strip_invisible_chars(raw).strip()
-            if not cleaned:
-                continue
-            start = record.paragraph_start if is_chunk else index + 1
-            end = record.paragraph_end if is_chunk else index + 1
-            cleaned_groups.append(
-                ChunkText(
-                    content=cleaned,
-                    paragraph_start=start,
-                    paragraph_end=end,
-                    page_number=record.page_number if is_chunk else None,
-                )
-            )
-        if not cleaned_groups:
-            raise EmptyDocumentError("Document has no extractable text")
-        full_text = "\n\n".join(group.content for group in cleaned_groups)
-        # Counted on the cleaned text: cleaning can add or drop paragraphs.
-        pages = [
-            group.page_number
-            for group in cleaned_groups
-            for _ in split_paragraphs(group.content)
-        ]
-        chunk_records = split_paragraph_groups(cleaned_groups)
-        chunk_records_by_strategy = {
-            PARAGRAPH_CHUNK_STRATEGY: chunk_records,
-            PASSAGE_CHUNK_STRATEGY: passage_records(
-                full_text,
-                chunk_records,
-                document_name=_title_from_name(document),
-                pages=pages,
-            ),
-            # Its windows overlap across pages, so they carry no page number.
-            SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
-                full_text, SLIDING_WINDOW_CHUNK_STRATEGY
-            ),
-        }
+        full_text, chunk_records_by_strategy = build_chunks(
+            raw_groups, document_name=_title_from_name(document)
+        )
         indexed_chunks = [
             (strategy, index, record)
             for strategy, records in chunk_records_by_strategy.items()

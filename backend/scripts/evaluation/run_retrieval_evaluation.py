@@ -19,17 +19,23 @@ from pathlib import Path
 from statistics import fmean
 from time import perf_counter
 
+from app.core.exceptions import EmptyDocumentError
 from app.core.settings import get_settings
 from app.db.session import engine, set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
+from app.modules.documents.ingestion import build_chunks
 from app.modules.documents.models import Documents
 from app.modules.documents.search_tokens import search_vector_expression
 from app.modules.documents.versioning import register_document_version
 from app.modules.evaluation.retrieval import (
     RankedRetrievalCase,
     answer_hit_rates,
+    evaluate_format_retrieval,
     evaluate_ranked_retrieval,
+    page_citation_matched,
     score_version_traps,
+    span_evidence_pages,
+    spans_matched,
 )
 from app.modules.identity.models import User
 from app.modules.knowledge.rag.embeddings_local import (
@@ -38,6 +44,7 @@ from app.modules.knowledge.rag.embeddings_local import (
 )
 from app.modules.knowledge.rag.engine import (
     EvidenceRef,
+    build_prompt,
     fit_evidences,
     select_evidences,
 )
@@ -53,6 +60,12 @@ from app.modules.knowledge.rag.reranker import (
     rerank_evidences,
 )
 from app.modules.knowledge.rag.retrieval import retrieve_evidence
+from app.modules.knowledge.rag.support import (
+    _render_material as render_support_material,
+)
+from app.modules.knowledge.rag.support import (
+    _system_prompt as support_system_prompt,
+)
 from app.modules.knowledge.rag.validity import (
     business_today,
     resolve_validity_window,
@@ -60,11 +73,15 @@ from app.modules.knowledge.rag.validity import (
 from app.modules.organizations.models import Company
 from app.modules.runtime.context.engine import build_context
 from app.modules.runtime.context.policies.knowledge import KNOWLEDGE_ANSWER
+from app.modules.runtime.context.policies.support import SUPPORT
 from app.modules.runtime.prompts import get_prompt_registry
+from app.modules.runtime.tools.registry import default_registry
+from app.modules.runtime.tools.result_size import result_tokens
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     chunk_text_for_strategy,
+    file_paragraph_groups,
 )
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -76,7 +93,24 @@ RETRIEVAL_FIXTURES = BACKEND_ROOT / "tests" / "fixtures" / "evaluation_retrieval
 GOLD_FIXTURE = RETRIEVAL_FIXTURES / "retrieval_gold_v2.json"
 MULTI_DOC_FIXTURE = RETRIEVAL_FIXTURES / "retrieval_multi_doc_v1.json"
 TRAP_FIXTURE = RETRIEVAL_FIXTURES / "version_traps_v1.json"
+FORMATS_FIXTURES = BACKEND_ROOT / "tests" / "fixtures" / "evaluation_rag_formats"
 EXPECTED_DATABASE = "agent_platform_test"
+
+# Representative 5 confirmed data facts and answer sentences for worst-case
+# hybrid-question context budget checks (plan-rag.md section 5.4).
+WORST_CASE_CONFIRMED_FACTS: tuple[str, ...] = (
+    "2025年第二季度华东大区已交付订单销售额为 12,480,350.60 元，毛利率为 26.85%，同比下降 1.42 个百分点。",
+    "2025年第二季度华北大区已交付订单销售额为 8,920,145.20 元，累计订单 142 笔，平均单笔金额 62,817.92 元。",
+    "截至2025年6月30日，重点客户 CUST-0001 应收余额为 758,531.08 元，其中已逾期超过 30 天金额为 214,300.00 元。",
+    "2025年5月至6月传感控制品类共发生高优先级质量工单 36 件，累计退款金额为 79,464.00 元。",
+    "2025年上半年公司综合采购成本同比上升 4.80%，其中核心传动部件采购单价上调约 12.0%。",
+)
+WORST_CASE_SUPPORT_SENTENCES: tuple[str, ...] = (
+    "根据公司内部制度文档，华东区标准整机无理由退货窗口为签收后 7 个自然日内，且需保证防拆封条完好。",
+    "结合已确认的经营数据，2025年第二季度华东大区销售额为 12,480,350.60 元，毛利率为 26.85%。",
+    "若单笔退货金额超过 15 万元或客户年度退货率超过 6%，则适用例外审批规则并需提供第三方检测证明。",
+    "现有资料未说明下一季度华东区退货窗口是否调整，因此无法据此预测未来政策变化。",
+)
 
 POLICIES = (
     BASELINE_RETRIEVAL_POLICY,
@@ -190,6 +224,36 @@ def load_multi_doc_questions(path: Path = MULTI_DOC_FIXTURE) -> list[dict]:
         }
         for case in json.loads(path.read_text(encoding="utf-8"))["cases"]
     ]
+
+
+def load_format_samples(root: Path = FORMATS_FIXTURES) -> list[dict]:
+    """Load the R2 multi-format sample manifest entries."""
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    return list(manifest["samples"])
+
+
+def load_format_questions(root: Path = FORMATS_FIXTURES) -> list[dict]:
+    """Load development (and any authored heldout) R2 format evaluation questions."""
+    questions: list[dict] = []
+    for filename in ("questions_dev.json", "questions_heldout.json"):
+        path = root / filename
+        if not path.is_file():
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        for case in payload.get("cases", []):
+            questions.append(
+                {
+                    "case_id": case["case_id"],
+                    "split": case["split"],
+                    "category": case["category"],
+                    "question": case["question"],
+                    "scope": [f"formats:{rel}" for rel in case["relevant"]],
+                    "expected_pages": list(case.get("expected_pages") or []),
+                    "span_mode": case["span_mode"],
+                    "required_spans": list(case["required_spans"]),
+                }
+            )
+    return questions
 
 
 def select_prompt_evidences(
@@ -337,6 +401,99 @@ def _index_corpus(
     return document_ids
 
 
+def _index_format_samples(
+    db: Session,
+    *,
+    company_id: int,
+    user_id: int,
+    strategies: tuple[str, ...],
+    formats_root: Path = FORMATS_FIXTURES,
+) -> tuple[dict[str, int], list[str]]:
+    """Index R2 format samples through the current file chunking pipeline.
+
+    Unsupported formats (currently .html) are skipped and reported so their
+    questions score 0 in the baseline rather than crashing evaluation.
+    """
+    document_ids: dict[str, int] = {}
+    skipped: list[str] = []
+    texts: list[str] = []
+    metadata: list[tuple[int, str, int, str, int | None, int, int]] = []
+    for sample in load_format_samples(formats_root):
+        rel = sample["path"]
+        file_type = sample["file_type"].lower()
+        key = f"formats:{rel}"
+        if file_type not in {".md", ".txt", ".markdown", ".pdf"}:
+            skipped.append(rel)
+            continue
+        file_path = formats_root / rel
+        raw_bytes = file_path.read_bytes()
+        try:
+            full_text, by_strategy = build_chunks(
+                file_paragraph_groups(file_path), document_name=Path(rel).stem
+            )
+        except EmptyDocumentError:
+            skipped.append(rel)
+            continue
+        document = Documents(
+            uploaded_by_user_id=user_id,
+            company_id=company_id,
+            name=rel,
+            content=full_text,
+            source=f"evaluation:{key}",
+            file_type=file_type,
+            file_size=len(raw_bytes),
+            sha256=hashlib.sha256(raw_bytes).hexdigest(),
+            status="completed",
+        )
+        db.add(document)
+        db.flush()
+        document_ids[key] = document.id
+        for strategy in strategies:
+            records = by_strategy.get(strategy) or chunk_text_for_strategy(
+                full_text, strategy
+            )
+            for index, record in enumerate(records):
+                texts.append(record.content)
+                metadata.append(
+                    (
+                        document.id,
+                        strategy,
+                        index,
+                        record.content,
+                        record.page_number,
+                        record.paragraph_start,
+                        record.paragraph_end,
+                    )
+                )
+    if texts:
+        embeddings = LocalEmbeddingProvider().embed_batch(texts)
+        db.add_all(
+            DocumentChunk(
+                document_id=document_id,
+                company_id=company_id,
+                chunk_strategy=strategy,
+                chunk_index=index,
+                content=content,
+                token_count=len(content.split()),
+                embedding=embedding,
+                page_number=page_number,
+                paragraph_start=start,
+                paragraph_end=end,
+            )
+            for embedding, (
+                document_id,
+                strategy,
+                index,
+                content,
+                page_number,
+                start,
+                end,
+            ) in zip(embeddings, metadata, strict=True)
+        )
+        db.flush()
+    return document_ids, skipped
+
+
 def answer_over_budget(question: str, sent: list) -> bool:
     """Whether the knowledge_answer context for ``sent`` exceeds its budget.
 
@@ -356,6 +513,112 @@ def answer_over_budget(question: str, sent: list) -> bool:
         },
     )
     return not build.fits
+
+
+def worst_case_hybrid_budget(
+    question: str,
+    sent: list[EvidenceRef],
+    *,
+    policy_id: str,
+    confirmed_facts: tuple[str, ...] = WORST_CASE_CONFIRMED_FACTS,
+    support_sentences: tuple[str, ...] = WORST_CASE_SUPPORT_SENTENCES,
+) -> dict[str, int | bool]:
+    """Check worst-case hybrid prompt & tool-result budgets (plan-rag.md 5.4).
+
+    Measures three limits when ``sent`` is combined with 5 confirmed data facts,
+    number rules and confirmed-fact rules:
+    1. knowledge_answer prompt <= KNOWLEDGE_ANSWER available tokens (2976)
+    2. support_check prompt <= SUPPORT available tokens (3488)
+    3. rag_search tool result payload <= rag_search.max_result_tokens (8000)
+    """
+    if not sent:
+        return {
+            "answer_over_budget": False,
+            "support_over_budget": False,
+            "tool_result_over_budget": False,
+            "any_over_budget": False,
+            "answer_tokens": 0,
+            "support_tokens": 0,
+            "tool_result_tokens": 0,
+        }
+    registry = get_prompt_registry()
+    answer_system = (
+        registry.text("knowledge.answer_system")
+        + registry.text("knowledge.number_rule")
+        + registry.text("knowledge.confirmed_facts_rule")
+    )
+    answer_build = build_context(
+        KNOWLEDGE_ANSWER,
+        {
+            "system": answer_system,
+            "question": question,
+            "evidences": [evidence.content for evidence in sent],
+            "confirmed_facts": list(confirmed_facts),
+        },
+    )
+    evidence_dicts = [
+        {
+            "chunk_id": evidence.chunk_id,
+            "document_id": evidence.document_id,
+            "content": evidence.content,
+            "document_name": evidence.document_name,
+            "document_type": evidence.document_type,
+            "page_number": evidence.page_number,
+            "paragraph_start": evidence.paragraph_start,
+            "paragraph_end": evidence.paragraph_end,
+            "score": evidence.score,
+            "rerank_score": evidence.rerank_score,
+            "chunk_strategy": evidence.chunk_strategy,
+            "retrieval_strategies": list(evidence.retrieval_strategies),
+            "effective_from": evidence.effective_from,
+            "effective_to": evidence.effective_to,
+            "applies_to": evidence.applies_to,
+            "source": {
+                "document_name": evidence.document_name,
+                "version_number": evidence.version_number,
+                "page_number": evidence.page_number,
+                "effective_from": evidence.effective_from,
+                "effective_to": evidence.effective_to,
+                "document_sha256": evidence.document_sha256,
+                "content_sha256": evidence.content_sha256,
+            },
+        }
+        for evidence in sent
+    ]
+    support_build = build_context(
+        SUPPORT,
+        {
+            "system": support_system_prompt(has_confirmed_facts=True),
+            "question": question,
+            "sentences": list(support_sentences),
+            "evidences": render_support_material(evidence_dicts),
+            "confirmed_facts": list(confirmed_facts),
+        },
+    )
+    system_prompt, user_prompt, allowed_chunk_ids = build_prompt(question, sent)
+    tool_payload = {
+        "status": "ready",
+        "retrieval_policy_id": policy_id,
+        "evidences": evidence_dicts,
+        "system_prompt": system_prompt,
+        "user_prompt": user_prompt,
+        "allowed_chunk_ids": sorted(allowed_chunk_ids),
+    }
+    rag_def = default_registry().get("rag_search")
+    tool_limit = rag_def.max_result_tokens if rag_def is not None else 8_000
+    tool_tokens = result_tokens(tool_payload)
+    answer_over = not answer_build.fits
+    support_over = not support_build.fits
+    tool_over = tool_tokens > tool_limit
+    return {
+        "answer_over_budget": answer_over,
+        "support_over_budget": support_over,
+        "tool_result_over_budget": tool_over,
+        "any_over_budget": answer_over or support_over or tool_over,
+        "answer_tokens": answer_build.tokens,
+        "support_tokens": support_build.tokens,
+        "tool_result_tokens": tool_tokens,
+    }
 
 
 def _index_keywords(db: Session, company_id: int, tokenizer: str) -> None:
@@ -387,7 +650,9 @@ def _evaluate_policy(
     reranker: LocalCrossEncoderReranker,
     final_k: int,
     candidate_k: int,
+    min_retrieval_score: float,
     min_rerank_score: float,
+    format_questions: list[dict] | None = None,
 ) -> dict:
     started = perf_counter()
     print(f"evaluating {policy.policy_id}", file=sys.stderr, flush=True)
@@ -400,6 +665,7 @@ def _evaluate_policy(
     prompt_chars: list[int] = []
 
     over_budget = 0
+    hybrid_budget_checks: list[dict[str, int | bool]] = []
 
     def in_prompt(question: str, ranked_all: list[EvidenceRef]) -> list[EvidenceRef]:
         """What the model would really read: the steps RAGTool runs after reranking,
@@ -421,7 +687,7 @@ def _evaluate_policy(
             company_id,
             embedder,
             top_k=candidate_k,
-            min_score=-1.0,
+            min_score=min_retrieval_score,
             chunk_strategies=policy.chunk_strategies,
             # The same code path as production, not the fixture's label.
             validity=resolve_validity_window(question, business_today()),
@@ -465,6 +731,11 @@ def _evaluate_policy(
             )
             sent = in_prompt(item["question"], ranked_all)
             over_budget += answer_over_budget(item["question"], sent)
+            hybrid_budget_checks.append(
+                worst_case_hybrid_budget(
+                    item["question"], sent, policy_id=policy.policy_id
+                )
+            )
             prompt_chars.append(sum(len(e.content) for e in sent))
             prompt_answers.append(
                 {
@@ -483,6 +754,9 @@ def _evaluate_policy(
         sent_docs = {e.document_id for e in sent}
         covered = relevant.intersection(sent_docs)
         multi_doc_over_budget += answer_over_budget(item["question"], sent)
+        hybrid_budget_checks.append(
+            worst_case_hybrid_budget(item["question"], sent, policy_id=policy.policy_id)
+        )
         multi_doc_prompt_chars.append(sum(len(e.content) for e in sent))
         multi_doc_rows.append(
             {
@@ -519,7 +793,98 @@ def _evaluate_policy(
         else {"mean": 0, "max": 0}
     )
     multi_doc_summary["context_over_budget"] = multi_doc_over_budget
-    return {
+    format_summary: dict | None = None
+    if format_questions:
+        format_rows: list[dict] = []
+        format_prompt_chars: list[int] = []
+        format_over_budget = 0
+        for item in format_questions:
+            relevant_ids = frozenset(
+                document_ids[path] for path in item["scope"] if path in document_ids
+            )
+            _, ranked_all, _ = retrieve_ranked(item["question"])
+            sent = in_prompt(item["question"], ranked_all)
+            format_over_budget += answer_over_budget(item["question"], sent)
+            hybrid_budget_checks.append(
+                worst_case_hybrid_budget(
+                    item["question"], sent, policy_id=policy.policy_id
+                )
+            )
+            format_prompt_chars.append(sum(len(e.content) for e in sent))
+            sent_texts = [e.content for e in sent]
+            same_hit = spans_matched(
+                item["required_spans"], sent_texts, same_evidence=True
+            )
+            any_hit = spans_matched(
+                item["required_spans"], sent_texts, same_evidence=False
+            )
+            primary_hit = same_hit if item["span_mode"] == "same_evidence" else any_hit
+            expected_pages = item["expected_pages"]
+            relevant_evidences = [
+                (e.content, e.page_number)
+                for e in sent
+                if e.document_id in relevant_ids
+            ]
+            matched_pages = span_evidence_pages(
+                item["required_spans"],
+                relevant_evidences,
+                same_evidence=item["span_mode"] == "same_evidence",
+            )
+            format_rows.append(
+                {
+                    "case_id": item["case_id"],
+                    "split": item["split"],
+                    "category": item["category"],
+                    "span_mode": item["span_mode"],
+                    "spans_in_prompt": primary_hit,
+                    "spans_same_evidence": same_hit,
+                    "spans_any_prompt": any_hit,
+                    "has_expected_pages": bool(expected_pages),
+                    "page_correct": (
+                        page_citation_matched(expected_pages, matched_pages)
+                        if expected_pages
+                        else None
+                    ),
+                }
+            )
+        format_summary = evaluate_format_retrieval(format_rows)
+        format_summary["prompt_chars"] = (
+            {
+                "mean": round(fmean(format_prompt_chars)),
+                "max": max(format_prompt_chars),
+            }
+            if format_prompt_chars
+            else {"mean": 0, "max": 0}
+        )
+        format_summary["context_over_budget"] = format_over_budget
+
+    hybrid_budget_summary = {
+        "cases": len(hybrid_budget_checks),
+        "answer_over_budget": sum(
+            1 for check in hybrid_budget_checks if check["answer_over_budget"]
+        ),
+        "support_over_budget": sum(
+            1 for check in hybrid_budget_checks if check["support_over_budget"]
+        ),
+        "tool_result_over_budget": sum(
+            1 for check in hybrid_budget_checks if check["tool_result_over_budget"]
+        ),
+        "any_over_budget": sum(
+            1 for check in hybrid_budget_checks if check["any_over_budget"]
+        ),
+        "max_answer_tokens": max(
+            (int(check["answer_tokens"]) for check in hybrid_budget_checks), default=0
+        ),
+        "max_support_tokens": max(
+            (int(check["support_tokens"]) for check in hybrid_budget_checks), default=0
+        ),
+        "max_tool_result_tokens": max(
+            (int(check["tool_result_tokens"]) for check in hybrid_budget_checks),
+            default=0,
+        ),
+    }
+
+    policy_report = {
         "policy_id": policy.policy_id,
         "candidates": evaluate_ranked_retrieval(candidates, ks=candidate_ks),
         "final": evaluate_ranked_retrieval(finals, ks=final_ks),
@@ -532,10 +897,14 @@ def _evaluate_policy(
         "prompt_chars": {"mean": round(fmean(prompt_chars)), "max": max(prompt_chars)},
         # Answers whose knowledge_answer context would not fit its token budget.
         "context_over_budget": over_budget,
+        "hybrid_worst_case_budget": hybrid_budget_summary,
         "version_traps": score_version_traps(trap_rows),
         "multi_doc": multi_doc_summary,
         "duration_ms": round((perf_counter() - started) * 1000),
     }
+    if format_summary is not None:
+        policy_report["formats"] = format_summary
+    return policy_report
 
 
 def main() -> None:
@@ -549,6 +918,11 @@ def main() -> None:
         "--compiled",
         action="store_true",
         help="bind the corpus into long volumes before indexing",
+    )
+    parser.add_argument(
+        "--formats",
+        action="store_true",
+        help="also index R2 multi-format samples and score format questions",
     )
     parser.add_argument("--candidate-k", type=int, default=None)
     parser.add_argument("--final-k", type=int, default=None)
@@ -571,6 +945,11 @@ def main() -> None:
     multi_doc_questions = (
         load_multi_doc_questions() if MULTI_DOC_FIXTURE.is_file() else []
     )
+    format_questions = (
+        load_format_questions()
+        if args.formats and (FORMATS_FIXTURES / "manifest.json").is_file()
+        else []
+    )
     traps = json.loads(TRAP_FIXTURE.read_text(encoding="utf-8"))
     connection = engine.connect()
     transaction = connection.begin()
@@ -582,20 +961,28 @@ def main() -> None:
         db.flush()
         set_tenant_scope(db, company.id)
         indexing_started = perf_counter()
+        strategies = tuple(
+            dict.fromkeys(
+                strategy for policy in selected for strategy in policy.chunk_strategies
+            )
+        )
         document_ids = _index_corpus(
             db,
             company_id=company.id,
             user_id=user.id,
             trap_documents=traps["documents"],
-            strategies=tuple(
-                dict.fromkeys(
-                    strategy
-                    for policy in selected
-                    for strategy in policy.chunk_strategies
-                )
-            ),
+            strategies=strategies,
             compiled=args.compiled,
         )
+        skipped_format_samples: list[str] = []
+        if args.formats:
+            format_doc_ids, skipped_format_samples = _index_format_samples(
+                db,
+                company_id=company.id,
+                user_id=user.id,
+                strategies=strategies,
+            )
+            document_ids.update(format_doc_ids)
         indexing_ms = round((perf_counter() - indexing_started) * 1000)
         print(
             f"indexed {len(document_ids)} documents in {indexing_ms} ms",
@@ -608,6 +995,14 @@ def main() -> None:
             "corpus_documents": len(set(document_ids.values())),
             "questions": len(questions),
             "multi_doc_questions": len(multi_doc_questions),
+            **(
+                {
+                    "format_questions": len(format_questions),
+                    "skipped_format_samples": skipped_format_samples,
+                }
+                if args.formats
+                else {}
+            ),
             "splits": {
                 split: sum(q["split"] == split for q in questions)
                 for split in sorted({q["split"] for q in questions})
@@ -630,7 +1025,9 @@ def main() -> None:
                     reranker=reranker,
                     final_k=final_k,
                     candidate_k=candidate_k,
+                    min_retrieval_score=settings.rag_retrieval_min_score,
                     min_rerank_score=settings.rag_rerank_min_score,
+                    format_questions=format_questions or None,
                 )
                 for policy in selected
             ],

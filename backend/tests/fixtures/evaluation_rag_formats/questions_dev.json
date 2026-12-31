@@ -1,0 +1,506 @@
+{
+  "version": "rag-formats-dev-v1",
+  "split": "development",
+  "note": "RAG 改造 R2 开发题库（49 道），覆盖 PDF 正文/表格、HTML 正文/表格、Markdown 宽表/长表、长小节单段及长小节跨段（专测父块）。留出题（29 道）由另一会话填写至 questions_heldout.json。",
+  "category_counts": {
+    "pdf_prose": 6,
+    "pdf_table": 7,
+    "html_prose": 5,
+    "html_table": 5,
+    "wide_long_table": 6,
+    "long_section_single": 4,
+    "long_section_cross_paragraph": 16
+  },
+  "cases": [
+    {
+      "case_id": "fmt-pdf-prose-01",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "星辰智造的非差旅日常支出单笔超过多少元需要提前提交费用申请单？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [1],
+      "span_mode": "any_prompt",
+      "required_spans": ["5,000 元"]
+    },
+    {
+      "case_id": "fmt-pdf-prose-02",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "星辰智造员工在一类城市出差时，普通员工每晚住宿上限是多少，重点展会期间允许上浮多少？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [2],
+      "span_mode": "any_prompt",
+      "required_spans": ["580 元", "上浮 25%"]
+    },
+    {
+      "case_id": "fmt-pdf-prose-03",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "星辰智造的业务招待费单次人均标准上限是多少元？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [3],
+      "span_mode": "any_prompt",
+      "required_spans": ["260 元"]
+    },
+    {
+      "case_id": "fmt-pdf-prose-04",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "星辰智造内审部每季度按不低于多少比例抽取已打款报销单进行穿透式复核？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [4],
+      "span_mode": "any_prompt",
+      "required_spans": ["不低于 12%"]
+    },
+    {
+      "case_id": "fmt-pdf-prose-05",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "在星辰智造2026年渠道伙伴赋能简报中，年度内培养3名及以上中级认证工程师的代理商可免除多少元的诊断软件年费？",
+      "relevant": ["samples/P3_borderless_twocol.pdf"],
+      "expected_pages": [2],
+      "span_mode": "any_prompt",
+      "required_spans": ["18,000 元"]
+    },
+    {
+      "case_id": "fmt-pdf-prose-06",
+      "split": "development",
+      "category": "pdf_prose",
+      "question": "星辰智造苏州主厂区2026年第一季度屋顶分布式光伏累计发电量是多少？",
+      "relevant": ["samples/P4_mixed_scanned.pdf"],
+      "expected_pages": [3],
+      "span_mode": "any_prompt",
+      "required_spans": ["118.6 万千瓦时"]
+    },
+    {
+      "case_id": "fmt-pdf-table-01",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "星辰智造华南基地A类核心产线的备件前置仓是哪个仓库？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [1],
+      "span_mode": "same_evidence",
+      "required_spans": ["华南基地", "备件前置仓", "东莞前置仓"]
+    },
+    {
+      "case_id": "fmt-pdf-table-02",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "星辰智造2026年设备巡检清单里，编号 XC-EQ-005 这台机器安排了多少万元年度维保预算？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [2],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-EQ-005", "年度维保预算(万元)", "16.5"]
+    },
+    {
+      "case_id": "fmt-pdf-table-03",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "请查一下由哪位责任工程师负责 XC-EQ-019 的日常维护工作？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [2],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-EQ-019", "责任工程师", "林建华"]
+    },
+    {
+      "case_id": "fmt-pdf-table-04",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "跨页设备台账第3页中，XC-EQ-031 多久巡检一次、全年维保经费核定为几万元？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [3],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-EQ-031", "巡检周期", "每60天", "37.3"]
+    },
+    {
+      "case_id": "fmt-pdf-table-05",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "编号为 XC-EQ-047 的工业设备对应什么型号，其维保预算额是多少？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [3],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-EQ-047", "设备型号", "QM-SRV-820", "50.1"]
+    },
+    {
+      "case_id": "fmt-pdf-table-06",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "60台设备台账末尾的 XC-EQ-060 由哪位工程师承责，全年维保预算核了多少万元？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [4],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-EQ-060", "年度维保预算(万元)", "60.5", "孙丽萍"]
+    },
+    {
+      "case_id": "fmt-pdf-table-07",
+      "split": "development",
+      "category": "pdf_table",
+      "question": "在星辰智造2026年无框版渠道返利测算表中，跨境出口伙伴 CH-X01 的基准返利比例是多少？",
+      "relevant": ["samples/P3_borderless_twocol.pdf"],
+      "expected_pages": [1],
+      "span_mode": "same_evidence",
+      "required_spans": ["CH-X01", "基准返利比例", "5.8%"]
+    },
+    {
+      "case_id": "fmt-html-prose-01",
+      "split": "development",
+      "category": "html_prose",
+      "question": "星辰智造发布的天枢V4工业边缘控制平台，多轴运动控制循环周期压缩到了多少微秒，最多可挂载多少个EtherCAT从站节点？",
+      "relevant": ["samples/H1_news_article.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["250 微秒", "64 个 EtherCAT 从站节点"]
+    },
+    {
+      "case_id": "fmt-html-prose-02",
+      "split": "development",
+      "category": "html_prose",
+      "question": "天枢V4平台在主链路发生断纤故障时，备用链路可在多长时间内完成无感切换？",
+      "relevant": ["samples/H1_news_article.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["12 毫秒"]
+    },
+    {
+      "case_id": "fmt-html-prose-03",
+      "split": "development",
+      "category": "html_prose",
+      "question": "天枢V4标准版首批苏州工厂现货备库多少台，承诺的硬件原厂质保期和核心元器件供货年限各是多少？",
+      "relevant": ["samples/H1_news_article.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["1,200 台", "3 年原厂整机质保", "不少于 10 年"]
+    },
+    {
+      "case_id": "fmt-html-prose-04",
+      "split": "development",
+      "category": "html_prose",
+      "question": "2026年度华南研发中心实验室测量仪器集中送检与校准的时间窗是什么时候，预约联络人是谁？",
+      "relevant": ["samples/H3_gbk_notice.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["2026 年 6 月 8 日至 6 月 19 日", "吴志远"]
+    },
+    {
+      "case_id": "fmt-html-prose-05",
+      "split": "development",
+      "category": "html_prose",
+      "question": "华南研发中心高压老化测试区遇烟感报警时，园区消控室24小时应急专线电话是多少？",
+      "relevant": ["samples/H3_gbk_notice.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["0769-88019119"]
+    },
+    {
+      "case_id": "fmt-html-table-01",
+      "split": "development",
+      "category": "html_table",
+      "question": "天枢系列控制器中，型号 TS-450 的防护等级和目录单价分别是多少？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["TS-450", "防护等级", "IP30", "14,200"]
+    },
+    {
+      "case_id": "fmt-html-table-02",
+      "split": "development",
+      "category": "html_table",
+      "question": "天枢系列控制器中，型号 TS-610 属于哪个产品系列，配备了几个工业以太网口？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["TS-610", "天枢高算力型", "工业以太网口", "6个千兆口"]
+    },
+    {
+      "case_id": "fmt-html-table-03",
+      "split": "development",
+      "category": "html_table",
+      "question": "天枢系列控制器中，型号 TS-620 的目录单价和质保年限分别是多少？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["TS-620", "目录单价(元)", "48,500", "5年"]
+    },
+    {
+      "case_id": "fmt-html-table-04",
+      "split": "development",
+      "category": "html_table",
+      "question": "启明系列伺服驱动器中，QM-S10 的供电等级和支持的通信总线是什么？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["QM-S10", "220V单相", "支持总线", "EtherCAT / PROFINET"]
+    },
+    {
+      "case_id": "fmt-html-table-05",
+      "split": "development",
+      "category": "html_table",
+      "question": "启明系列伺服驱动器中，QM-T75 的额定功率和工作温度上限分别是多少？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["QM-T75", "工作温度上限", "7.5", "65摄氏度"]
+    },
+    {
+      "case_id": "fmt-wide-table-01",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "在星辰智造2026年重点大区季度经营宽表中，华东大区 REG-EAST 的上半年综合订单毛利率是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["REG-EAST", "2026年上半年综合订单毛利率统计", "28.4%"]
+    },
+    {
+      "case_id": "fmt-wide-table-02",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "在2026年重点大区季度经营宽表中，海外出口部 REG-EXP 的高毛利备件营收占比和按期交付准时率分别是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["REG-EXP", "2026年上半年高毛利备件营收占比", "23.6%", "97.8%"]
+    },
+    {
+      "case_id": "fmt-wide-table-03",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "80行客户交付与回款长表里，XC-CUST-0042 全年签单额达到了多少万元？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-CUST-0042", "年度签单额(万元)", "789.0"]
+    },
+    {
+      "case_id": "fmt-wide-table-04",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "请查询重点客户 XC-CUST-0077 的年度签单金额以及回款完成率分别是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["XC-CUST-0077", "年度签单额(万元)", "1296.5", "98.0%"]
+    },
+    {
+      "case_id": "fmt-wide-table-05",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "在季度备件采购价格调整表中，备件 SP-SWC-08（8口工业环网交换机）调整后的目录价是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["SP-SWC-08", "调整后价", "2,260"]
+    },
+    {
+      "case_id": "fmt-wide-table-06",
+      "split": "development",
+      "category": "wide_long_table",
+      "question": "在季度备件采购价格调整表中，高频比例气动电磁阀 SP-VLV-10 的原目录价和变动幅度分别是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": ["SP-VLV-10", "变动幅度", "1,680", "+6.5%"]
+    },
+    {
+      "case_id": "fmt-long-single-01",
+      "split": "development",
+      "category": "long_section_single",
+      "question": "星辰智造华东区苏州中心仓常备多少万元的高周转核心备件库存，苏锡常及上海地区A级签约客户几小时送达？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["2,800 万元", "4 小时内备件送达现场"]
+    },
+    {
+      "case_id": "fmt-long-single-02",
+      "split": "development",
+      "category": "long_section_single",
+      "question": "星辰智造大型自动化项目终验移交前，需提供多少课时的免费实操培训，维护工程师实操考核多少分及格？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["24 课时", "85 分及以上"]
+    },
+    {
+      "case_id": "fmt-long-single-03",
+      "split": "development",
+      "category": "long_section_single",
+      "question": "天枢控制器执行固件升级前必须导出什么格式的加密配置快照，备用电源电量不能低于多少？",
+      "relevant": ["samples/M4_crlf_quote_code.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [".xcsnap", "不低于 85%"]
+    },
+    {
+      "case_id": "fmt-long-single-04",
+      "split": "development",
+      "category": "long_section_single",
+      "question": "天枢控制器出现总线告警码 ERR-ECAT-409 时，系统会在多长时间内切断伺服使能，网线屏蔽层接地电阻要求小于多少欧姆？",
+      "relevant": ["samples/M4_crlf_quote_code.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["ERR-ECAT-409", "50 毫秒内", "小于 4 欧姆"]
+    },
+    {
+      "case_id": "fmt-long-cross-01",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区客户采购标准整机后，无理由退货的期限和适用条件是什么？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["7 个自然日内", "累计退货率已超过 6%"]
+    },
+    {
+      "case_id": "fmt-long-cross-02",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区客户因选型失误办理无理由退货且内衬破损时，包材整备费如何扣除？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["3% 扣除包材整备费", "免收包材整备费办理等值换货"]
+    },
+    {
+      "case_id": "fmt-long-cross-03",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区销售的标准整机享受多久的免费原厂质保？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["24 个月或现场验收合格之日起 18 个月", "防盐雾涂覆选件"]
+    },
+    {
+      "case_id": "fmt-long-cross-04",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区紧急周转备件的故障旧件须在几天内寄回，以及苏州仓库存归零跨区空运调拨运费超过多少需报总监审批？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["14 个自然日内", "超过 3,000 元的须报全国备件计划总监审批"]
+    },
+    {
+      "case_id": "fmt-long-cross-05",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区客户采购标准整机的无理由退货窗口期是多少天？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["15 个自然日", "EOS-CLEAR"]
+    },
+    {
+      "case_id": "fmt-long-cross-06",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区客户签收满7天但未满15天且外箱已拆封的退货，检验翻新折旧费按什么标准收？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["5% 收取检验翻新折旧费", "滞销品换货配额"]
+    },
+    {
+      "case_id": "fmt-long-cross-07",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区签约代理商的季度阶梯达标返利最高比例是多少？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["5.5%", "逾期超过 15 个自然日时"]
+    },
+    {
+      "case_id": "fmt-long-cross-08",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区核心代理商最长可获批多少天月结账期，以及跨区窜货二次查实会受到什么处罚？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["月结 45 天账期", "年度内二次窜货直接清零全年返利并取消核心代理资质"]
+    },
+    {
+      "case_id": "fmt-long-cross-09",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "自动化项目施工期间材料成本变动在5万元以内的电气方案变更怎么审批，现场工期考核怎么算？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["交付中心总监与客户项目代表双签变更令", "每人每日 1,800 元"]
+    },
+    {
+      "case_id": "fmt-long-cross-10",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "现场带电调试要求监护工程师站在急停按钮多远范围内，以及发生擅自短接安全门联锁开关等红线违规时现场需停工整顿多久？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["急停按钮 1.5 米半径内", "暂停施工至少 24 小时"]
+    },
+    {
+      "case_id": "fmt-long-cross-11",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "72小时满载拷机试运行期间发生非计划停机，拷机计时规则怎么执行？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["单次停机排查耗时超过 30 分钟", "停机时段仅做暂停挂起"]
+    },
+    {
+      "case_id": "fmt-long-cross-12",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "满载拷机试运行要求设备综合效率OEE均值不低于多少，若连续两轮试运行不达标，书面整改计划期限是几天？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["不低于 88%", "不超过 15 个自然日"]
+    },
+    {
+      "case_id": "fmt-long-cross-13",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "标准大型自动化项目终验后的验收款和质保金比例分别是多少？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["30% 验收款", "合同总额超过 500 万元"]
+    },
+    {
+      "case_id": "fmt-long-cross-14",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "客户收到书面验收通知后超期多久未组织终验且已投入商业生产会触发视同验收，以及质保期满前第几天会安排免费深度体检？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["超过 30 个自然日", "届满前第 45 个自然日"]
+    },
+    {
+      "case_id": "fmt-long-cross-15",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "日常开展远程程序诊断或参数微调时，审批流程和单次会话时长上限是什么？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["单次远程会话最长不超过 4 小时", "紧急熔断应急通道"]
+    },
+    {
+      "case_id": "fmt-long-cross-16",
+      "split": "development",
+      "category": "long_section_cross_paragraph",
+      "question": "导出脱敏后的客户产线数据在研发专网最长留存多少天，以及高危安全漏洞必须在多长时间内发布临时缓解措施？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": ["最长留存 90 个自然日", "72 小时内发布临时缓解措施"]
+    }
+  ]
+}

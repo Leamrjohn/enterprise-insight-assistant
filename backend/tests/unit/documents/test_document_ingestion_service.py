@@ -16,6 +16,7 @@ from app.utils.document_chunk import (
     ChunkText,
 )
 from pypdf import PdfWriter
+from scripts.evaluation import run_retrieval_evaluation
 from sqlalchemy.orm import Session
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
 
@@ -905,3 +906,57 @@ def test_overlong_pdf_page_preserves_newlines_and_page_number(
     assert len(page2_paragraphs) >= 2
     assert all(len(text.split()) <= 512 for text, _ in page2_paragraphs)
     assert all("\n" in text for text, _ in page2_paragraphs)
+
+
+def test_evaluation_indexes_the_same_chunks_as_ingestion(
+    db_session: Session, test_user: User, monkeypatch
+) -> None:
+    # M3 holds a table over 512 words, where a private copy of the pipeline drifted.
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    for module in (document_ingestion_service, run_retrieval_evaluation):
+        monkeypatch.setattr(module, "LocalEmbeddingProvider", FakeEmbeddingProvider)
+
+    rel = "samples/M3_wide_long_tables.md"
+    document = _create_pending_document(db_session, test_user, "parity")
+    document.name = "M3_wide_long_tables.md"
+    document.file_type = ".md"
+    document.file_path = str(run_retrieval_evaluation.FORMATS_FIXTURES / rel)
+    db_session.flush()
+    process_document_chunks(db=db_session, document=document, settings=get_settings())
+
+    monkeypatch.setattr(
+        run_retrieval_evaluation,
+        "load_format_samples",
+        lambda _: [{"path": rel, "file_type": ".md"}],
+    )
+    document_ids, _ = run_retrieval_evaluation._index_format_samples(
+        db_session,
+        company_id=document.company_id,
+        user_id=test_user.id,
+        strategies=(
+            PARAGRAPH_CHUNK_STRATEGY,
+            PASSAGE_CHUNK_STRATEGY,
+            SLIDING_WINDOW_CHUNK_STRATEGY,
+        ),
+    )
+
+    def indexed(document_id: int) -> list[tuple]:
+        return [
+            (
+                chunk.chunk_strategy,
+                chunk.chunk_index,
+                chunk.content,
+                chunk.page_number,
+                chunk.paragraph_start,
+                chunk.paragraph_end,
+            )
+            for chunk in db_session.query(DocumentChunk)
+            .filter(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_strategy, DocumentChunk.chunk_index)
+        ]
+
+    assert indexed(document_ids[f"formats:{rel}"]) == indexed(document.id)

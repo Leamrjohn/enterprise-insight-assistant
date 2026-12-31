@@ -1,0 +1,417 @@
+{
+  "version": "rag-formats-heldout-v1",
+  "split": "heldout",
+  "status": "ready",
+  "note": "留出（封存）题共 29 道，由未参与分块规则编写的独立会话按配额补齐。调参会话不得阅读本文件。",
+  "target_total": 29,
+  "target_category_counts": {
+    "pdf_prose": 4,
+    "pdf_table": 5,
+    "html_prose": 3,
+    "html_table": 3,
+    "wide_long_table": 4,
+    "long_section_single": 2,
+    "long_section_cross_paragraph": 8
+  },
+  "case_schema": {
+    "case_id": "唯一题号，例如 fmt-hold-pdf-prose-01（避免在题号中使用 auth/token/secret/key 等易触发 gitleaks 误报的词）",
+    "split": "固定填 heldout",
+    "category": "枚举：pdf_prose | pdf_table | html_prose | html_table | wide_long_table | long_section_single | long_section_cross_paragraph",
+    "question": "不与开发题及旧题库重复的中文问法",
+    "relevant": ["samples/...（与 manifest.json 中的 path 一致）"],
+    "expected_pages": "PDF 题填 1-based 页码列表如 [2]；HTML/MD 题填 []",
+    "span_mode": "表格题（pdf_table/html_table/wide_long_table）填 same_evidence；其余填 any_prompt",
+    "required_spans": "必须读到的原文逐字片段列表：单段题 1~2 个；表格题为 [行头, 列名, 值]；跨段题为同一节不同段落的片段列表（至少 2 个且分属不同段落）"
+  },
+  "cases": [
+    {
+      "case_id": "fmt-hold-pdf-prose-01",
+      "split": "heldout",
+      "category": "pdf_prose",
+      "question": "星辰智造报销跨自然年度的费用票据最晚要在什么时候提单，逾期后什么情况才能特批？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [1],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "次年 1 月 15 日前",
+        "大区总经理签署专项说明并报财务总监特批"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-prose-02",
+      "split": "heldout",
+      "category": "pdf_prose",
+      "question": "财务共享中心通常在每周哪两天统一安排报销批量打款，退回件连续驳回几次会冻结备用金借支？",
+      "relevant": ["samples/P1_policy_hierarchy.pdf"],
+      "expected_pages": [3],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "每周二、周四下午 16:00",
+        "连续被退回 3 次"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-prose-03",
+      "split": "heldout",
+      "category": "pdf_prose",
+      "question": "渠道伙伴联合交付项目若在试运行阶段因伙伴方接线错误连续停机超过 12 小时，奖金会如何处理，技术总监须在几天内提交整改报告？",
+      "relevant": ["samples/P3_borderless_twocol.pdf"],
+      "expected_pages": [2],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "当期联合交付奖金减半发放",
+        "7 日内提交根因整改报告"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-prose-04",
+      "split": "heldout",
+      "category": "pdf_prose",
+      "question": "星辰智造苏州主厂区动力站配置的储能削峰填谷系统容量是多少，预计全年可节约多少电费？",
+      "relevant": ["samples/P4_mixed_scanned.pdf"],
+      "expected_pages": [3],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "2.4 兆瓦时",
+        "节约电费支出 86 万元"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-table-01",
+      "split": "heldout",
+      "category": "pdf_table",
+      "question": "在星辰智造区域维保 SLA 响应标准里，华北基地 A 类核心产线的免责备注写了什么？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [1],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "华北基地",
+        "免责备注",
+        "极端暴雪天气顺延4小时"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-table-02",
+      "split": "heldout",
+      "category": "pdf_table",
+      "question": "设备编号 XC-EQ-015 的年度维保预算（万元）是多少？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [2],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "XC-EQ-015",
+        "年度维保预算(万元)",
+        "24.5"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-table-03",
+      "split": "heldout",
+      "category": "pdf_table",
+      "question": "2026 年度重点工业设备台账中，设备 XC-EQ-037 的上次大修日期是哪一天？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [3],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "XC-EQ-037",
+        "上次大修日期",
+        "2025-01-12"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-table-04",
+      "split": "heldout",
+      "category": "pdf_table",
+      "question": "巡检台账里设备 XC-EQ-056 对应的责任工程师是谁？",
+      "relevant": ["samples/P2_bordered_tables.pdf"],
+      "expected_pages": [4],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "XC-EQ-056",
+        "责任工程师",
+        "赵敏杰"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-pdf-table-05",
+      "split": "heldout",
+      "category": "pdf_table",
+      "question": "2026 年渠道返利政策测算表中，渠道编码 CH-W01 的基准返利比例是多少？",
+      "relevant": ["samples/P3_borderless_twocol.pdf"],
+      "expected_pages": [1],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "CH-W01",
+        "基准返利比例",
+        "4.2%"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-prose-01",
+      "split": "heldout",
+      "category": "html_prose",
+      "question": "天枢V4配套的旧程序迁移工具箱支持直接导入哪些工程文件，可将单条产线控制柜替换与复产耗时缩短到多久以内？",
+      "relevant": ["samples/H1_news_article.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "IEC 61131-3 结构化文本工程文件",
+        "缩短至 16 小时以内"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-prose-02",
+      "split": "heldout",
+      "category": "html_prose",
+      "question": "天枢V4工业控制器的无风扇满载工作温度区间是多少，出厂支持哪种国密签名校验？",
+      "relevant": ["samples/H1_news_article.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "零下 20 摄氏度至零上 65 摄氏度",
+        "国密 SM2 签名校验"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-prose-03",
+      "split": "heldout",
+      "category": "html_prose",
+      "question": "研发人员进入华南研发中心 380V 及以上大功率伺服老化测试区作业前，必须持有哪项证件并穿戴什么防护用品？",
+      "relevant": ["samples/H3_gbk_notice.html"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "《研发高压测试上岗证》",
+        "穿戴绝缘鞋"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-table-01",
+      "split": "heldout",
+      "category": "html_table",
+      "question": "天枢系列控制器 TS-420 配备了多少个工业以太网口？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "TS-420",
+        "工业以太网口",
+        "3个千兆口"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-table-02",
+      "split": "heldout",
+      "category": "html_table",
+      "question": "选型参数对比表里，控制器 TS-610 的目录单价（元）是多少？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "TS-610",
+        "目录单价(元)",
+        "36,800"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-html-table-03",
+      "split": "heldout",
+      "category": "html_table",
+      "question": "启明系列伺服驱动器 QM-T30 的过载能力参数是多少？",
+      "relevant": ["samples/H2_spec_comparison.html"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "QM-T30",
+        "过载能力",
+        "250%持续5秒"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-wide-table-01",
+      "split": "heldout",
+      "category": "wide_long_table",
+      "question": "2026 年区域经营宽表中，华中大区（REG-CENTRAL）第二季度实际到账回款金额（万元）是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "REG-CENTRAL",
+        "2026年第二季度实际到账回款金额(万元)",
+        "2710.3"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-wide-table-02",
+      "split": "heldout",
+      "category": "wide_long_table",
+      "question": "区域经营宽表里，东北大区（REG-NE）2026 年上半年客户现场按期交付准时率是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "REG-NE",
+        "2026年上半年客户现场按期交付准时率",
+        "93.8%"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-wide-table-03",
+      "split": "heldout",
+      "category": "wide_long_table",
+      "question": "年度重点客户交付与回款长表中，客户 XC-CUST-0049 的年度签单额（万元）是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "XC-CUST-0049",
+        "年度签单额(万元)",
+        "890.5"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-wide-table-04",
+      "split": "heldout",
+      "category": "wide_long_table",
+      "question": "季度备件采购价格调整表中，备件料号 SP-RLY-06 的变动幅度是多少？",
+      "relevant": ["samples/M3_wide_long_tables.md"],
+      "expected_pages": [],
+      "span_mode": "same_evidence",
+      "required_spans": [
+        "SP-RLY-06",
+        "变动幅度",
+        "+5.3%"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-single-01",
+      "split": "heldout",
+      "category": "long_section_single",
+      "question": "华东区客户选购阶梯延保服务时，一次性续保 1 年、2 年和 3 年的费用分别占原设备合同净价的多少？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "原设备合同净价的 6.5%",
+        "打包优惠价 15.0%"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-single-02",
+      "split": "heldout",
+      "category": "long_section_single",
+      "question": "天枢驱动器出现告警码 ERR-TEMP-207 时会先怎样降额运行，排查后进风温度降到多少摄氏度以下才能恢复满载？",
+      "relevant": ["samples/M4_crlf_quote_code.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "降额至额定扭矩的 60% 运行 30 秒",
+        "进风温度低于 45 摄氏度"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-01",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区客户提交设备退货申请需要走什么流程、附哪些材料？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "附外箱六面照片与设备序列号标签照片",
+        "单笔退货金额超过 15 万元的大宗批次退货，须追加华东大区销售总监与计划供应链总监双签审批"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-02",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "华东区整机在免费原厂质保期内出现故障时，售后免费提供什么级别的维修服务，更换后的新模块质保怎么延续？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "免费提供板卡级更换与现场重新标定服务，更换后的新模块延续原整机剩余质保期，剩余不足 90 天的按 90 天补足",
+        "客户自行接入非原厂认证的第三方制动电阻或未经授权拆机改装散热风道的，整机剩余质保立即失效"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-03",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区客户走标准退货流程退回天津保税仓的设备验收合格后，退款与发票冲销周期是多久？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "退款与发票冲销周期为 7 个工作日",
+        "单次退货数量超过 20 台的渠道压货退回，不适用本条标准退货流程"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-04",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区签约代理商单季度回款完成率未达到 85% 时，当季返利如何计提？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "若单季度完成率低于 85%，当季不计提任何返利",
+        "即使季度提货完成率仅达到 70%，仍可按 2.0% 的保底比例获得返利"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-05",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "自动化项目现场开展高空布线或带电调试作业时，有哪些必须遵守的安全操作规范？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "必须严格执行“双人监护、挂牌上锁（LOTO）”制度",
+        "发生未系安全带高空作业、擅自短接安全门联锁开关或酒后入场等红线违规行为，公司将立即停发该人员当月现场津贴并强制清退出场"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-06",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "华北区客户申请标准整机无理由退货时，需要满足哪些设备状态、凭证和包装要求？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "主机铭牌完整、出厂配件齐全，且通电测试累计时长未超过 4 小时，同时需在售后系统上传到货开箱视频",
+        "每年 11 月 15 日至次年 3 月 15 日的低温季节，所有退回天津保税仓的精密控制设备必须采用双层保温气泡膜加防潮干燥剂密封封装"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-07",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "标准大型自动化项目尾款 10% 的质量保证金按规范在什么时候无息付清？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "在 18 个月免费质保期满且无未决重大故障后的 10 个工作日内无息付清",
+        "允许以国有四大行或股份制商业银行出具的见索即付独立质量保函替代 10% 的现金质保金"
+      ]
+    },
+    {
+      "case_id": "fmt-hold-long-cross-08",
+      "split": "heldout",
+      "category": "long_section_cross_paragraph",
+      "question": "售后工程师通过网络远程接入客户现场工业物联网网关开展运维时，在隧道加密和身份认证上有哪些要求？",
+      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "expected_pages": [],
+      "span_mode": "any_prompt",
+      "required_spans": [
+        "仅允许通过基于国密双向证书认证的加密 VPN 隧道接入星辰远程运维堡垒机",
+        "经客户设备主管在小程序端点击动态一次性授权码后方可建立临时隧道"
+      ]
+    }
+  ]
+}

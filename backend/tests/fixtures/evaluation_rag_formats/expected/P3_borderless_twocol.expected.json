@@ -1,0 +1,71 @@
+{
+  "sample_id": "P3",
+  "sample_path": "samples/P3_borderless_twocol.pdf",
+  "file_type": ".pdf",
+  "pages": 2,
+  "empty_pages": [],
+  "ocr_pages": [],
+  "known_weakness": true,
+  "note": "第1页为无框表、第2页为双栏排版，按方案 2.3/5.4 只记录解析结果，不作为硬门禁。",
+  "heading_paths": [
+    [
+      "星辰智造2026年渠道返利政策测算表（无框版）"
+    ],
+    [
+      "星辰智造2026年渠道伙伴赋能简报（双栏版）"
+    ],
+    [
+      "星辰智造2026年渠道伙伴赋能简报（双栏版）",
+      "一、技术认证体系升级"
+    ],
+    [
+      "星辰智造2026年渠道伙伴赋能简报（双栏版）",
+      "二、联合交付激励机制"
+    ]
+  ],
+  "tables": [
+    {
+      "caption": "渠道返利政策测算表（无框版）",
+      "borderless": true,
+      "columns": [
+        "渠道编码",
+        "合作模式",
+        "返利起算额(万元)",
+        "基准返利比例",
+        "结算周期"
+      ],
+      "cells": [
+        {
+          "row_key": "CH-E01",
+          "column": "基准返利比例",
+          "value": "4.5%",
+          "page": 1
+        },
+        {
+          "row_key": "CH-S01",
+          "column": "返利起算额(万元)",
+          "value": "1500",
+          "page": 1
+        },
+        {
+          "row_key": "CH-X01",
+          "column": "基准返利比例",
+          "value": "5.8%",
+          "page": 1
+        },
+        {
+          "row_key": "CH-W02",
+          "column": "结算周期",
+          "value": "按年结算",
+          "page": 1
+        }
+      ]
+    }
+  ],
+  "required_text_snippets": [
+    "季后 20 个工作日内完成对账单确认",
+    "可免除次年 18,000 元的官方诊断软件授权年费",
+    "额外申领合同净额 1.2% 的专项交付奖金"
+  ],
+  "forbidden_text_snippets": []
+}
