@@ -1,27 +1,29 @@
 """A Word file (.docx) as Markdown: the text stored as documents.content.
 
 The file is untrusted.  It is read by this file run as a child process
-(``python -I docx_blocks.py file.docx``) with time, memory and size limits.  Only
-the worker has python-docx; the API runs the same child with ``check``, which looks
-at the zip directory alone, so only the standard library may be imported at the top.
-Nothing is ever fetched or run: links, pictures, embedded files and field codes are
-dropped, and a file with macros is refused.
+(``python -I docx_blocks.py file.docx``) with time, memory and size limits, so only
+the standard library may be imported at the top.  Nothing is ever fetched or run:
+links, pictures, embedded files and field codes are dropped, and a file with macros
+or a document type declaration is refused.
 
 Word files have no fixed pages, so nothing here has a page number.  Known limits:
-page headers and footers, comments and charts are not read, a formula is only
-marked, and text hidden by its color or size is kept.
+page headers and footers, comments, charts and symbols from a symbol font (such as
+a ticked box) are not read, a formula is only marked, and text hidden by its color
+or size is kept.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import posixpath
 import re
 import sys
 from collections.abc import Iterator
 from itertools import takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
+from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 DOCX_EXTENSION = ".docx"
@@ -32,6 +34,9 @@ MAX_MEMORY_BYTES = 2 * 1024**3
 MAX_ARCHIVE_ENTRIES = 10_000
 MAX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
 MAX_COMPRESSION_RATIO = 100
+# Far above a real document: it takes memory even where it holds no text.
+MAX_ELEMENTS = 2_000_000
+MAX_DEPTH = 256
 # The same as for a web page; cells are counted with merged cells filled in.
 MAX_CHARS = 10_000_000
 MAX_OUTPUT_BYTES = 4 * MAX_CHARS
@@ -45,24 +50,17 @@ DOCX_LIMIT_REASONS = frozenset(
     {
         "docx_file_budget_exceeded",
         "docx_archive_budget_exceeded",
+        "docx_nesting_budget_exceeded",
         "docx_table_budget_exceeded",
         "docx_text_budget_exceeded",
         "docx_timeout",
     }
 )
-# What the documents page shows when the worker cannot read the file.
-_MESSAGES = {
-    "docx_file_budget_exceeded": "Word 文件太大。",
-    "docx_archive_budget_exceeded": "Word 文件解压后太大，或压缩比异常。",
-    "docx_table_budget_exceeded": "Word 里的表格太大，请拆分后重新导入。",
-    "docx_text_budget_exceeded": "Word 里的文字太多，请拆分后重新导入。",
-    "docx_timeout": "Word 文件解析超时，请拆分后重新导入。",
-    "docx_encrypted": "Word 文件有密码，请去掉密码后重新导入。",
-    "docx_macros": "Word 文件带宏，不能导入。",
-    "docx_embedded_document": "Word 里嵌入了别的文档，请在 Word 里另存一份后重新导入。",
-    "docx_no_text": "Word 文件里没有可读取的文字。",
-    "docx_structure_invalid": "Word 文件损坏、有密码，或不是 .docx 格式。",
-    "parser_dependency_unavailable": "这个服务没有安装 Word 解析组件。",
+_KNOWN_ERROR_CODES = DOCX_LIMIT_REASONS | {
+    "docx_embedded_document",
+    "docx_encrypted",
+    "docx_macros",
+    "docx_structure_invalid",
 }
 
 _NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
@@ -71,6 +69,7 @@ _VAL = f"{_W}val"
 # What some elements inside a line of text read as.
 _TEXT = {
     f"{_W}tab": " ",
+    f"{_W}ptab": " ",
     f"{_W}br": "\n",
     f"{_W}cr": "\n",
     f"{_W}noBreakHyphen": "-",
@@ -101,8 +100,55 @@ class DocxTextError(ValueError):
     """Reading a Word file failed with a stable machine-readable reason code."""
 
     def __init__(self, reason: str) -> None:
-        super().__init__(_MESSAGES[reason])
+        super().__init__(reason)
         self.reason = reason
+
+
+class _TreeBuilder(ElementTree.TreeBuilder):
+    """Refuses, while the XML is read, what could grow or nest without end."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._elements = 0
+        self._depth = 0
+
+    def doctype(self, *_args: Any) -> None:
+        # Word never writes one, and only it can declare entities.
+        raise DocxTextError("docx_structure_invalid")
+
+    def start(self, tag: Any, attrs: Any, /) -> Any:
+        self._elements += 1
+        self._depth += 1
+        if self._elements > MAX_ELEMENTS:
+            raise DocxTextError("docx_text_budget_exceeded")
+        if self._depth > MAX_DEPTH:
+            raise DocxTextError("docx_nesting_budget_exceeded")
+        return super().start(tag, attrs)
+
+    def end(self, tag: Any, /) -> Any:
+        self._depth -= 1
+        return super().end(tag)
+
+
+def _parse(archive: ZipFile, name: str) -> Any:
+    with archive.open(name) as part:
+        parser = ElementTree.XMLParser(target=_TreeBuilder())
+        return ElementTree.parse(part, parser).getroot()
+
+
+def _related(archive: ZipFile, part: str) -> dict[str, str]:
+    """Kind -> name of the parts this one refers to, but not of what is outside."""
+    folder, name = posixpath.split(part)
+    relationships = posixpath.join(folder, "_rels", f"{name}.rels")
+    if relationships not in archive.NameToInfo:
+        return {}
+    related: dict[str, str] = {}
+    for relationship in _parse(archive, relationships):
+        if relationship.get("TargetMode") != "External":
+            kind = relationship.get("Type", "").rsplit("/", 1)[-1]
+            target = posixpath.join("/", folder, relationship.get("Target", ""))
+            related[kind] = posixpath.normpath(target).lstrip("/")
+    return related
 
 
 class _Style(NamedTuple):
@@ -275,19 +321,19 @@ class _Numbering:
 class _Reader:
     """Reads the body in order into (kind, text): heading, paragraph, list, table."""
 
-    def __init__(self, document: Any) -> None:
-        from docx.opc.constants import RELATIONSHIP_TYPE
-        from docx.oxml.parser import parse_xml
-
-        def related(relationship: str) -> Any | None:
-            try:
-                return parse_xml(document.part.part_related_by(relationship).blob)
-            except KeyError:
-                return None
-
+    def __init__(self, archive: ZipFile, main_part: str) -> None:
+        parts = _related(archive, main_part)
+        if "vbaProject" in parts:
+            raise DocxTextError("docx_macros")
+        roots = {
+            kind: _parse(archive, parts[kind])
+            for kind in ("styles", "numbering", "footnotes", "endnotes")
+            if kind in parts
+        }
         self._styles = {
             style.get(f"{_W}styleId"): style
-            for style in document.styles.element.iterfind("w:style", _NS)
+            for style in roots.get("styles", ())
+            if style.tag == f"{_W}style"
         }
         self._default_style = next(
             (
@@ -299,15 +345,11 @@ class _Reader:
             None,
         )
         self._read_styles: dict[str | None, _Style] = {}
-        self._numbering = _Numbering(related(RELATIONSHIP_TYPE.NUMBERING))
+        self._numbering = _Numbering(roots.get("numbering"))
         self._notes = {
             (f"{_W}{kind}Reference", note.get(f"{_W}id")): note
-            for kind, relationship in (
-                ("footnote", RELATIONSHIP_TYPE.FOOTNOTES),
-                ("endnote", RELATIONSHIP_TYPE.ENDNOTES),
-            )
-            if (notes := related(relationship)) is not None
-            for note in notes.iterfind(f"w:{kind}", _NS)
+            for kind in ("footnote", "endnote")
+            for note in roots.get(f"{kind}s", ())
         }
         self._chars = 0
         self._cells = 0
@@ -508,38 +550,37 @@ def _check_archive(path: str) -> None:
         or unpacked > packed * MAX_COMPRESSION_RATIO
     ):
         raise DocxTextError("docx_archive_budget_exceeded")
-    names = {entry.filename.lower() for entry in entries}
-    if any(name.endswith("vbaproject.bin") for name in names):
+    if any(entry.filename.lower().endswith("vbaproject.bin") for entry in entries):
         raise DocxTextError("docx_macros")
-    # Word on the web calls it document2.xml.
-    if not any(re.fullmatch(r"word/document\d*\.xml", name) for name in names):
-        raise DocxTextError("docx_structure_invalid")
 
 
 def _read_pieces(path: str) -> list[tuple[str, str]]:
-    try:
-        from docx import Document
-    except ImportError as exc:
-        raise DocxTextError("parser_dependency_unavailable") from exc
-    document = Document(path)
-    # Word never writes one, and its entities would be left out of the text.
-    if document.element.getroottree().docinfo.internalDTD is not None:
-        raise DocxTextError("docx_structure_invalid")
-    return list(_Reader(document).read(document.element.body))
+    with ZipFile(path) as archive:
+        main_part = _related(archive, "")["officeDocument"]
+        reader = _Reader(archive, main_part)
+        body = _parse(archive, main_part).find("w:body", _NS)
+        if body is None:
+            raise DocxTextError("docx_structure_invalid")
+        return list(reader.read(body))
 
 
-def _run_child(file_path: Path, *arguments: str, timeout_seconds: float) -> bytes:
+def extract_docx_text(
+    file_path: Path, *, timeout_seconds: float = DOCX_EXTRACT_TIMEOUT_SECONDS
+) -> str:
+    """The file as Markdown, read in an isolated subprocess with a hard timeout."""
+    from app.core.text import strip_invisible_chars
     from app.utils.child_process import (
         ChildOutputError,
         ChildTimeoutError,
         run_isolated,
     )
+    from app.utils.document_chunk import LIST_ITEM
+    from app.utils.html_blocks import _markdown, _Piece
 
     try:
         exit_code, output = run_isolated(
             Path(__file__),
             file_path,
-            *arguments,
             timeout_seconds=timeout_seconds,
             max_output_bytes=MAX_OUTPUT_BYTES,
         )
@@ -549,27 +590,9 @@ def _run_child(file_path: Path, *arguments: str, timeout_seconds: float) -> byte
         raise DocxTextError("docx_text_budget_exceeded") from exc
     if exit_code != 0:
         reason = output[:100].decode("ascii", errors="replace")
-        raise DocxTextError(reason if reason in _MESSAGES else "docx_structure_invalid")
-    return output
-
-
-def check_docx_archive(
-    file_path: Path, *, timeout_seconds: float = DOCX_EXTRACT_TIMEOUT_SECONDS
-) -> None:
-    """Refuse what is no safe Word file, without python-docx and without unpacking."""
-    _run_child(file_path, "check", timeout_seconds=timeout_seconds)
-
-
-def extract_docx_text(
-    file_path: Path, *, timeout_seconds: float = DOCX_EXTRACT_TIMEOUT_SECONDS
-) -> str:
-    """The file as Markdown, read in an isolated subprocess with a hard timeout."""
-    from app.core.text import strip_invisible_chars
-    from app.utils.document_chunk import LIST_ITEM
-    from app.utils.html_blocks import _markdown, _Piece
-
+        known = reason in _KNOWN_ERROR_CODES
+        raise DocxTextError(reason if known else "docx_structure_invalid")
     pieces: list[_Piece] = []
-    output = _run_child(file_path, timeout_seconds=timeout_seconds)
     for kind, text in json.loads(output):
         text = strip_invisible_chars(text)
         # "第三条" and "3.2" are numbered paragraphs, not items of a Markdown list.
@@ -595,13 +618,10 @@ def _limit_memory() -> None:
 
 
 def _main(argv: list[str]) -> int:
-    output = b""
     try:
         _limit_memory()
         _check_archive(argv[1])
-        if argv[2:] != ["check"]:
-            pieces = _read_pieces(argv[1])
-            output = json.dumps(pieces, ensure_ascii=False).encode("utf-8")
+        output = json.dumps(_read_pieces(argv[1]), ensure_ascii=False).encode("utf-8")
     except DocxTextError as exc:
         reason = exc.reason
     except Exception:  # noqa: BLE001 - Map any unexpected child error to a safe code.

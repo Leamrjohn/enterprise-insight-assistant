@@ -84,16 +84,23 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2 --dry-run
 
 ### 4. 打开写入开关
 
-这个开关不只管新分块，还会带来下面三个变化，打开前逐条确认：
+这个开关不只管新分块，还会带来下面四个变化，打开前逐条确认：
 
 - **网页：** 会同时放开从导入目录导入网页（`.html`、`.htm`），开关关着时是拒绝的。能导入的内容变多了，要让主人知道。暂时不想收，就从 `ALLOWED_DOCUMENT_EXTENSIONS` 里去掉这两个扩展名。
+- **Word（`.docx`）：** 两个条件都满足就能从导入目录导入：`RAG_INDEX_PASSAGE_V2=true`，并且 `ALLOWED_DOCUMENT_EXTENSIONS` 里有 `.docx`。**代码默认的列表里已经有 `.docx`。所以开关早就打开、配置里又没写 `ALLOWED_DOCUMENT_EXTENSIONS` 的，更新到支持 Word 的代码并重建容器后马上就放开，不用再动任何开关**，要先让主人知道。不想收，就在重建容器之前，在 `backend/.env` 里写一行不含 `.docx` 的列表：
+
+  ```dotenv
+  ALLOWED_DOCUMENT_EXTENSIONS=[".txt", ".pdf", ".md", ".markdown", ".html", ".htm"]
+  ```
+
+  已经放开了想关掉，也是写这一行再重建容器。以前导入的 Word 资料不受影响，照样能搜到。
 - **PDF（[#533](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/533)）：** 新导入和重建的 PDF 会改用新解析器，有几种版面会读错顺序，而且没有警告。已入库的 PDF 不受影响，回填只用已存的文字。以后要导入或重建 PDF 的，先拿几份真实文件对照原文看顺序对不对；没抽查之前，不导入、不重建 PDF。
 
   ```powershell
   docker compose exec worker python -c "import sys; from pathlib import Path; from app.utils.pdf_blocks import parse_pdf; from app.utils.document_blocks import render_blocks; blocks, report = parse_pdf(Path(sys.argv[1])); print(report); print(render_blocks(blocks)[:5000])" storage/import/<公司编号>/<文件名>.pdf
   ```
 
-- **大的文字和表格文件（[#535](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/535)）：** 审批导入或重建时要当场检查一遍，审批的人一直等着。5 MB 的文件实测：中文正文 0.8 秒、中文列表 1.1 秒、英文正文 3.1 秒、中文表格 4.3 秒、英文表格 5.4 秒；接近 20 MB 要几秒到几十秒。上传上限保持 20 MB，**但修好 #535 之前，先不导入、不重建几 MB 以上的 `.md`、`.txt` 和网页。** PDF 的大小主要来自图片，不受这一条影响。
+- **大的文字和表格文件（[#535](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/535)）：** 审批导入或重建时要当场检查一遍，审批的人一直等着。5 MB 的文件实测：中文正文 0.8 秒、中文列表 1.1 秒、英文正文 3.1 秒、中文表格 4.3 秒、英文表格 5.4 秒；接近 20 MB 要几秒到几十秒。上传上限保持 20 MB，**但修好 #535 之前，先不导入、不重建几 MB 以上的 `.md`、`.txt` 和网页。** Word 文件是压缩过的，要看正文多长：100 万字（文件 2 MB）和 2 万格的表都约 1.7 秒，再长就先拆开。PDF 的大小主要来自图片，不受这一条影响。
 
 在 `backend/.env` 里设 `RAG_INDEX_PASSAGE_V2=true`，重建容器，再核对三个容器的值：
 
@@ -175,6 +182,8 @@ docker compose exec worker python -c "from app.main import app; from app.tool_se
 3. 用 `docker compose ps` 和 `Invoke-RestMethod http://127.0.0.1:8000/health/ready` 检查。
 
 **换回旧代码后不要跑 `migrate`，也不要漏掉 `--no-deps`：** 旧代码不认识更新的迁移版本，会报 `Can't locate revision`。`verify-stack.ps1` 也会因此停在读迁移版本那一步，不代表服务坏了。
+
+**旧代码还不支持 Word 的，换回去以后不要对 Word 资料点“重新索引”（`doc_reindex`）：** 旧代码会把 `.docx` 当成纯文字读，会报错，这份资料可能变成“处理失败”，就搜不到了。不去动它，已有的分块照常能搜。换回新代码后重新索引就能恢复。
 
 数据库留在新版本，已补的新分块也留着，旧策略不会搜到它们。问题修好后回到 `main`，从第 2 步的“再更新到最新 `main`”接着做，不要重新留镜像。
 

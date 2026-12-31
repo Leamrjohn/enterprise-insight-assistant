@@ -1,22 +1,14 @@
 """RAG R11: a Word file, as untrusted input, becomes Markdown."""
 
+import io
 import socket
-import subprocess
 import sys
 import time
 import zipfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from app.core.settings import get_settings
-from app.modules.documents import ingestion
-from app.modules.documents.ingestion import (
-    build_chunks,
-    read_document_file,
-    read_document_groups,
-)
-from app.modules.documents.models import Documents
+from app.modules.documents.ingestion import build_chunks, read_document_file
 from app.utils import docx_blocks
 from app.utils.document_chunk import PASSAGE_V2_CHUNK_STRATEGY
 from app.utils.docx_blocks import (
@@ -25,48 +17,84 @@ from app.utils.docx_blocks import (
     SAME_AS_ABOVE,
     DocxTextError,
     _format_number,
-    check_docx_archive,
     extract_docx_text,
 )
-from docx import Document
-from docx.enum.style import WD_STYLE_TYPE
-from docx.opc.constants import CONTENT_TYPE, RELATIONSHIP_TYPE
-from docx.opc.packuri import PackURI
-from docx.opc.part import Part
-from docx.oxml.ns import nsdecls
-from docx.oxml.parser import parse_xml
 
-W = nsdecls("w")
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+RELATIONSHIP = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
-def _save(tmp_path: Path, document) -> Path:
+def docx_bytes(
+    body: str = "",
+    *,
+    before: str = "",
+    main: str = "word/document.xml",
+    related: dict[str, str] | None = None,
+    external: tuple[tuple[str, str], ...] = (),
+    extra: dict[str, bytes] | None = None,
+    compression: int = zipfile.ZIP_STORED,
+) -> bytes:
+    """A Word file with this body; ``related`` holds what styles.xml and others say.
+
+    Its text is stored as it is: compressed, a repetitive one would be refused as a
+    bomb before the limit under test.  ``extra`` files are always compressed.
+    """
+    parts = {f"{kind}.xml": xml for kind, xml in (related or {}).items()}
+    targets = [(name.removesuffix(".xml"), name, "Internal") for name in parts]
+    targets += [(kind, url, "External") for kind, url in external]
+    folder, name = main.split("/")
+
+    def relationships(entries) -> str:
+        return (
+            "<Relationships>"
+            + "".join(
+                f'<Relationship Id="r{number}" Type="{RELATIONSHIP}/{kind}" '
+                f'Target="{target}" TargetMode="{mode}"/>'
+                for number, (kind, target, mode) in enumerate(entries)
+            )
+            + "</Relationships>"
+        )
+
+    file = io.BytesIO()
+    with zipfile.ZipFile(file, "w", compression) as archive:
+        archive.writestr(
+            "_rels/.rels", relationships([("officeDocument", main, "Internal")])
+        )
+        archive.writestr(f"{folder}/_rels/{name}.rels", relationships(targets))
+        archive.writestr(
+            main, f"{before}<w:document {W}><w:body>{body}</w:body></w:document>"
+        )
+        for part, xml in parts.items():
+            archive.writestr(f"{folder}/{part}", xml)
+        for part, content in (extra or {}).items():
+            archive.writestr(part, content, zipfile.ZIP_DEFLATED)
+    return file.getvalue()
+
+
+def _write(tmp_path: Path, content: bytes) -> Path:
     path = tmp_path / "制度.docx"
-    document.save(str(path))
+    path.write_bytes(content)
     return path
 
 
-def _add(document, *elements: str) -> None:
-    """Append raw XML to the body, before its closing section properties."""
-    for element in elements:
-        name, rest = element[1:].split(">", 1)
-        closed = name.endswith("/")
-        opening = f"<{name.rstrip('/')} {W}{'/' if closed else ''}>"
-        document.element.body.insert(-1, parse_xml(opening + rest))
+def _read(tmp_path: Path, body: str, **kwargs) -> str:
+    return extract_docx_text(_write(tmp_path, docx_bytes(body, **kwargs)))
 
 
-def _body(tmp_path: Path, *elements: str) -> str:
-    document = Document()
-    _add(document, *elements)
-    return extract_docx_text(_save(tmp_path, document))
+def _refused(tmp_path: Path, content: bytes, **kwargs) -> str:
+    path = _write(tmp_path, content)
+    with pytest.raises(DocxTextError) as error:
+        extract_docx_text(path, **kwargs)
+    return error.value.reason
 
 
 def _run(text: str, properties: str = "") -> str:
-    return (
-        f'<w:r><w:rPr>{properties}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
-    )
+    return f"<w:r><w:rPr>{properties}</w:rPr><w:t>{text}</w:t></w:r>"
 
 
-def _p(text: str, properties: str = "") -> str:
+def _p(text: str, properties: str = "", *, style: str = "") -> str:
+    if style:
+        properties = f'<w:pStyle w:val="{style}"/>{properties}'
     return f"<w:p><w:pPr>{properties}</w:pPr>{_run(text)}</w:p>"
 
 
@@ -74,63 +102,70 @@ def _tc(content: str, properties: str = "") -> str:
     return f"<w:tc><w:tcPr>{properties}</w:tcPr>{content}</w:tc>"
 
 
-def _repack(path: Path, *, drop: str = "", rename: str = "", **replace: str) -> None:
-    """Rewrite the archive; ``replace`` maps "document" to the new word/document.xml."""
-    with zipfile.ZipFile(path) as archive:
-        parts = {name: archive.read(name) for name in archive.namelist()}
-    parts.pop(drop, None)
-    for part, text in replace.items():
-        parts[f"word/{part}.xml"] = text.encode()
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for name, content in parts.items():
-            archive.writestr(name, content)
+def _tr(*cells: str, properties: str = "") -> str:
+    return f"<w:tr><w:trPr>{properties}</w:trPr>{''.join(cells)}</w:tr>"
 
 
-def _refused(path: Path, read=extract_docx_text, **kwargs) -> str:
-    with pytest.raises(DocxTextError) as error:
-        read(path, **kwargs)
-    return error.value.reason
+def _tbl(*rows: str) -> str:
+    return f"<w:tbl>{''.join(rows)}</w:tbl>"
+
+
+def _style(
+    style_id: str, name: str, content: str = "", *, base: str = "", kind="paragraph"
+) -> str:
+    base = f'<w:basedOn w:val="{base}"/>' if base else ""
+    return (
+        f'<w:style w:type="{kind}" w:styleId="{style_id}">'
+        f'<w:name w:val="{name}"/>{base}{content}</w:style>'
+    )
+
+
+def _styles(*styles: str) -> dict[str, str]:
+    return {"styles": f"<w:styles {W}>{''.join(styles)}</w:styles>"}
 
 
 # --- headings and paragraphs
 
 
 def test_headings_come_from_built_in_and_inherited_styles(tmp_path) -> None:
-    document = Document()
-    custom = document.styles.add_style("公司二级标题", WD_STYLE_TYPE.PARAGRAPH)
-    custom.base_style = document.styles["Heading 2"]
-    plain = document.styles.add_style("放大的正文", WD_STYLE_TYPE.PARAGRAPH)
-    plain.base_style = document.styles["Heading 1"]
-    plain.element.get_or_add_pPr().append(parse_xml(f'<w:outlineLvl {W} w:val="9"/>'))
-    document.add_heading("差旅制度", 0)
-    document.add_heading("总则", 1)
-    document.add_paragraph("适用范围", style=custom)
-    document.add_paragraph("# 不是标题", style=plain)
-    document.add_heading("细则", 9)
-    _add(document, _p("附则", '<w:outlineLvl w:val="0"/>'), _p("本制度自发布起施行。"))
+    def outline(level: int) -> str:
+        return f'<w:pPr><w:outlineLvl w:val="{level}"/></w:pPr>'
 
-    assert extract_docx_text(_save(tmp_path, document)) == (
+    styles = _styles(
+        _style("a", "Title"),
+        # Chinese Word numbers its styles; the name says what they are.
+        _style("1", "heading 1", outline(0)),
+        _style("2", "heading 2"),
+        _style("9", "heading 9"),
+        _style("own", "公司二级标题", base="2"),
+        _style("big", "放大的正文", outline(9), base="1"),
+    )
+    body = (
+        _p("差旅制度", style="a")
+        + _p("总则", style="1")
+        + _p("适用范围", style="own")
+        + _p("# 不是标题", style="big")
+        + _p("细则", style="9")
+        + _p("附则", '<w:outlineLvl w:val="0"/>')
+        + _p("本制度自发布起施行。", style="missing")
+    )
+    assert _read(tmp_path, body, related=styles) == (
         "# 差旅制度\n\n# 总则\n\n## 适用范围\n\n\\# 不是标题\n\n###### 细则\n\n"
         "# 附则\n\n本制度自发布起施行。"
     )
 
 
 def test_styles_based_on_each_other_do_not_hang(tmp_path) -> None:
-    document = Document()
-    first = document.styles.add_style("甲", WD_STYLE_TYPE.PARAGRAPH)
-    second = document.styles.add_style("乙", WD_STYLE_TYPE.PARAGRAPH)
-    first.base_style, second.base_style = second, first
-    document.add_paragraph("正文", style=first)
-    assert extract_docx_text(_save(tmp_path, document)) == "正文"
+    styles = _styles(_style("a", "甲", base="b"), _style("b", "乙", base="a"))
+    assert _read(tmp_path, _p("正文", style="a"), related=styles) == "正文"
 
 
 def test_text_word_shows_is_kept_and_text_it_hides_is_not(tmp_path) -> None:
-    text = _body(
-        tmp_path,
-        "<w:p>"
+    body = (
+        "<w:p><w:pPr><w:tabs><w:tab w:val='left'/></w:tabs></w:pPr>"
         + _run("住宿")
         + f"<w:ins w:id='1' w:author='a'>{_run('标准')}</w:ins>"
-        + f"<w:hyperlink>{_run('每晚')}</w:hyperlink>"
+        + f"<w:hyperlink>{_run('每<!-- 密令 -->晚')}</w:hyperlink>"
         + f"<w:sdt><w:sdtContent>{_run(' 500')}</w:sdtContent></w:sdt>"
         + _run(" ")
         + _run("元")
@@ -139,64 +174,54 @@ def test_text_word_shows_is_kept_and_text_it_hides_is_not(tmp_path) -> None:
         + _run("密令", "<w:vanish/>")
         + _run("起", '<w:vanish w:val="0"/>')
         + "<w:r><w:instrText>HYPERLINK http://example.invalid</w:instrText></w:r>"
-        + "<w:r><w:br/><w:t>含</w:t><w:tab/><w:t>税</w:t></w:r>"
-        + "</w:p>",
-        f"<w:sdt><w:sdtContent>{_p('控件里的段落')}</w:sdtContent></w:sdt>",
+        + "<w:r><w:br/><w:t>含</w:t><w:tab/><w:t>税</w:t><w:ptab/><w:t>价</w:t></w:r>"
+        + f"</w:p><w:sdt><w:sdtContent>{_p('控件里的段落')}</w:sdtContent></w:sdt>"
     )
-    assert text == "住宿标准每晚 500 元起\n含 税\n\n控件里的段落"
+    assert _read(tmp_path, body) == "住宿标准每晚 500 元起\n含 税 价\n\n控件里的段落"
 
 
-@pytest.mark.parametrize("kind", ["CHARACTER", "PARAGRAPH"])
+@pytest.mark.parametrize("kind", ["character", "paragraph"])
 def test_text_hidden_by_an_inherited_style_is_left_out(tmp_path, kind: str) -> None:
-    document = Document()
-    base = document.styles.add_style("隐藏", getattr(WD_STYLE_TYPE, kind))
-    base.font.hidden = True
-    style = document.styles.add_style("更隐藏", getattr(WD_STYLE_TYPE, kind))
-    style.base_style = base
-    paragraph = document.add_paragraph("正文")
-    if kind == "CHARACTER":
-        paragraph.add_run("密令", style=style)
+    styles = _styles(
+        _style("a", "隐藏", "<w:rPr><w:vanish/></w:rPr>", kind=kind),
+        _style("b", "更隐藏", base="a", kind=kind),
+    )
+    if kind == "character":
+        run = _run("密令", '<w:rStyle w:val="b"/>')
+        hidden = f"<w:p>{run}</w:p>"
     else:
-        document.add_paragraph("密令", style=style)
-    assert extract_docx_text(_save(tmp_path, document)) == "正文"
+        hidden = _p("密令", style="b")
+    assert _read(tmp_path, _p("正文") + hidden, related=styles) == "正文"
 
 
 def test_text_boxes_and_notes_follow_their_paragraph_once(tmp_path) -> None:
     box = f"<w:txbxContent>{_p('文本框')}</w:txbxContent>"
-    mc = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
-    document = Document()
-    _add(
-        document,
-        f"<w:p><w:r><mc:AlternateContent {mc}>"
+    reference = "<w:r><w:footnoteReference w:id='2'/></w:r>"
+    body = (
+        "<w:p><w:r><mc:AlternateContent xmlns:mc="
+        "'http://schemas.openxmlformats.org/markup-compatibility/2006'>"
         f"<mc:Choice Requires='wps'><w:drawing>{box}</w:drawing></mc:Choice>"
         f"<mc:Fallback><w:pict>{box}</w:pict></mc:Fallback>"
-        f"</mc:AlternateContent></w:r>{_run('金额')}"
-        "<w:r><w:footnoteReference w:id='2'/></w:r></w:p>",
+        f"</mc:AlternateContent></w:r>{_run('金额')}{reference}</w:p>"
         "<w:p><m:oMath xmlns:m='http://schemas.openxmlformats.org/officeDocument/"
-        "2006/math'><m:r><m:t>12</m:t></m:r></m:oMath></w:p>",
+        "2006/math'><m:r><m:t>12</m:t></m:r></m:oMath></w:p>"
     )
     # It refers to itself: read once, not forever.
-    note = f"<w:p>{_run('不含税')}<w:r><w:footnoteReference w:id='2'/></w:r></w:p>"
-    document.part.relate_to(
-        Part(
-            PackURI("/word/footnotes.xml"),
-            CONTENT_TYPE.WML_FOOTNOTES,
-            f"<w:footnotes {W}><w:footnote w:id='2'>{note}</w:footnote>"
-            "</w:footnotes>".encode(),
-            document.part.package,
-        ),
-        RELATIONSHIP_TYPE.FOOTNOTES,
-    )
-    text = extract_docx_text(_save(tmp_path, document))
+    note = f"<w:footnote w:id='2'><w:p>{_run('不含税')}{reference}</w:p></w:footnote>"
+    notes = {"footnotes": f"<w:footnotes {W}>{note}</w:footnotes>"}
+    text = _read(tmp_path, body, related=notes)
     assert text == f"金额\n\n文本框\n\n不含税\n\n{FORMULA}"
 
 
 def test_a_table_of_contents_is_left_out(tmp_path) -> None:
-    document = Document()
-    contents = document.styles.add_style("toc 1", WD_STYLE_TYPE.PARAGRAPH)
-    document.add_paragraph("总则\t1", style=contents)
-    document.add_heading("总则", 1)
-    assert extract_docx_text(_save(tmp_path, document)) == "# 总则"
+    styles = _styles(_style("t", "toc 1"), _style("1", "heading 1"))
+    body = _p("总则 1", style="t") + _p("总则", style="1")
+    assert _read(tmp_path, body, related=styles) == "# 总则"
+
+
+def test_the_main_part_may_have_another_name(tmp_path) -> None:
+    # As Word on the web writes it.
+    assert _read(tmp_path, _p("正文"), main="word/document2.xml") == "正文"
 
 
 # --- automatic numbers
@@ -209,18 +234,13 @@ def _level(depth: int, name: str, text: str, extra: str = "") -> str:
     )
 
 
-def _numbered(document, levels: str, nums: str = "") -> None:
+def _numbering(levels: str, nums: str = "") -> dict[str, str]:
     """List 91 with these levels, and what else ``nums`` defines."""
-    root = document.part.numbering_part.element
-    for child in list(root):
-        root.remove(child)
-    xml = (
-        f'<w:numbering {W}><w:abstractNum w:abstractNumId="90">{levels}'
+    return {
+        "numbering": f'<w:numbering {W}><w:abstractNum w:abstractNumId="90">{levels}'
         '</w:abstractNum><w:num w:numId="91"><w:abstractNumId w:val="90"/></w:num>'
         f"{nums}</w:numbering>"
-    )
-    for child in list(parse_xml(xml)):
-        root.append(child)
+    }
 
 
 def _item(text: str, num: int = 91, depth: int = 0) -> str:
@@ -230,40 +250,37 @@ def _item(text: str, num: int = 91, depth: int = 0) -> str:
 
 
 def test_numbers_word_keeps_apart_from_the_text_are_put_back(tmp_path) -> None:
-    document = Document()
-    _numbered(
-        document,
-        _level(0, "chineseCountingThousand", "第%1章", '<w:pStyle w:val="Heading1"/>')
+    numbering = _numbering(
+        _level(0, "chineseCountingThousand", "第%1章", '<w:pStyle w:val="1"/>')
         + _level(1, "decimal", "%1.%2", "<w:isLgl/>")
         + _level(2, "decimal", "%3."),
         '<w:num w:numId="92"><w:abstractNumId w:val="90"/><w:lvlOverride '
         'w:ilvl="2"><w:startOverride w:val="1"/></w:lvlOverride></w:num>',
     )
-    properties = document.styles["Heading 1"].element.get_or_add_pPr()
-    properties.append(parse_xml(f'<w:numPr {W}><w:numId w:val="91"/></w:numPr>'))
-    document.add_heading("总则", 1)
-    _add(document, _item("目的", depth=1), _item("范围", depth=1))
-    document.add_heading("标准", 1)
-    _add(
-        document,
-        _item("住宿", depth=1),
-        _item("一线城市", depth=2),
-        _item("其他城市", depth=2),
-        _item("机票", num=92, depth=2),
-        _item("没有这个编号", num=99),
+    in_list = '<w:pPr><w:numPr><w:numId w:val="91"/></w:numPr></w:pPr>'
+    styles = _styles(_style("1", "heading 1", in_list))
+    body = (
+        _p("总则", style="1")
+        + _item("目的", depth=1)
+        + _item("范围", depth=1)
+        + _p("标准", style="1")
+        + _item("住宿", depth=1)
+        + _item("一线城市", depth=2)
+        + _item("其他城市", depth=2)
+        + _item("机票", num=92, depth=2)
+        + _item("没有这个编号", num=99)
     )
-    assert extract_docx_text(_save(tmp_path, document)) == (
+    assert _read(tmp_path, body, related={**numbering, **styles}) == (
         "# 第一章 总则\n\n1.1 目的\n\n1.2 范围\n\n# 第二章 标准\n\n2.1 住宿\n\n"
         "    1. 一线城市\n    2. 其他城市\n    1. 机票\n\n没有这个编号"
     )
 
 
 def test_bullets_are_a_list_and_a_line_break_stays_in_its_item(tmp_path) -> None:
-    document = Document()
-    _numbered(document, _level(0, "bullet", "\uf0b7") + _level(1, "none", ""))
+    numbering = _numbering(_level(0, "bullet", "\uf0b7") + _level(1, "none", ""))
     broken = _item("甲").replace("</w:t>", "</w:t><w:br/><w:t>续行</w:t>")
-    _add(document, broken, _item("乙"), _item("丙", depth=1))
-    assert extract_docx_text(_save(tmp_path, document)) == ("- 甲\n  续行\n- 乙\n\n丙")
+    body = broken + _item("乙") + _item("丙", depth=1)
+    assert _read(tmp_path, body, related=numbering) == "- 甲\n  续行\n- 乙\n\n丙"
 
 
 @pytest.mark.parametrize(
@@ -290,32 +307,48 @@ def test_number_formats(number: int, name: str, text: str) -> None:
 
 # --- tables
 
+_HEADER = "<w:tblHeader/>"
+_STARTS = '<w:vMerge w:val="restart"/>'
+_GOES_ON = "<w:vMerge/>"
+
 
 def test_merged_cells_are_filled_in(tmp_path) -> None:
     long = "长" * 201
-    document = Document()
-    table = document.add_table(rows=6, cols=4)
-    texts = [
-        ["2026 年标准", "", "", ""],
-        ["地区", "金额", "", "备注"],
-        ["", "住宿", "餐补", ""],
-        ["华东", "500", "100", long],
-        ["", "450", "a|b", ""],
-        ["", "", "", ""],
-    ]
-    for row, line in zip(table.rows, texts):
-        for cell, text in zip(row.cells, line):
-            cell.text = text
-    table.cell(0, 0).merge(table.cell(0, 3))
-    table.cell(1, 0).merge(table.cell(2, 0))
-    table.cell(1, 1).merge(table.cell(1, 2))
-    table.cell(1, 3).merge(table.cell(2, 3))
-    table.cell(3, 0).merge(table.cell(4, 0))
-    table.cell(3, 3).merge(table.cell(4, 3))
-    for row in table.rows[:3]:
-        row._tr.get_or_add_trPr().append(parse_xml(f"<w:tblHeader {W}/>"))
+    empty = "<w:p/>"
 
-    path = _save(tmp_path, document)
+    def span(number: int) -> str:
+        return f'<w:gridSpan w:val="{number}"/>'
+
+    table = _tbl(
+        _tr(_tc(_p("2026 年标准"), span(4)), properties=_HEADER),
+        _tr(
+            _tc(_p("地区"), _STARTS),
+            _tc(_p("金额"), span(2)),
+            _tc(_p("备注"), _STARTS),
+            properties=_HEADER,
+        ),
+        _tr(
+            _tc(empty, _GOES_ON),
+            _tc(_p("住宿")),
+            _tc(_p("餐补")),
+            _tc(empty, _GOES_ON),
+            properties=_HEADER,
+        ),
+        _tr(
+            _tc(_p("华东"), _STARTS),
+            _tc(_p("500")),
+            _tc(_p("100")),
+            _tc(_p(long), _STARTS),
+        ),
+        _tr(
+            _tc(empty, _GOES_ON),
+            _tc(_p("450")),
+            _tc(_p("a|b")),
+            _tc(empty, _GOES_ON),
+        ),
+        _tr(*[_tc(empty)] * 4),
+    )
+    path = _write(tmp_path, docx_bytes(table))
 
     assert extract_docx_text(path) == (
         "2026 年标准\n\n"
@@ -336,191 +369,202 @@ def test_merged_cells_are_filled_in(tmp_path) -> None:
 
 def test_rows_word_does_not_show_are_left_out(tmp_path) -> None:
     def row(*texts: str, properties: str = "") -> str:
-        cells = "".join(_tc(_p(text)) for text in texts)
-        return f"<w:tr><w:trPr>{properties}</w:trPr>{cells}</w:tr>"
+        return _tr(*(_tc(_p(text)) for text in texts), properties=properties)
 
-    text = _body(
+    text = _read(
         tmp_path,
-        "<w:tbl>"
-        + row("项目", "金额")
-        + row("密令", "1", properties="<w:hidden/>")
-        + row("密令", "2", properties='<w:del w:id="1" w:author="a"/>')
-        + f"<w:sdt><w:sdtContent>{row('住宿', '500')}</w:sdtContent></w:sdt>"
-        + row("合计", properties='<w:gridBefore w:val="1"/>')
-        + "</w:tbl>",
+        _tbl(
+            row("项目", "金额"),
+            row("密令", "1", properties="<w:hidden/>"),
+            row("密令", "2", properties='<w:del w:id="1" w:author="a"/>'),
+            f"<w:sdt><w:sdtContent>{row('住宿', '500')}</w:sdtContent></w:sdt>",
+            row("合计", properties='<w:gridBefore w:val="1"/>'),
+        ),
     )
     assert text == "| 项目 | 金额 |\n|---|---|\n| 住宿 | 500 |\n|  | 合计 |"
 
 
-@pytest.mark.parametrize("inner", ["heading", "table", "column"])
-def test_a_table_that_only_arranges_the_page_is_read_as_text(tmp_path, inner) -> None:
-    document = Document()
-    table = document.add_table(rows=1, cols=1 if inner == "column" else 2)
-    first, last = table.rows[0].cells[0], table.rows[0].cells[-1]
-    first.text = "左"
-    if inner == "heading":
-        last.add_paragraph("标题", style="Heading 1")
-        expected = "左\n\n# 标题"
-    elif inner == "table":
-        nested = last.add_table(rows=1, cols=2)
-        nested.cell(0, 0).text, nested.cell(0, 1).text = "甲", "乙"
-        expected = "左\n\n| 甲 | 乙 |\n|---|---|"
-    else:
-        expected = "左"
-    assert extract_docx_text(_save(tmp_path, document)) == expected
+@pytest.mark.parametrize(
+    ("cells", "expected"),
+    [
+        ([_p("左"), _p("标题", '<w:outlineLvl w:val="0"/>')], "左\n\n# 标题"),
+        (
+            [_p("左"), _tbl(_tr(_tc(_p("甲")), _tc(_p("乙")))) + "<w:p/>"],
+            "左\n\n| 甲 | 乙 |\n|---|---|",
+        ),
+        ([_p("左")], "左"),
+    ],
+    ids=["heading", "table", "column"],
+)
+def test_a_table_that_only_arranges_the_page_is_read_as_text(
+    tmp_path, cells: list[str], expected: str
+) -> None:
+    assert _read(tmp_path, _tbl(_tr(*map(_tc, cells)))) == expected
 
 
 # --- untrusted files
 
+_ZEROS = b"\0" * (60 * 1024 * 1024)
 
-def test_what_the_entry_refuses(tmp_path) -> None:
-    def packed(name: str, content: bytes) -> Path:
-        path = _save(tmp_path, Document())
-        with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr(name, content)
-        return path
 
-    check_docx_archive(_save(tmp_path, Document()))
-
-    bomb = packed("word/media/a.bin", b"\0" * (60 * 1024 * 1024))
-    assert bomb.stat().st_size < 1024 * 1024
-    assert _refused(bomb, check_docx_archive) == "docx_archive_budget_exceeded"
-
-    macros = packed("word/vbaProject.bin", b"macro")
-    assert _refused(macros, check_docx_archive) == "docx_macros"
-
-    missing = _save(tmp_path, Document())
-    _repack(missing, drop="word/document.xml")
-    assert _refused(missing, check_docx_archive) == "docx_structure_invalid"
-
-    encrypted = _save(tmp_path, Document())
-    raw = bytearray(encrypted.read_bytes())
+def _encrypted() -> bytes:
+    raw = bytearray(docx_bytes(_p("正文")))
     # The flags of the first entry in the central directory.
     raw[raw.index(b"PK\x01\x02") + 8] |= 1
-    encrypted.write_bytes(raw)
-    assert _refused(encrypted, check_docx_archive) == "docx_encrypted"
-
-    # A password in Word makes an OLE file, as an old .doc is.
-    encrypted.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 1000)
-    assert _refused(encrypted, check_docx_archive) == "docx_structure_invalid"
-
-    encrypted.write_bytes(b"\0" * (docx_blocks.MAX_FILE_BYTES + 1))
-    assert _refused(encrypted, check_docx_archive) == "docx_file_budget_exceeded"
+    return bytes(raw)
 
 
-def test_an_archive_of_very_many_entries_is_refused_quickly(tmp_path) -> None:
-    path = tmp_path / "many.docx"
-    with zipfile.ZipFile(path, "w") as archive:
-        for number in range(docx_blocks.MAX_ARCHIVE_ENTRIES + 1):
-            archive.writestr(str(number), b"")
-    started = time.monotonic()
-    assert _refused(path, check_docx_archive) == "docx_archive_budget_exceeded"
-    assert time.monotonic() - started < 30
-
-
-def test_the_reader_checks_the_archive_again(tmp_path) -> None:
-    path = _save(tmp_path, Document())
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("word/media/a.bin", b"\0" * (60 * 1024 * 1024))
-    assert _refused(path) == "docx_archive_budget_exceeded"
-
-
-def _document_xml(body: str, before: str = "") -> str:
-    return f"{before}<w:document {W}><w:body>{body}</w:body></w:document>"
-
-
-_WIDE_CELL = _tc(_p("甲"), '<w:gridSpan w:val="1000000000"/>')
-_GRID_SPAN = f"<w:tbl><w:tr>{_WIDE_CELL}</w:tr></w:tbl>"
-_ENTITY = '<!DOCTYPE w:document [<!ENTITY a "{0}"><!ENTITY b SYSTEM "file:///{1}">]>'
+def _many_entries() -> bytes:
+    names = map(str, range(docx_blocks.MAX_ARCHIVE_ENTRIES))
+    return docx_bytes(_p("正文"), extra=dict.fromkeys(names, b""))
 
 
 @pytest.mark.parametrize(
-    ("xml", "reason"),
+    ("make", "reason"),
     [
-        (_document_xml("<w:sdt><w:sdtContent>" * 5000), "docx_structure_invalid"),
         (
-            _document_xml(
-                "<w:sdt><w:sdtContent>" * 5000 + "</w:sdtContent></w:sdt>" * 5000
-            ),
+            lambda: docx_bytes(_p("正文"), extra={"word/media/a.bin": _ZEROS}),
+            "docx_archive_budget_exceeded",
+        ),
+        (_many_entries, "docx_archive_budget_exceeded"),
+        (lambda: b"\0" * (20 * 1024 * 1024 + 1), "docx_file_budget_exceeded"),
+        (_encrypted, "docx_encrypted"),
+        # A password in Word makes an OLE file, as an old .doc is.
+        (
+            lambda: b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 1000,
             "docx_structure_invalid",
         ),
         (
-            _document_xml("<w:p><w:r><w:t>&a;</w:t></w:r></w:p>", _ENTITY),
+            lambda: docx_bytes(_p("正文"), extra={"word/vbaProject.bin": b"macro"}),
+            "docx_macros",
+        ),
+        (
+            lambda: docx_bytes(_p("正文"), related={"vbaProject": "macro"}),
+            "docx_macros",
+        ),
+        # Without a main part.
+        (lambda: b"PK\x05\x06" + b"\0" * 18, "docx_structure_invalid"),
+        (
+            lambda: docx_bytes().replace(b"word/document.xml", b"word/documenx.xml"),
             "docx_structure_invalid",
         ),
+    ],
+    ids=[
+        "bomb",
+        "entries",
+        "file",
+        "encrypted",
+        "password",
+        "macros",
+        "renamed_macros",
+        "empty_archive",
+        "no_document",
+    ],
+)
+def test_bad_archives_are_refused_quickly(tmp_path, make, reason: str) -> None:
+    content = make()
+    started = time.monotonic()
+    assert _refused(tmp_path, content) == reason
+    assert time.monotonic() - started < 30
+
+
+_ENTITIES = (
+    '<!DOCTYPE d [<!ENTITY a "甲"><!ENTITY b "&a;&a;">'
+    '<!ENTITY c SYSTEM "file:///etc/passwd">]>'
+)
+_WIDE = _tbl(_tr(_tc(_p("甲"), '<w:gridSpan w:val="1000000000"/>')))
+_SDT = "<w:sdt><w:sdtContent>"
+
+
+@pytest.mark.parametrize(
+    ("body", "options", "reason"),
+    [
+        (_SDT * 5000, {}, "docx_nesting_budget_exceeded"),
         (
-            _document_xml("<w:p><w:r><w:t>&b;</w:t></w:r></w:p>", _ENTITY),
+            _SDT * 5000 + "</w:sdtContent></w:sdt>" * 5000,
+            {},
+            "docx_nesting_budget_exceeded",
+        ),
+        (_p("&b;"), {"before": _ENTITIES}, "docx_structure_invalid"),
+        (_p("&c;"), {"before": _ENTITIES}, "docx_structure_invalid"),
+        # Refused for being declared, used or not.
+        (_p("正文"), {"before": "<!DOCTYPE d>"}, "docx_structure_invalid"),
+        (
+            _p("正文"),
+            {"related": {"styles": f"{_ENTITIES}<w:styles {W}/>"}},
             "docx_structure_invalid",
         ),
-        (
-            _document_xml(_GRID_SPAN),
-            "docx_table_budget_exceeded",
-        ),
-        (
-            _document_xml(_p("正文") + '<w:altChunk xmlns:r="urn:x" r:id="rId1"/>'),
-            "docx_embedded_document",
-        ),
-        (
-            _document_xml(_p("密令", '<w:pStyle w:val="x"/>')[:-6]),
-            "docx_structure_invalid",
-        ),
-        (_document_xml("<w:p/>"), "docx_no_text"),
+        (_WIDE, {}, "docx_table_budget_exceeded"),
+        (_p("正文") + "<w:altChunk/>", {}, "docx_embedded_document"),
+        (_p("密令")[:-6], {}, "docx_structure_invalid"),
+        ("<w:p/>", {}, "docx_no_text"),
     ],
     ids=[
         "unclosed",
         "nesting",
         "entity",
         "external_entity",
+        "doctype",
+        "entity_in_styles",
         "grid_span",
         "embedded",
         "broken",
         "empty",
     ],
 )
-def test_bad_content_is_refused(tmp_path, xml: str, reason: str) -> None:
-    path = _save(tmp_path, Document())
-    _repack(path, document=xml)
-    check_docx_archive(path)
+def test_bad_content_is_refused(tmp_path, body, options, reason: str) -> None:
+    content = docx_bytes(body, **options)
     started = time.monotonic()
-    assert _refused(path) == reason
+    assert _refused(tmp_path, content) == reason
     assert time.monotonic() - started < 30
 
 
-def test_oversized_tables_and_texts_are_refused(tmp_path) -> None:
-    row = "<w:tr>" + _tc("<w:p><w:r><w:t>1</w:t></w:r></w:p>") * 50 + "</w:tr>"
-    # Told apart, or the archive would be refused as a bomb.
-    rows = [row.replace(">1<", f">{n}<") for n in range(MAX_TABLE_CELLS // 50 + 1)]
-    path = _save(tmp_path, Document())
-    _repack(path, document=_document_xml(f"<w:tbl>{''.join(rows[:-1])}</w:tbl>"))
-    assert extract_docx_text(path).count("\n") == MAX_TABLE_CELLS // 50
-    _repack(path, document=_document_xml(f"<w:tbl>{''.join(rows)}</w:tbl>"))
-    assert _refused(path) == "docx_table_budget_exceeded"
+def test_nesting_up_to_the_limit_is_read(tmp_path) -> None:
+    # Two of the 256 levels are around the body, four are the paragraph.
+    body = "<w:sdt>" * 250 + _p("正文") + "</w:sdt>" * 250
+    assert _read(tmp_path, body) == "正文"
+    tables = "<w:tbl><w:tr><w:tc>" * 80 + _p("正文") + "</w:tc></w:tr></w:tbl>" * 80
+    assert _read(tmp_path, tables) == "正文"
 
-    filler = "".join(f"{n:07}" for n in range(200_000))
-    _repack(path, document=_document_xml(_p(filler) * 8))
-    assert _refused(path) == "docx_text_budget_exceeded"
+
+def test_the_number_of_elements_is_limited(monkeypatch) -> None:
+    monkeypatch.setattr(docx_blocks, "MAX_ELEMENTS", 3)
+    with zipfile.ZipFile(io.BytesIO(docx_bytes("<w:p/>"))) as archive:
+        docx_blocks._parse(archive, "word/document.xml")
+    with (
+        zipfile.ZipFile(io.BytesIO(docx_bytes("<w:p/><w:p/>"))) as archive,
+        pytest.raises(DocxTextError, match="docx_text_budget_exceeded"),
+    ):
+        docx_blocks._parse(archive, "word/document.xml")
+
+
+def test_oversized_tables_and_texts_are_refused(tmp_path) -> None:
+    rows = [
+        _tr(*[_tc(f"<w:p>{_run(str(n))}</w:p>")] * 50)
+        for n in range(MAX_TABLE_CELLS // 50 + 1)
+    ]
+    text = _read(tmp_path, _tbl(*rows[:-1]))
+    assert text.count("\n") == MAX_TABLE_CELLS // 50
+    assert _refused(tmp_path, docx_bytes(_tbl(*rows))) == "docx_table_budget_exceeded"
+
+    filler = _p("".join(f"{n:07}" for n in range(200_000)))
+    assert _refused(tmp_path, docx_bytes(filler * 8)) == "docx_text_budget_exceeded"
 
 
 def test_links_to_the_outside_are_never_followed(tmp_path) -> None:
     with socket.create_server(("127.0.0.1", 0)) as server:
         server.settimeout(0.2)
         url = f"http://127.0.0.1:{server.getsockname()[1]}/x"
-        document = Document()
-        document.add_paragraph("正文")
-        for kind in ("image", "attachedTemplate", "hyperlink", "aFChunk"):
-            relationship = (
-                "http://schemas.openxmlformats.org/officeDocument/2006/"
-                f"relationships/{kind}"
-            )
-            document.part.relate_to(url, relationship, is_external=True)
-        assert extract_docx_text(_save(tmp_path, document)) == "正文"
+        kinds = ("image", "attachedTemplate", "hyperlink", "styles", "footnotes")
+        external = tuple((kind, url) for kind in kinds)
+        assert _read(tmp_path, _p("正文"), external=external) == "正文"
         with pytest.raises(TimeoutError):
             server.accept()
 
 
 def test_a_slow_file_is_stopped(tmp_path) -> None:
-    path = _save(tmp_path, Document())
-    assert _refused(path, timeout_seconds=0.001) == "docx_timeout"
+    content = docx_bytes(_p("正文"))
+    assert _refused(tmp_path, content, timeout_seconds=0.001) == "docx_timeout"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="rlimit is POSIX only")
@@ -533,82 +577,6 @@ def test_memory_limit_ends_only_the_child(tmp_path, monkeypatch) -> None:
         source.replace(limit, "MAX_MEMORY_BYTES = 128 * 1024**2"), encoding="utf-8"
     )
     monkeypatch.setattr(docx_blocks, "__file__", str(script))
-    path = _save(tmp_path, Document())
-    paragraphs = "".join(_p(str(n)) for n in range(400_000))
-    _repack(path, document=_document_xml(paragraphs))
-    assert _refused(path) == "docx_structure_invalid"
-
-
-# --- the API has no python-docx
-
-
-def test_without_python_docx_the_entry_check_still_works(tmp_path) -> None:
-    path = _save(tmp_path, Document())
-    # -S leaves out every installed package.
-    child = [sys.executable, "-I", "-S", str(docx_blocks.__file__), str(path)]
-    check = subprocess.run([*child, "check"], capture_output=True, check=False)
-    assert (check.returncode, check.stdout) == (0, b"")
-    read = subprocess.run(child, capture_output=True, check=False)
-    assert (read.returncode, read.stdout) == (1, b"parser_dependency_unavailable")
-
-
-def test_no_service_loads_python_docx_itself() -> None:
-    code = "import sys, app.main, app.tool_service.writes; print('docx' in sys.modules)"
-    completed = subprocess.run(
-        [sys.executable, "-c", code],
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=Path(docx_blocks.__file__).parents[2],
-    )
-    assert completed.stdout.strip().splitlines()[-1] == "False"
-
-
-def test_the_api_checks_a_word_file_it_reindexes_by_its_stored_text(tmp_path) -> None:
-    document = Documents(
-        file_path="no/such.docx", file_type=".docx", content="# 总则\n\n正文"
-    )
-    settings = get_settings().model_copy(update={"storage_dir": tmp_path})
-    (group,) = read_document_groups(document, settings)
-    assert group.content == "# 总则\n\n正文"
-
-
-class _Session:
-    """What process_document_chunks needs of a session when reading fails."""
-
-    def __init__(self, document: Documents) -> None:
-        self.document = document
-
-    def get(self, *_args) -> Documents:
-        return self.document
-
-    def rollback(self) -> None: ...
-
-    def commit(self) -> None: ...
-
-
-def test_an_empty_word_file_ends_as_failed_with_a_readable_reason(
-    monkeypatch, tmp_path
-) -> None:
-    path = _save(tmp_path, Document())
-    check_docx_archive(path)  # the entry cannot tell
-    now = datetime.now(UTC)
-    document = Documents(
-        id=1,
-        company_id=1,
-        name="空.docx",
-        file_type=".docx",
-        file_path=path.name,
-        status="processing",
-        updated_at=now,
-    )
-    monkeypatch.setattr(ingestion, "_still_this_version", lambda *_: True)
-    with pytest.raises(DocxTextError):
-        ingestion.process_document_chunks(
-            db=_Session(document),  # type: ignore[arg-type]
-            document=document,
-            settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
-            claimed_version=now,
-        )
-    assert document.status == "failed"
-    assert document.error_message == "Word 文件里没有可读取的文字。"
+    body = "".join(_p(str(n)) for n in range(400_000))
+    content = docx_bytes(body, compression=zipfile.ZIP_DEFLATED)
+    assert _refused(tmp_path, content) == "docx_structure_invalid"

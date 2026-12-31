@@ -299,12 +299,8 @@ def check_passages(
 
 
 def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
-    """What indexing reads of a document: its file, or else its stored text.
-
-    Only the worker can read a Word file; the API has the text it stored.
-    """
-    is_docx = (document.file_type or "").lower() == DOCX_EXTENSION
-    if document.file_path is not None and not is_docx:
+    """What indexing reads of a document: its file, or else its stored text."""
+    if document.file_path is not None:
         return file_paragraph_groups(settings.storage_dir / document.file_path)
     if document.content:
         return paragraph_groups(document.content)

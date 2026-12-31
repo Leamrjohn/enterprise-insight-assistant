@@ -12,5 +12,3 @@ transformers==5.27.1
 Pillow==13.0.0
 # The worker's PDF parser (tables and font sizes); MIT, like its pdfminer.six.
 pdfplumber==0.11.11
-# The worker's Word parser (style inheritance, safe XML parsing); MIT, its lxml BSD-3.
-python-docx==1.2.0
