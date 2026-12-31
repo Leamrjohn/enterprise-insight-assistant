@@ -24,6 +24,7 @@ from typing import Literal
 from app.core.exceptions import EmptyDocumentError
 from app.core.settings import get_settings
 from app.db.session import engine, set_tenant_scope
+from app.modules.documents import ingestion
 from app.modules.documents.chunk_repository import add_chunk
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.ingestion import (
@@ -49,6 +50,7 @@ from app.modules.identity.models import User
 from app.modules.knowledge.rag.embeddings_local import (
     LOCAL_EMBEDDING_MODEL_NAME,
     LocalEmbeddingProvider,
+    _get_model,
 )
 from app.modules.knowledge.rag.engine import (
     EvidenceRef,
@@ -96,7 +98,7 @@ from app.utils.document_chunk import (
     paragraph_groups,
 )
 from app.utils.html_blocks import HTML_EXTENSIONS
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -475,6 +477,27 @@ def _index_format_samples(
         rows += [(document.id, row) for row in chunk_rows(wanted, count=count)]
     _store_rows(db, company_id, rows)
     return document_ids, skipped
+
+
+def chunk_stats(db: Session, company_id: int, max_seq_length: int) -> dict:
+    """Chunks per strategy, and how many the embedding model cannot read whole.
+
+    Only passage_v2 stores the model's own token count, so only it has the latter.
+    """
+    rows = db.execute(
+        select(
+            DocumentChunk.chunk_strategy,
+            func.count(),
+            func.count().filter(DocumentChunk.token_count > max_seq_length),
+        )
+        .where(DocumentChunk.company_id == company_id)
+        .group_by(DocumentChunk.chunk_strategy)
+    ).all()
+    return {
+        strategy: {"chunks": total}
+        | ({"truncated": over} if strategy == PASSAGE_V2_CHUNK_STRATEGY else {})
+        for strategy, total, over in rows
+    }
 
 
 def answer_over_budget(question: str, sent: list) -> bool:
@@ -899,12 +922,29 @@ def main() -> None:
     )
     parser.add_argument(
         "--formats",
-        action="store_true",
-        help="also index R2 multi-format samples and score format questions",
+        nargs="?",
+        const="all",
+        choices=("all", "development", "heldout"),
+        help="also index R2 multi-format samples and score their questions",
     )
+    # RAG R8: values under measurement.  The model is shared by the process, so
+    # each setting needs a run of its own.
+    parser.add_argument("--passage-tokens", type=int)
+    parser.add_argument("--max-seq-length", type=int)
+    parser.add_argument("--overlap-sentences", type=int)
+    parser.add_argument("--section-chars", type=int)
     parser.add_argument("--candidate-k", type=int, default=None)
     parser.add_argument("--final-k", type=int, default=None)
     args = parser.parse_args()
+    for name, value in (
+        ("PASSAGE_V2_MAX_TOKENS", args.passage_tokens),
+        ("PASSAGE_V2_OVERLAP_SENTENCES", args.overlap_sentences),
+        ("SECTION_MAX_CHARS", args.section_chars),
+    ):
+        if value is not None:
+            setattr(ingestion, name, value)
+    if args.max_seq_length is not None:
+        _get_model().max_seq_length = args.max_seq_length
     selected = [
         policy
         for policy in POLICIES
@@ -924,7 +964,11 @@ def main() -> None:
         load_multi_doc_questions() if MULTI_DOC_FIXTURE.is_file() else []
     )
     format_questions = (
-        load_format_questions()
+        [
+            question
+            for question in load_format_questions()
+            if args.formats in ("all", question["split"])
+        ]
         if args.formats and (FORMATS_FIXTURES / "manifest.json").is_file()
         else []
     )
@@ -1000,6 +1044,13 @@ def main() -> None:
                 else {}
             ),
             "indexing_ms": indexing_ms,
+            "passage_v2_settings": {
+                "max_tokens": ingestion.PASSAGE_V2_MAX_TOKENS,
+                "max_seq_length": _get_model().max_seq_length,
+                "overlap_sentences": ingestion.PASSAGE_V2_OVERLAP_SENTENCES,
+                "section_chars": ingestion.SECTION_MAX_CHARS,
+            },
+            "chunks": chunk_stats(db, company.id, _get_model().max_seq_length),
             "policies": [
                 _evaluate_policy(
                     db,

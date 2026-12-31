@@ -57,10 +57,11 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-# shortcut: untuned, RAG R8 sets both.  128 tokens is all the embedding model
-# reads.  Once such chunks are stored, new values need a new strategy name.
+# Measured in RAG R8.  128 tokens is all the embedding model reads.  Once such
+# chunks are stored, new values need a new strategy name.
 PASSAGE_V2_MAX_TOKENS = 128
 SECTION_MAX_CHARS = 600
+PASSAGE_V2_OVERLAP_SENTENCES = 0
 _BLOCK_STRATEGIES = (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
 
 
@@ -294,6 +295,7 @@ def build_chunks(
             max_tokens=PASSAGE_V2_MAX_TOKENS,
             count=count,
             parent_chars=SECTION_MAX_CHARS,
+            overlap_sentences=PASSAGE_V2_OVERLAP_SENTENCES,
         )
         # Text made only of rules (---) has no blocks; see passage_records.
         by_strategy[PASSAGE_V2_CHUNK_STRATEGY] = children or chunk_records
