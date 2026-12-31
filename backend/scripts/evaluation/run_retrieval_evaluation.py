@@ -19,11 +19,11 @@ from pathlib import Path
 from statistics import fmean
 from time import perf_counter
 
+from app.core.exceptions import EmptyDocumentError
 from app.core.settings import get_settings
-from app.core.text import strip_invisible_chars
 from app.db.session import engine, set_tenant_scope
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.ingestion import passage_records
+from app.modules.documents.ingestion import build_chunks
 from app.modules.documents.models import Documents
 from app.modules.documents.search_tokens import search_vector_expression
 from app.modules.documents.versioning import register_document_version
@@ -79,12 +79,9 @@ from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.tools.result_size import result_tokens
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
-    PASSAGE_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
-    ChunkText,
-    chunk_file,
     chunk_text_for_strategy,
-    split_paragraphs,
+    file_paragraph_groups,
 )
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -430,31 +427,13 @@ def _index_format_samples(
             continue
         file_path = formats_root / rel
         raw_bytes = file_path.read_bytes()
-        raw_records = chunk_file(file_path, include_metadata=True)
-        cleaned_records: list[ChunkText] = []
-        for idx, rec in enumerate(raw_records):
-            is_chunk = isinstance(rec, ChunkText)
-            raw_text = rec.content if is_chunk else rec
-            cleaned = strip_invisible_chars(raw_text).strip()
-            if not cleaned:
-                continue
-            cleaned_records.append(
-                ChunkText(
-                    content=cleaned,
-                    paragraph_start=rec.paragraph_start if is_chunk else idx + 1,
-                    paragraph_end=rec.paragraph_end if is_chunk else idx + 1,
-                    page_number=rec.page_number if is_chunk else None,
-                )
+        try:
+            full_text, by_strategy = build_chunks(
+                file_paragraph_groups(file_path), document_name=Path(rel).stem
             )
-        if not cleaned_records:
+        except EmptyDocumentError:
             skipped.append(rel)
             continue
-        full_text = "\n\n".join(record.content for record in cleaned_records)
-        pages = [
-            record.page_number
-            for record in cleaned_records
-            for _ in split_paragraphs(record.content)
-        ]
         document = Documents(
             uploaded_by_user_id=user_id,
             company_id=company_id,
@@ -469,19 +448,6 @@ def _index_format_samples(
         db.add(document)
         db.flush()
         document_ids[key] = document.id
-        title = Path(rel).stem
-        by_strategy: dict[str, list[ChunkText]] = {
-            PARAGRAPH_CHUNK_STRATEGY: cleaned_records,
-            PASSAGE_CHUNK_STRATEGY: passage_records(
-                full_text,
-                cleaned_records,
-                document_name=title,
-                pages=pages,
-            ),
-            SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
-                full_text, SLIDING_WINDOW_CHUNK_STRATEGY
-            ),
-        }
         for strategy in strategies:
             records = by_strategy.get(strategy) or chunk_text_for_strategy(
                 full_text, strategy
