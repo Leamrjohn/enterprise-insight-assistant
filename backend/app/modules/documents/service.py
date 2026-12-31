@@ -6,6 +6,7 @@ from app.modules.documents.repository import (
     save_document,
     update_document,
 )
+from app.utils.document_chunk import chunk_text_with_passages
 from sqlalchemy.orm import Session
 
 
@@ -81,11 +82,14 @@ def update_document_service(
     actor_user_id: int,
     min_view_role: str,
 ):
+    content = _normalize_line_endings(content)
+    # Raises DocumentTooLargeError here, while the text it would replace still stands.
+    chunk_text_with_passages(content, document_name=name)
     record = update_document(
         db=db,
         document_id=document_id,
         name=name,
-        content=_normalize_line_endings(content),
+        content=content,
         source=source,
         company_id=company_id,
         role=role,

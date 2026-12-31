@@ -152,6 +152,25 @@ def test_update_document_rejects_blank_content(
     assert get_response.json()["content"] == created["content"]
 
 
+def test_edit_that_repeats_too_much_is_refused_and_keeps_the_text(
+    client: TestClient, approved_company_for_document_api
+) -> None:
+    created = client.post(
+        "/documents",
+        json={"name": "表", "content": "原来的正文。", "source": "pytest"},
+    ).json()
+    table = "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60)
+
+    response = client.put(
+        f"/documents/{created['id']}",
+        json={"name": "表", "content": table, "source": "pytest"},
+    )
+
+    assert response.status_code == 422
+    assert "超过处理上限" in response.json()["message"]
+    assert client.get(f"/documents/{created['id']}").json() == created
+
+
 def test_user_cannot_access_another_users_document(
     db_session,
     client: TestClient,

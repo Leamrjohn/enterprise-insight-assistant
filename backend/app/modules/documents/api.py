@@ -158,6 +158,8 @@ def update_document(
             source=request.source,
             min_view_role=request.min_view_role,
         )
+    except DocumentTooLargeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if record is None:

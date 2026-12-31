@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import app.modules.documents.tasks as document_tasks
 import pytest
-from app.core.exceptions import VectorSearchError
+from app.core.exceptions import DocumentTooLargeError, VectorSearchError
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.documents import ingestion
 from app.modules.documents.chunks import DocumentChunk
@@ -138,6 +138,29 @@ def test_an_unchanged_document_still_completes(document_row, monkeypatch):
     process_document_task.run(document_id=document_id, company_id=company_id)
     document, chunks = _stored(db, document_id)
     assert document.status == "completed" and chunks
+
+
+def test_a_refused_document_fails_clearly_and_keeps_its_chunks(
+    document_row, monkeypatch
+):
+    db, document_id, company_id = document_row
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(lambda: None))
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    _, before = _stored(db, document_id)
+    table = "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60)
+    db.execute(
+        update(Documents)
+        .where(Documents.id == document_id)
+        .values(content=table, status="pending")
+    )
+    db.commit()
+
+    with pytest.raises(DocumentTooLargeError):
+        process_document_task.run(document_id=document_id, company_id=company_id)
+    document, chunks = _stored(db, document_id)
+    assert (document.status, document.content) == ("failed", table)
+    assert "repeats too much" in document.error_message
+    assert before and chunks == before
 
 
 @pytest.mark.parametrize("status", ["processing", "pending"])

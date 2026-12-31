@@ -27,6 +27,7 @@ from app.core.exceptions import (
 from app.core.settings import Settings, get_settings
 from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.documents.ingestion import title_from_name
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
@@ -85,7 +86,7 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import read_utf8_text_file
+from app.utils.document_chunk import chunk_text_with_passages, read_utf8_text_file
 from app.utils.pdf_text import PdfTextError, extract_pdf_text
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
@@ -557,6 +558,16 @@ def _imported_document(
                 raise service.WriteRejected("import_file_not_text") from error
         if not strip_invisible_chars(content).strip():
             raise service.WriteRejected("import_file_not_text")
+        # Indexing would refuse it too, but only after it replaced the old version.
+        try:
+            chunk_text_with_passages(
+                content,
+                document_name=title_from_name(
+                    name or stored.original_name, stored.extension
+                ),
+            )
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("import_file_invalid") from error
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
             raise service.WriteRejected("document_duplicate")
         document = add_uploaded_document(
@@ -862,6 +873,16 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     document = _writable_document(db, operation)
     if document.status in {"pending", "processing"}:
         raise service.WriteRejected("document_busy")
+    if document.status == "completed" and document.content:
+        # Indexed before passages had a limit: a refused run would leave it failed
+        # and out of every search, so it keeps the index it has.
+        try:
+            chunk_text_with_passages(
+                document.content,
+                document_name=title_from_name(document.name, document.file_type),
+            )
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("document_too_large") from error
     document.status = "pending"
     db.flush()
     _index_after_commit(db, document)

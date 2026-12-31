@@ -809,6 +809,47 @@ def test_reindex_marks_pending_and_refuses_a_busy_document(world):
     assert refused.error_code == "document_busy"
 
 
+def _repeating_table() -> str:
+    return "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60)
+
+
+def test_import_that_repeats_too_much_is_refused_and_keeps_the_old_version(world):
+    db, own = world["db"], world["own"]
+    (world["import_dir"] / "大表.md").write_text(_repeating_table(), encoding="utf-8")
+    before = db.query(Documents).count()
+
+    for operation in (
+        _write(world, "doc_ingest", file_name="大表.md", min_view_role="any"),
+        _write(world, "doc_update", document_id=own.id, file_name="大表.md"),
+    ):
+        _approve(world, operation)
+        db.commit()
+        assert (operation.status, operation.error_code) == (
+            "failed",
+            "import_file_invalid",
+        )
+    assert db.query(Documents).count() == before
+    assert (own.status, own.version_group, own.effective_to) == (
+        "completed",
+        None,
+        None,
+    )
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+def test_reindex_leaves_a_stored_document_over_the_limit_as_it_was(world):
+    own = world["own"]
+    own.content = _repeating_table()
+    world["db"].flush()
+    operation = _approve(world, _write(world, "doc_reindex", document_id=own.id))
+    world["db"].commit()
+
+    assert (operation.status, operation.error_code) == ("failed", "document_too_large")
+    assert (own.status, own.content) == ("completed", _repeating_table())
+    assert world["indexed"] == []
+
+
 def _finished(world, user) -> AnalysisTask:
     task = AnalysisTask(
         user_id=user.id,
