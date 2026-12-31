@@ -326,20 +326,20 @@
       "case_id": "fmt-hold-long-cross-02",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华东区普通非签约客户的保内替换件通过什么快递发货，发货时效是多久？",
+      "question": "华东区整机在免费原厂质保期内出现故障时，售后免费提供什么级别的维修服务，更换后的新模块质保怎么延续？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "顺丰标快发出，发货时效为工单确认后的次日 12:00 前",
-        "超过 30 个自然日仍未寄回的，按该备件当年目录价的 85% 从客户质保押金或待结算返利中直接扣款"
+        "免费提供板卡级更换与现场重新标定服务，更换后的新模块延续原整机剩余质保期，剩余不足 90 天的按 90 天补足",
+        "客户自行接入非原厂认证的第三方制动电阻或未经授权拆机改装散热风道的，整机剩余质保立即失效"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-03",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "华北区渠道客户退回天津保税仓的设备验收合格后，退款与发票冲销周期是多久？",
+      "question": "华北区客户走标准退货流程退回天津保税仓的设备验收合格后，退款与发票冲销周期是多久？",
       "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
@@ -365,26 +365,26 @@
       "case_id": "fmt-hold-long-cross-05",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "自动化项目现场施工期间发生电气走线或材料成本变更时，三级变更审批权限是如何划分的？",
+      "question": "自动化项目现场开展高空布线或带电调试作业时，有哪些必须遵守的安全操作规范？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "工期影响在 2 天以内的局部走线变更，由现场项目经理签字留档即可实施",
-        "超过 6% 的超支部分按 20% 比例扣减该项目团队的交付里程碑奖金，确因客户现场二次返工引起的损耗除外"
+        "必须严格执行“双人监护、挂牌上锁（LOTO）”制度",
+        "发生未系安全带高空作业、擅自短接安全门联锁开关或酒后入场等红线违规行为，公司将立即停发该人员当月现场津贴并强制清退出场"
       ]
     },
     {
       "case_id": "fmt-hold-long-cross-06",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "联调试运行阶段对视觉定位、伺服压装和流体定量灌装的工艺精度及抽检数量有什么达标要求？",
-      "relevant": ["samples/M2_project_delivery_manual.md"],
+      "question": "华北区客户申请标准整机无理由退货时，需要满足哪些设备状态、凭证和包装要求？",
+      "relevant": ["samples/M1_east_north_handbook.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "连续抽检 500 件全数合格方可视为精度达标",
-        "在 48 小时内成立由首席架构师牵头的专项攻坚小组进驻现场"
+        "主机铭牌完整、出厂配件齐全，且通电测试累计时长未超过 4 小时，同时需在售后系统上传到货开箱视频",
+        "每年 11 月 15 日至次年 3 月 15 日的低温季节，所有退回天津保税仓的精密控制设备必须采用双层保温气泡膜加防潮干燥剂密封封装"
       ]
     },
     {
@@ -404,13 +404,13 @@
       "case_id": "fmt-hold-long-cross-08",
       "split": "heldout",
       "category": "long_section_cross_paragraph",
-      "question": "工业物联网网关出厂默认关闭了哪些公网入站端口，允许通过什么方式接入运维堡垒机？",
+      "question": "售后工程师通过网络远程接入客户现场工业物联网网关开展运维时，在隧道加密和身份认证上有哪些要求？",
       "relevant": ["samples/M2_project_delivery_manual.md"],
       "expected_pages": [],
       "span_mode": "any_prompt",
       "required_spans": [
-        "出厂关闭所有非必要的公网入站端口（包括 SSH 22 端口与 Telnet 23 端口）",
-        "项目交付结项或外包人员离场后的 24 小时内，项目经理须在统一身份平台强制注销其全部账号并回收实体门禁卡"
+        "仅允许通过基于国密双向证书认证的加密 VPN 隧道接入星辰远程运维堡垒机",
+        "经客户设备主管在小程序端点击动态一次性授权码后方可建立临时隧道"
       ]
     }
   ]
