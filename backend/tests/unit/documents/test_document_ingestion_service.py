@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import app.modules.documents.ingestion as document_ingestion_service
 import pytest
 from app.core.settings import get_settings
@@ -911,8 +913,9 @@ def test_overlong_pdf_page_preserves_newlines_and_page_number(
     assert all("\n" in text for text, _ in page2_paragraphs)
 
 
+@pytest.mark.parametrize("name", ["M3_wide_long_tables.md", "H2_spec_comparison.html"])
 def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
-    db_session: Session, test_user: User, monkeypatch
+    db_session: Session, test_user: User, monkeypatch, name: str
 ) -> None:
     # M3 holds a table over 512 words, where a private copy of the pipeline drifted.
 
@@ -926,10 +929,11 @@ def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
     for module in (document_ingestion_service, run_retrieval_evaluation):
         monkeypatch.setattr(module, "LocalEmbeddingProvider", FakeEmbeddingProvider)
 
-    rel = "samples/M3_wide_long_tables.md"
+    rel = f"samples/{name}"
+    file_type = Path(name).suffix
     document = _create_pending_document(db_session, test_user, "parity")
-    document.name = "M3_wide_long_tables.md"
-    document.file_type = ".md"
+    document.name = name
+    document.file_type = file_type
     document.file_path = str(run_retrieval_evaluation.FORMATS_FIXTURES / rel)
     db_session.flush()
     process_document_chunks(
@@ -941,7 +945,7 @@ def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
     monkeypatch.setattr(
         run_retrieval_evaluation,
         "load_format_samples",
-        lambda _: [{"path": rel, "file_type": ".md"}],
+        lambda _: [{"path": rel, "file_type": file_type}],
     )
     document_ids, _ = run_retrieval_evaluation._index_format_samples(
         db_session,
@@ -961,7 +965,7 @@ def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
         name=document.name,
         content=document.content,
         source="upload",
-        file_type=".md",
+        file_type=file_type,
         status="completed",
     )
     db_session.add(old_document)

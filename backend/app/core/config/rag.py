@@ -16,7 +16,8 @@ class RagConfig(ConfigDomain):
         "passage_jieba_rrf_rerank_v1",
         "passage_v2_jieba_rrf_rerank_v1",
     ] = "passage_jieba_rrf_rerank_v1"
-    # Whether ingestion also writes the passage_v2 and section_v1 chunks (RAG R4).
+    # Whether ingestion also writes the passage_v2 and section_v1 chunks (RAG R4)
+    # and web pages may be imported (R7).
     rag_index_passage_v2: bool = False
     # Whether whole sections replace the passages found, and when (RAG R5).
     rag_parent_mode: Literal["off", "shared", "room"] = "off"

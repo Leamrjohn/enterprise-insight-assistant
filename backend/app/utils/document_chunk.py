@@ -8,6 +8,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.utils.html_blocks import HTML_EXTENSIONS, extract_html_text
 from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
 
 if TYPE_CHECKING:
@@ -1267,6 +1268,8 @@ def file_paragraph_groups(file_path: Path, *, max_tokens: int = 512) -> list[Chu
         return _page_paragraph_groups(
             extract_pdf_pages(file_path), max_tokens=max_tokens
         )
+    if file_path.suffix.lower() in HTML_EXTENSIONS:
+        return paragraph_groups(extract_html_text(file_path), max_tokens=max_tokens)
     return paragraph_groups(read_utf8_text_file(file_path), max_tokens=max_tokens)
 
 
