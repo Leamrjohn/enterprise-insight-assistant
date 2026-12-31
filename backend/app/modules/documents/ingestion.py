@@ -149,19 +149,10 @@ def _block_chunks(
     )
 
 
-def build_chunks(
+def _cleaned_text(
     raw_groups: Sequence[ChunkText | str],
-    *,
-    document_name: str,
-    file_type: str | None = None,
-    count: Callable[[str], int] | None = None,
-) -> tuple[str, dict[str, list[ChunkText]]]:
-    """Cleaned full text and every strategy's chunks for one document.
-
-    Shared by ingestion, the backfill and the retrieval evaluation, so that all
-    of them index the same chunks.  ``count``, the embedding model's own token
-    count, adds passage_v2 and section_v1.
-    """
+) -> tuple[list[ChunkText], str, list[int | None]]:
+    """The cleaned groups, their full text, and the page of each paragraph in it."""
     cleaned_groups: list[ChunkText] = []
     for index, record in enumerate(raw_groups):
         is_chunk = isinstance(record, ChunkText)
@@ -186,6 +177,38 @@ def build_chunks(
         for group in cleaned_groups
         for _ in split_paragraphs(group.content)
     ]
+    return cleaned_groups, full_text, pages
+
+
+def check_passages(raw_groups: Sequence[ChunkText], *, document_name: str) -> None:
+    """Raise what build_chunks would for a text it refuses, before data changes."""
+    _, full_text, pages = _cleaned_text(raw_groups)
+    chunk_text_with_passages(full_text, document_name=document_name, pages=pages)
+
+
+def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
+    """What indexing reads of a document: its file, or else its stored text."""
+    if document.file_path is not None:
+        return file_paragraph_groups(settings.storage_dir / document.file_path)
+    if document.content:
+        return paragraph_groups(document.content)
+    raise ValueError("Document has neither a file nor text content")
+
+
+def build_chunks(
+    raw_groups: Sequence[ChunkText | str],
+    *,
+    document_name: str,
+    file_type: str | None = None,
+    count: Callable[[str], int] | None = None,
+) -> tuple[str, dict[str, list[ChunkText]]]:
+    """Cleaned full text and every strategy's chunks for one document.
+
+    Shared by ingestion, the backfill and the retrieval evaluation, so that all
+    of them index the same chunks.  ``count``, the embedding model's own token
+    count, adds passage_v2 and section_v1.
+    """
+    cleaned_groups, full_text, pages = _cleaned_text(raw_groups)
     chunk_records = split_paragraph_groups(cleaned_groups)
     by_strategy = {
         PARAGRAPH_CHUNK_STRATEGY: chunk_records,
@@ -279,13 +302,7 @@ def process_document_chunks(
     # W0-12: an edit bumps updated_at; the result is written only if the row
     # is still the version this run read.
     try:
-        if document.file_path is not None:
-            absolute_path = settings.storage_dir / document.file_path
-            raw_groups: Sequence[ChunkText | str] = file_paragraph_groups(absolute_path)
-        elif document.content:
-            raw_groups = paragraph_groups(document.content)
-        else:
-            raise ValueError("Document has neither a file nor text content")
+        raw_groups = read_document_groups(document, settings)
         count = (
             LocalEmbeddingProvider().count_tokens
             if settings.rag_index_passage_v2

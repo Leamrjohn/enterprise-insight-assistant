@@ -159,7 +159,7 @@ def test_a_refused_document_fails_clearly_and_keeps_its_chunks(
         process_document_task.run(document_id=document_id, company_id=company_id)
     document, chunks = _stored(db, document_id)
     assert (document.status, document.content) == ("failed", table)
-    assert "repeats too much" in document.error_message
+    assert "too large" in document.error_message
     assert before and chunks == before
 
 

@@ -936,6 +936,19 @@ def test_long_text_is_cut_in_linear_time(content: str) -> None:
     assert time.monotonic() - started < 20
 
 
+def test_passages_are_limited_in_number_across_sections(monkeypatch) -> None:
+    content = "\n\n".join(f"# {part}\n\n甲" for part in range(50))
+    monkeypatch.setattr("app.utils.document_chunk.MAX_PASSAGES", 50)
+    assert len(chunk_text_with_passages(content)) == 50
+    with pytest.raises(DocumentTooLargeError):
+        chunk_text_with_passages(content + "\n\n# 末\n\n乙")
+
+
+def test_long_list_of_short_sections_is_still_accepted() -> None:
+    content = "## 编号\n\n说明一二三四五六七八\n\n" * 340_000
+    assert len(chunk_text_with_passages(content)) == 340_000
+
+
 def test_passage_limit_grows_with_the_text_up_to_a_ceiling() -> None:
     assert [passage_char_limit(size) for size in (0, 2_000_000, 20_000_000)] == [
         10_000_000,

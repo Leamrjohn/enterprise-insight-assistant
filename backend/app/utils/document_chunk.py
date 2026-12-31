@@ -264,6 +264,9 @@ MAX_PARAGRAPH_WORDS = 512
 MIN_PASSAGE_CHAR_LIMIT = 10_000_000
 MAX_PASSAGE_CHAR_LIMIT = 50_000_000
 MAX_PASSAGE_CHAR_RATIO = 8
+# Each passage also costs a row and an embedding, however short it is.  A 20 MB file
+# gives about 65,000 of them as prose and 340,000 as a list of one-line sections.
+MAX_PASSAGES = 400_000
 _CELL_BORDER = re.compile(r"(?<!\\)\|")
 # The lookbehind changes no match; it keeps a long run of capitals from being rescanned.
 _IDENTIFIER = re.compile(r"(?<![A-Z])[A-Z]{2,}-\d[\dA-Z-]*")
@@ -528,11 +531,11 @@ def _section_passages(
     max_chars: int,
     default_title: str,
     pages: Sequence[int | None],
+    chunks: list[ChunkText],
     chars_left: int,
-) -> tuple[list[ChunkText], int]:
-    """The passages of one section, and how many characters later ones may hold."""
+) -> int:
+    """Add the passages of one section; returns how many characters are left."""
     title, identifiers = _section_context(section, default_title)
-    chunks: list[ChunkText] = []
     heading = ""
     table_header = ""
     buffer: list[str] = []
@@ -550,10 +553,8 @@ def _section_passages(
         body = "\n".join(([table_header] if table_header else []) + buffer)
         text = f"{label}\n{body}" if label else body
         chars_left -= len(text)
-        if chars_left < 0:
-            raise DocumentTooLargeError(
-                "Document repeats too much text when cut into passages"
-            )
+        if chars_left < 0 or len(chunks) >= MAX_PASSAGES:
+            raise DocumentTooLargeError("Document is too large once cut into passages")
         chunks.append(ChunkText(text, start, end, pages[start - 1]))
         buffer.clear()
 
@@ -588,7 +589,7 @@ def _section_passages(
                 buffer.append(unit)
                 end = number
     flush()
-    return chunks, chars_left
+    return chars_left
 
 
 def chunk_text_with_passages(
@@ -605,7 +606,8 @@ def chunk_text_with_passages(
     loses what its opening said, so every passage repeats the title, the section
     heading and the document's identifiers.  A document with no title of its own
     uses ``document_name``.  ``pages`` is the page number of each paragraph.  Raises
-    DocumentTooLargeError when what repeats adds up to more than passage_char_limit.
+    DocumentTooLargeError past MAX_PASSAGES passages, or past passage_char_limit
+    characters in all of them.
     """
     if max_chars <= 0:
         raise ValueError("passage bound is invalid")
@@ -621,10 +623,9 @@ def chunk_text_with_passages(
     chunks: list[ChunkText] = []
     chars_left = passage_char_limit(len(content))
     for section in _title_sections(paragraphs):
-        passages, chars_left = _section_passages(
-            section, max_chars, document_name, resolved_pages, chars_left
+        chars_left = _section_passages(
+            section, max_chars, document_name, resolved_pages, chunks, chars_left
         )
-        chunks.extend(passages)
     return chunks
 
 

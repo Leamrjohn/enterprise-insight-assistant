@@ -1,3 +1,4 @@
+from app.modules.documents.ingestion import check_passages, title_from_name
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     delete_document,
@@ -6,7 +7,7 @@ from app.modules.documents.repository import (
     save_document,
     update_document,
 )
-from app.utils.document_chunk import chunk_text_with_passages
+from app.utils.document_chunk import paragraph_groups
 from sqlalchemy.orm import Session
 
 
@@ -84,7 +85,7 @@ def update_document_service(
 ):
     content = _normalize_line_endings(content)
     # Raises DocumentTooLargeError here, while the text it would replace still stands.
-    chunk_text_with_passages(content, document_name=name)
+    check_passages(paragraph_groups(content), document_name=title_from_name(name, None))
     record = update_document(
         db=db,
         document_id=document_id,

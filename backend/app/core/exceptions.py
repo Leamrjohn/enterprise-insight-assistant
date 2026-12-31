@@ -17,8 +17,8 @@ _CHINESE_ERROR_MESSAGES = {
     "schema snapshot not found": "未找到契约快照。",
     "conversation not found": "未找到会话。",
     "task not found": "未找到分析任务。",
-    "Document repeats too much text when cut into passages": (
-        "文档切分后重复内容过多，超过处理上限，请精简表格的列名或标题后重试。"
+    "Document is too large once cut into passages": (
+        "文档切分后内容过多，超过处理上限，请拆分文档，或精简表格列名和标题后重试。"
     ),
     "member not found": "未找到公司成员。",
     "document not found": "未找到文档。",

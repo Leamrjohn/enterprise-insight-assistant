@@ -25,9 +25,12 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import Settings, get_settings
-from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
-from app.modules.documents.ingestion import title_from_name
+from app.modules.documents.ingestion import (
+    check_passages,
+    read_document_groups,
+    title_from_name,
+)
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
@@ -86,8 +89,8 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import chunk_text_with_passages, read_utf8_text_file
-from app.utils.pdf_text import PdfTextError, extract_pdf_text
+from app.utils.document_chunk import file_paragraph_groups
+from app.utils.pdf_text import PdfTextError, is_pdf_file_header
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -543,7 +546,9 @@ def _imported_document(
                 )
                 raise service.WriteRejected(code)
             try:
-                content = extract_pdf_text(copied_path)
+                if not is_pdf_file_header(copied_path):
+                    raise PdfTextError("pdf_magic_invalid")
+                groups = file_paragraph_groups(copied_path)
             except PdfTextError as error:
                 code = (
                     "import_file_invalid"
@@ -553,19 +558,19 @@ def _imported_document(
                 raise service.WriteRejected(code) from error
         else:
             try:
-                content = read_utf8_text_file(copied_path)
+                groups = file_paragraph_groups(copied_path)
             except (UnicodeDecodeError, ValueError) as error:
                 raise service.WriteRejected("import_file_not_text") from error
-        if not strip_invisible_chars(content).strip():
-            raise service.WriteRejected("import_file_not_text")
         # Indexing would refuse it too, but only after it replaced the old version.
         try:
-            chunk_text_with_passages(
-                content,
+            check_passages(
+                groups,
                 document_name=title_from_name(
                     name or stored.original_name, stored.extension
                 ),
             )
+        except EmptyDocumentError as error:
+            raise service.WriteRejected("import_file_not_text") from error
         except DocumentTooLargeError as error:
             raise service.WriteRejected("import_file_invalid") from error
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
@@ -873,12 +878,12 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     document = _writable_document(db, operation)
     if document.status in {"pending", "processing"}:
         raise service.WriteRejected("document_busy")
-    if document.status == "completed" and document.content:
+    if document.status == "completed":
         # Indexed before passages had a limit: a refused run would leave it failed
         # and out of every search, so it keeps the index it has.
         try:
-            chunk_text_with_passages(
-                document.content,
+            check_passages(
+                read_document_groups(document, get_settings()),
                 document_name=title_from_name(document.name, document.file_type),
             )
         except DocumentTooLargeError as error:
