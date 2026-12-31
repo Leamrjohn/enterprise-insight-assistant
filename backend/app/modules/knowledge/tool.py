@@ -13,7 +13,7 @@ from app.modules.knowledge.rag.engine import (
     build_prompt,
     check_sufficiency,
     fit_evidences,
-    keep_relevant,
+    select_evidences,
 )
 from app.modules.knowledge.rag.policy import (
     SELECTABLE_RETRIEVAL_POLICIES,
@@ -175,7 +175,7 @@ class RAGTool(Tool):
                         question,
                         evidences,
                         reranker,
-                        top_k=settings.rag_rerank_top_k,
+                        top_k=max(len(evidences), 1),
                     )
                 except SoftTimeLimitExceeded:
                     # The task's time is up; not a rerank failure.
@@ -221,9 +221,17 @@ class RAGTool(Tool):
                             "question_characters": len(question),
                         },
                     )
-                    evidences = keep_relevant(evidences, settings.rag_rerank_min_score)
+                    evidences = select_evidences(
+                        evidences,
+                        min_score=settings.rag_rerank_min_score,
+                        top_k=settings.rag_rerank_top_k,
+                    )
             if degraded or not self._retrieval_policy.rerank_enabled:
-                evidences = evidences[: settings.rag_rerank_top_k]
+                evidences = select_evidences(
+                    evidences,
+                    min_score=None,
+                    top_k=settings.rag_rerank_top_k,
+                )
             if not check_sufficiency(
                 evidences,
                 question=question,
