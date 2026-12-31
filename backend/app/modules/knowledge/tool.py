@@ -127,6 +127,7 @@ class RAGTool(Tool):
                     chunk_strategies=self._retrieval_policy.chunk_strategies,
                     validity=validity,
                     keyword_tokenizer=self._retrieval_policy.keyword_tokenizer,
+                    identifier_route=self._retrieval_policy.identifier_route,
                     unindexed=unindexed,
                 )
             except SoftTimeLimitExceeded:

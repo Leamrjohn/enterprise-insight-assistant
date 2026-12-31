@@ -273,7 +273,7 @@ def evaluate_end_to_end(
             trap_documents=traps["documents"],
             strategies=policy.chunk_strategies,
         )
-        _index_keywords(db, company.id, "jieba")
+        _index_keywords(db, company.id, policy)
         tool = _InTransactionRag(
             db,
             company.id,

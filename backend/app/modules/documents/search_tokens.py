@@ -5,11 +5,17 @@ import re
 from collections.abc import Callable
 
 import jieba
+from app.utils.document_chunk import (
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
+)
 from sqlalchemy import func
 
 jieba.setLogLevel(logging.WARNING)
 
 _WORD = re.compile(r"[一-鿿a-z0-9]+")
+# CUST-0153 or DOC-QR-0002: words joined by hyphens, a later one starts with a digit.
+_IDENTIFIER = re.compile(r"(?<![a-z0-9-])[a-z]{2,}[a-z0-9]*(?:-[a-z0-9]+)+")
 _SINGLE_CHINESE = re.compile(r"[一-鿿]")
 # Question words that match almost any chunk and say nothing about the topic.
 _STOP_WORDS = frozenset(
@@ -49,6 +55,19 @@ def jieba_tokens(text: str) -> list[str]:
     ]
 
 
+def identifier_tokens(text: str) -> list[str]:
+    """Each identifier as one word: PostgreSQL would split it at the hyphens."""
+    return [
+        identifier.replace("-", "")
+        for identifier in _IDENTIFIER.findall(text.lower())
+        if re.search(r"-\d", identifier)
+    ]
+
+
+def jieba_v2_tokens(text: str) -> list[str]:
+    return jieba_tokens(text) + identifier_tokens(text)
+
+
 def bigram_tokens(text: str) -> list[str]:
     """Overlapping two-character pieces; the comparison baseline for jieba."""
     pieces = _WORD.findall(text.lower())
@@ -61,8 +80,16 @@ def bigram_tokens(text: str) -> list[str]:
 
 TOKENIZERS: dict[str, Callable[[str], list[str]]] = {
     "jieba": jieba_tokens,
+    "jieba_v2": jieba_v2_tokens,
     "bigram": bigram_tokens,
 }
+
+
+def index_tokenizer(chunk_strategy: str) -> str | None:
+    """The tokenizer a strategy's chunks are indexed with; None: never indexed."""
+    return {PASSAGE_V2_CHUNK_STRATEGY: "jieba_v2", SECTION_CHUNK_STRATEGY: None}.get(
+        chunk_strategy, "jieba"
+    )
 
 
 def search_vector_expression(text: str, tokenizer: str = "jieba"):

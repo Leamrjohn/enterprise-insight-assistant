@@ -12,11 +12,14 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
 )
 from pypdf import PdfWriter
 from scripts.evaluation import run_retrieval_evaluation
+from scripts.ops.backfill_passage_chunks import backfill_company
 from sqlalchemy.orm import Session
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
 
@@ -908,12 +911,15 @@ def test_overlong_pdf_page_preserves_newlines_and_page_number(
     assert all("\n" in text for text, _ in page2_paragraphs)
 
 
-def test_evaluation_indexes_the_same_chunks_as_ingestion(
+def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
     db_session: Session, test_user: User, monkeypatch
 ) -> None:
     # M3 holds a table over 512 words, where a private copy of the pipeline drifted.
 
     class FakeEmbeddingProvider:
+        def count_tokens(self, text: str) -> int:
+            return len(text)
+
         def embed_batch(self, texts: list[str]) -> list[list[float]]:
             return [[0.1] * 384 for _ in texts]
 
@@ -926,7 +932,11 @@ def test_evaluation_indexes_the_same_chunks_as_ingestion(
     document.file_type = ".md"
     document.file_path = str(run_retrieval_evaluation.FORMATS_FIXTURES / rel)
     db_session.flush()
-    process_document_chunks(db=db_session, document=document, settings=get_settings())
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"rag_index_passage_v2": True}),
+    )
 
     monkeypatch.setattr(
         run_retrieval_evaluation,
@@ -941,8 +951,22 @@ def test_evaluation_indexes_the_same_chunks_as_ingestion(
             PARAGRAPH_CHUNK_STRATEGY,
             PASSAGE_CHUNK_STRATEGY,
             SLIDING_WINDOW_CHUNK_STRATEGY,
+            PASSAGE_V2_CHUNK_STRATEGY,
+            SECTION_CHUNK_STRATEGY,
         ),
     )
+    old_document = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=document.company_id,
+        name=document.name,
+        content=document.content,
+        source="upload",
+        file_type=".md",
+        status="completed",
+    )
+    db_session.add(old_document)
+    db_session.flush()
+    assert backfill_company(db_session, document.company_id, FakeEmbeddingProvider())
 
     def indexed(document_id: int) -> list[tuple]:
         return [
@@ -953,10 +977,24 @@ def test_evaluation_indexes_the_same_chunks_as_ingestion(
                 chunk.page_number,
                 chunk.paragraph_start,
                 chunk.paragraph_end,
+                chunk.token_count,
+                chunk.meta,
+                chunk.embedding is None,
             )
             for chunk in db_session.query(DocumentChunk)
             .filter(DocumentChunk.document_id == document_id)
             .order_by(DocumentChunk.chunk_strategy, DocumentChunk.chunk_index)
         ]
 
-    assert indexed(document_ids[f"formats:{rel}"]) == indexed(document.id)
+    ingested = indexed(document.id)
+    assert {row[0] for row in ingested} == {
+        PARAGRAPH_CHUNK_STRATEGY,
+        PASSAGE_CHUNK_STRATEGY,
+        SLIDING_WINDOW_CHUNK_STRATEGY,
+        PASSAGE_V2_CHUNK_STRATEGY,
+        SECTION_CHUNK_STRATEGY,
+    }
+    assert indexed(document_ids[f"formats:{rel}"]) == ingested
+    assert indexed(old_document.id) == [
+        row for row in ingested if row[0] == PASSAGE_CHUNK_STRATEGY
+    ]

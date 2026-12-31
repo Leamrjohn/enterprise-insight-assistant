@@ -12,8 +12,12 @@ from app.core.config.base import ConfigDomain, require_positive, require_score
 class RagConfig(ConfigDomain):
     reranker_model: str = "BAAI/bge-reranker-base"
     rag_retrieval_policy: Literal[
-        "paragraph_jieba_rrf_rerank_v1", "passage_jieba_rrf_rerank_v1"
+        "paragraph_jieba_rrf_rerank_v1",
+        "passage_jieba_rrf_rerank_v1",
+        "passage_v2_jieba_rrf_rerank_v1",
     ] = "passage_jieba_rrf_rerank_v1"
+    # Whether ingestion also writes the passage_v2 and section_v1 chunks (RAG R4).
+    rag_index_passage_v2: bool = False
     rag_retrieval_top_k: int = 10
     rag_retrieval_min_score: float = 0.1
     rag_rerank_top_k: int = 6

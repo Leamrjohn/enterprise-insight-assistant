@@ -78,6 +78,9 @@ def _edit(document_id: int, company_id: int) -> None:
 
 def _embedder(on_embed):
     class Fake:
+        def count_tokens(self, text):
+            return len(text)
+
         def embed_batch(self, texts):
             on_embed()
             return [[0.1] * 384 for _ in texts]
@@ -92,8 +95,15 @@ def _stored(db, document_id):
     return document, [chunk.content for chunk in chunks]
 
 
-def test_an_edit_during_processing_is_not_overwritten(document_row, monkeypatch):
+@pytest.mark.parametrize("index_passage_v2", [False, True])
+def test_an_edit_during_processing_is_not_overwritten(
+    document_row, monkeypatch, index_passage_v2
+):
     db, document_id, company_id = document_row
+    settings = document_tasks.get_settings().model_copy(
+        update={"rag_index_passage_v2": index_passage_v2}
+    )
+    monkeypatch.setattr(document_tasks, "get_settings", lambda: settings)
     monkeypatch.setattr(
         ingestion,
         "LocalEmbeddingProvider",

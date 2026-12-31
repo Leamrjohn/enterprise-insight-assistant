@@ -1,8 +1,15 @@
 from collections.abc import Collection, Iterable
 
+from app.modules.documents.chunk_schemas import ChunkMeta
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.models import Documents
 from app.modules.documents.search_tokens import search_vector_expression
+from app.utils.document_chunk import (
+    PARAGRAPH_CHUNK_STRATEGY,
+    PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
+)
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -16,11 +23,14 @@ def add_chunk(
     chunk_index: int,
     content: str,
     token_count: int,
-    embedding: list[float],
+    embedding: list[float] | None,
     page_number: int | None = None,
     paragraph_start: int | None = None,
     paragraph_end: int | None = None,
+    meta: ChunkMeta | None = None,
+    keyword_tokenizer: str | None = "jieba",
 ) -> DocumentChunk:
+    """Without an embedding and a keyword_tokenizer no search finds the chunk."""
     chunk = DocumentChunk(
         document_id=document_id,
         company_id=company_id,
@@ -29,28 +39,66 @@ def add_chunk(
         content=content,
         token_count=token_count,
         embedding=embedding,
-        search_vector=search_vector_expression(content),
+        search_vector=(
+            search_vector_expression(content, keyword_tokenizer)
+            if keyword_tokenizer
+            else None
+        ),
         page_number=page_number,
         paragraph_start=paragraph_start,
         paragraph_end=paragraph_end,
+        meta=meta.model_dump(mode="json", exclude_defaults=True) if meta else None,
     )
     db.add(chunk)
     db.flush()
     return chunk
 
 
+# What each rag_retrieval_policy value searches; a test keeps it equal to the
+# policies themselves, which this layer may not import.
+POLICY_CHUNK_STRATEGY = {
+    "paragraph_jieba_rrf_rerank_v1": PARAGRAPH_CHUNK_STRATEGY,
+    "passage_jieba_rrf_rerank_v1": PASSAGE_CHUNK_STRATEGY,
+    "passage_v2_jieba_rrf_rerank_v1": PASSAGE_V2_CHUNK_STRATEGY,
+}
+
+
 def get_chunks_by_document_id(
-    db: Session,
-    document_id: int,
+    db: Session, document_id: int, *, retrieval_policy: str | None = None
 ) -> list[DocumentChunk]:
-    return (
-        db.query(DocumentChunk)
-        .filter(
-            DocumentChunk.document_id == document_id,
+    """The chunks to show for a document.
+
+    With a policy, only the set that policy searches, or an older set when the
+    document has none of it yet.  Without one, every set but the v2 ones.
+    """
+    query = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id)
+    if retrieval_policy is not None:
+        held = {
+            strategy
+            for (strategy,) in query.with_entities(
+                DocumentChunk.chunk_strategy
+            ).distinct()
+        }
+        shown = next(
+            (
+                strategy
+                for strategy in (
+                    POLICY_CHUNK_STRATEGY[retrieval_policy],
+                    PASSAGE_CHUNK_STRATEGY,
+                    PARAGRAPH_CHUNK_STRATEGY,
+                )
+                if strategy in held
+            ),
+            None,
         )
-        .order_by(DocumentChunk.chunk_strategy, DocumentChunk.chunk_index)
-        .all()
-    )
+        query = query.filter(DocumentChunk.chunk_strategy == shown)
+    else:
+        query = query.filter(
+            DocumentChunk.chunk_strategy.not_in(
+                (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
+            )
+        )
+    return query.order_by(DocumentChunk.chunk_strategy, DocumentChunk.chunk_index).all()
 
 
 def text_sha256(column):
