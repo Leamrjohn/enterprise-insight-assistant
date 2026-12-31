@@ -34,7 +34,7 @@ FACTS = {
 SHORT = {"status": "insufficient_evidence", "error_code": "insufficient_schema"}
 
 
-def _save(db, user, name, knowledge, *, data=None, review_policy="auto"):
+def _save(db, user, name, knowledge, *, data=None, review_policy="auto", fallback=None):
     """A task whose results went through the real Reviewer, router and saving."""
     company = Company(name=name, review_policy=review_policy)
     db.add(company)
@@ -59,7 +59,8 @@ def _save(db, user, name, knowledge, *, data=None, review_policy="auto"):
             "route": "hybrid" if data else "knowledge_only",
             "requested_output_mode": "report",
         },
-        "data_result": data,
+        "data_result": {"status": "not_run"} if fallback else data,
+        "data_fallback": fallback,
         "knowledge_result": knowledge,
         "semantic_review_enabled": False,
     }
@@ -107,8 +108,29 @@ def test_silent_documents_do_not_settle_a_mixed_question(
     assert _coverage(db_session, "knowledge")[0] == "confirmed_none"
 
 
-def test_an_approved_draft_keeps_the_confirmed_none(db_session, test_user) -> None:
-    task = _save(db_session, test_user, "none-strict", SILENT, review_policy="strict")
+@pytest.mark.parametrize(
+    ("fallback", "status", "kind"),
+    [
+        (None, "completed", "confirmed_none"),
+        # B3b: the business data hit a dead end, so silent documents settle nothing.
+        (
+            {"from_error_code": "insufficient_schema"},
+            "incomplete",
+            "cannot_answer",
+        ),
+    ],
+)
+def test_an_approved_draft_keeps_the_confirmed_none(
+    db_session, test_user, fallback, status, kind
+) -> None:
+    task = _save(
+        db_session,
+        test_user,
+        f"none-strict-{kind}",
+        SILENT,
+        review_policy="strict",
+        fallback=fallback,
+    )
     assert task.status == "awaiting_review"
     draft = json.dumps(task.result_data["report_draft"], ensure_ascii=False)
     assert "返利政策" not in draft
@@ -133,7 +155,7 @@ def test_an_approved_draft_keeps_the_confirmed_none(db_session, test_user) -> No
     )
     analysis_tasks._publish_approved_draft(db_session, execution.task, execution)
     db_session.refresh(task)
-    assert (task.status, task.answer_result["kind"]) == ("completed", "confirmed_none")
+    assert (task.status, task.answer_result["kind"]) == (status, kind)
 
 
 @pytest.mark.parametrize("data", [None, FACTS, SHORT])
