@@ -89,9 +89,11 @@ def _confirmed_none(
     ):
         return "no_matching_records"
     # Silent documents answer only a question for documents alone: data that
-    # failed or fell short may still hold the answer.
+    # failed or fell short may still hold the answer.  B3b: after a data dead end the
+    # status is "not_run" (or cleared by a new plan); the report's gap still tells.
     if (
         data.get("status") in (None, "not_run")
+        and not any(item.code == "data_empty" for item in report.limitations)
         and (knowledge_result or {}).get("error_code") == "knowledge_confirmed_none"
     ):
         return "knowledge_confirmed_none"
