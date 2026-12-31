@@ -27,17 +27,42 @@ docker compose up -d --no-deps --force-recreate api worker tools report-worker b
 
 按[单机运行手册](single_node_runbook.md)的“数据、权限与恢复”一节用 `backup-postgres.ps1` 备份，并跑一次恢复演练。
 
-### 2. 先跑迁移，再启动新代码
+### 2. 更新代码：先跑迁移，再启动新代码
 
-新代码要读写 `document_chunks.meta` 和 `documents.parse_report` 两列。列还没加就启动新代码，入库和检索都会报错。反过来没事：两列可空，旧代码不受影响。
+**先记下旧版本，退回时要用。** 第一条命令应该没有输出；有输出说明检出目录里有没提交的改动，先停下弄清楚是谁的。
 
 ```powershell
+git status --short --untracked-files=no
+git rev-parse HEAD   # 旧提交号，记下来
+foreach ($name in 'api', 'worker', 'tools', 'report-worker', 'beat') {
+  docker tag "agent-$name" "agent-${name}:before-r9"
+}
+```
+
+正在跑的容器可能是用更早的提交构建的，所以要留住镜像本身，不能只记提交号。留镜像只在构建新镜像之前做一次，构建后再做会把旧镜像换成新的。
+
+**再更新到最新 `main`，构建，看清要跑哪些迁移：**
+
+```powershell
+git switch main
+git pull --ff-only
 docker compose build
+docker compose run --rm --no-deps migrate python -m alembic current
+docker compose run --rm --no-deps migrate python -m alembic history -r current:head
+```
+
+最后一条列出当前版本（在最下面）和它之后的迁移。从 `d5e6f7a8b9c1`（2026-12-23）到 `c7d8e9f0a1b2`（2026-12-31）这 7 个已经逐个看过：只加可空列和新表，或放宽状态的取值，旧代码能继续用。如果还列出了别的，先看它的内容，确认旧代码也能用，再往下走。
+
+**然后执行迁移：**
+
+```powershell
 docker compose run --rm --no-deps migrate
 docker compose run --rm --no-deps migrate python -m alembic current   # 末尾要有 (head)
 ```
 
-迁移成功后才重建容器。然后跑 `.\scripts\ops\verify-stack.ps1`。
+迁移成功后才重建容器：新代码要读写 `document_chunks.meta` 和 `documents.parse_report` 两列，列还没加就启动，入库和检索都会报错。
+
+重建后跑 `.\scripts\ops\verify-stack.ps1`。新代码起不来，按下面的“换回旧代码”做。
 
 ### 3. 预演
 
@@ -53,27 +78,28 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2 --dry-run
 | 没有存正文 | 有原文件的，打开写入开关后单篇重建（`doc_reindex`） |
 | 正在入库 | 等它完成。卡住的，15 分钟后系统会自动重新排队 |
 | 表格可能被压成一行 | 只是嫌疑，不挡切换，空格子多的表也会被列出。真坏了：有原文件的单篇重建，没有的重新贴入 |
-| 已停用 | 不挡切换。以后恢复它，要再跑一次回填 |
+| 已停用 | 不挡切换。以后恢复它，要再跑一次回填。原因是“超过上限”的，回填也补不上，恢复后会搜不到 |
 
 单篇重建会改变文档全文，所以要先确认没有未结束的任务在用它，并得到主人对这一篇的同意。引用过它的旧报告照常显示，但以后重新打分时，引用检查会失败。
 
 ### 4. 打开写入开关
 
-打开后，新导入和重建的 PDF 也会改用新解析器，审批导入时的检查会变慢。所以先处理这两件事：
+这个开关不只管新分块，还会带来下面三个变化，打开前逐条确认：
 
-- **PDF（[#533](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/533)）：** 有几种版面会读错顺序，而且没有警告。已入库的 PDF 不受影响，回填只用已存的文字。以后要导入或重建 PDF 的，先拿几份真实文件对照原文看顺序对不对；没抽查之前，不导入、不重建 PDF。
+- **网页：** 会同时放开从导入目录导入网页（`.html`、`.htm`），开关关着时是拒绝的。能导入的内容变多了，要让主人知道。暂时不想收，就从 `ALLOWED_DOCUMENT_EXTENSIONS` 里去掉这两个扩展名。
+- **PDF（[#533](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/533)）：** 新导入和重建的 PDF 会改用新解析器，有几种版面会读错顺序，而且没有警告。已入库的 PDF 不受影响，回填只用已存的文字。以后要导入或重建 PDF 的，先拿几份真实文件对照原文看顺序对不对；没抽查之前，不导入、不重建 PDF。
 
   ```powershell
   docker compose exec worker python -c "import sys; from pathlib import Path; from app.utils.pdf_blocks import parse_pdf; from app.utils.document_blocks import render_blocks; blocks, report = parse_pdf(Path(sys.argv[1])); print(report); print(render_blocks(blocks)[:5000])" storage/import/<公司编号>/<文件名>.pdf
   ```
 
-- **大文件（[#535](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/535)）：** 5 MB 约 1～3 秒，接近 20 MB 要几秒到几十秒，审批的人一直等着。修好之前，建议把 `MAX_UPLOAD_SIZE_MB` 从 20 改成 5。
+- **大的文字和表格文件（[#535](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/535)）：** 审批导入或重建时要当场检查一遍，审批的人一直等着。5 MB 的文件实测：中文正文 0.8 秒、中文列表 1.1 秒、英文正文 3.1 秒、中文表格 4.3 秒、英文表格 5.4 秒；接近 20 MB 要几秒到几十秒。上传上限保持 20 MB，**但修好 #535 之前，先不导入、不重建几 MB 以上的 `.md`、`.txt` 和网页。** PDF 的大小主要来自图片，不受这一条影响。
 
 在 `backend/.env` 里设 `RAG_INDEX_PASSAGE_V2=true`，重建容器，再核对三个容器的值：
 
 ```powershell
 foreach ($name in 'api', 'worker', 'tools') {
-  docker compose exec $name python -c "from app.core.settings import get_settings; s = get_settings(); print('$name', {k: getattr(s, k) for k in ('rag_index_passage_v2', 'rag_retrieval_policy', 'rag_parent_mode', 'rag_retrieval_top_k', 'rag_retrieval_min_score', 'rag_rerank_top_k', 'rag_rerank_min_score', 'rag_rrf_k', 'max_upload_size_mb', 'tool_service_enabled')})"
+  docker compose exec $name python -c "from app.core.settings import get_settings; s = get_settings(); print('$name', {k: getattr(s, k) for k in ('rag_index_passage_v2', 'rag_retrieval_policy', 'rag_parent_mode', 'rag_retrieval_top_k', 'rag_retrieval_min_score', 'rag_rerank_top_k', 'rag_rerank_min_score', 'rag_rrf_k', 'allowed_document_extensions', 'max_upload_size_mb', 'tool_service_enabled')})"
 }
 ```
 
@@ -87,6 +113,8 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2
 
 一篇一提交。中断了再跑一次，会接着没做完的继续。写入开关没打开时它会拒绝执行（退出码 2）。
 
+一篇文档的全部向量会先放在内存里（[#530](https://github.com/Leamrjohn/enterprise-insight-assistant/issues/530)），特别大的文档可能把内存用满。回填时用 `docker stats` 留意 `agent-worker-1`。
+
 ### 6. 确认可以切换
 
 ```powershell
@@ -94,7 +122,7 @@ docker compose exec worker python -m scripts.ops.backfill_chunks_v2 --dry-run
 $LASTEXITCODE
 ```
 
-**只有退出码是 0、最后一行是“可以切换”才往下走。** 退出码 1 表示还有文档缺新分块，切换后它们会搜不到。
+**只有退出码是 0、最后一行是“可以切换”才往下走。** 退出码 1 表示还有文档缺新分块（切换后它们会搜不到），或者写入开关没打开。
 
 ### 7. 切换
 
@@ -107,20 +135,48 @@ $LASTEXITCODE
 免费自检，只用本地模型。放在 `worker` 里跑，因为 `tools` 有内存上限，再加载一份模型可能不够。问题换成这家公司文档里确实有答案的一句：
 
 ```powershell
-docker compose exec worker python -c "from app.main import app; from app.tool_service.server import _rag_search as search; d = search({'company_id': <公司编号>, 'question': '<问题>', 'expand_parents': True}).data or {}; print(d.get('status'), d.get('retrieval_policy_id'), d.get('unindexed_document_ids'), [(e['document_id'], e['chunk_strategy']) for e in d.get('evidences', [])])"
+docker compose exec worker python -c "from app.main import app; from app.tool_service.server import _rag_search as search; d = search({'company_id': <公司编号>, 'question': '<问题>', 'expand_parents': True}).data or {}; print(d.get('status'), d.get('retrieval_policy_id'), [(e['document_id'], e['chunk_strategy']) for e in d.get('evidences', [])])"
 ```
 
-应看到 `ready`、`passage_v2_jieba_rrf_rerank_v1`、`None`，分块类型只有 `passage_v2` 和 `section_v1`。端到端冒烟会调用付费模型，要另外征得主人同意。
+应看到 `ready`、`passage_v2_jieba_rrf_rerank_v1`，分块类型只有 `passage_v2` 和 `section_v1`。它只说明新策略能搜到东西；有没有文档缺新分块，以第 6 步为准。端到端冒烟会调用付费模型，要另外征得主人同意。
 
 检索门禁在开发检出里跑（一次性测试库，免费）：把 `RAG_RETRIEVAL_POLICY` 设成新策略后运行 `backend/scripts/evaluation/behavior_gate.sh retrieval`。基线文件只登记了旧策略，所以脚本会报 `has no baseline`；这时人工比较它打印的数字：前 1 ≥56、前 3 ≥60、候选 ≥62、进提示词 ≥43、旧版本陷阱 12 且错误排在前面的为 0。
 
 ## 退回
 
+### 改回开关
+
+服务能正常启动，但检索结果不好或入库出问题时，用这个办法。
+
 1. 把 `RAG_RETRIEVAL_POLICY` 改回 `passage_jieba_rrf_rerank_v1`，重建容器，用第 4 步的命令核对。数据不动。
 2. 写入开关平时留着不动，这样随时能再切回来。只有新解析器或入库本身出问题，才在第 1 步生效之后把 `RAG_INDEX_PASSAGE_V2` 改成 `false` 并重建容器。
 3. 写入开关关过一次，期间编辑或重建过的文档就没有新分块了。再切换要从第 3 步重新做。
 
-**不要为了退回去降级迁移：** 降级会删掉两列里的内容，属于删除数据，要先问主人。真要降级，顺序是先改回上面两个开关，再把所有服务换回旧代码，最后才降级。
+### 换回旧代码
+
+新代码起不来，或者新代码本身有问题时，用这个办法。
+
+1. 开关已经改过的，先改回 `RAG_RETRIEVAL_POLICY=passage_jieba_rrf_rerank_v1` 和 `RAG_INDEX_PASSAGE_V2=false`。旧代码可能不认识新策略的名字，不改回会启动失败。
+2. 检出第 2 步记下的旧提交，换回留住的旧镜像，重建容器：
+
+   ```powershell
+   git switch --detach <旧提交号>
+   foreach ($name in 'api', 'worker', 'tools', 'report-worker', 'beat') {
+     docker tag "agent-${name}:before-r9" "agent-$name"
+   }
+   docker compose up -d --no-deps --no-build --force-recreate api worker tools report-worker beat
+   ```
+
+   没留旧镜像的，检出旧提交后先跑 `docker compose build api worker tools report-worker beat`。这样得到的是那个提交的代码，不一定和原来跑的完全一样。
+3. 用 `docker compose ps` 和 `Invoke-RestMethod http://127.0.0.1:8000/health/ready` 检查。
+
+**换回旧代码后不要跑 `migrate`，也不要漏掉 `--no-deps`：** 旧代码不认识更新的迁移版本，会报 `Can't locate revision`。`verify-stack.ps1` 也会因此停在读迁移版本那一步，不代表服务坏了。
+
+数据库留在新版本，已补的新分块也留着，旧策略不会搜到它们。问题修好后回到 `main`，从第 2 步的“再更新到最新 `main`”接着做，不要重新留镜像。
+
+### 不要降级迁移
+
+退回不需要降级。降级会删掉新加的列和里面的内容，属于删除数据，要先问主人。真要降级，顺序是先改回两个开关，再把所有服务换回旧代码，最后才用新代码的 `migrate` 镜像降级。
 
 ## 切换后实际生效的数值
 
