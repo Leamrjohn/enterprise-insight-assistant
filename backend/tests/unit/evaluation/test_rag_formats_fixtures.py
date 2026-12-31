@@ -11,6 +11,7 @@ import pytest
 from app.modules.evaluation.retrieval import (
     evaluate_format_retrieval,
     page_citation_matched,
+    span_evidence_pages,
     spans_matched,
 )
 from app.modules.knowledge.rag.engine import EvidenceRef
@@ -276,6 +277,51 @@ def test_case_ids_unique_safe_and_questions_not_duplicated() -> None:
         seen_norms.append((item["case_id"], norm))
 
 
+def _spans_overlap(first: str, second: str) -> bool:
+    left = re.sub(r"\s+", "", first)
+    right = re.sub(r"\s+", "", second)
+    return bool(left and right) and (left == right or left in right or right in left)
+
+
+def _cases_overlap_in_facts(heldout_case: dict, dev_case: dict) -> bool:
+    """Whether a heldout and dev case on the same sample test overlapping facts.
+
+    Table cases compare row key + column/value spans so two questions on
+    different rows of the same table do not collide on a shared column name.
+    """
+    h_spans = heldout_case["required_spans"]
+    d_spans = dev_case["required_spans"]
+    if (
+        heldout_case["category"] in TABLE_CATEGORIES
+        and dev_case["category"] in TABLE_CATEGORIES
+        and len(h_spans) >= 2
+        and len(d_spans) >= 2
+    ):
+        return _spans_overlap(h_spans[0], d_spans[0]) and any(
+            _spans_overlap(hs, ds) for hs in h_spans[1:] for ds in d_spans[1:]
+        )
+    return any(_spans_overlap(hs, ds) for hs in h_spans for ds in d_spans)
+
+
+def test_heldout_and_dev_spans_do_not_overlap_on_same_sample() -> None:
+    """Heldout cases must test distinct facts from development cases.
+
+    Assertion output prints only case IDs, never heldout question or span text.
+    """
+    questions = load_format_questions()
+    dev_cases = [q for q in questions if q["split"] == "development"]
+    heldout_cases = [q for q in questions if q["split"] == "heldout"]
+    conflicts: list[str] = []
+    for hold in heldout_cases:
+        hold_scope = set(hold["scope"])
+        for dev in dev_cases:
+            if not (hold_scope & set(dev["scope"])):
+                continue
+            if _cases_overlap_in_facts(hold, dev):
+                conflicts.append(f"{hold['case_id']} vs {dev['case_id']}")
+    assert not conflicts, f"heldout/dev span overlap (case IDs only): {conflicts}"
+
+
 def test_required_span_and_page_citation_metrics() -> None:
     evidences = ["第一段：退货窗口为 7 个自然日。", "第二段：退货率超 6% 丧失资格。"]
     assert spans_matched(["7 个自然日", "超 6%"], evidences, same_evidence=False)
@@ -286,6 +332,61 @@ def test_required_span_and_page_citation_metrics() -> None:
     assert page_citation_matched([2], [1, 2, None])
     assert not page_citation_matched([2, 3], [2, None])
     assert page_citation_matched([], [None])
+
+    # Strict page attribution: only evidences carrying required_spans count.
+    table_evidences = [
+        ("设备 XC-EQ-005 维保台账片段但缺列名", 2),
+        ("年度维保预算(万元) 表头在另一块", 2),
+    ]
+    assert (
+        span_evidence_pages(
+            ["XC-EQ-005", "年度维保预算(万元)", "16.5"],
+            table_evidences,
+            same_evidence=True,
+        )
+        == []
+    )
+    assert not page_citation_matched(
+        [2],
+        span_evidence_pages(
+            ["XC-EQ-005", "年度维保预算(万元)", "16.5"],
+            table_evidences,
+            same_evidence=True,
+        ),
+    )
+    complete_table_evidences = [
+        ("无关段落", 1),
+        ("XC-EQ-005 | 年度维保预算(万元)：16.5", 2),
+    ]
+    assert span_evidence_pages(
+        ["XC-EQ-005", "年度维保预算(万元)", "16.5"],
+        complete_table_evidences,
+        same_evidence=True,
+    ) == [2]
+    assert page_citation_matched(
+        [2],
+        span_evidence_pages(
+            ["XC-EQ-005", "年度维保预算(万元)", "16.5"],
+            complete_table_evidences,
+            same_evidence=True,
+        ),
+    )
+    # Prose mode: evidence without any required span does not grant page credit.
+    assert (
+        span_evidence_pages(
+            ["580 元"], [("同文档其他页无关正文", 2)], same_evidence=False
+        )
+        == []
+    )
+    assert span_evidence_pages(
+        ["580 元"], [("每晚住宿上限为 580 元", 2)], same_evidence=False
+    ) == [2]
+    assert not page_citation_matched(
+        [2],
+        span_evidence_pages(
+            ["580 元"], [("每晚住宿上限为 580 元", None)], same_evidence=False
+        ),
+    )
 
     summary = evaluate_format_retrieval(
         [

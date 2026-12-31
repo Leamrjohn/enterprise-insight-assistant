@@ -34,6 +34,7 @@ from app.modules.evaluation.retrieval import (
     evaluate_ranked_retrieval,
     page_citation_matched,
     score_version_traps,
+    span_evidence_pages,
     spans_matched,
 )
 from app.modules.identity.models import User
@@ -853,9 +854,16 @@ def _evaluate_policy(
             )
             primary_hit = same_hit if item["span_mode"] == "same_evidence" else any_hit
             expected_pages = item["expected_pages"]
-            relevant_pages = [
-                e.page_number for e in sent if e.document_id in relevant_ids
+            relevant_evidences = [
+                (e.content, e.page_number)
+                for e in sent
+                if e.document_id in relevant_ids
             ]
+            matched_pages = span_evidence_pages(
+                item["required_spans"],
+                relevant_evidences,
+                same_evidence=item["span_mode"] == "same_evidence",
+            )
             format_rows.append(
                 {
                     "case_id": item["case_id"],
@@ -867,7 +875,7 @@ def _evaluate_policy(
                     "spans_any_prompt": any_hit,
                     "has_expected_pages": bool(expected_pages),
                     "page_correct": (
-                        page_citation_matched(expected_pages, relevant_pages)
+                        page_citation_matched(expected_pages, matched_pages)
                         if expected_pages
                         else None
                     ),

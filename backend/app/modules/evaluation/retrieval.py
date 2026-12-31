@@ -189,6 +189,32 @@ def spans_matched(
     return all(any(span in text for text in evidence_texts) for span in required_spans)
 
 
+def span_evidence_pages(
+    required_spans: list[str],
+    evidences: list[tuple[str, int | None]],
+    *,
+    same_evidence: bool,
+) -> list[int | None]:
+    """Page numbers of evidences that actually contain required_spans.
+
+    With ``same_evidence=True``, only an evidence carrying every required span
+    contributes its page number; otherwise any evidence carrying at least one
+    required span contributes.  An empty return causes ``page_citation_matched``
+    to mark expected pages as missed.
+    """
+    if not required_spans or not evidences:
+        return []
+    if same_evidence:
+        return [
+            page
+            for text, page in evidences
+            if all(span in text for span in required_spans)
+        ]
+    return [
+        page for text, page in evidences if any(span in text for span in required_spans)
+    ]
+
+
 def page_citation_matched(
     expected_pages: list[int], evidence_pages: list[int | None]
 ) -> bool:
