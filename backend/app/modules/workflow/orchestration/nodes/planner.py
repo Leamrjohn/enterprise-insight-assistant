@@ -42,7 +42,9 @@ from app.modules.analysis.planner.period import restore_half_year
 from app.modules.analysis.planner.planner_agent import PlannerAgent
 from app.modules.analysis.planner.planner_decision import (
     PlannerDecision,
+    contains_raw_sql_request,
     enforce_explicit_document_evidence_contract,
+    raw_sql_refusal_decision,
 )
 from app.modules.analysis.planner.planning import (
     CONTEXT_TOO_LONG_TEXT,
@@ -565,6 +567,9 @@ def _planner_semantic_review_node(state: WorkflowState) -> NodeStep:
 def _planner_terminal_node(state: WorkflowState) -> dict:
     """Return a deterministic terminal response for non-analysis Planner actions."""
     plan = state.get("plan") or {}
+    if contains_raw_sql_request(state.get("question") or ""):
+        plan = raw_sql_refusal_decision().model_dump()
+        return {**_terminal(plan), "plan": plan}
     if asks_capabilities(state):
         plan = PlannerDecision(
             action="direct_response",
