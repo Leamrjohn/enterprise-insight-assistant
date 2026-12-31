@@ -125,11 +125,14 @@ def _stops_hybrid_document_question(state: Mapping[str, Any]) -> bool:
         return False
     plan = state.get("plan") or {}
     intent = plan.get("intent")
+    report = (state.get("review_result") or {}).get("report") or {}
     return (
         plan.get("route") == "hybrid"
         and isinstance(intent, dict)
         and intent.get("kind") == "document_question"
         and (state.get("knowledge_result") or {}).get("status") == "ready"
+        # The review may have dropped the documents: then nothing is worth keeping.
+        and bool(report.get("document_findings"))
     )
 
 

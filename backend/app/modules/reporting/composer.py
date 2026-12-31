@@ -33,6 +33,17 @@ NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
 # query may serve several points, so it does not prove each of them has no records.
 NO_MATCHING_RECORDS = "经营数据已查询，本次查询范围内没有找到匹配的记录。"
 
+DATA_EMPTY = Limitation(
+    code="data_empty",
+    message="经营数据未返回可确认的数字或记录。",
+    next_step="检查数据源、查询范围和所需业务字段后重试。",
+)
+ANSWERED_FROM_DOCUMENTS = Limitation(
+    code="answered_from_documents",
+    message="经营库没有查到，以下来自公司资料",
+    next_step="如需经营库数字，请核对数据源或调整指标与范围后重试。",
+)
+
 
 def every_result_empty(data_result: dict) -> bool:
     """Queries ran and every one of them matched nothing, without the error code: the
@@ -58,7 +69,6 @@ def compose_report(
     data_result: dict,
     knowledge_result: dict,
     route: str | None,
-    data_fallback: dict | None = None,
 ) -> FinalAnalysisReport:
     data_evidence = build_data_evidence(data_result)
     facts = build_confirmed_facts(data_evidence)
@@ -108,7 +118,6 @@ def compose_report(
         search_interrupted=bool(
             (knowledge_result.get("attempts") or {}).get("search_interrupted")
         ),
-        data_fallback=bool(data_fallback),
     )
     if unverified and document_findings:
         # Decision 55 item 8: not a note, so the report is partial.
@@ -373,18 +382,8 @@ def _limitations(
     sentences_removed: int = 0,
     not_reranked: bool = False,
     search_interrupted: bool = False,
-    data_fallback: bool = False,
 ) -> list[Limitation]:
     limitations: list[Limitation] = []
-    if data_fallback and not facts and route != "data_only":
-        # B3b: a note, not a gap; data_only hit a dead end and fell back to documents.
-        limitations.append(
-            Limitation(
-                code="answered_from_documents",
-                message="经营库没有查到，以下来自公司资料",
-                next_step="如需经营库数字，请核对数据源或调整指标与范围后重试。",
-            )
-        )
     if sentences_removed and citations:
         # W2-4: a gap, so the report is partial.
         limitations.append(
@@ -453,11 +452,9 @@ def _limitations(
         )
     if not facts and route != "knowledge_only":
         limitations.append(
-            Limitation(
-                code="data_unavailable" if data_failed else "data_empty",
-                message="经营数据未返回可确认的数字或记录。",
-                next_step="检查数据源、查询范围和所需业务字段后重试。",
-            )
+            DATA_EMPTY.model_copy(update={"code": "data_unavailable"})
+            if data_failed
+            else DATA_EMPTY
         )
     if route != "data_only" and not citations:
         limitations.append(

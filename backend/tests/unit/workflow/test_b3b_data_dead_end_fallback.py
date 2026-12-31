@@ -15,9 +15,8 @@ from app.core.config.snapshot import (
 )
 from app.core.exceptions import PermanentModelError
 from app.modules.analysis.agent_protocol import AgentOutput
-from app.modules.reporting.composer import compose_report
 from app.modules.reporting.reviewer_agent import ReviewerAgent
-from app.modules.reporting.schemas import NOTE_CODES, FinalAnalysisReport, has_gaps
+from app.modules.reporting.schemas import NOTE_CODES, FinalAnalysisReport
 from app.modules.reporting.semantic_review import EvidenceSemanticReview
 from app.modules.runtime.model_governance import (
     TOKENS_PER_CALL,
@@ -37,7 +36,12 @@ from app.modules.workflow.lifecycle.event_fold import (
     fold_workflow_events,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
-from app.modules.workflow.lifecycle.publication import answer_result, decide_completion
+from app.modules.workflow.lifecycle.publication import (
+    _confirmed_none,
+    answer_result,
+    approved_decision,
+    decide_completion,
+)
 from app.modules.workflow.lifecycle.recovery import (
     RESUME_STATE_KEYS,
     recovery_decision_for_node,
@@ -611,22 +615,171 @@ def test_checkpoint_resume_follows_same_knowledge_route_without_repeating_fallba
     )
 
 
-def test_composer_adds_answered_from_documents_note_without_marking_gap() -> None:
+def _reviewed(monkeypatch, state_overrides):
+    """The state after the real Reviewer and router, with the review stubbed."""
+
+    class _Review:
+        def review_evidence(self, **_kwargs: Any) -> EvidenceSemanticReview:
+            return EvidenceSemanticReview(
+                verdict="supported",
+                reason="文档回答了问题。",
+                supported_document_chunk_ids=[42],
+            )
+
+    monkeypatch.setattr(
+        reviewer_module,
+        "ReviewerAgent",
+        lambda: ReviewerAgent(semantic_reviewer=_Review()),  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(
+        reviewer_module, "validate_citations", lambda *_a, **_k: (True, [])
+    )
+    state: dict[str, Any] = {
+        "question": "上个月退货率是多少？",
+        "user_id": 1,
+        "company_id": 3,
+        "plan": {
+            "action": "analyze",
+            "route": "knowledge_only",
+            "resolved_question": "上个月退货率是多少？",
+            "intent": {"kind": "document_question", "required_capabilities": []},
+        },
+        "data_result": {"status": "not_run"},
+        "data_fallback": {"from_error_code": "insufficient_schema"},
+        "knowledge_result": _ready_knowledge_result(),
+        "semantic_review_enabled": True,
+        "external_retry_count": 0,
+        "max_external_retries": 2,
+        "loop_history": [],
+        **state_overrides,
+    }
+    state.update(reviewer_module._reviewer_node(cast(WorkflowState, state)).update)
+    state.update(
+        smart_router_module._smart_router_node(cast(WorkflowState, state)).update
+    )
+    return state
+
+
+def _codes(state) -> list[str]:
+    return [i["code"] for i in state["review_result"]["report"]["limitations"]]
+
+
+SILENT = {
+    "status": "insufficient_evidence",
+    "answer": "所选资料中没有找到相关内容。",
+    "evidences": [],
+    "error_code": "knowledge_confirmed_none",
+    "attempts": {"searched": {"statement": "已查阅 1 份资料，没有找到相关内容。"}},
+}
+
+
+def test_documents_that_answer_after_a_fallback_are_a_note_not_a_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     assert "answered_from_documents" in NOTE_CODES
-    report = compose_report(
-        data_result={"status": "not_run"},
-        knowledge_result=_ready_knowledge_result(),
-        route="knowledge_only",
-        data_fallback={"from_error_code": "insufficient_schema"},
-    )
-    codes = [item.code for item in report.limitations]
-    assert "answered_from_documents" in codes
-    note = next(
-        item for item in report.limitations if item.code == "answered_from_documents"
-    )
-    assert note.message == FALLBACK_NOTE_TEXT
-    assert not has_gaps([item.model_dump() for item in report.limitations])
+    state = _reviewed(monkeypatch, {})
+    report = FinalAnalysisReport.model_validate(state["review_result"]["report"])
+    assert _codes(state) == ["answered_from_documents"]
+    assert report.limitations[0].message == FALLBACK_NOTE_TEXT
     assert report.complete is True
+
+
+@pytest.mark.parametrize("policy", ["auto", "approved"])
+@pytest.mark.parametrize(
+    ("data_result", "error_code"),
+    [
+        *(({"status": "not_run"}, code) for code in DEAD_END_CODES),
+        # A new plan clears data_result; data_fallback survives.
+        (None, "insufficient_schema"),
+    ],
+)
+def test_silent_documents_after_a_fallback_are_no_confirmed_none(
+    monkeypatch: pytest.MonkeyPatch, data_result, error_code, policy
+) -> None:
+    state = _reviewed(
+        monkeypatch,
+        {
+            "data_result": data_result,
+            "data_fallback": {"from_error_code": error_code},
+            "knowledge_result": SILENT,
+        },
+    )
+    review = state["review_result"]
+    report = FinalAnalysisReport.model_validate(review["report"])
+    assert _codes(state) == ["data_empty", "insufficient_documents"]
+    terminal = state["terminal_result"]
+    sources = {"data_result": data_result, "knowledge_result": SILENT}
+    if policy == "approved":
+        decision = approved_decision(
+            report,
+            data_result,
+            SILENT,
+            review_status=review["review_status"],
+            terminal_reason=terminal["reason"],
+        )
+    else:
+        decision = decide_completion(
+            final_answer=state["final_answer"],
+            terminal_outcome=terminal["outcome"],
+            terminal_reason=terminal["reason"],
+            review_status=review["review_status"],
+            report=report,
+            company_id=3,
+            deterministic_validation={"status": "passed"},
+            **sources,
+        )
+    assert decision.task_status == "incomplete"
+    result = answer_result(
+        decision=decision, outcome=terminal["outcome"], report=report, **sources
+    )
+    assert result is not None and result["kind"] == "cannot_answer"
+
+
+def test_silent_documents_without_a_fallback_stay_a_confirmed_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _reviewed(
+        monkeypatch,
+        {"data_result": None, "data_fallback": None, "knowledge_result": SILENT},
+    )
+    report = FinalAnalysisReport.model_validate(state["review_result"]["report"])
+    assert _codes(state) == ["insufficient_documents"]
+    assert _confirmed_none(report, None, SILENT) == "knowledge_confirmed_none"
+
+
+def test_a_fallback_replanned_as_hybrid_gets_neither_the_note_nor_a_second_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _reviewed(
+        monkeypatch,
+        {
+            "plan": {
+                "action": "analyze",
+                "route": "hybrid",
+                "intent": {"kind": "document_question"},
+            },
+            "data_result": {"status": "failed", "error_code": "sql_statement_timeout"},
+        },
+    )
+    codes = _codes(state)
+    assert "answered_from_documents" not in codes
+    assert [c for c in codes if c in ("data_empty", "data_unavailable")] == [
+        "data_unavailable"
+    ]
+
+
+def test_fallback_with_no_supported_document_claim_reports_data_gap_not_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    no_claim = {
+        "status": "insufficient_evidence",
+        "answer": "未找到可引用的结论。",
+        "evidences": [],
+        "error_code": "knowledge_no_supported_claim",
+    }
+    state = _reviewed(monkeypatch, {"knowledge_result": no_claim})
+    assert _codes(state) == ["data_empty", "insufficient_documents"]
+    assert "answered_from_documents" not in _codes(state)
 
 
 @pytest.mark.parametrize(
@@ -696,10 +849,11 @@ def test_fallback_with_partial_or_unfinished_review_is_never_complete_answer(
     assert review_result["review_status"] == "partial"
     report = FinalAnalysisReport.model_validate(review_result["report"])
     assert report.complete is False
-    assert any(
-        item.code == "answered_from_documents" and item.message == FALLBACK_NOTE_TEXT
-        for item in report.limitations
-    )
+    # The documents the review dropped answer nothing: the report has a data gap.
+    codes = [item.code for item in report.limitations]
+    assert ("answered_from_documents" in codes) is bool(report.document_findings)
+    assert ("data_empty" in codes) is not bool(report.document_findings)
+    assert bool(report.document_findings) is (expected_kind == "partial_answer")
 
     terminal = router_step.update["terminal_result"]
     decision = decide_completion(
@@ -834,6 +988,12 @@ def test_hybrid_document_question_with_ready_documents_stops_on_data_repairable_
             {"knowledge_result": {"status": "insufficient_evidence"}},
             ("replan", "data_repairable_error"),
         ),
+        # The review dropped the documents: no answer to keep, so the repair stays.
+        (
+            {"review_result": {"report": {"document_findings": []}}},
+            ("replan", "data_repairable_error"),
+        ),
+        ({"review_result": None}, ("replan", "data_repairable_error")),
         (
             {"data_outcome": {"status": "cancelled", "retry_hint": "stop"}},
             ("stop", "cancelled"),
@@ -909,6 +1069,7 @@ def test_hybrid_stop_preserves_cancelled_denied_db_failure_and_other_intents(
             "retry_hint": "repair",
         },
         "knowledge_result": {"status": "ready"},
+        "review_result": {"report": {"document_findings": [{"statement": "x"}]}},
         **overrides,
     }
     with _with_flag(True):

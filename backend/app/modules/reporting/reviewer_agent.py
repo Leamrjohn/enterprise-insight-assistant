@@ -23,7 +23,9 @@ from app.modules.reporting.citation_patterns import (
     has_unparsed_citation,
 )
 from app.modules.reporting.composer import (
+    ANSWERED_FROM_DOCUMENTS,
     CAUSE_PREFIX,
+    DATA_EMPTY,
     NO_MATCHING_RECORDS,
     UNVERIFIED_PREFIX,
     apply_reviewed_hypothesis,
@@ -287,6 +289,24 @@ def _with_no_records(output: AgentOutput) -> AgentOutput:
     )
 
 
+def _with_data_fallback(output: AgentOutput) -> AgentOutput:
+    """B3b: the business data hit a dead end and the documents were searched instead.
+
+    Decided after the review, which may have dropped the documents: what they still
+    answer is a note, nothing left is the data gap (_confirmed_none reads it).
+    """
+    if not output.success:
+        return output
+    metadata = output.evidence[0]
+    report = metadata["report"]
+    added = ANSWERED_FROM_DOCUMENTS if report["document_findings"] else DATA_EMPTY
+    limitations = [added.model_dump(mode="json"), *report["limitations"]]
+    return replace(
+        output,
+        evidence=[{**metadata, "report": {**report, "limitations": limitations}}],
+    )
+
+
 def _semantic_limitations(review: object) -> list[Limitation]:
     semantic_limitation_messages = getattr(review, "limitations", [])
     reason = getattr(review, "reason", "证据语义复核未通过。")
@@ -523,12 +543,13 @@ class ReviewerAgent(Agent):
             data_result=data_result,
             knowledge_result=knowledge_result,
             route=plan.get("route"),
-            data_fallback=input.context.get("data_fallback"),
         )
         proposed = self._propose_inferences(input, report)
         output = self._review(input, report, proposed)
         if _confirmed_no_records(data_result, plan):
             output = _with_no_records(output)
+        if input.context.get("data_fallback") and plan.get("route") == "knowledge_only":
+            output = _with_data_fallback(output)
         if proposed is None or not output.success:
             return output
         return _with_inferences(output, proposed)
