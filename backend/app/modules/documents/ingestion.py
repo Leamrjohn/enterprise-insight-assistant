@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
+from math import inf
 from typing import Any, BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
@@ -34,6 +35,7 @@ from app.utils.document_chunk import (
     split_paragraph_groups,
     split_paragraphs,
 )
+from app.utils.html_blocks import HTML_EXTENSIONS
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -44,6 +46,8 @@ logger = logging.getLogger(__name__)
 # reads.  Once such chunks are stored, new values need a new strategy name.
 PASSAGE_V2_MAX_TOKENS = 128
 SECTION_MAX_CHARS = 600
+# A web page whose passages would hold more text than this is refused.
+MAX_HTML_PASSAGE_CHARS = 50_000_000
 _BLOCK_STRATEGIES = (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
 
 
@@ -108,6 +112,7 @@ def passage_records(
     *,
     document_name: str = "",
     pages: Sequence[int | None] | None = None,
+    max_total_chars: float = inf,
 ) -> list[ChunkText]:
     """Passages for one document; never empty when the document has text.
 
@@ -115,7 +120,12 @@ def passage_records(
     document missing a strategy, so such a document indexes its fallback chunks.
     """
     return (
-        chunk_text_with_passages(content, document_name=document_name, pages=pages)
+        chunk_text_with_passages(
+            content,
+            document_name=document_name,
+            pages=pages,
+            max_total_chars=max_total_chars,
+        )
         or fallback
     )
 
@@ -135,7 +145,8 @@ def _block_chunks(
         for group, text in zip(groups, texts)
         for _ in split_paragraphs(text)
     ]
-    is_markdown = (file_type or "").lower() in (".md", ".markdown")
+    # The stored text of a web page is Markdown too.
+    is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
     parse = parse_markdown if is_markdown else parse_plain_text
     return chunk_blocks(
         [
@@ -187,6 +198,7 @@ def build_chunks(
         for _ in split_paragraphs(group.content)
     ]
     chunk_records = split_paragraph_groups(cleaned_groups)
+    is_html = (file_type or "").lower() in HTML_EXTENSIONS
     by_strategy = {
         PARAGRAPH_CHUNK_STRATEGY: chunk_records,
         PASSAGE_CHUNK_STRATEGY: passage_records(
@@ -194,6 +206,7 @@ def build_chunks(
             chunk_records,
             document_name=document_name,
             pages=pages,
+            max_total_chars=MAX_HTML_PASSAGE_CHARS if is_html else inf,
         ),
         # Its windows overlap across pages, so they carry no page number.
         SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
