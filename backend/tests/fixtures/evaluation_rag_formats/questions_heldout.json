@@ -1,0 +1,27 @@
+{
+  "version": "rag-formats-heldout-v1",
+  "split": "heldout",
+  "status": "pending_heldout_authoring",
+  "note": "留出（封存）题占位文件。由未参与分块规则编写的独立会话按以下配额补齐共 29 道题；写完后改 status 为 ready。调参会话不得阅读本文件。",
+  "target_total": 29,
+  "target_category_counts": {
+    "pdf_prose": 4,
+    "pdf_table": 5,
+    "html_prose": 3,
+    "html_table": 3,
+    "wide_long_table": 4,
+    "long_section_single": 2,
+    "long_section_cross_paragraph": 8
+  },
+  "case_schema": {
+    "case_id": "唯一题号，例如 fmt-hold-pdf-prose-01（避免在题号中使用 auth/token/secret/key 等易触发 gitleaks 误报的词）",
+    "split": "固定填 heldout",
+    "category": "枚举：pdf_prose | pdf_table | html_prose | html_table | wide_long_table | long_section_single | long_section_cross_paragraph",
+    "question": "不与开发题及旧题库重复的中文问法",
+    "relevant": ["samples/...（与 manifest.json 中的 path 一致）"],
+    "expected_pages": "PDF 题填 1-based 页码列表如 [2]；HTML/MD 题填 []",
+    "span_mode": "表格题（pdf_table/html_table/wide_long_table）填 same_evidence；其余填 any_prompt",
+    "required_spans": "必须读到的原文逐字片段列表：单段题 1~2 个；表格题为 [行头, 列名, 值]；跨段题为同一节不同段落的片段列表（至少 2 个且分属不同段落）"
+  },
+  "cases": []
+}
