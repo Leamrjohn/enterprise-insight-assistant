@@ -69,12 +69,6 @@ def _run(
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as child:
-        if max_memory_bytes is not None and sys.platform == "linux":
-            import resource
-
-            limits = (max_memory_bytes, max_memory_bytes)
-            with suppress(ProcessLookupError):  # it has ended already
-                resource.prlimit(child.pid, resource.RLIMIT_AS, limits)
 
         def stop() -> None:
             timed_out.set()
@@ -83,6 +77,12 @@ def _run(
         timer = threading.Timer(timeout_seconds, stop)
         timer.start()
         try:
+            if max_memory_bytes is not None and sys.platform == "linux":
+                import resource
+
+                limits = (max_memory_bytes, max_memory_bytes)
+                with suppress(ProcessLookupError):  # it has ended already
+                    resource.prlimit(child.pid, resource.RLIMIT_AS, limits)
             assert child.stdout is not None
             output = child.stdout.read(max_output_bytes + 1)
             if len(output) > max_output_bytes:

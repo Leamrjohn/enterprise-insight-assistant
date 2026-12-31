@@ -95,7 +95,12 @@ from app.tool_service.history import report_readable_by
 from app.utils.document_chunk import ChunkText, file_paragraph_groups
 from app.utils.docx_blocks import DOCX_EXTENSION, DOCX_LIMIT_REASONS, DocxTextError
 from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextError
-from app.utils.pdf_text import PdfTextError, is_pdf_file_header
+from app.utils.pdf_text import (
+    MIN_PAGE_LETTERS,
+    PdfTextError,
+    is_pdf_file_header,
+    letter_count,
+)
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -517,20 +522,26 @@ def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
     ).scan_file(file_path)
 
 
-def _only_page_marks(groups: Sequence[ChunkText]) -> bool:
-    """Whether a PDF's text is only what a scanner prints on each page.
+def _has_no_full_page(groups: Sequence[ChunkText]) -> bool:
+    """Whether a PDF's text may be only what is printed on scanned pages.
 
-    Indexing drops lines repeated on three or more pages, page numbers aside
-    (pdf_blocks), so nothing of such a file would be left but its pictures.
+    A stamp, a page number or a scanner's name; a very short document looks the same.
+    Lines repeated on most pages do not count: indexing drops them (pdf_blocks).
     """
-    lines = defaultdict(set)
+
+    def look(line: str) -> str:
+        return re.sub(r"\d+", "#", line.strip())
+
+    pages: defaultdict[int | None, list[str]] = defaultdict(list)
     for group in groups:
-        lines[group.page_number] |= {
-            re.sub(r"\d+", "#", line.strip()) for line in group.content.split("\n")
-        }
-    counts = Counter(line for page in lines.values() for line in page if line)
-    needed = max(3, len(lines) // 2 + 1)
-    return all(count >= needed or line == "#" for line, count in counts.items())
+        pages[group.page_number] += group.content.split("\n")
+    counts = Counter(seen for lines in pages.values() for seen in set(map(look, lines)))
+    needed = max(3, len(pages) // 2 + 1)
+    return all(
+        sum(letter_count(line) for line in lines if counts[look(line)] < needed)
+        < MIN_PAGE_LETTERS
+        for lines in pages.values()
+    )
 
 
 def _imported_document(
@@ -615,7 +626,7 @@ def _imported_document(
                     file_type=stored.extension,
                     with_blocks=settings.rag_index_passage_v2,
                 )
-                is_scan = may_be_scan and _only_page_marks(groups)
+                is_scan = may_be_scan and _has_no_full_page(groups)
         except EmptyDocumentError as error:
             is_scan = may_be_scan
             if not is_scan:
@@ -934,6 +945,10 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
         # Indexed before passages had a limit: a refused run would leave it failed
         # and out of every search, so it keeps the index it has.
         settings = get_settings()
+        recognized = (document.parse_report or {}).get("ocr_pages")
+        if recognized and not settings.rag_index_passage_v2:
+            # Nothing would be recognized: those pages would be lost.
+            raise service.WriteRejected("document_not_text")
         try:
             check_passages(
                 read_document_groups(document, settings),

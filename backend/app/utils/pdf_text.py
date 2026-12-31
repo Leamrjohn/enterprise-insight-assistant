@@ -12,6 +12,8 @@ PDF_MAGIC = b"%PDF-"
 PDF_MAX_PAGES = 500
 PDF_MAX_EXTRACTED_CHARS = 10_000_000
 PDF_EXTRACT_TIMEOUT_SECONDS = 60
+# A page with fewer letters holds a title, or what a scanner or a stamp printed on it.
+MIN_PAGE_LETTERS = 50
 # Separates pages in the child process's output, as pdftotext does.
 PAGE_BREAK = "\f"
 
@@ -33,6 +35,11 @@ class PdfTextError(ValueError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def letter_count(text: str) -> int:
+    """Letters and Chinese characters; page numbers and dates say nothing."""
+    return sum(char.isalpha() for char in text)
 
 
 def is_pdf_file_header(file_path: Path) -> bool:
@@ -94,6 +101,8 @@ def extract_pdf_pages_text(
     """Extract every PDF page's text layer in-process; a page without text is ""."""
     with file_path.open("rb") as source:
         reader, _ = open_pdf(source, max_pages=max_pages)
+        if not reader.pages:
+            raise PdfTextError("pdf_structure_invalid")
         pages: list[str] = []
         total_chars = 0
         for page in reader.pages:

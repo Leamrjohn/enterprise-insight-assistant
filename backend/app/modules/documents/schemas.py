@@ -36,6 +36,7 @@ class ParseReport(BaseModel):
     parser: str
     parser_version: str
     pages: int
+    # Also pages whose picture could not be read, though a stamp on them is text.
     empty_pages: list[int] = []
     # Pages that are pictures, whose text was recognized; it may have wrong digits.
     ocr_pages: list[int] = []

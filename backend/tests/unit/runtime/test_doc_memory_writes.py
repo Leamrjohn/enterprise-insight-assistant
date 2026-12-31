@@ -764,12 +764,21 @@ def test_a_good_word_file_replaces_the_old_version(html_world):
     assert own.superseded_by_document_id == operation.result["document_id"]
 
 
+POLICY = "Travel policy: hotels up to 500 per night, trains in second class only"
 # What the worker has to recognize: pictures only, or with a scanner's marks on them.
 SCANS = {
     "pictures": _pdf_bytes(None, None),
     "invisible_text": _invisible_pdf_bytes(),
     "page_numbers": _pdf_bytes("1", "2"),
     "stamped": _pdf_bytes(*(f"Archive page {n} of 4" for n in range(1, 5))),
+    "one_page_number": _pdf_bytes("Page 1"),
+    "two_page_numbers": _pdf_bytes("Page 1", "Page 2"),
+    "page_of_pages": _pdf_bytes("1 / 2", "2 / 2"),
+    "scanner_name": _pdf_bytes(*["Scanned by CamScanner"] * 2),
+    "different_stamps": _pdf_bytes("Box KQA", "Box ZRT", "Box MPL"),
+    "long_footer": _pdf_bytes(
+        *(f"Confidential {'property of the company ' * 3} page {n}" for n in range(3))
+    ),
 }
 
 
@@ -807,7 +816,7 @@ def test_a_scan_does_not_replace_the_old_version(html_world, name: str):
 
 def test_a_partly_scanned_pdf_still_replaces_the_old_version(html_world):
     db, own = html_world["db"], html_world["own"]
-    pages = _pdf_bytes("Archive 1", "Archive 2", "Archive 3 Travel policy", None)
+    pages = _pdf_bytes("Archive 1", "Archive 2", f"Archive 3 {POLICY}", None)
     (html_world["import_dir"] / "新版.pdf").write_bytes(pages)
     operation = _approve(
         html_world,
@@ -864,6 +873,31 @@ def test_a_scan_is_indexed_again_only_when_it_can_be_recognized(
     else:
         assert (again.error_code, document.status) == ("document_not_text", "completed")
         assert html_world["indexed"] == []
+
+
+@pytest.mark.parametrize("switch", [True, False])
+def test_recognized_pages_are_not_lost_by_indexing_without_the_switch(
+    html_world, monkeypatch, switch: bool
+):
+    db = html_world["db"]
+    operation = _import_page(html_world, _pdf_bytes(POLICY, None), "部分扫描.pdf")
+    document = db.get(Documents, operation.result["document_id"])
+    document.status = "completed"
+    document.parse_report = {"pages": 2, "ocr_pages": [2]}
+    db.commit()
+    html_world["indexed"].clear()
+    settings = writes.get_settings().model_copy(update={"rag_index_passage_v2": switch})
+    monkeypatch.setattr(writes, "get_settings", lambda: settings)
+
+    again = _approve(
+        html_world, _write(html_world, "doc_reindex", document_id=document.id)
+    )
+    db.commit()
+
+    assert (again.error_code, document.status) == (
+        (None, "pending") if switch else ("document_not_text", "completed")
+    )
+    assert html_world["indexed"] == ([document.id] if switch else [])
 
 
 def test_scan_imported_file_wires_clamd_settings(tmp_path, monkeypatch):

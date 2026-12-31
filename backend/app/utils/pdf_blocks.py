@@ -23,11 +23,14 @@ from app.utils.pdf_ocr import (
     PAGE_BUDGET,
     OcrPages,
     PdfOcr,
+    character_count,
 )
 from app.utils.pdf_text import (
+    MIN_PAGE_LETTERS,
     PDF_EXTRACT_TIMEOUT_SECONDS,
     PdfTextError,
     extract_pdf_pages,
+    letter_count,
     run_pdf_child,
 )
 
@@ -80,6 +83,7 @@ class _Page:
     # or as recognized, when it is a picture.
     plain: str = ""
     ocr: bool = False
+    is_picture: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,7 @@ def _read_page(page: dict[str, Any]) -> _Page:
             )
             for table in page["tables"]
         ],
+        is_picture=page["is_picture"],
     )
 
 
@@ -473,6 +478,24 @@ def _empty_pages(blocks: Sequence[Block], count: int) -> list[int]:
     return [number for number in range(1, count + 1) if number not in with_text]
 
 
+def _scanned_pages(pages: Sequence[_Page], empty: Sequence[int]) -> dict[int, int]:
+    """The pages to recognize, each with the characters it already has as text.
+
+    A page is a scan too when only a stamp or a scanner's mark is text on it.
+    """
+
+    def text(page: _Page) -> str:
+        cells = [cell for table in page.tables for row in table.rows for cell in row]
+        return " ".join([*(line.text for line in page.lines), *cells])
+
+    own_text = map(text, _without_running_lines(pages))
+    return {
+        number: character_count(text(page))
+        for number, (page, own) in enumerate(zip(pages, own_text), start=1)
+        if number in empty or (page.is_picture and letter_count(own) < MIN_PAGE_LETTERS)
+    }
+
+
 def parse_pdf(
     file_path: Path,
     *,
@@ -481,7 +504,8 @@ def parse_pdf(
 ) -> tuple[list[Block], dict[str, Any]]:
     """The PDF's blocks and its parse report; PdfTextError when it cannot be read.
 
-    ``ocr`` reads the pages without text, which are otherwise only reported.
+    ``ocr`` reads the pages that are pictures.  Those it cannot read are reported as
+    empty even if a stamp on them is text; when all are, there is no document.
     """
     output = run_pdf_child(_LAYOUT_SCRIPT, file_path, timeout_seconds=timeout_seconds)
     layout = json.loads(output)
@@ -501,12 +525,14 @@ def parse_pdf(
             pages[number - 1] = replace(pages[number - 1], plain=text)
     blocks = layout_blocks(pages)
     recognized = OcrPages()
-    if ocr and (empty := _empty_pages(blocks, len(pages))):
-        recognized = ocr.read(file_path, empty)
+    empty = _empty_pages(blocks, len(pages))
+    if ocr and (scanned := _scanned_pages(pages, empty)):
+        recognized = ocr.read(file_path, scanned)
         for number, text in recognized.texts.items():
             pages[number - 1] = replace(pages[number - 1], plain=text, ocr=True)
         blocks = layout_blocks(pages)
-    if not blocks:
+        empty = sorted(page for unread in recognized.unread.values() for page in unread)
+    if len(empty) == len(pages):
         if not recognized.unread:
             raise PdfTextError("pdf_no_text")
         was_read = recognized.unread.keys() <= {NO_TEXT, LOW_CONFIDENCE, PAGE_BUDGET}
@@ -517,7 +543,7 @@ def parse_pdf(
         "parser": "pdfplumber",
         "parser_version": layout["version"],
         "pages": len(pages),
-        "empty_pages": _empty_pages(blocks, len(pages)),
+        "empty_pages": empty,
         "ocr_pages": sorted(recognized.texts),
         "tables": sum(block.kind == "table" for block in blocks),
         "warnings": [

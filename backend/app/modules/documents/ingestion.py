@@ -56,7 +56,7 @@ from app.utils.pdf_blocks import parse_pdf
 from app.utils.pdf_ocr import PdfOcr
 from app.utils.pdf_render import PopplerPdfPageRenderer
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -77,6 +77,7 @@ _SCAN_MESSAGES = {
     ),
     "pdf_ocr_incomplete": "扫描识别没有完成，文字没有收录。请稍后重建索引再试。",
 }
+_KEPT_MESSAGE = "重建时扫描识别没有完成，仍在用原来的内容，请稍后再试。"
 
 
 def upload_document_service(
@@ -463,6 +464,9 @@ def process_document_chunks(
                 as_blocks=settings.rag_index_passage_v2,
                 ocr=_pdf_ocr(settings),
             )
+            report = source.parse_report
+            if _recognized_pages(document) - set(report.ocr_pages if report else ()):
+                raise PdfTextError("pdf_ocr_incomplete")
         else:
             source = DocumentText(read_document_groups(document, settings))
         count = (
@@ -510,10 +514,35 @@ def process_document_chunks(
         if _still_this_version(db, document_id, claimed_version):
             failed_document = db.get(Documents, document_id)
             assert failed_document is not None
+            if _keeps_index(db, failed_document, exc):
+                failed_document.status = "completed"
+                failed_document.error_message = _KEPT_MESSAGE
+                db.commit()
+                logger.warning("Document %s keeps its index: %s", document_id, exc)
+                return failed_document
             failed_document.status = "failed"
             failed_document.error_message = _SCAN_MESSAGES.get(str(exc), str(exc))
         db.commit()
         raise
+
+
+def _recognized_pages(document: Documents) -> set[int]:
+    """The scanned pages its index holds."""
+    return set((document.parse_report or {}).get("ocr_pages", ()))
+
+
+def _keeps_index(db: Session, document: Documents, error: Exception) -> bool:
+    """Whether the chunks of an earlier run outlive this one.
+
+    An imported file never changes, so they still say what it says; that a scan
+    could not be read this time is no reason to lose them.
+    """
+    is_scan_failure = isinstance(error, PdfTextError) and (
+        error.reason.startswith("pdf_ocr_") or bool(_recognized_pages(document))
+    )
+    return is_scan_failure and bool(
+        db.scalar(select(exists().where(DocumentChunk.document_id == document.id)))
+    )
 
 
 def _still_this_version(

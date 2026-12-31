@@ -3,6 +3,7 @@
 import shutil
 import sys
 import time
+from io import BytesIO
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
 
@@ -170,7 +171,7 @@ def test_a_document_has_a_time_limit_too(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(pdf_ocr.time, "monotonic", lambda: next(clock))
     ocr = fake_ocr({n: tsv("正文") for n in (1, 2, 3)})
 
-    found = ocr.read(tmp_path / "scan.pdf", [1, 2, 3])
+    found = ocr.read(tmp_path / "scan.pdf", {1: 0, 2: 0, 3: 0})
 
     assert found.texts == {1: "正文"}
     assert found.unread == {"pdf_ocr_time_budget_exceeded": [2, 3]}
@@ -239,11 +240,59 @@ def test_page_numbers_alone_are_no_text_to_fall_back_to(tmp_path) -> None:
 
     with pytest.raises(PdfTextError, match="pdf_ocr_no_text"):
         read_document_file(path, document_name="", as_blocks=True, ocr=fake_ocr({}))
-    seen = {n: tsv(f"第{n}条 正文") for n in range(1, 5)}
+    seen = {n: tsv(f"第{n}条 正文 比 页码 长 得 多") for n in range(1, 5)}
     source = read_document_file(
         path, document_name="", as_blocks=True, ocr=fake_ocr(seen)
     )
     assert source.parse_report and source.parse_report.ocr_pages == [1, 2, 3, 4]
+
+
+def _stamped(path: Path, *stamps: str) -> Path:
+    """Scanned pages of the sample, each with a line of text over the picture."""
+    writer = PdfWriter()
+    for index, stamp in enumerate(stamps):
+        page = writer.add_page(PdfReader(_sample("P4")).pages[1 + 2 * (index % 2)])
+        if stamp:
+            one = path.with_suffix(".stamp")
+            _write_pages(one, [stamp])
+            page.merge_page(PdfReader(BytesIO(one.read_bytes())).pages[0])
+    writer.write(path)
+    return path
+
+
+STAMP = "Scanned by CamScanner"
+
+
+def test_a_stamp_on_a_scan_does_not_hide_it(tmp_path) -> None:
+    path = _stamped(tmp_path / "stamped.pdf", STAMP, "Box KQA 2026-12-31", STAMP)
+    seen = tsv("危险 废物 转移 联单 接收 单位 苏南 绿源 环保 处置 有限 公司", STAMP)
+    ocr = fake_ocr(
+        {1: seen, 2: tsv("Box KQA 2026-12-31"), 3: tsv("模糊 " * 30 + "模糊", conf=9)}
+    )
+
+    blocks, report = parse_pdf(path, ocr=ocr)
+
+    assert (report["ocr_pages"], report["empty_pages"]) == ([1], [2, 3])
+    assert report["warnings"] == ["pdf_ocr_no_text:2", "pdf_ocr_low_confidence:3"]
+    assert "危险废物转移联单" in blocks[0].text and blocks[0].ocr
+    # What is text already stays, exact as it is.
+    assert [(b.text, b.ocr) for b in blocks if b.page != 1] == [
+        ("Box KQA 2026-12-31", False),
+        (STAMP, False),
+    ]
+
+
+def test_a_stamped_scan_nobody_can_read_is_no_document(tmp_path) -> None:
+    path = _stamped(tmp_path / "stamped.pdf", STAMP)
+    with pytest.raises(PdfTextError, match="pdf_ocr_no_text"):
+        parse_pdf(path, ocr=fake_ocr({1: tsv(STAMP)}))
+
+
+def test_a_page_of_text_over_a_picture_is_not_recognized(tmp_path) -> None:
+    path = _stamped(tmp_path / "letterhead.pdf", "Hotels and trains " * 4)
+    blocks, report = parse_pdf(path, ocr=fake_ocr({1: tsv("错字 " * 99 + "错字")}))
+    assert (report["ocr_pages"], report["empty_pages"]) == ([], [])
+    assert not any(block.ocr for block in blocks)
 
 
 # --- the programs, as run on untrusted files
@@ -340,6 +389,57 @@ def test_an_unreadable_scan_fails_with_a_reason_people_understand(
     assert db_session.query(DocumentChunk).count() == 0
 
 
+def _index_again(db, document: Documents, monkeypatch, ocr: PdfOcr, *, on=True):
+    monkeypatch.setattr(ingestion, "_pdf_ocr", lambda _settings: ocr)
+    document.status = "pending"
+    db.commit()
+    process_document_chunks(
+        db=db,
+        document=document,
+        settings=get_settings().model_copy(update={"rag_index_passage_v2": on}),
+    )
+    db.refresh(document)
+
+
+FIRST, SECOND = tsv("危险 废物 转移 联单"), tsv("第三方 环保 检测 报告")
+TIMEOUT = TimeoutExpired("tesseract", 30)
+
+
+@pytest.mark.parametrize(
+    ("pages", "on"),
+    [
+        ({1: TIMEOUT, 2: TIMEOUT}, True),
+        ({1: FIRST, 2: TIMEOUT}, True),
+        ({1: FIRST, 2: SECOND}, False),
+    ],
+    ids=["all_time_out", "one_times_out", "switch_off"],
+)
+@pytest.mark.parametrize("first_page", [None, "Plain cover page"])
+def test_a_scan_not_read_again_keeps_its_index(
+    db_session, test_user, monkeypatch, tmp_path, first_page, pages, on: bool
+) -> None:
+    path = _scan(tmp_path, first_page, None, None)
+    # Counted from the first scanned page, whether or not a cover comes before it.
+    seen = {2: FIRST, 3: SECOND}
+    if first_page is None:
+        seen[1] = tsv("封面 目录")
+    document = _index(db_session, test_user, monkeypatch, path, fake_ocr(seen))
+    chunks = db_session.query(DocumentChunk.id, DocumentChunk.content)
+    before = (sorted(chunks), document.content, document.parse_report)
+
+    again = seen | {page + 1: text for page, text in pages.items()}
+    _index_again(db_session, document, monkeypatch, fake_ocr(again), on=on)
+
+    assert document.status == "completed"
+    assert document.error_message.startswith("重建时扫描识别没有完成，仍在用原来的内容")
+    assert (sorted(chunks), document.content, document.parse_report) == before
+    for question in ("危险废物转移联单", "第三方环保检测报告"):
+        assert _found(db_session, document, question, PASSAGE_V2_RETRIEVAL_POLICY)
+
+    _index_again(db_session, document, monkeypatch, fake_ocr(seen))
+    assert (document.status, document.error_message) == ("completed", None)
+
+
 def test_nothing_is_recognized_without_the_switch(
     db_session, test_user, monkeypatch, tmp_path
 ) -> None:
@@ -384,6 +484,15 @@ def test_a_whole_scan_is_indexed(db_session, test_user, monkeypatch, tmp_path) -
     assert document.parse_report["ocr_pages"] == [1, 2]
     hits = _found(db_session, document, "SZ-ENV-2026-0921", PASSAGE_V2_RETRIEVAL_POLICY)
     assert hits[0]["source"]["ocr"] and hits[0]["page_number"] == 2
+
+
+@needs_programs
+def test_a_stamped_scan_is_read(tmp_path) -> None:
+    path = _stamped(tmp_path / "stamped.pdf", STAMP, STAMP)
+    blocks, report = parse_pdf(path, ocr=ingestion._pdf_ocr(get_settings()))
+    text = "".join(render_blocks(blocks).split())
+    assert (report["ocr_pages"], report["empty_pages"]) == ([1, 2], [])
+    assert "JS-HW08-2026-0318" in text and "SZ-ENV-2026-0921" in text
 
 
 @needs_programs
