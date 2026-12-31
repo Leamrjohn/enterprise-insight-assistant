@@ -3,6 +3,7 @@
 核心流程：检索证据 → 组装Prompt → 调用模型 → 校验引用 → 判断是否充分
 """
 
+import re
 from dataclasses import dataclass, replace
 from html import escape
 
@@ -136,6 +137,66 @@ def keep_relevant(evidences: list[EvidenceRef], min_score: float) -> list[Eviden
     normal result; averaging them would refuse a question that has its answer.
     """
     return [e for e in evidences if (e.rerank_score or 0.0) >= min_score]
+
+
+def _evidence_score(evidence: EvidenceRef) -> float:
+    return (
+        evidence.rerank_score if evidence.rerank_score is not None else evidence.score
+    )
+
+
+def _normalize_for_dedup(text: str) -> str:
+    return re.sub(r"[\s\W_]+", "", text.lower())
+
+
+def deduplicate_evidences(
+    evidences: list[EvidenceRef],
+    *,
+    preserve_order: bool = False,
+) -> list[EvidenceRef]:
+    """Drop chunks identical to or contained in an earlier chunk of the same
+    ``(document_id, version_number)``.
+
+    Never deduplicates across different documents or different versions.
+    When ``preserve_order`` is True (degraded or non-reranked retrieval),
+    the caller's input order is preserved instead of sorting by score.
+    """
+    if len(evidences) <= 1:
+        return list(evidences)
+    ordered = (
+        list(evidences)
+        if preserve_order
+        else sorted(evidences, key=_evidence_score, reverse=True)
+    )
+    kept: list[EvidenceRef] = []
+    seen_by_doc_version: dict[tuple[int, int | None], list[str]] = {}
+    for candidate in ordered:
+        key = (candidate.document_id, candidate.version_number)
+        norm = _normalize_for_dedup(candidate.content)
+        existing = seen_by_doc_version.setdefault(key, [])
+        if any(norm == prev or (bool(norm) and norm in prev) for prev in existing):
+            continue
+        existing.append(norm)
+        kept.append(candidate)
+    return kept
+
+
+def select_evidences(
+    evidences: list[EvidenceRef],
+    *,
+    min_score: float | None,
+    top_k: int,
+) -> list[EvidenceRef]:
+    """Filter irrelevant chunks (when ``min_score`` is given), dedup within each
+    document/version, and cap at ``top_k``."""
+    if top_k <= 0:
+        raise ValueError("top_k must be positive")
+    if min_score is not None:
+        filtered = keep_relevant(evidences, min_score)
+        deduped = deduplicate_evidences(filtered, preserve_order=False)
+    else:
+        deduped = deduplicate_evidences(evidences, preserve_order=True)
+    return deduped[:top_k]
 
 
 def check_sufficiency(

@@ -36,7 +36,11 @@ from app.modules.knowledge.rag.embeddings_local import (
     LOCAL_EMBEDDING_MODEL_NAME,
     LocalEmbeddingProvider,
 )
-from app.modules.knowledge.rag.engine import fit_evidences, keep_relevant
+from app.modules.knowledge.rag.engine import (
+    EvidenceRef,
+    fit_evidences,
+    select_evidences,
+)
 from app.modules.knowledge.rag.policy import (
     BASELINE_RETRIEVAL_POLICY,
     DUAL_CHUNK_RETRIEVAL_POLICY,
@@ -70,9 +74,9 @@ CORPUS_ROOT = BACKEND_ROOT.parent / "data" / "business_knowledge_base"
 FIXTURE_ROOT = BACKEND_ROOT / "tests" / "fixtures" / "evaluation"
 RETRIEVAL_FIXTURES = BACKEND_ROOT / "tests" / "fixtures" / "evaluation_retrieval"
 GOLD_FIXTURE = RETRIEVAL_FIXTURES / "retrieval_gold_v2.json"
+MULTI_DOC_FIXTURE = RETRIEVAL_FIXTURES / "retrieval_multi_doc_v1.json"
 TRAP_FIXTURE = RETRIEVAL_FIXTURES / "version_traps_v1.json"
 EXPECTED_DATABASE = "agent_platform_test"
-CANDIDATE_K = 10
 
 POLICIES = (
     BASELINE_RETRIEVAL_POLICY,
@@ -172,6 +176,73 @@ def load_gold_questions(path: Path = GOLD_FIXTURE) -> list[dict]:
         }
         for case in json.loads(path.read_text(encoding="utf-8"))["cases"]
     ]
+
+
+def load_multi_doc_questions(path: Path = MULTI_DOC_FIXTURE) -> list[dict]:
+    """Multi-document questions (2-5 relevant docs each), scored separately from legacy 64."""
+    return [
+        {
+            "case_id": case["case_id"],
+            "split": case["split"],
+            "question": case["question"],
+            "scope": case["relevant"],
+            "answers": case["answers"],
+        }
+        for case in json.loads(path.read_text(encoding="utf-8"))["cases"]
+    ]
+
+
+def select_prompt_evidences(
+    question: str,
+    ranked_evidences: list[EvidenceRef],
+    *,
+    rerank_enabled: bool,
+    min_rerank_score: float,
+    final_k: int,
+) -> list[EvidenceRef]:
+    """Exact same post-rerank selection and fitting pipeline as RAGTool."""
+    selected = select_evidences(
+        ranked_evidences,
+        min_score=min_rerank_score if rerank_enabled else None,
+        top_k=final_k,
+    )
+    if not selected:
+        return []
+    return fit_evidences(question, selected)
+
+
+def evaluate_multi_doc_prompt_hits(rows: list[dict]) -> dict:
+    """Aggregate how many multi-doc cases get every required document into the prompt."""
+
+    def _summarize(subset: list[dict]) -> dict:
+        if not subset:
+            return {
+                "cases": 0,
+                "all_docs_in_prompt": 0,
+                "all_docs_in_prompt_rate": 0.0,
+                "mean_doc_recall": 0.0,
+            }
+        complete = sum(1 for row in subset if row["all_docs_in_prompt"])
+        recalls = [
+            row["covered_doc_count"] / row["required_doc_count"]
+            for row in subset
+            if row["required_doc_count"] > 0
+        ]
+        return {
+            "cases": len(subset),
+            "all_docs_in_prompt": complete,
+            "all_docs_in_prompt_rate": complete / len(subset),
+            "mean_doc_recall": fmean(recalls) if recalls else 0.0,
+        }
+
+    overall = _summarize(rows)
+    return {
+        **overall,
+        "by_split": {
+            split: _summarize([row for row in rows if row["split"] == split])
+            for split in sorted({row["split"] for row in rows})
+        },
+    }
 
 
 def _index_corpus(
@@ -308,6 +379,7 @@ def _evaluate_policy(
     *,
     policy: RetrievalPolicy,
     questions: list[dict],
+    multi_doc_questions: list[dict],
     trap_cases: list[dict],
     company_id: int,
     document_ids: dict[str, int],
@@ -329,17 +401,20 @@ def _evaluate_policy(
 
     over_budget = 0
 
-    def in_prompt(question: str, final: list) -> list:
+    def in_prompt(question: str, ranked_all: list[EvidenceRef]) -> list[EvidenceRef]:
         """What the model would really read: the steps RAGTool runs after reranking,
         with the words of an excerpted chunk, not its whole text (C8a)."""
-        kept = (
-            keep_relevant(final, min_rerank_score) if policy.rerank_enabled else final
+        return select_prompt_evidences(
+            question,
+            ranked_all,
+            rerank_enabled=policy.rerank_enabled,
+            min_rerank_score=min_rerank_score,
+            final_k=final_k,
         )
-        if not kept:
-            return []
-        return fit_evidences(question, kept)
 
-    def retrieve_final(question: str):
+    def retrieve_ranked(
+        question: str,
+    ) -> tuple[list[EvidenceRef], list[EvidenceRef], list[EvidenceRef]]:
         evidences = retrieve_evidence(
             db,
             question,
@@ -353,14 +428,17 @@ def _evaluate_policy(
             keyword_tokenizer=policy.keyword_tokenizer,
         )
         if policy.rerank_enabled:
-            final = rerank_evidences(question, evidences, reranker, top_k=final_k)
+            ranked_all = rerank_evidences(
+                question, evidences, reranker, top_k=max(len(evidences), 1)
+            )
         else:
-            final = evidences[:final_k]
-        return evidences, final
+            ranked_all = list(evidences)
+        # Legacy final keeps top-K directly after reranking (no min-score or merge).
+        return evidences, ranked_all, ranked_all[:final_k]
 
     for item in questions:
         relevant = frozenset(document_ids[path] for path in item["scope"])
-        evidences, final = retrieve_final(item["question"])
+        evidences, ranked_all, final = retrieve_ranked(item["question"])
         candidates.append(
             RankedRetrievalCase(
                 item["case_id"],
@@ -385,7 +463,7 @@ def _evaluate_policy(
                     "found": any(item["answer"] in e.content for e in final),
                 }
             )
-            sent = in_prompt(item["question"], final)
+            sent = in_prompt(item["question"], ranked_all)
             over_budget += answer_over_budget(item["question"], sent)
             prompt_chars.append(sum(len(e.content) for e in sent))
             prompt_answers.append(
@@ -395,9 +473,29 @@ def _evaluate_policy(
                     "found": any(item["answer"] in e.content for e in sent),
                 }
             )
+    multi_doc_rows: list[dict] = []
+    multi_doc_prompt_chars: list[int] = []
+    multi_doc_over_budget = 0
+    for item in multi_doc_questions:
+        relevant = frozenset(document_ids[path] for path in item["scope"])
+        _, ranked_all, _ = retrieve_ranked(item["question"])
+        sent = in_prompt(item["question"], ranked_all)
+        sent_docs = {e.document_id for e in sent}
+        covered = relevant.intersection(sent_docs)
+        multi_doc_over_budget += answer_over_budget(item["question"], sent)
+        multi_doc_prompt_chars.append(sum(len(e.content) for e in sent))
+        multi_doc_rows.append(
+            {
+                "case_id": item["case_id"],
+                "split": item["split"],
+                "required_doc_count": len(relevant),
+                "covered_doc_count": len(covered),
+                "all_docs_in_prompt": relevant.issubset(sent_docs),
+            }
+        )
     trap_rows = []
     for case in trap_cases:
-        _, final = retrieve_final(case["question"])
+        _, _, final = retrieve_ranked(case["question"])
         trap_rows.append(
             {
                 "case_id": case["case_id"],
@@ -409,13 +507,25 @@ def _evaluate_policy(
             }
         )
     original_ids = {q["case_id"] for q in questions if "answer" not in q}
+    candidate_ks = tuple(sorted({1, 3, 5, 10, candidate_k}))
+    final_ks = tuple(sorted({1, 3, final_k}))
+    multi_doc_summary = evaluate_multi_doc_prompt_hits(multi_doc_rows)
+    multi_doc_summary["prompt_chars"] = (
+        {
+            "mean": round(fmean(multi_doc_prompt_chars)),
+            "max": max(multi_doc_prompt_chars),
+        }
+        if multi_doc_prompt_chars
+        else {"mean": 0, "max": 0}
+    )
+    multi_doc_summary["context_over_budget"] = multi_doc_over_budget
     return {
         "policy_id": policy.policy_id,
-        "candidates": evaluate_ranked_retrieval(candidates, ks=(1, 3, 5, candidate_k)),
-        "final": evaluate_ranked_retrieval(finals, ks=(1, final_k)),
+        "candidates": evaluate_ranked_retrieval(candidates, ks=candidate_ks),
+        "final": evaluate_ranked_retrieval(finals, ks=final_ks),
         # The original 19 questions, comparable with the earlier baseline.
         "final_original_questions": evaluate_ranked_retrieval(
-            [case for case in finals if case.case_id in original_ids], ks=(1, final_k)
+            [case for case in finals if case.case_id in original_ids], ks=final_ks
         ),
         "answer_found": answer_hit_rates(answers),
         "answer_in_prompt": answer_hit_rates(prompt_answers),
@@ -423,6 +533,7 @@ def _evaluate_policy(
         # Answers whose knowledge_answer context would not fit its token budget.
         "context_over_budget": over_budget,
         "version_traps": score_version_traps(trap_rows),
+        "multi_doc": multi_doc_summary,
         "duration_ms": round((perf_counter() - started) * 1000),
     }
 
@@ -439,7 +550,8 @@ def main() -> None:
         action="store_true",
         help="bind the corpus into long volumes before indexing",
     )
-    parser.add_argument("--candidate-k", type=int, default=CANDIDATE_K)
+    parser.add_argument("--candidate-k", type=int, default=None)
+    parser.add_argument("--final-k", type=int, default=None)
     args = parser.parse_args()
     selected = [
         policy
@@ -449,7 +561,16 @@ def main() -> None:
     if engine.url.database != EXPECTED_DATABASE:
         sys.exit(f"refusing to run outside {EXPECTED_DATABASE}")
     settings = get_settings()
+    candidate_k = (
+        args.candidate_k
+        if args.candidate_k is not None
+        else settings.rag_retrieval_top_k
+    )
+    final_k = args.final_k if args.final_k is not None else settings.rag_rerank_top_k
     questions = [*load_scoped_questions(FIXTURE_ROOT), *load_gold_questions()]
+    multi_doc_questions = (
+        load_multi_doc_questions() if MULTI_DOC_FIXTURE.is_file() else []
+    )
     traps = json.loads(TRAP_FIXTURE.read_text(encoding="utf-8"))
     connection = engine.connect()
     transaction = connection.begin()
@@ -486,27 +607,29 @@ def main() -> None:
             "corpus_shape": "compiled_volumes" if args.compiled else "original",
             "corpus_documents": len(set(document_ids.values())),
             "questions": len(questions),
+            "multi_doc_questions": len(multi_doc_questions),
             "splits": {
                 split: sum(q["split"] == split for q in questions)
                 for split in sorted({q["split"] for q in questions})
             },
             "embedding_model": LOCAL_EMBEDDING_MODEL_NAME,
             "reranker_model": settings.reranker_model,
-            "candidate_k": args.candidate_k,
-            "final_k": settings.rag_rerank_top_k,
+            "candidate_k": candidate_k,
+            "final_k": final_k,
             "indexing_ms": indexing_ms,
             "policies": [
                 _evaluate_policy(
                     db,
                     policy=policy,
                     questions=questions,
+                    multi_doc_questions=multi_doc_questions,
                     trap_cases=traps["cases"],
                     company_id=company.id,
                     document_ids=document_ids,
                     embedder=embedder,
                     reranker=reranker,
-                    final_k=settings.rag_rerank_top_k,
-                    candidate_k=args.candidate_k,
+                    final_k=final_k,
+                    candidate_k=candidate_k,
                     min_rerank_score=settings.rag_rerank_min_score,
                 )
                 for policy in selected
