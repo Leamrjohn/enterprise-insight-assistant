@@ -9,7 +9,7 @@ Run:
 
 from __future__ import annotations
 
-from app.core.exceptions import EmptyDocumentError
+from app.core.exceptions import DocumentTooLargeError, EmptyDocumentError
 from app.db.session import SessionLocal, set_tenant_scope
 from app.main import app  # noqa: F401 - registers every model for the mapper
 from app.modules.documents.chunk_repository import add_chunk
@@ -58,6 +58,9 @@ def backfill_company(db, company_id: int, embedder: EmbeddingProvider) -> int:
             )
         except EmptyDocumentError:
             continue  # nothing to index; it must not stop the others
+        except DocumentTooLargeError as error:
+            print(f"document {document_id} skipped, left as it was: {error}")
+            continue
         passages = chunk_rows(
             {PASSAGE_CHUNK_STRATEGY: by_strategy[PASSAGE_CHUNK_STRATEGY]}
         )

@@ -2,7 +2,6 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
-from math import inf
 from typing import Any, BinaryIO
 
 from app.core.exceptions import DuplicateDocumentError, EmptyDocumentError
@@ -46,8 +45,6 @@ logger = logging.getLogger(__name__)
 # reads.  Once such chunks are stored, new values need a new strategy name.
 PASSAGE_V2_MAX_TOKENS = 128
 SECTION_MAX_CHARS = 600
-# A web page whose passages would hold more text than this is refused.
-MAX_HTML_PASSAGE_CHARS = 50_000_000
 _BLOCK_STRATEGIES = (PASSAGE_V2_CHUNK_STRATEGY, SECTION_CHUNK_STRATEGY)
 
 
@@ -112,7 +109,6 @@ def passage_records(
     *,
     document_name: str = "",
     pages: Sequence[int | None] | None = None,
-    max_total_chars: float = inf,
 ) -> list[ChunkText]:
     """Passages for one document; never empty when the document has text.
 
@@ -120,12 +116,7 @@ def passage_records(
     document missing a strategy, so such a document indexes its fallback chunks.
     """
     return (
-        chunk_text_with_passages(
-            content,
-            document_name=document_name,
-            pages=pages,
-            max_total_chars=max_total_chars,
-        )
+        chunk_text_with_passages(content, document_name=document_name, pages=pages)
         or fallback
     )
 
@@ -160,19 +151,10 @@ def _block_chunks(
     )
 
 
-def build_chunks(
+def _cleaned_text(
     raw_groups: Sequence[ChunkText | str],
-    *,
-    document_name: str,
-    file_type: str | None = None,
-    count: Callable[[str], int] | None = None,
-) -> tuple[str, dict[str, list[ChunkText]]]:
-    """Cleaned full text and every strategy's chunks for one document.
-
-    Shared by ingestion, the backfill and the retrieval evaluation, so that all
-    of them index the same chunks.  ``count``, the embedding model's own token
-    count, adds passage_v2 and section_v1.
-    """
+) -> tuple[list[ChunkText], str, list[int | None]]:
+    """The cleaned groups, their full text, and the page of each paragraph in it."""
     cleaned_groups: list[ChunkText] = []
     for index, record in enumerate(raw_groups):
         is_chunk = isinstance(record, ChunkText)
@@ -197,8 +179,39 @@ def build_chunks(
         for group in cleaned_groups
         for _ in split_paragraphs(group.content)
     ]
+    return cleaned_groups, full_text, pages
+
+
+def check_passages(raw_groups: Sequence[ChunkText], *, document_name: str) -> None:
+    """Raise what build_chunks would for a text it refuses, before data changes."""
+    _, full_text, pages = _cleaned_text(raw_groups)
+    chunk_text_with_passages(full_text, document_name=document_name, pages=pages)
+
+
+def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
+    """What indexing reads of a document: its file, or else its stored text."""
+    if document.file_path is not None:
+        return file_paragraph_groups(settings.storage_dir / document.file_path)
+    if document.content:
+        return paragraph_groups(document.content)
+    raise ValueError("Document has neither a file nor text content")
+
+
+def build_chunks(
+    raw_groups: Sequence[ChunkText | str],
+    *,
+    document_name: str,
+    file_type: str | None = None,
+    count: Callable[[str], int] | None = None,
+) -> tuple[str, dict[str, list[ChunkText]]]:
+    """Cleaned full text and every strategy's chunks for one document.
+
+    Shared by ingestion, the backfill and the retrieval evaluation, so that all
+    of them index the same chunks.  ``count``, the embedding model's own token
+    count, adds passage_v2 and section_v1.
+    """
+    cleaned_groups, full_text, pages = _cleaned_text(raw_groups)
     chunk_records = split_paragraph_groups(cleaned_groups)
-    is_html = (file_type or "").lower() in HTML_EXTENSIONS
     by_strategy = {
         PARAGRAPH_CHUNK_STRATEGY: chunk_records,
         PASSAGE_CHUNK_STRATEGY: passage_records(
@@ -206,7 +219,6 @@ def build_chunks(
             chunk_records,
             document_name=document_name,
             pages=pages,
-            max_total_chars=MAX_HTML_PASSAGE_CHARS if is_html else inf,
         ),
         # Its windows overlap across pages, so they carry no page number.
         SLIDING_WINDOW_CHUNK_STRATEGY: chunk_text_for_strategy(
@@ -292,13 +304,7 @@ def process_document_chunks(
     # W0-12: an edit bumps updated_at; the result is written only if the row
     # is still the version this run read.
     try:
-        if document.file_path is not None:
-            absolute_path = settings.storage_dir / document.file_path
-            raw_groups: Sequence[ChunkText | str] = file_paragraph_groups(absolute_path)
-        elif document.content:
-            raw_groups = paragraph_groups(document.content)
-        else:
-            raise ValueError("Document has neither a file nor text content")
+        raw_groups = read_document_groups(document, settings)
         count = (
             LocalEmbeddingProvider().count_tokens
             if settings.rag_index_passage_v2

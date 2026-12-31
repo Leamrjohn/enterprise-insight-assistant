@@ -6,6 +6,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from app.core.exceptions import DocumentTooLargeError
 from app.utils.document_blocks import (
     Block,
     parse_markdown,
@@ -412,12 +413,9 @@ def test_heading_repeated_after_another_section_is_kept_as_text() -> None:
 
 def test_passages_and_windows_of_huge_text_are_quick_and_bounded() -> None:
     page = _table(["长" * 1_000_000, "数量"], [["甲", "1"]] * 90)
-    with pytest.raises(ValueError, match="repeats too much"):
-        chunk_text_with_passages(page, max_total_chars=5_000_000)
-    small = _table(["名称", "数量"], [["甲", "1"]] * 90)
-    assert chunk_text_with_passages(
-        small, max_total_chars=5_000_000
-    ) == chunk_text_with_passages(small)
+    with pytest.raises(DocumentTooLargeError):
+        chunk_text_with_passages(page)
+    assert chunk_text_with_passages(_table(["名称", "数量"], [["甲", "1"]] * 90))
 
     started = time.monotonic()
     pieces = chunk_text_with_passages("长" * 1_000_000)

@@ -6,9 +6,9 @@ import time
 from pathlib import Path
 
 import pytest
-from app.modules.documents import ingestion
+from app.core.exceptions import DocumentTooLargeError
 from app.modules.documents.ingestion import build_chunks
-from app.utils import html_blocks
+from app.utils import document_chunk, html_blocks
 from app.utils.child_process import (
     ChildOutputError,
     ChildTimeoutError,
@@ -326,14 +326,15 @@ def test_the_marks_markdown_adds_count_too(monkeypatch) -> None:
         html_to_markdown("<p>a" * 335)
 
 
-def test_only_a_web_page_is_refused_when_its_passages_grow_too_much(
-    monkeypatch,
+@pytest.mark.parametrize("file_type", [".HTML", ".md"])
+def test_a_web_page_has_the_passage_limit_of_every_document(
+    monkeypatch, file_type: str
 ) -> None:
-    monkeypatch.setattr(ingestion, "MAX_HTML_PASSAGE_CHARS", 1000)
     text = html_to_markdown(_table(50, 40))
-    with pytest.raises(ValueError, match="repeats too much"):
-        build_chunks([text], document_name="表", file_type=".HTML")
-    assert build_chunks([text], document_name="表", file_type=".md")[1]
+    assert build_chunks([text], document_name="表", file_type=file_type)[1]
+    monkeypatch.setattr(document_chunk, "MAX_PASSAGE_CHAR_LIMIT", 1000)
+    with pytest.raises(DocumentTooLargeError):
+        build_chunks([text], document_name="表", file_type=file_type)
 
 
 def test_a_page_at_the_limits_is_read() -> None:

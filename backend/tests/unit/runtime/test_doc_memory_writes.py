@@ -22,6 +22,7 @@ from app.modules.workflow.delivery.outbox import MEMORY_EMBEDDING_REQUESTED
 from app.modules.workflow.delivery.outbox_models import AnalysisTaskOutboxEvent
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service import writes
+from app.utils.document_chunk import chunk_text_with_passages
 from app.utils.pdf_text import PdfTextError
 from pypdf import PdfWriter
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
@@ -482,7 +483,7 @@ def test_ingest_rejects_scanned_encrypted_and_control_char_pdfs(world, monkeypat
     (world["import_dir"] / "nul.pdf").write_bytes(_pdf_bytes("ok"))
     monkeypatch.setattr(
         writes,
-        "extract_pdf_text",
+        "file_paragraph_groups",
         lambda _path: (_ for _ in ()).throw(PdfTextError("pdf_binary_control_chars")),
     )
     op = _approve(
@@ -501,7 +502,7 @@ def test_ingest_maps_pdf_limits_and_timeout_to_invalid(world, monkeypatch, reaso
     (world["import_dir"] / "big.pdf").write_bytes(_pdf_bytes("Page 1"))
     monkeypatch.setattr(
         writes,
-        "extract_pdf_text",
+        "file_paragraph_groups",
         lambda _path: (_ for _ in ()).throw(PdfTextError(reason)),
     )
     before = world["db"].query(Documents).count()
@@ -535,8 +536,8 @@ def test_pdf_scan_rejection_or_failure_skips_parsing_and_leaves_nothing(
     )
     monkeypatch.setattr(
         writes,
-        "extract_pdf_text",
-        lambda path: parsed_calls.append(path) or "",
+        "file_paragraph_groups",
+        lambda path: parsed_calls.append(path) or [],
     )
     before = world["db"].query(Documents).count()
 
@@ -652,7 +653,7 @@ def test_a_web_page_the_scanner_does_not_clear_is_never_parsed(
         "_scan_imported_file",
         lambda _path, _settings: ScanResult(disposition),  # type: ignore[arg-type]
     )
-    monkeypatch.setattr(writes, "extract_html_text", parsed.append)
+    monkeypatch.setattr(writes, "file_paragraph_groups", parsed.append)
     before = html_world["db"].query(Documents).count()
     operation = _import_page(html_world, HTML_PAGE)
     assert (operation.status, operation.error_code) == ("failed", expected_error)
@@ -761,7 +762,7 @@ def test_update_to_refused_pdf_keeps_old_version_and_leaves_nothing(
     if pdf_error is not None:
         monkeypatch.setattr(
             writes,
-            "extract_pdf_text",
+            "file_paragraph_groups",
             lambda _path: (_ for _ in ()).throw(PdfTextError(pdf_error)),
         )
 
@@ -904,6 +905,88 @@ def test_reindex_marks_pending_and_refuses_a_busy_document(world):
     world["db"].flush()
     refused = _approve(world, _write(world, "doc_reindex", document_id=busy.id))
     assert refused.error_code == "document_busy"
+
+
+def _repeating_table() -> str:
+    return "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60)
+
+
+def test_import_that_repeats_too_much_is_refused_and_keeps_the_old_version(world):
+    db, own = world["db"], world["own"]
+    (world["import_dir"] / "大表.md").write_text(_repeating_table(), encoding="utf-8")
+    before = db.query(Documents).count()
+
+    for operation in (
+        _write(world, "doc_ingest", file_name="大表.md", min_view_role="any"),
+        _write(world, "doc_update", document_id=own.id, file_name="大表.md"),
+    ):
+        _approve(world, operation)
+        db.commit()
+        assert (operation.status, operation.error_code) == (
+            "failed",
+            "import_file_invalid",
+        )
+    assert db.query(Documents).count() == before
+    assert (own.status, own.version_group, own.effective_to) == (
+        "completed",
+        None,
+        None,
+    )
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+def test_new_version_is_checked_as_indexing_will_read_it(world):
+    """Zero-width characters hide the table until the text is cleaned."""
+    db, own = world["db"], world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields, before = _snapshot_fields(own), db.query(Documents).count()
+    hidden = "\n".join(f"\u200b{line}" for line in _repeating_table().split("\n"))
+    chunk_text_with_passages(hidden)  # as it is in the file, it is within the limit
+    (world["import_dir"] / "大表.md").write_text(hidden, encoding="utf-8")
+
+    operation = _approve(
+        world, _write(world, "doc_update", document_id=own.id, file_name="大表.md")
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == ("failed", "import_file_invalid")
+    assert db.query(Documents).count() == before
+    assert _snapshot_fields(own) == before_fields
+    assert world["indexed"] == []
+    assert list(world["upload_dir"].iterdir()) == []
+
+
+def test_new_web_page_version_over_the_limit_keeps_the_old_version(html_world):
+    db, own = html_world["db"], html_world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields, before = _snapshot_fields(own), db.query(Documents).count()
+    page = f"<table><tr><th>{'长' * 40_000}<th>b" + "<tr><td>甲<td>1" * 60 + "</table>"
+    (html_world["import_dir"] / "大表.html").write_text(page, encoding="utf-8")
+
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="大表.html"),
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == ("failed", "import_file_invalid")
+    assert _snapshot_fields(own) == before_fields
+    _assert_nothing_was_kept(html_world, before)
+
+
+def test_reindex_leaves_a_stored_document_over_the_limit_as_it_was(world):
+    own = world["own"]
+    own.content = _repeating_table()
+    world["db"].flush()
+    operation = _approve(world, _write(world, "doc_reindex", document_id=own.id))
+    world["db"].commit()
+
+    assert (operation.status, operation.error_code) == ("failed", "document_too_large")
+    assert (own.status, own.content) == ("completed", _repeating_table())
+    assert world["indexed"] == []
 
 
 def _finished(world, user) -> AnalysisTask:

@@ -1,7 +1,7 @@
 import re
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import count as counter
@@ -9,6 +9,7 @@ from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.core.exceptions import DocumentTooLargeError
 from app.utils.html_blocks import HTML_EXTENSIONS, extract_html_text
 from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
 
@@ -254,10 +255,26 @@ MAX_PASSAGE_COLUMN_CHARS = 24
 MAX_PASSAGE_ROW_KEY_CHARS = 40
 # The word limit of paragraph_groups: a longer paragraph is a group of its own.
 MAX_PARAGRAPH_WORDS = 512
+# Passages repeat titles and table headers; see passage_char_limit.
+MIN_PASSAGE_CHAR_LIMIT = 10_000_000
+MAX_PASSAGE_CHAR_LIMIT = 50_000_000
+MAX_PASSAGE_CHAR_RATIO = 8
+# Each passage also costs a row and an embedding, however short it is.  A 20 MB file
+# gives about 65,000 of them as prose and 340,000 as a list of one-line sections.
+MAX_PASSAGES = 400_000
 _CELL_BORDER = re.compile(r"(?<!\\)\|")
-_IDENTIFIER = re.compile(r"[A-Z]{2,}-\d[\dA-Z-]*")
+# The lookbehind changes no match; it keeps a long run of capitals from being rescanned.
+_IDENTIFIER = re.compile(r"(?<![A-Z])[A-Z]{2,}-\d[\dA-Z-]*")
 _SENTENCE_END = re.compile(r"(?<=[。！？；;])")
 _PADDED_MONTH = re.compile(r"(\d{4}年)0(\d月)")
+
+
+def passage_char_limit(content_length: int) -> int:
+    """The most characters all passages of a text this long may hold together."""
+    return min(
+        max(MIN_PASSAGE_CHAR_LIMIT, MAX_PASSAGE_CHAR_RATIO * content_length),
+        MAX_PASSAGE_CHAR_LIMIT,
+    )
 
 
 def _title_sections(paragraphs: list[str]) -> list[list[tuple[int, str]]]:
@@ -296,19 +313,18 @@ def _section_context(
     )
 
 
-def _split_line(line: str, max_chars: int) -> list[str]:
+def _split_line(line: str, max_chars: int) -> Iterator[str]:
     """Keep a line whole when it fits; otherwise cut at sentence ends, then by length."""
     if len(line) <= max_chars:
-        return [line]
-    pieces: list[str] = []
+        yield line
+        return
     for sentence in _SENTENCE_END.split(line):
-        last = max(len(sentence) - 1, 0) // max_chars * max_chars
-        pieces.extend(
-            sentence[start : start + max_chars] for start in range(0, last, max_chars)
-        )
-        if sentence[last:].strip():
-            pieces.append(sentence[last:])
-    return pieces
+        start = 0
+        while len(sentence) - start > max_chars:
+            yield sentence[start : start + max_chars]
+            start += max_chars
+        if sentence[start:].strip():
+            yield sentence[start:]
 
 
 def _table_cells(line: str) -> list[str]:
@@ -358,7 +374,7 @@ def _shorten_column_names(raw_names: Sequence[str], max_chars: int) -> list[str]
     ]
 
 
-def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
+def _labelled_rows(lines: list[str], max_chars: int) -> Iterator[str]:
     """Each table row as "column：value" pairs that make sense without the header.
 
     A row that needs several units repeats its first pair in each, so a value is
@@ -369,10 +385,11 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
     # title rather than column names, so it is also kept as text.
     has_separator = not lines[1].strip("|:- \t")
     rows = lines[2:] if has_separator else lines[1:]
-    units = [] if has_separator else _split_line(lines[0], max_chars)
+    if not has_separator:
+        yield from _split_line(lines[0], max_chars)
     for row in rows:
         if not row.startswith("|"):
-            units.extend(_split_line(row, max_chars))
+            yield from _split_line(row, max_chars)
             continue
         key = unit = ""
         for index, cell in enumerate(_table_cells(row)):
@@ -389,11 +406,10 @@ def _labelled_rows(lines: list[str], max_chars: int) -> list[str]:
                 elif len(unit) + 1 + len(pair) <= max_chars:
                     unit = f"{unit}；{pair}"
                 else:
-                    units.append(unit)
+                    yield unit
                     unit = f"{key}；{pair}"
         if unit:
-            units.append(unit)
-    return units
+            yield unit
 
 
 def _is_table_separator(line: str) -> bool:
@@ -414,8 +430,12 @@ def _named_width(cells: list[str]) -> int:
     return max((i for i, cell in enumerate(cells, start=1) if cell), default=0)
 
 
-def _is_next_header(lines: list[str], start: int, index: int) -> bool:
-    """Whether a row of the table at ``start`` is the header of another table.
+def _is_next_header(
+    lines: list[str], index: int, header: frozenset[str], width: int, has_amount: bool
+) -> bool:
+    """Whether a row is the header of another table than the one it follows.
+
+    ``header``, ``width`` and ``has_amount`` describe that table's own header.
 
     A separator may also just divide rows, e.g. above a total: the row before it
     then holds amounts, or numbers written like those right above it (CUST-0044
@@ -440,11 +460,10 @@ def _is_next_header(lines: list[str], start: int, index: int) -> bool:
     # Between two separators: a new table only if it plainly has other columns.
     # shortcut: a same-width table sharing no column name reads as rows, e.g. a row
     # of units; revisit if real documents put such tables after a separator.
-    header = _table_cells(lines[start])
     separator_width = len(_table_cells(lines[index + 1]))
     return (
-        _named_width(cells) == separator_width != _named_width(header)
-        or _holds_amount(header)
+        _named_width(cells) == separator_width != width
+        or has_amount
         or any(cell and cell in header for cell in cells)
     )
 
@@ -464,10 +483,14 @@ def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
                 parts.append(prose)
                 prose = []
             end = index + 2
+            header = _table_cells(lines[index])
+            # Read once: a long header above many separators is slow to read again.
+            names = frozenset(header)
+            width, has_amount = _named_width(header), _holds_amount(header)
             while (
                 end < len(lines)
                 and lines[end].startswith("|")
-                and not _is_next_header(lines, index, end)
+                and not _is_next_header(lines, end, names, width, has_amount)
             ):
                 end += 1
             parts.append(lines[index:end])
@@ -482,20 +505,23 @@ def _split_overlong_parts(lines: list[str]) -> list[list[str]]:
 
 def _body_units(
     lines: list[str], max_chars: int, *, overlong: bool = False
-) -> tuple[list[str], str]:
-    """The units to pack, and the header a table's pieces must each repeat."""
+) -> tuple[Iterable[str], str]:
+    """The units to pack, and the header a table's pieces must each repeat.
+
+    The units are made as they are packed, so a refused text never holds them all.
+    """
     if overlong and len(lines) == 2:
         # A header with no rows under it, or two title rows: keep them as text.
-        return [piece for line in lines for piece in _split_line(line, max_chars)], ""
+        return (piece for line in lines for piece in _split_line(line, max_chars)), ""
     is_table = len(lines) >= 2 and all(line.startswith("|") for line in lines[:2])
     header = "\n".join(lines[:2]) if is_table else ""
     rows = lines[2:] if is_table else lines
     limit = max_chars - len(header) - 1 if header else max_chars
     if header and overlong and any(len(row) > limit for row in rows):
         return _labelled_rows(lines, max_chars), ""
-    return [
+    return (
         piece for line in rows for piece in _split_line(line, max(limit, 1))
-    ], header
+    ), header
 
 
 def _section_passages(
@@ -503,17 +529,18 @@ def _section_passages(
     max_chars: int,
     default_title: str,
     pages: Sequence[int | None],
-    max_total_chars: float,
-) -> list[ChunkText]:
+    chunks: list[ChunkText],
+    chars_left: int,
+) -> int:
+    """Add the passages of one section; returns how many characters are left."""
     title, identifiers = _section_context(section, default_title)
-    chunks: list[ChunkText] = []
     heading = ""
     table_header = ""
     buffer: list[str] = []
     start = end = 0
 
     def flush() -> None:
-        nonlocal max_total_chars
+        nonlocal chars_left
         if not buffer:
             return
         # Under the title with no section yet, the heading is the title itself.
@@ -523,9 +550,9 @@ def _section_passages(
         label = _PADDED_MONTH.sub(r"\1\2（\g<0>）", label)
         body = "\n".join(([table_header] if table_header else []) + buffer)
         text = f"{label}\n{body}" if label else body
-        max_total_chars -= len(text)
-        if max_total_chars < 0:
-            raise ValueError("Document repeats too much text when cut into passages")
+        chars_left -= len(text)
+        if chars_left < 0 or len(chunks) >= MAX_PASSAGES:
+            raise DocumentTooLargeError("Document is too large once cut into passages")
         chunks.append(ChunkText(text, start, end, pages[start - 1]))
         buffer.clear()
 
@@ -560,7 +587,7 @@ def _section_passages(
                 buffer.append(unit)
                 end = number
     flush()
-    return chunks
+    return chars_left
 
 
 def chunk_text_with_passages(
@@ -569,7 +596,6 @@ def chunk_text_with_passages(
     max_chars: int = MAX_PASSAGE_BODY_CHARS,
     document_name: str = "",
     pages: Sequence[int | None] | None = None,
-    max_total_chars: float = inf,
 ) -> list[ChunkText]:
     """Split text into short passages that each say which document they came from.
 
@@ -577,8 +603,9 @@ def chunk_text_with_passages(
     enough for the embedding model to read all of it.  Cutting a document apart
     loses what its opening said, so every passage repeats the title, the section
     heading and the document's identifiers.  A document with no title of its own
-    uses ``document_name``.  ``pages`` is the page number of each paragraph.  Text
-    whose passages would hold more than ``max_total_chars`` together is refused.
+    uses ``document_name``.  ``pages`` is the page number of each paragraph.  Raises
+    DocumentTooLargeError past MAX_PASSAGES passages, or past passage_char_limit
+    characters in all of them.
     """
     if max_chars <= 0:
         raise ValueError("passage bound is invalid")
@@ -592,12 +619,11 @@ def chunk_text_with_passages(
         document_name = ""
     resolved_pages = pages if pages is not None else [None] * len(paragraphs)
     chunks: list[ChunkText] = []
+    chars_left = passage_char_limit(len(content))
     for section in _title_sections(paragraphs):
-        passages = _section_passages(
-            section, max_chars, document_name, resolved_pages, max_total_chars
+        chars_left = _section_passages(
+            section, max_chars, document_name, resolved_pages, chunks, chars_left
         )
-        max_total_chars -= sum(len(passage.content) for passage in passages)
-        chunks.extend(passages)
     return chunks
 
 
