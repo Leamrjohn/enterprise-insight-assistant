@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -180,4 +181,6 @@ def _main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # The parent keeps all this process prints, and only the last line has a use.
+    logging.disable()
     raise SystemExit(_main(sys.argv))
