@@ -49,6 +49,7 @@ from app.utils.document_chunk import (
     split_paragraph_groups,
     split_paragraphs,
 )
+from app.utils.docx_blocks import DOCX_EXTENSION
 from app.utils.html_blocks import HTML_EXTENSIONS
 from app.utils.pdf_blocks import parse_pdf
 from app.utils.pdf_text import PdfTextError, extract_pdf_pages, is_pdf_file_header
@@ -204,8 +205,9 @@ def _parsed_blocks(groups: Sequence[ChunkText], file_type: str | None) -> list[B
         for group, text in zip(groups, texts)
         for _ in split_paragraphs(text)
     ]
-    # The stored text of a web page is Markdown too.
-    is_markdown = (file_type or "").lower() in (".md", ".markdown", *HTML_EXTENSIONS)
+    # The stored text of a web page or a Word file is Markdown too.
+    markdown_types = (".md", ".markdown", *HTML_EXTENSIONS, DOCX_EXTENSION)
+    is_markdown = (file_type or "").lower() in markdown_types
     parse = parse_markdown if is_markdown else parse_plain_text
     return [
         replace(block, page=pages[block.paragraph - 1])
@@ -297,8 +299,12 @@ def check_passages(
 
 
 def read_document_groups(document: Documents, settings: Settings) -> list[ChunkText]:
-    """What indexing reads of a document: its file, or else its stored text."""
-    if document.file_path is not None:
+    """What indexing reads of a document: its file, or else its stored text.
+
+    Only the worker can read a Word file; the API has the text it stored.
+    """
+    is_docx = (document.file_type or "").lower() == DOCX_EXTENSION
+    if document.file_path is not None and not is_docx:
         return file_paragraph_groups(settings.storage_dir / document.file_path)
     if document.content:
         return paragraph_groups(document.content)

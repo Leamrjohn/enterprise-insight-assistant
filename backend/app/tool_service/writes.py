@@ -89,7 +89,13 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import file_paragraph_groups
+from app.utils.document_chunk import ChunkText, file_paragraph_groups
+from app.utils.docx_blocks import (
+    DOCX_EXTENSION,
+    DOCX_LIMIT_REASONS,
+    DocxTextError,
+    check_docx_archive,
+)
 from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextError
 from app.utils.pdf_text import PdfTextError, is_pdf_file_header
 
@@ -495,11 +501,16 @@ def _clear_pending_indexing(session: Session) -> None:
         session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
-_INVALID_REASONS = HTML_LIMIT_REASONS | {
-    "pdf_page_budget_exceeded",
-    "pdf_text_budget_exceeded",
-    "pdf_timeout",
-}
+_INVALID_REASONS = (
+    DOCX_LIMIT_REASONS
+    | HTML_LIMIT_REASONS
+    | {
+        "docx_macros",
+        "pdf_page_budget_exceeded",
+        "pdf_text_budget_exceeded",
+        "pdf_timeout",
+    }
+)
 
 
 def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
@@ -525,8 +536,9 @@ def _imported_document(
     if path.parent != folder or not path.is_file():
         raise service.WriteRejected("import_file_missing")
     is_html = path.suffix.lower() in HTML_EXTENSIONS
-    # The same switch as passage_v2: without it a web page is an unsupported type.
-    if is_html and not settings.rag_index_passage_v2:
+    is_docx = path.suffix.lower() == DOCX_EXTENSION
+    # The same switch as passage_v2: without it both are unsupported types.
+    if (is_html or is_docx) and not settings.rag_index_passage_v2:
         raise service.WriteRejected("import_file_invalid")
     try:
         with path.open("rb") as stream:
@@ -542,8 +554,10 @@ def _imported_document(
     ) as error:
         raise service.WriteRejected("import_file_invalid") from error
     copied_path = stored.absolute_path
+    # Stays None for a Word file: only the worker can read its text.
+    groups: list[ChunkText] | None = None
     try:
-        if is_html or stored.extension == ".pdf":
+        if is_html or is_docx or stored.extension == ".pdf":
             scan = _scan_imported_file(copied_path, settings)
             if scan.disposition != "clean":
                 code = (
@@ -553,10 +567,13 @@ def _imported_document(
                 )
                 raise service.WriteRejected(code)
             try:
-                if not is_html and not is_pdf_file_header(copied_path):
+                if is_docx:
+                    check_docx_archive(copied_path)
+                elif not is_html and not is_pdf_file_header(copied_path):
                     raise PdfTextError("pdf_magic_invalid")
-                groups = file_paragraph_groups(copied_path)
-            except (HtmlTextError, PdfTextError) as error:
+                else:
+                    groups = file_paragraph_groups(copied_path)
+            except (DocxTextError, HtmlTextError, PdfTextError) as error:
                 code = (
                     "import_file_invalid"
                     if error.reason in _INVALID_REASONS
@@ -570,14 +587,15 @@ def _imported_document(
                 raise service.WriteRejected("import_file_not_text") from error
         # Indexing would refuse it too, but only after it replaced the old version.
         try:
-            check_passages(
-                groups,
-                document_name=title_from_name(
-                    name or stored.original_name, stored.extension
-                ),
-                file_type=stored.extension,
-                with_blocks=settings.rag_index_passage_v2,
-            )
+            if groups is not None:
+                check_passages(
+                    groups,
+                    document_name=title_from_name(
+                        name or stored.original_name, stored.extension
+                    ),
+                    file_type=stored.extension,
+                    with_blocks=settings.rag_index_passage_v2,
+                )
         except EmptyDocumentError as error:
             raise service.WriteRejected("import_file_not_text") from error
         except DocumentTooLargeError as error:

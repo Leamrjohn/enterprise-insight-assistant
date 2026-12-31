@@ -15,16 +15,20 @@ class ChildOutputError(Exception):
 
 
 def run_isolated(
-    script: Path, file_path: Path, *, timeout_seconds: float, max_output_bytes: int
+    script: Path,
+    file_path: Path,
+    *arguments: str,
+    timeout_seconds: float,
+    max_output_bytes: int,
 ) -> tuple[int, bytes]:
-    """The exit code and standard output of ``python -I script file_path``.
+    """The exit code and standard output of ``python -I script file_path [arguments]``.
 
     No more than ``max_output_bytes`` are ever held here, and standard error is
     not read, so a script reports its reason for failing on standard output.
     """
     timed_out = threading.Event()
     with subprocess.Popen(
-        [sys.executable, "-I", str(script.resolve()), str(file_path)],
+        [sys.executable, "-I", str(script.resolve()), str(file_path), *arguments],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

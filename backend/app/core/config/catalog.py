@@ -83,7 +83,7 @@ COMMENTS = {
     "RAG_INDEX_PASSAGE_V2": [
         "入库时是否另外写新分块（passage_v2 子块和 section_v1 父块）；默认关，旧分块照常写",
         "打开后，新入库的 PDF 改用 pdfplumber 解析（认标题和有框表格），存下的正文是 Markdown；读不了时退回原来的按页文字",
-        "打开后才能从导入目录导入网页（.html、.htm），关着时按不支持的类型拒绝；ALLOWED_DOCUMENT_EXTENSIONS 里也要有这两个扩展名",
+        "打开后才能从导入目录导入网页（.html、.htm）和 Word（.docx），关着时按不支持的类型拒绝；ALLOWED_DOCUMENT_EXTENSIONS 里也要有这些扩展名",
         "分块长度定下来之前不要打开；切到 passage_v2 检索策略前必须先打开并补齐存量",
         "回退：先把 RAG_RETRIEVAL_POLICY 改回旧策略，再改成 false，重启 API 和 Worker；已写的新分块留着，不影响旧策略",
     ],

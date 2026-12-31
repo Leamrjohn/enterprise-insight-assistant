@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.core.exceptions import DocumentTooLargeError
+from app.utils.docx_blocks import DOCX_EXTENSION, extract_docx_text
 from app.utils.html_blocks import HTML_EXTENSIONS, extract_html_text
 from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
 
@@ -1399,6 +1400,8 @@ def file_paragraph_groups(
         )
     if file_path.suffix.lower() in HTML_EXTENSIONS:
         return paragraph_groups(extract_html_text(file_path), max_tokens=max_tokens)
+    if file_path.suffix.lower() == DOCX_EXTENSION:
+        return paragraph_groups(extract_docx_text(file_path), max_tokens=max_tokens)
     return paragraph_groups(read_utf8_text_file(file_path), max_tokens=max_tokens)
 
 

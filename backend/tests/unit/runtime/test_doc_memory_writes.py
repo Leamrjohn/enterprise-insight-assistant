@@ -1,5 +1,6 @@
 """T11d: document and memory writes through the T13 framework."""
 
+import zipfile
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -25,6 +26,7 @@ from app.tool_service import writes
 from app.utils import document_chunk
 from app.utils.document_chunk import chunk_text_with_passages
 from app.utils.pdf_text import PdfTextError
+from docx import Document
 from pypdf import PdfWriter
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
 from tests.unit.memory.test_memory_lifecycle import _report
@@ -638,6 +640,7 @@ def test_ingest_refuses_unusable_web_pages(html_world, page, expected_error: str
     _assert_nothing_was_kept(html_world, before)
 
 
+@pytest.mark.parametrize("name", ["制度.html", "制度.docx"])
 @pytest.mark.parametrize(
     ("disposition", "expected_error"),
     [
@@ -645,8 +648,8 @@ def test_ingest_refuses_unusable_web_pages(html_world, page, expected_error: str
         ("failed", "import_scanner_unavailable"),
     ],
 )
-def test_a_web_page_the_scanner_does_not_clear_is_never_parsed(
-    html_world, monkeypatch, disposition: str, expected_error: str
+def test_a_file_the_scanner_does_not_clear_is_never_parsed(
+    html_world, monkeypatch, disposition: str, expected_error: str, name: str
 ):
     parsed: list[Path] = []
     monkeypatch.setattr(
@@ -655,10 +658,81 @@ def test_a_web_page_the_scanner_does_not_clear_is_never_parsed(
         lambda _path, _settings: ScanResult(disposition),  # type: ignore[arg-type]
     )
     monkeypatch.setattr(writes, "file_paragraph_groups", parsed.append)
+    monkeypatch.setattr(writes, "check_docx_archive", parsed.append)
     before = html_world["db"].query(Documents).count()
-    operation = _import_page(html_world, HTML_PAGE)
+    operation = _import_page(html_world, HTML_PAGE, name)
     assert (operation.status, operation.error_code) == ("failed", expected_error)
     assert parsed == []
+    _assert_nothing_was_kept(html_world, before)
+
+
+def _docx_bytes(**extra: bytes) -> bytes:
+    file = BytesIO()
+    document = Document()
+    document.add_heading("差旅制度", 1)
+    document.add_paragraph("住宿标准每晚 500 元。")
+    document.save(file)
+    with zipfile.ZipFile(file, "a", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in extra.items():
+            archive.writestr(f"word/{name}.bin", content)
+    return file.getvalue()
+
+
+@pytest.mark.parametrize("name", ["制度.docx", "制度.DOCX"])
+def test_a_word_file_is_an_unsupported_type_until_the_switch_is_on(world, name: str):
+    before = world["db"].query(Documents).count()
+    operation = _import_page(world, _docx_bytes(), name)
+    assert (operation.status, operation.error_code) == ("failed", "import_file_invalid")
+    _assert_nothing_was_kept(world, before)
+
+
+@pytest.mark.parametrize("name", ["制度.docx", "制度.DOCX"])
+def test_ingest_scans_a_word_file_and_leaves_reading_it_to_the_worker(
+    html_world, monkeypatch, name: str
+):
+    scanned: list[str] = []
+    monkeypatch.setattr(
+        writes,
+        "_scan_imported_file",
+        lambda path, _settings: scanned.append(path.suffix) or ScanResult("clean"),
+    )
+
+    def unavailable(_path):
+        raise AssertionError("the API has no python-docx")
+
+    monkeypatch.setattr(document_chunk, "extract_docx_text", unavailable)
+    operation = _import_page(html_world, _docx_bytes(), name)
+    assert operation.status == "applied"
+    document = html_world["db"].get(Documents, operation.result["document_id"])
+    assert (document.file_type, document.status) == (".docx", "pending")
+    assert scanned == [".docx"]
+    assert html_world["indexed"] == [document.id]
+
+    # Read by the worker since; the API checks its stored text.
+    document.status, document.content = "completed", "# 差旅制度\n\n正文"
+    html_world["db"].flush()
+    again = _approve(
+        html_world, _write(html_world, "doc_reindex", document_id=document.id)
+    )
+    html_world["db"].commit()
+    assert again.status == "applied"
+    assert html_world["indexed"] == [document.id, document.id]
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_error"),
+    [
+        (_docx_bytes(bomb=b"\0" * (60 * 1024 * 1024)), "import_file_invalid"),
+        (_docx_bytes(vbaProject=b"macro"), "import_file_invalid"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 with a password", "import_file_not_text"),
+        (b"PK\x05\x06" + b"\0" * 18, "import_file_not_text"),
+    ],
+    ids=["bomb", "macros", "password", "no_document_xml"],
+)
+def test_ingest_refuses_unusable_word_files(html_world, content, expected_error: str):
+    before = html_world["db"].query(Documents).count()
+    operation = _import_page(html_world, content, "制度.docx")
+    assert (operation.status, operation.error_code) == ("failed", expected_error)
     _assert_nothing_was_kept(html_world, before)
 
 
