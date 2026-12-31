@@ -1,17 +1,36 @@
 import re
 from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from itertools import count as counter
+from itertools import takewhile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.utils.pdf_text import extract_pdf_pages, is_pdf_file_header
+
+if TYPE_CHECKING:
+    from app.utils.document_blocks import Block
 
 PARAGRAPH_CHUNK_STRATEGY = "paragraph_v1"
 SLIDING_WINDOW_CHUNK_STRATEGY = "sliding_window_v1"
 PASSAGE_CHUNK_STRATEGY = "passage_v1"
+# The children and the parents of chunk_blocks; nothing stores or searches them yet.
+PASSAGE_V2_CHUNK_STRATEGY = "passage_v2"
+SECTION_CHUNK_STRATEGY = "section_v1"
 SUPPORTED_CHUNK_STRATEGIES = frozenset(
     {PARAGRAPH_CHUNK_STRATEGY, SLIDING_WINDOW_CHUNK_STRATEGY, PASSAGE_CHUNK_STRATEGY}
 )
+
+
+@dataclass(frozen=True)
+class TableRows:
+    """Which data rows of which table a chunk holds; all are one-based."""
+
+    table: int
+    row_start: int
+    row_end: int
+    caption: str = ""
 
 
 @dataclass(frozen=True)
@@ -22,6 +41,14 @@ class ChunkText:
     paragraph_start: int
     paragraph_end: int
     page_number: int | None = None
+    # Only chunk_blocks fills these.
+    page_end: int | None = None
+    heading_path: tuple[str, ...] = ()
+    block_types: tuple[str, ...] = ()
+    tables: tuple[TableRows, ...] = ()
+    ocr: bool = False
+    # The position of its parent in the parents returned with it.
+    parent_index: int | None = None
 
 
 def split_paragraphs(content: str) -> list[str]:
@@ -289,6 +316,16 @@ def _table_cells(line: str) -> list[str]:
     return [cell.strip() for cell in cells]
 
 
+def _table_row(cells: Sequence[str]) -> str:
+    return f"| {' | '.join(cells)} |"
+
+
+def _table_lines(rows: Sequence[Sequence[str]]) -> list[str]:
+    """Markdown lines of a table whose first row holds the column names."""
+    lines = [_table_row(row) for row in rows]
+    return [*lines[:1], "|" + "---|" * len(rows[0]), *lines[1:]] if lines else []
+
+
 def _shorten_column_name(name: str, max_chars: int, suffix: str = "") -> str:
     limit = max_chars - len(suffix)
     if limit <= 1:
@@ -300,15 +337,15 @@ def _shorten_column_name(name: str, max_chars: int, suffix: str = "") -> str:
     return f"{name[:head]}…{name[-tail:]}{suffix}"
 
 
-def _column_names(header_line: str) -> list[str]:
+def _column_names(
+    header_line: str, max_chars: int = MAX_PASSAGE_COLUMN_CHARS
+) -> list[str]:
     """Shorten long column names while keeping both ends; number any that collide."""
     raw_names = _table_cells(header_line)
-    short_names = [
-        _shorten_column_name(name, MAX_PASSAGE_COLUMN_CHARS) for name in raw_names
-    ]
+    short_names = [_shorten_column_name(name, max_chars) for name in raw_names]
     counts = Counter(name for name in short_names if name)
     return [
-        _shorten_column_name(raw, MAX_PASSAGE_COLUMN_CHARS, f"（第{index}列）")
+        _shorten_column_name(raw, max_chars, f"（第{index}列）")
         if short and counts[short] > 1
         else short
         for index, (raw, short) in enumerate(zip(raw_names, short_names), start=1)
@@ -551,6 +588,600 @@ def chunk_text_with_passages(
             section, max_chars, document_name, resolved_pages
         )
     ]
+
+
+MIN_BLOCK_CHUNK_TOKENS = 48
+# A line above a table (its name or unit), or above a list ("要求如下："), that
+# every piece of that table or list repeats.
+MAX_CONTEXT_CHARS = 40
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？；;\n])")
+_LINE_BOUNDARY = re.compile(r"(?<=\n)")
+LIST_ITEM = re.compile(
+    r"\s*(?:[-*+•]\s|\d{1,3}(?:\.\s|[、)）])|[（(]\d{1,3}[)）]|[①-⑳])"
+)
+
+
+def _double_months(text: str) -> str:
+    return _PADDED_MONTH.sub(r"\1\2（\g<0>）", text)
+
+
+def _join(*parts: str) -> str:
+    return "\n".join(part for part in parts if part)
+
+
+def _fitting_length(text: str, start: int, fits: Callable[[str], bool]) -> int:
+    """How much of the text from ``start`` fits; never measures far past that."""
+    length = len(text) - start
+    low, high = 0, 1
+    while high < length and fits(text[start : start + high]):
+        low, high = high, high * 2
+    high = min(high, length)
+    if fits(text[start : start + high]):
+        return high
+    while high - low > 1:
+        middle = (low + high) // 2
+        if fits(text[start : start + middle]):
+            low = middle
+        else:
+            high = middle
+    return low
+
+
+def _clip(text: str, fits: Callable[[str], bool]) -> str:
+    if fits(text):
+        return text
+    size = _fitting_length(text, 0, lambda head: fits(f"{head}…"))
+    return f"{text[:size]}…" if size else ""
+
+
+def _cut(
+    text: str,
+    fits: Callable[[str], bool],
+    boundary: re.Pattern[str] = _SENTENCE_BOUNDARY,
+    overlap: int = 0,
+) -> list[str]:
+    """Whole when it fits, else cut at sentence ends, and by length as a last resort.
+
+    A piece cut at a sentence end repeats the ``overlap`` sentences before it.
+    """
+    if fits(text):
+        return [text]
+    pieces: list[str] = []
+    current: list[str] = []
+    for sentence in boundary.split(text):
+        if fits("".join([*current, sentence])):
+            current.append(sentence)
+            continue
+        if current:
+            pieces.append("".join(current))
+            repeated = current[-overlap:] if overlap else []
+            if fits("".join([*repeated, sentence])):
+                current = [*repeated, sentence]
+                continue
+        start = 0
+        while (size := _fitting_length(sentence, start, fits)) < len(sentence) - start:
+            size = max(size, 1)
+            pieces.append(sentence[start : start + size])
+            start += size
+        current = [sentence[start:]]
+    pieces.append("".join(current))
+    return [piece.strip("\n") for piece in pieces if piece.strip()]
+
+
+def _block_label(
+    title: str,
+    identifiers: str,
+    headings: Sequence[str],
+    limit: int,
+    count: Callable[[str], int],
+) -> str:
+    """The line that opens a chunk: title｜identifiers｜outer > inner heading.
+
+    Outer headings give way first, then the identifiers; the title and the
+    nearest heading stay, shortened if they must be.
+    """
+
+    def render(title: str, identifiers: str, headings: Sequence[str]) -> str:
+        parts = (title, identifiers, " > ".join(headings))
+        # People ask about 2025年7月 or 2025年07月, so the label says both.
+        return _double_months("｜".join(part for part in parts if part))
+
+    def fits(label: str) -> bool:
+        return count(label) <= limit
+
+    nearest = list(headings[-1:])
+    for candidate in (
+        *(render(title, identifiers, headings[i:]) for i in range(len(headings))),
+        render(title, identifiers, nearest),
+        render(title, "", nearest),
+    ):
+        if fits(candidate):
+            return candidate
+    nearest = [
+        _clip(heading, lambda text: count(_double_months(text)) <= limit // 2)
+        for heading in nearest
+    ]
+    return render(
+        _clip(title, lambda text: fits(render(text, "", nearest))), "", nearest
+    )
+
+
+@dataclass
+class _Section:
+    title: str
+    identifiers: str
+    headings: tuple[str, ...]
+    heading: "Block | None"
+    blocks: "list[Block]"
+    label: str = ""
+
+
+def _is_shown(heading: str, sections: Sequence[_Section], index: int) -> bool:
+    """Whether a label of this section, or of one under it, has the whole heading."""
+    path = sections[index].headings
+    return any(
+        section.blocks and _double_months(heading) in section.label
+        for section in takewhile(
+            lambda section: section.headings[: len(path)] == path,
+            (sections[i] for i in range(index, len(sections))),
+        )
+    )
+
+
+def _block_sections(
+    blocks: "Sequence[Block]",
+    document_name: str,
+    make_label: Callable[[_Section], str],
+) -> list[_Section]:
+    """One section for each heading, in order, without those that say nothing.
+
+    A heading that no label shows in full becomes text of its section, so a
+    heading with nothing under it, or a very long one, can still be found.
+    """
+    documents: list[list[Block]] = [[]]
+    has_body = False
+    for block in blocks:
+        # As in _title_sections: a second title right after the first is a cover.
+        if block.kind == "heading" and block.level == 1 and has_body:
+            documents.append([])
+            has_body = False
+        documents[-1].append(block)
+        has_body = has_body or block.kind not in ("heading", "quote")
+    if any(block.kind == "heading" and block.level == 1 for block in blocks):
+        document_name = ""
+
+    result: list[_Section] = []
+    for document in documents:
+        title_block = next(
+            (b for b in document if b.kind == "heading" and b.level == 1), None
+        )
+        title = title_block.text if title_block else document_name
+        found = dict.fromkeys(
+            identifier
+            for block in document
+            for identifier in _IDENTIFIER.findall(block.text)
+        )
+        # More than a few identifiers are a list of others, not this document's own.
+        identifiers = " ".join(found) if len(found) <= MAX_PASSAGE_IDENTIFIERS else ""
+        sections = [_Section(title, identifiers, (), None, [])]
+        open_headings: list[Block] = []
+        for block in document:
+            if block.kind != "heading":
+                sections[-1].blocks.append(block)
+                continue
+            while open_headings and open_headings[-1].level >= block.level:
+                open_headings.pop()
+            if block is not title_block:
+                open_headings.append(block)
+            headings = tuple(heading.text for heading in open_headings)
+            sections.append(_Section(title, identifiers, headings, block, []))
+
+        for section in sections:
+            section.label = make_label(section)
+        for index in range(len(sections) - 1, -1, -1):
+            section = sections[index]
+            if section.heading and not _is_shown(section.heading.text, sections, index):
+                section.blocks.insert(
+                    0, replace(section.heading, kind="paragraph", level=0)
+                )
+        result.extend(section for section in sections if section.blocks)
+    return result
+
+
+@dataclass(frozen=True)
+class _Part:
+    """A block, or the piece of an overlong one that fits in a parent."""
+
+    block: "Block"
+    paragraph_end: int
+    # The line above the block that its pieces repeat, and the block it is from.
+    context: str
+    context_block: "Block | None"
+    text: str = ""
+    # For a table: its number in the document and the range of its data rows.
+    table: int = 0
+    first_row: int = 0
+    last_row: int = 0
+
+    def page(self, row: int) -> int | None:
+        pages = self.block.row_pages
+        return pages[row] if row < len(pages) else self.block.page
+
+    def rows(self, first: int, last: int) -> tuple[TableRows, ...]:
+        # A table with nothing under its column names has no rows to point at.
+        if not self.table or not last:
+            return ()
+        return (TableRows(self.table, first, last, self.context),)
+
+
+def _repeated_line(above: "Block", kind: str) -> str:
+    """What the block above says about a table or list below it, if it is short."""
+    if above.kind != "paragraph":
+        return ""
+    if kind == "table":
+        text = above.text.strip()
+        if len(text) > MAX_CONTEXT_CHARS:
+            text = text.split("\n")[-1].strip()
+    else:
+        text = _SENTENCE_BOUNDARY.split(above.text.rstrip())[-1].strip()
+        if not text.strip("*_ ").endswith(("：", ":")):
+            return ""
+    return text if len(text) <= MAX_CONTEXT_CHARS else ""
+
+
+def _list_items(text: str) -> list[str]:
+    items: list[str] = []
+    for line in text.split("\n"):
+        if items and not LIST_ITEM.match(line):
+            items[-1] += f"\n{line}"
+        else:
+            items.append(line)
+    return items
+
+
+def _parent_groups(
+    blocks: "Sequence[Block]", max_chars: int, table_numbers: Iterator[int]
+) -> list[list[_Part]]:
+    """Pack the blocks of one section into parents, cutting only overlong blocks.
+
+    One table row with its column names is never cut, even when it is too long.
+    """
+    groups: list[list[_Part]] = []
+    size = 0
+
+    def add(part: _Part) -> None:
+        nonlocal size
+        length = len(part.text) + 1
+        if not groups or size + length > max_chars:
+            groups.append([])
+            size = len(part.context)
+        groups[-1].append(part)
+        size += length
+
+    context = ""
+    context_block: Block | None = None
+    for index, block in enumerate(blocks):
+        above = blocks[index - 1] if index else None
+        # Items with blank lines between them are blocks of one list.
+        if not (above and above.kind == block.kind == "list"):
+            context_block = above if block.kind in ("table", "list") else None
+            context = _repeated_line(context_block, block.kind) if context_block else ""
+        if not context or len(context) > max_chars // 2:
+            context, context_block = "", None
+        room = max_chars - len(context) - 1
+        if not block.text.strip():
+            continue
+        # Only code runs over blank lines, so only code spans several paragraphs.
+        more = len(split_paragraphs(block.text)) - 1 if block.kind == "code" else 0
+        part = _Part(block, block.paragraph + more, context, context_block)
+        if block.kind == "table":
+            if not any(cell for row in block.rows for cell in row):
+                continue
+            part = replace(part, table=next(table_numbers))
+            lines = _table_lines(block.rows)
+            first = last = min(1, len(block.rows) - 1)
+            length = header_length = len(lines[0]) + len(lines[1]) + 1
+            for row in range(1, len(block.rows)):
+                length += len(lines[row + 1]) + 1
+                if length > room and row > first:
+                    text = _join(*lines[:2], *lines[first + 1 : row + 1])
+                    add(replace(part, text=text, first_row=first, last_row=last))
+                    first = row
+                    length = header_length + len(lines[row + 1]) + 1
+                last = row
+            # Without data rows (first is 0) only the names and the rule are left.
+            text = _join(*lines[:2], *lines[max(first, 1) + 1 :])
+            add(replace(part, text=text, first_row=first, last_row=last))
+            continue
+
+        def fits(text: str, room: int = room) -> bool:
+            return len(text) <= room
+
+        if block.kind != "list":
+            boundary = _LINE_BOUNDARY if block.kind == "code" else _SENTENCE_BOUNDARY
+            for piece in _cut(block.text, fits, boundary):
+                add(replace(part, text=piece))
+            continue
+        packed = ""
+        for item in _list_items(block.text):
+            if fits(_join(packed, item)):
+                packed = _join(packed, item)
+                continue
+            if packed:
+                add(replace(part, text=packed))
+            *full, packed = _cut(item, fits) or [""]
+            for piece in full:
+                add(replace(part, text=piece))
+        if packed:
+            add(replace(part, text=packed))
+    return groups
+
+
+@dataclass
+class _Packer:
+    """Adds pieces to the open chunk while they fit and belong together."""
+
+    limit: int
+    count: Callable[[str], int]
+    heading_path: tuple[str, ...]
+    chunks: list[ChunkText] = field(default_factory=list)
+    key: tuple[str, int, int | None] = ("", 0, None)
+    lines: list[str] = field(default_factory=list)
+    current: ChunkText | None = None
+
+    def fits(self, *parts: str) -> bool:
+        return self.count(_join(*parts)) <= self.limit
+
+    def add(
+        self,
+        head: str,
+        text: str,
+        part: _Part,
+        *,
+        row: int = 0,
+        repeated: str = "",
+        start: int | None = None,
+    ) -> None:
+        """``head`` is what opens the chunk; ``repeated`` follows it only when a
+        new chunk starts here; ``start`` is the first paragraph the text is from.
+        """
+        page = part.page(row)
+        key = (head, part.table, page)
+        if self.current and (key != self.key or not self.fits(head, *self.lines, text)):
+            self.flush()
+        if self.current is None:
+            self.key = key
+            self.lines = [repeated] if repeated else []
+            self.current = ChunkText(
+                "",
+                part.block.paragraph if start is None else start,
+                0,
+                page,
+                page,
+                self.heading_path,
+                tables=part.rows(row, row),
+            )
+        self.lines.append(text)
+        self.current = replace(
+            self.current,
+            paragraph_end=part.paragraph_end,
+            block_types=tuple(
+                dict.fromkeys((*self.current.block_types, part.block.kind))
+            ),
+            tables=tuple(replace(rows, row_end=row) for rows in self.current.tables),
+            ocr=self.current.ocr or part.block.ocr,
+        )
+
+    def flush(self) -> None:
+        if self.current:
+            content = _join(self.key[0], *self.lines)
+            self.chunks.append(replace(self.current, content=content))
+        self.current = None
+        self.lines = []
+
+
+def _table_units(
+    part: _Part, label: str, title_label: str, packer: _Packer
+) -> Iterator[tuple[str, str, int]]:
+    """(opening, text, row) for each row of a table, or for each piece of a row.
+
+    A row too long to go under its column names is rewritten as "column：value"
+    pairs, and every piece of it repeats the first pair.  When even that leaves
+    no room, these give way in turn: the caption, the headings, the length of
+    the first pair, the length of the column names.
+    """
+    limit, count, fits = packer.limit, packer.count, packer.fits
+    rows = part.block.rows
+    names_line, rule = _table_lines(rows[:1])
+    header = _join(names_line, rule)
+    head = _join(label, part.context, header)
+    if not part.last_row:
+        if fits(label, part.context, header):
+            yield _join(label, part.context), header, 0
+            return
+        for piece in _cut(names_line, lambda text: fits(label, text)):
+            yield label, piece, 0
+        return
+
+    names = [f"{name}：" if name else "" for name in rows[0]]
+    short_names: list[str] = []
+
+    def shorten_names() -> list[str]:
+        size = limit // 4
+        while True:
+            short = _column_names(names_line, size)
+            if size <= 4 or all(count(name) <= limit // 4 for name in short):
+                return [f"{name}：" if name else "" for name in short]
+            size = size * 3 // 4
+
+    def name_of(column: int, short: bool = False) -> str:
+        nonlocal short_names
+        if short and not short_names:
+            short_names = shorten_names()
+        all_names = short_names if short else names
+        return all_names[column] if column < len(all_names) else ""
+
+    for row in range(part.first_row, part.last_row + 1):
+        line = _table_row(rows[row])
+        if fits(head, line):
+            yield head, line, row
+            continue
+        opening = unit = ""
+        cells = [cell or "（空）" for cell in rows[row]]
+        for column, value in enumerate(cells):
+            pair = name_of(column) + value
+            if unit and fits(opening, f"{unit}；{pair}"):
+                unit = f"{unit}；{pair}"
+                continue
+            if unit:
+                yield opening, unit, row
+            key = f"{name_of(0)}{cells[0]}；" if column else ""
+            lead = ""
+            for step in range(5):
+                opening = (_join(label, part.context), label, title_label)[min(step, 2)]
+                if step == 3 and key:
+                    name = _shorten_column_name(rows[0][0], limit // 8)
+                    key = _clip(
+                        f"{name}：{cells[0]}" if name else cells[0],
+                        lambda text: count(text) <= limit // 4,
+                    )
+                    key = f"{key}；"
+                lead = key + name_of(column, short=step == 4)
+                # A long value may be cut, but only where a quarter of the
+                # chunk is left for it; a long name or key must shrink first.
+                if (
+                    step == 4
+                    or fits(opening, lead + value)
+                    or count(_join(opening, lead)) <= limit * 3 // 4
+                ):
+                    break
+            *full, last = _cut(
+                value,
+                lambda text, start=(opening, lead): fits(start[0], start[1] + text),
+            )
+            for piece in full:
+                yield opening, lead + piece, row
+            unit = lead + last
+        if unit:
+            yield opening, unit, row
+
+
+def _child_chunks(
+    parts: Sequence[_Part],
+    section: _Section,
+    title_label: str,
+    max_tokens: int,
+    count: Callable[[str], int],
+    overlap: int,
+) -> list[ChunkText]:
+    label = section.label
+    path = tuple(part for part in (section.title, *section.headings) if part)
+    packer = _Packer(max_tokens, count, path)
+    for part in parts:
+        above = part.context_block
+        if part.table:
+            start = None
+            for opening, text, row in _table_units(part, label, title_label, packer):
+                # A caption alone in the open chunk moves into the table's.
+                if (
+                    above
+                    and packer.lines == [part.context]
+                    and packer.key == (label, 0, part.page(row))
+                    and opening.startswith(_join(label, part.context))
+                ):
+                    packer.current = None
+                    packer.lines = []
+                    start = above.paragraph
+                packer.add(opening, text, part, row=row, start=start)
+                start = None
+            continue
+        repeated = part.context
+        if count(_join(label, repeated)) > max_tokens * 3 // 4:
+            repeated = ""
+        is_code = part.block.kind == "code"
+        for unit in (
+            _list_items(part.text) if part.block.kind == "list" else [part.text]
+        ):
+            for piece in _cut(
+                unit,
+                lambda text, repeated=repeated: packer.fits(label, repeated, text),
+                _LINE_BOUNDARY if is_code else _SENTENCE_BOUNDARY,
+                overlap,
+            ):
+                packer.add(label, piece, part, repeated=repeated)
+    packer.flush()
+    return packer.chunks
+
+
+def _parent_chunk(
+    parts: Sequence[_Part], label: str, heading_path: tuple[str, ...]
+) -> ChunkText:
+    first, last = parts[0], parts[-1]
+    return ChunkText(
+        _join(label, first.context, *(part.text for part in parts)),
+        first.block.paragraph,
+        last.paragraph_end,
+        first.page(first.first_row),
+        last.page(last.last_row),
+        heading_path,
+        tuple(dict.fromkeys(part.block.kind for part in parts)),
+        tuple(
+            rows for part in parts for rows in part.rows(part.first_row, part.last_row)
+        ),
+        any(part.block.ocr for part in parts),
+    )
+
+
+def chunk_blocks(
+    blocks: "Sequence[Block]",
+    *,
+    document_name: str,
+    max_tokens: int,
+    count: Callable[[str], int],
+    parent_chars: int,
+    overlap_sentences: int = 0,
+) -> tuple[list[ChunkText], list[ChunkText]]:
+    """Split a parsed document into (children to search, parents to read).
+
+    ``count`` measures a child as the embedding model does, label included, and
+    no child is longer than ``max_tokens``.  A parent is a whole section, or a
+    part of about ``parent_chars`` characters of a long one.  A child belongs to
+    one parent at most: a parent that would only repeat its single child is not
+    returned.  A child never spans two sections or two pages.
+    """
+    if min(max_tokens, parent_chars) < MIN_BLOCK_CHUNK_TOKENS or overlap_sentences < 0:
+        raise ValueError("block chunk bounds are invalid")
+
+    def label_for(section: _Section, limit: int, count: Callable[[str], int]) -> str:
+        return _block_label(
+            section.title, section.identifiers, section.headings, limit // 3, count
+        )
+
+    children: list[ChunkText] = []
+    parents: list[ChunkText] = []
+    table_numbers = counter(1)
+    for section in _block_sections(
+        blocks, document_name, lambda section: label_for(section, max_tokens, count)
+    ):
+        title_label = _block_label(section.title, "", (), max_tokens // 3, count)
+        parent_label = label_for(section, parent_chars, len)
+        room = parent_chars - len(parent_label) - 1
+        for parts in _parent_groups(section.blocks, room, table_numbers):
+            pieces = _child_chunks(
+                parts, section, title_label, max_tokens, count, overlap_sentences
+            )
+            parent = _parent_chunk(parts, parent_label, pieces[0].heading_path)
+            if len(pieces) == 1 and (
+                pieces[0].content.removeprefix(section.label)
+                == parent.content.removeprefix(parent_label)
+            ):
+                children.extend(pieces)
+                continue
+            children.extend(
+                replace(piece, parent_index=len(parents)) for piece in pieces
+            )
+            parents.append(parent)
+    return children, parents
 
 
 def chunk_text_for_strategy(content: str, strategy: str) -> list[ChunkText]:
