@@ -10,6 +10,7 @@ from pydantic import (
     Field,
     ModelWrapValidatorHandler,
     computed_field,
+    model_serializer,
     model_validator,
 )
 
@@ -154,6 +155,19 @@ class CitationSource(BaseModel):
     effective_to: str | None = None
     document_sha256: str | None = None
     content_sha256: str | None = None
+    # RAG R5: known only for passages of the passage_v2 kind.
+    page_end: int | None = None
+    heading_path: list[str] | None = None
+    ocr: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unknown_place(self, handler):
+        """A source without them is stored as it was before they existed."""
+        dumped = handler(self)
+        for key in ("page_end", "heading_path", "ocr"):
+            if dumped.get(key) is None:
+                dumped.pop(key, None)
+        return dumped
 
 
 class DocumentCitation(BaseModel):

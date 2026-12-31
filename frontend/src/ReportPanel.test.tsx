@@ -48,6 +48,33 @@ it("names the cited document, and falls back to its id in older reports", () => 
   expect(citationSource(citation)).toBe("文档 #5");
 });
 
+it("shows the pages and headings of a cited section, when they are known", () => {
+  const source = {
+    document_name: "员工手册.pdf",
+    version_number: null,
+    page_number: 3,
+    page_end: 4,
+    heading_path: ["员工手册", "华东区", "退货"],
+    effective_from: null,
+    effective_to: null,
+  };
+  const shown = (changes: object) =>
+    citationSource({
+      chunk_id: 8,
+      document_id: 5,
+      excerpt: "7天",
+      score: null,
+      source: { ...source, ...changes },
+    });
+  expect(shown({})).toBe("员工手册.pdf · 第 3–4 页 · 华东区 > 退货");
+  expect(shown({ page_end: 3, ocr: true })).toBe(
+    "员工手册.pdf · 第 3 页 · 华东区 > 退货 · 扫描识别",
+  );
+  // A title that is not the file name says something new.
+  expect(shown({ heading_path: ["退货制度"] })).toBe("员工手册.pdf · 第 3–4 页 · 退货制度");
+  expect(shown({ heading_path: ["员工手册"] })).toBe("员工手册.pdf · 第 3–4 页");
+});
+
 it("shows trace copy button in report and answer cards and copies trace_id", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
