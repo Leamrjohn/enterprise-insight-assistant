@@ -340,7 +340,7 @@ def test_a_parent_is_cited_as_its_own_row(db_session, indexed, monkeypatch) -> N
 def test_nothing_changes_unless_both_the_caller_and_the_setting_say_so(
     indexed, monkeypatch
 ) -> None:
-    assert get_settings().rag_parent_mode == "off"
+    assert get_settings().rag_parent_mode == "room"
     plain = _search(monkeypatch, indexed, mode="off")
     assert _strategies(plain) == {PASSAGE_V2_CHUNK_STRATEGY}
 

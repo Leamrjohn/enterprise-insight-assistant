@@ -19,8 +19,9 @@ class RagConfig(ConfigDomain):
     # Whether ingestion also writes the passage_v2 and section_v1 chunks (RAG R4) and
     # reads PDFs with their headings and tables (R6), and web pages may be imported (R7).
     rag_index_passage_v2: bool = False
-    # Whether whole sections replace the passages found, and when (RAG R5).
-    rag_parent_mode: Literal["off", "shared", "room"] = "off"
+    # Whether whole sections replace the passages found, and when (RAG R5).  Only
+    # passage_v2 passages have them; "room" was measured best (R8).
+    rag_parent_mode: Literal["off", "shared", "room"] = "room"
     rag_retrieval_top_k: int = 10
     rag_retrieval_min_score: float = 0.1
     rag_rerank_top_k: int = 6
