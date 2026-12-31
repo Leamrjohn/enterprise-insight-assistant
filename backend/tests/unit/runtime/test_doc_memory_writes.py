@@ -764,6 +764,108 @@ def test_a_good_word_file_replaces_the_old_version(html_world):
     assert own.superseded_by_document_id == operation.result["document_id"]
 
 
+# What the worker has to recognize: pictures only, or with a scanner's marks on them.
+SCANS = {
+    "pictures": _pdf_bytes(None, None),
+    "invisible_text": _invisible_pdf_bytes(),
+    "page_numbers": _pdf_bytes("1", "2"),
+    "stamped": _pdf_bytes(*(f"Archive page {n} of 4" for n in range(1, 5))),
+}
+
+
+@pytest.mark.parametrize("name", SCANS)
+def test_a_scan_is_queued_for_recognition(html_world, name: str):
+    operation = _import_page(html_world, SCANS[name], "扫描件.pdf")
+    assert operation.status == "applied"
+    document = html_world["db"].get(Documents, operation.result["document_id"])
+    assert (document.file_type, document.status) == (".pdf", "pending")
+    assert html_world["indexed"] == [document.id]
+
+
+@pytest.mark.parametrize("name", SCANS)
+def test_a_scan_does_not_replace_the_old_version(html_world, name: str):
+    """Whether it can be read shows only after it would have replaced it."""
+    db, own = html_world["db"], html_world["own"]
+    own.effective_from = date(2026, 6, 1)
+    db.flush()
+    before_fields, before = _snapshot_fields(own), db.query(Documents).count()
+    (html_world["import_dir"] / "新版.pdf").write_bytes(SCANS[name])
+
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="新版.pdf"),
+    )
+    db.commit()
+
+    assert (operation.status, operation.error_code) == (
+        "failed",
+        "import_scan_as_new_version",
+    )
+    assert _snapshot_fields(own) == before_fields
+    _assert_nothing_was_kept(html_world, before)
+
+
+def test_a_partly_scanned_pdf_still_replaces_the_old_version(html_world):
+    db, own = html_world["db"], html_world["own"]
+    pages = _pdf_bytes("Archive 1", "Archive 2", "Archive 3 Travel policy", None)
+    (html_world["import_dir"] / "新版.pdf").write_bytes(pages)
+    operation = _approve(
+        html_world,
+        _write(html_world, "doc_update", document_id=own.id, file_name="新版.pdf"),
+    )
+    db.commit()
+    assert operation.status == "applied"
+    assert own.superseded_by_document_id == operation.result["document_id"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        _pdf_bytes(None, password="pw"),
+        _pdf_bytes(None, password=""),
+        _pdf_bytes(None)[:200],
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n",
+        b"scan",
+    ],
+    ids=["password", "owner_password", "cut_off", "no_pages", "no_pdf"],
+)
+def test_encrypted_and_damaged_scans_are_refused_at_once(html_world, content: bytes):
+    before = html_world["db"].query(Documents).count()
+    operation = _import_page(html_world, content, "扫描件.pdf")
+    assert (operation.status, operation.error_code) == (
+        "failed",
+        "import_file_not_text",
+    )
+    _assert_nothing_was_kept(html_world, before)
+
+
+@pytest.mark.parametrize("name", ["pictures", "invisible_text"])
+@pytest.mark.parametrize("switch", [True, False])
+def test_a_scan_is_indexed_again_only_when_it_can_be_recognized(
+    html_world, monkeypatch, name: str, switch: bool
+):
+    db = html_world["db"]
+    operation = _import_page(html_world, SCANS[name], "扫描件.pdf")
+    document = db.get(Documents, operation.result["document_id"])
+    document.status = "completed"
+    db.commit()
+    html_world["indexed"].clear()
+    settings = writes.get_settings().model_copy(update={"rag_index_passage_v2": switch})
+    monkeypatch.setattr(writes, "get_settings", lambda: settings)
+
+    again = _approve(
+        html_world, _write(html_world, "doc_reindex", document_id=document.id)
+    )
+    db.commit()
+
+    if switch:
+        assert (again.status, document.status) == ("applied", "pending")
+        assert html_world["indexed"] == [document.id]
+    else:
+        assert (again.error_code, document.status) == ("document_not_text", "completed")
+        assert html_world["indexed"] == []
+
+
 def test_scan_imported_file_wires_clamd_settings(tmp_path, monkeypatch):
     captured: dict[str, object] = {}
 

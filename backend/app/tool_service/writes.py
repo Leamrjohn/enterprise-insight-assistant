@@ -10,6 +10,9 @@ documents API: an analyst only their own uploads).  A WriteRejected rolls the
 savepoint back and names the reason on the row.
 """
 
+import re
+from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -89,7 +92,7 @@ from app.modules.workflow.models import (
     AnalysisTaskInputArtifactVersion,
 )
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import file_paragraph_groups
+from app.utils.document_chunk import ChunkText, file_paragraph_groups
 from app.utils.docx_blocks import DOCX_EXTENSION, DOCX_LIMIT_REASONS, DocxTextError
 from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextError
 from app.utils.pdf_text import PdfTextError, is_pdf_file_header
@@ -514,6 +517,22 @@ def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
     ).scan_file(file_path)
 
 
+def _only_page_marks(groups: Sequence[ChunkText]) -> bool:
+    """Whether a PDF's text is only what a scanner prints on each page.
+
+    Indexing drops lines repeated on three or more pages, page numbers aside
+    (pdf_blocks), so nothing of such a file would be left but its pictures.
+    """
+    lines = defaultdict(set)
+    for group in groups:
+        lines[group.page_number] |= {
+            re.sub(r"\d+", "#", line.strip()) for line in group.content.split("\n")
+        }
+    counts = Counter(line for page in lines.values() for line in page if line)
+    needed = max(3, len(lines) // 2 + 1)
+    return all(count >= needed or line == "#" for line, count in counts.items())
+
+
 def _imported_document(
     db: Session,
     operation: WriteOperation,
@@ -521,8 +540,14 @@ def _imported_document(
     file_name: str,
     min_view_role: str,
     name: str | None = None,
+    is_new_version: bool = False,
 ) -> tuple[Documents, Path]:
-    """Copy one file from the company's import folder into a pending document."""
+    """Copy one file from the company's import folder into a pending document.
+
+    Only the worker can recognize a scanned PDF, after the import is committed.  As a
+    new version it would by then have replaced the old one, readable or not, so it
+    may only be a document of its own.
+    """
     settings = get_settings()
     folder = (settings.storage_dir / "import" / str(operation.company_id)).resolve()
     path = (folder / file_name).resolve()
@@ -546,8 +571,13 @@ def _imported_document(
     ) as error:
         raise service.WriteRejected("import_file_invalid") from error
     copied_path = stored.absolute_path
+    is_pdf = stored.extension == ".pdf"
+    # The same switch again: without it the worker recognizes nothing.
+    may_be_scan = is_pdf and settings.rag_index_passage_v2
+    is_scan = False
+    groups: list[ChunkText] = []
     try:
-        if is_web_or_word or stored.extension == ".pdf":
+        if is_web_or_word or is_pdf:
             scan = _scan_imported_file(copied_path, settings)
             if scan.disposition != "clean":
                 code = (
@@ -561,12 +591,14 @@ def _imported_document(
                     raise PdfTextError("pdf_magic_invalid")
                 groups = file_paragraph_groups(copied_path)
             except (DocxTextError, HtmlTextError, PdfTextError) as error:
-                code = (
-                    "import_file_invalid"
-                    if error.reason in _INVALID_REASONS
-                    else "import_file_not_text"
-                )
-                raise service.WriteRejected(code) from error
+                is_scan = may_be_scan and error.reason == "pdf_no_text"
+                if not is_scan:
+                    code = (
+                        "import_file_invalid"
+                        if error.reason in _INVALID_REASONS
+                        else "import_file_not_text"
+                    )
+                    raise service.WriteRejected(code) from error
         else:
             try:
                 groups = file_paragraph_groups(copied_path)
@@ -574,18 +606,24 @@ def _imported_document(
                 raise service.WriteRejected("import_file_not_text") from error
         # Indexing would refuse it too, but only after it replaced the old version.
         try:
-            check_passages(
-                groups,
-                document_name=title_from_name(
-                    name or stored.original_name, stored.extension
-                ),
-                file_type=stored.extension,
-                with_blocks=settings.rag_index_passage_v2,
-            )
+            if not is_scan:
+                check_passages(
+                    groups,
+                    document_name=title_from_name(
+                        name or stored.original_name, stored.extension
+                    ),
+                    file_type=stored.extension,
+                    with_blocks=settings.rag_index_passage_v2,
+                )
+                is_scan = may_be_scan and _only_page_marks(groups)
         except EmptyDocumentError as error:
-            raise service.WriteRejected("import_file_not_text") from error
+            is_scan = may_be_scan
+            if not is_scan:
+                raise service.WriteRejected("import_file_not_text") from error
         except DocumentTooLargeError as error:
             raise service.WriteRejected("import_file_invalid") from error
+        if is_scan and is_new_version:
+            raise service.WriteRejected("import_scan_as_new_version")
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
             raise service.WriteRejected("document_duplicate")
         document = add_uploaded_document(
@@ -716,6 +754,7 @@ def _new_version(
             file_name=arguments["file_name"],
             min_view_role=arguments.get("min_view_role") or document.min_view_role,
             name=arguments.get("name") or document.name,
+            is_new_version=True,
         )
         register_document_version(
             db,
@@ -904,6 +943,13 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
             )
         except DocumentTooLargeError as error:
             raise service.WriteRejected("document_too_large") from error
+        except (EmptyDocumentError, PdfTextError) as error:
+            # A scanned PDF: only the worker can read it, and only with the switch.
+            is_scan = document.file_type == ".pdf" and (
+                isinstance(error, EmptyDocumentError) or error.reason == "pdf_no_text"
+            )
+            if not is_scan or not settings.rag_index_passage_v2:
+                raise service.WriteRejected("document_not_text") from error
     document.status = "pending"
     db.flush()
     _index_after_commit(db, document)

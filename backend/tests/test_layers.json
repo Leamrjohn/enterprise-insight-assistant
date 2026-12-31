@@ -35,6 +35,11 @@
     "trigger": "ci",
     "how": "runs in CI (Linux); only the memory limit case is skipped on Windows"
   },
+  "tests/unit/documents/test_pdf_ocr.py": {
+    "layer": "unit; the cases with real Tesseract and Poppler: integration",
+    "trigger": "ci",
+    "how": "runs in CI (Linux) with fake programs; the real cases need the worker image: pytest tests/unit/documents/test_pdf_ocr.py in a one-off container of it, with a disposable database"
+  },
   "tests/unit/documents/test_html_blocks.py": {
     "layer": "unit",
     "trigger": "ci",
