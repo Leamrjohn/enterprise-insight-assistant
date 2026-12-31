@@ -27,6 +27,21 @@ class DocumentUpdate(BaseModel):
     min_view_role: DocumentMinViewRole = "any"
 
 
+class ParseReport(BaseModel):
+    """documents.parse_report: how a PDF was read, and which pages held no text."""
+
+    model_config = {"from_attributes": True}
+
+    # pdfplumber, pypdf, or pypdf_fallback when pdfplumber failed.
+    parser: str
+    parser_version: str
+    pages: int
+    empty_pages: list[int] = []
+    tables: int | None = None
+    # Why the fallback was needed, as a PdfTextError reason.
+    warnings: list[str] = []
+
+
 class DocumentOut(BaseModel):
     id: int
     company_id: int | None = None
@@ -39,6 +54,7 @@ class DocumentOut(BaseModel):
     sha256: str | None = None
     status: str = "completed"
     error_message: str | None = None
+    parse_report: ParseReport | None = None
     min_view_role: DocumentMinViewRole = "any"
     created_at: datetime | None = None
     updated_at: datetime | None = None

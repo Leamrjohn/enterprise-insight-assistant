@@ -1,0 +1,550 @@
+"""RAG R6: PDFs read as headings, paragraphs and tables, with a safe way back."""
+
+import json
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import pytest
+from app.core.settings import get_settings
+from app.modules.documents import ingestion
+from app.modules.documents.ingestion import (
+    build_chunks,
+    process_document_chunks,
+    read_document_file,
+)
+from app.modules.documents.schemas import DocumentOut
+from app.utils import pdf_blocks, pdf_layout
+from app.utils.document_blocks import Block, render_blocks
+from app.utils.document_chunk import (
+    PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
+)
+from app.utils.pdf_blocks import _join, _Line, _Page, _Table, layout_blocks, parse_pdf
+from app.utils.pdf_text import PdfTextError, extract_pdf_pages
+from pypdf import PdfWriter
+from tests.unit.documents.test_document_ingestion_service import (
+    _create_pending_document,
+    _write_pages,
+)
+from tests.unit.input_artifacts.test_parser import _write_text_pdf
+
+FORMATS = Path(__file__).parents[2] / "fixtures" / "evaluation_rag_formats"
+NAMES = {
+    "P1": "P1_policy_hierarchy",
+    "P2": "P2_bordered_tables",
+    "P3": "P3_borderless_twocol",
+    "P4": "P4_mixed_scanned",
+}
+
+
+def _sample(sample: str) -> Path:
+    return FORMATS / "samples" / f"{NAMES[sample]}.pdf"
+
+
+def _expected(sample: str) -> dict:
+    path = FORMATS / "expected" / f"{NAMES[sample]}.expected.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def parsed() -> dict[str, tuple[list[Block], dict]]:
+    return {sample: parse_pdf(_sample(sample)) for sample in NAMES}
+
+
+def _heading_paths(blocks: list[Block]) -> list[list[str]]:
+    paths: list[list[str]] = []
+    open_headings: list[Block] = []
+    for block in blocks:
+        if block.kind == "heading":
+            while open_headings and open_headings[-1].level >= block.level:
+                open_headings.pop()
+            open_headings.append(block)
+            paths.append([heading.text for heading in open_headings])
+    return paths
+
+
+# --- the samples against their hand-checked answers
+
+
+@pytest.mark.parametrize("sample", ["P1", "P2", "P4"])
+def test_samples_have_the_expected_headings_text_and_empty_pages(
+    parsed, sample: str
+) -> None:
+    blocks, report = parsed[sample]
+    expected = _expected(sample)
+    content = "".join(render_blocks(blocks).split())
+
+    assert _heading_paths(blocks) == expected["heading_paths"]
+    assert report["pages"] == expected["pages"]
+    assert report["empty_pages"] == expected["empty_pages"]
+    assert report["tables"] == len(expected["tables"])
+    for snippet in expected.get("required_text_snippets", []):
+        assert "".join(snippet.split()) in content
+    for snippet in expected.get("forbidden_text_snippets", []):
+        assert "".join(snippet.split()) not in content
+
+
+@pytest.mark.parametrize("sample", ["P1", "P2", "P4"])
+def test_no_line_the_older_reader_finds_is_lost(parsed, sample: str) -> None:
+    pages = [
+        ["".join(line.split()) for line in page.split("\n") if line.strip()]
+        for page in extract_pdf_pages(_sample(sample))
+    ]
+    running = Counter(re.sub(r"\d+", "#", line) for page in pages for line in set(page))
+    content = "".join(render_blocks(parsed[sample][0]).replace("|", "").split())
+    lines = [
+        line
+        for page in pages
+        for line in page
+        if running[re.sub(r"\d+", "#", line)] < 3 or line.startswith("XC-EQ-0")
+    ]
+
+    assert len(lines) > 10
+    assert [line for line in lines if line not in content] == []
+
+
+def test_every_labelled_table_cell_is_right_and_on_its_page(parsed) -> None:
+    tables = [block for block in parsed["P2"][0] if block.kind == "table"]
+    for table, expected in zip(tables, _expected("P2")["tables"], strict=True):
+        columns = list(table.rows[0])
+        assert columns == expected["columns"]
+        assert len(table.rows) - 1 == expected.get("row_count", 6)
+        assert len(table.row_pages) == len(table.rows)
+        for cell in expected["cells"]:
+            key = cell["row_key"].split("|")
+            (index,) = [
+                i for i, row in enumerate(table.rows) if list(row[: len(key)]) == key
+            ]
+            assert table.rows[index][columns.index(cell["column"])] == cell["value"]
+            assert table.row_pages[index] == cell["page"]
+
+
+def test_table_over_three_pages_keeps_column_names_and_pages_in_every_chunk(
+    parsed,
+) -> None:
+    source = read_document_file(_sample("P2"), as_blocks=True)
+    content, by_strategy = build_chunks(
+        source.groups,
+        document_name="台账",
+        file_type=".pdf",
+        count=len,
+        blocks=source.blocks,
+    )
+
+    assert content == render_blocks(parsed["P2"][0])
+    ledger = next(b for b in reversed(parsed["P2"][0]) if b.kind == "table")
+    page_of = dict(zip((row[0] for row in ledger.rows), ledger.row_pages))
+    seen: set[str] = set()
+    for chunk in by_strategy[PASSAGE_V2_CHUNK_STRATEGY]:
+        ids = [row_id for row_id in page_of if f"{row_id} " in chunk.content]
+        ids = [row_id for row_id in ids if row_id != "设备编号"]
+        ids += [i for i in page_of if f"设备编号：{i}；" in chunk.content]
+        if ids:
+            assert "设备编号" in chunk.content
+            assert {page_of[row_id] for row_id in ids} == {chunk.page_number}
+            seen.update(ids)
+    assert len(seen) == 60
+    parents = by_strategy[SECTION_CHUNK_STRATEGY]
+    assert max(p.page_end or 0 for p in parents) == 4
+    # The older chunks cannot tell which row is on which page, so they say nothing.
+    assert {
+        chunk.page_number
+        for chunk in by_strategy[PASSAGE_CHUNK_STRATEGY]
+        if "XC-EQ-0" in chunk.content
+    } == {None}
+
+
+def test_unruled_table_keeps_one_row_a_line_and_claims_no_table(parsed) -> None:
+    blocks, report = parsed["P3"]
+
+    assert report["tables"] == 0
+    texts = [block.text for block in blocks if block.page == 1]
+    assert "CH-E01 华东金牌总代 1200 4.5% 按季结算" in texts
+    assert "CH-X02 高校联合实验室 150 1.5% 按年结算" in texts
+
+
+# --- the layout rules
+
+
+def _line(text: str, top: float, *, x0=50.0, x1=None, size=10.0, columns=False):
+    if x1 is None:
+        x1 = x0 + size * len(text)
+    return _Line(text, x0, x1, top, top + size, size, columns)
+
+
+def _page(*lines: _Line, tables=()) -> _Page:
+    return _Page(600, 800, list(lines), list(tables))
+
+
+def _table(rows, *, top=100.0, lefts=(50.0, 150.0, 250.0)) -> _Table:
+    return _Table(top, list(lefts), [tuple(row) for row in rows])
+
+
+HEADER = ("编号", "名称", "金额")
+FIRST = [HEADER, ("A-001", "电机", "12.5"), ("A-002", "阀门", "8")]
+
+
+def _tables(*pages: _Page) -> list[Block]:
+    return [block for block in layout_blocks(pages) if block.kind == "table"]
+
+
+def test_a_table_goes_on_over_the_page_with_or_without_its_header() -> None:
+    repeated = _tables(
+        _page(tables=[_table(FIRST)]),
+        _page(tables=[_table([HEADER, ("A-003", "泵", "3")])]),
+        _page(tables=[_table([("A-004", "", "4")], lefts=(51.0, 152.0, 250.0))]),
+    )
+
+    (table,) = repeated
+    assert [row[0] for row in table.rows] == [
+        "编号",
+        "A-001",
+        "A-002",
+        "A-003",
+        "A-004",
+    ]
+    assert table.row_pages == (1, 1, 1, 2, 3)
+    assert table.text.count("编号") == 1
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        pytest.param(
+            _page(tables=[_table([("客户", "地区", "负责人"), ("甲", "华东", "李")])]),
+            id="other column names",
+        ),
+        pytest.param(
+            _page(tables=[_table([("产品", "2024", "2025"), ("甲", "1", "2")])]),
+            id="years as column names",
+        ),
+        pytest.param(
+            _page(_line("表二", 80), tables=[_table([("A-003", "泵", "3")])]),
+            id="a caption above",
+        ),
+        pytest.param(
+            _page(tables=[_table([HEADER], lefts=(50.0, 160.0, 250.0))]),
+            id="other column positions",
+        ),
+        pytest.param(
+            _page(tables=[_table([HEADER[:2]], lefts=(50.0, 150.0))]),
+            id="other column count",
+        ),
+    ],
+)
+def test_another_table_at_the_top_of_the_next_page_stays_apart(second) -> None:
+    assert len(_tables(_page(tables=[_table(FIRST)]), second)) == 2
+
+
+def test_tables_with_text_or_a_page_between_them_stay_apart() -> None:
+    more = _page(tables=[_table([HEADER, ("A-003", "泵", "3")])])
+
+    note = _line("以上为第一部分。", 300)
+    assert len(_tables(_page(note, tables=[_table(FIRST)]), more)) == 2
+    assert len(_tables(_page(tables=[_table(FIRST)]), _page(), more)) == 2
+
+
+def test_a_title_inside_the_table_becomes_its_caption() -> None:
+    blocks = layout_blocks([_page(tables=[_table([("二〇二六年预算",) * 3, *FIRST])])])
+
+    assert [(b.kind, b.paragraph) for b in blocks] == [("paragraph", 1), ("table", 2)]
+    assert blocks[0].text == "二〇二六年预算"
+    assert blocks[1].rows[0] == HEADER
+
+
+FULL = "公司各项费用坚持事前预算事中审批事后核销的原则所有支出均须先提交费用申请单并经负责人确认"
+
+
+def test_wrapped_lines_join_but_paragraphs_items_and_pages_do_not() -> None:
+    blocks = layout_blocks(
+        [
+            _page(
+                _line(FULL, 100),
+                _line("后方可入账。", 115),
+                _line(FULL, 145),  # a wider space above, no indent
+                _line("（1）" + FULL[3:], 160),
+                _line("附明细", 175, x0=80),
+                _line(FULL, 190),
+            ),
+            _page(_line("续在下一页。", 100)),
+        ]
+    )
+
+    assert [(b.kind, b.text, b.page) for b in blocks] == [
+        ("paragraph", FULL + "后方可入账。", 1),
+        ("paragraph", FULL, 1),
+        ("list", "（1）" + FULL[3:] + "附明细", 1),
+        ("paragraph", FULL, 1),
+        ("paragraph", "续在下一页。", 2),
+    ]
+
+
+def test_first_line_indent_opens_a_paragraph_and_a_decimal_does_not() -> None:
+    blocks = layout_blocks(
+        [
+            _page(
+                _line(FULL[:-2], 100, x0=70),
+                _line(FULL[:-3] + "加班按", 115),
+                _line("1.5 倍计算加班费", 130),
+                _line(FULL, 145),
+                _line(FULL[:-2], 160, x0=70),
+            )
+        ]
+    )
+
+    assert [b.kind for b in blocks] == ["paragraph"] * 3
+    assert blocks[0].text == FULL[:-2] + FULL[:-3] + "加班按1.5 倍计算加班费"
+
+
+def test_joining_lines_adds_a_space_only_between_words() -> None:
+    assert _join("费用", "申请") == "费用申请"
+    assert _join("gross", "margin") == "gross margin"
+    assert _join("预算", "SLA") == "预算SLA"
+    assert _join("CUST-", "0153") == "CUST-0153"
+    assert _join("2025 -", "plan") == "2025 - plan"
+
+
+def test_running_lines_go_only_when_they_repeat_in_the_margin() -> None:
+    def page(number: int) -> _Page:
+        return _page(
+            _line("内部资料", 20),
+            _line(f"正文{'一二三四'[number]}，见附件。", 100),
+            _line("本页内容重复。", 120),
+            _line(f"第 {number} 页", 780),
+        )
+
+    many = render_blocks(layout_blocks([page(n) for n in range(4)]))
+    assert "内部资料" not in many and "页" not in many.replace("本页", "")
+    assert many.count("本页内容重复。") == 4
+    # Two pages are too few to tell a footer from text.
+    assert "内部资料" in render_blocks(layout_blocks([page(0), page(1)]))
+
+
+def test_headings_by_size_and_number_without_contents_lines_or_figures() -> None:
+    body = [_line("这是正文的一句话，说明制度的内容。", 300 + 40 * n) for n in range(4)]
+    blocks = layout_blocks(
+        [
+            _page(
+                _line("费用管理制度", 30, size=20),
+                _line("第一章 总则........3", 80),
+                _line("第一章 总则", 120, size=14),
+                _line("一、适用范围", 160),
+                _line("（一）总部", 200),
+                _line("1,234.5", 240, size=30),
+                *body,
+            )
+        ]
+    )
+
+    assert [(b.level, b.text) for b in blocks if b.kind == "heading"] == [
+        (1, "费用管理制度"),
+        (2, "第一章 总则"),
+        (3, "一、适用范围"),
+        (3, "（一）总部"),
+    ]
+
+
+def test_chapters_without_a_title_leave_level_one_to_the_document_name() -> None:
+    lines = [
+        _line(text, 100 + 40 * n, size=size)
+        for n, (text, size) in enumerate(
+            [("总则", 16), ("正文内容一二三四五。", 10), ("附则", 16), ("正文。", 10)]
+        )
+    ]
+    blocks = layout_blocks([_page(*lines)])
+
+    assert [b.level for b in blocks if b.kind == "heading"] == [2, 2]
+
+
+# --- untrusted files
+
+
+def test_a_pdf_the_parser_fails_on_is_read_as_before(monkeypatch, tmp_path) -> None:
+    path = tmp_path / "plain.pdf"
+    _write_pages(path, ["Travel allowance", None, "Tier three 304"])
+    before = read_document_file(path, as_blocks=False)
+
+    def fail(*_args, **_kwargs):
+        raise PdfTextError("pdf_timeout")
+
+    monkeypatch.setattr(ingestion, "parse_pdf", fail)
+    after = read_document_file(path, as_blocks=True)
+
+    assert after.groups == before.groups
+    assert after.blocks is None
+    assert before.parse_report and after.parse_report
+    assert (before.parse_report.parser, before.parse_report.warnings) == ("pypdf", [])
+    assert after.parse_report.parser == "pypdf_fallback"
+    assert after.parse_report.warnings == ["pdf_timeout"]
+    assert after.parse_report.empty_pages == before.parse_report.empty_pages == [2]
+
+
+def test_without_pdfplumber_a_pdf_is_still_read(monkeypatch, tmp_path) -> None:
+    path = tmp_path / "plain.pdf"
+    _write_text_pdf(path, "Quarterly revenue")
+    script = tmp_path / "pdf_layout.py"
+    source = Path(pdf_layout.__file__).read_text(encoding="utf-8")
+    script.write_text(
+        source.replace("import json\n", "import json\nimport sys\n", 1).replace(
+            "import sys\n", "import sys\nsys.modules['pdfplumber'] = None\n", 1
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pdf_blocks, "_LAYOUT_SCRIPT", script)
+
+    source_text = read_document_file(path, as_blocks=True)
+
+    assert [group.content for group in source_text.groups] == ["Quarterly revenue"]
+    assert source_text.parse_report
+    assert source_text.parse_report.warnings == ["parser_dependency_unavailable"]
+
+
+def test_no_service_loads_pdfplumber_itself() -> None:
+    code = "import sys, app.main, app.tool_service.writes; print('pdfplumber' in sys.modules)"
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(pdf_blocks.__file__).parents[2],
+    )
+    assert completed.stdout.strip().splitlines()[-1] == "False"
+
+
+@pytest.mark.parametrize("password", ["secret", ""])
+def test_an_encrypted_pdf_is_refused_with_the_same_code(tmp_path, password) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.encrypt(password, owner_password="owner")
+    path = tmp_path / "encrypted.pdf"
+    with path.open("wb") as target:
+        writer.write(target)
+
+    with pytest.raises(PdfTextError):
+        parse_pdf(path)
+    with pytest.raises(PdfTextError, match="pdf_encrypted"):
+        read_document_file(path, as_blocks=True)
+
+
+def test_too_many_pages_are_refused_with_the_same_code(tmp_path) -> None:
+    writer = PdfWriter()
+    for _ in range(501):
+        writer.add_blank_page(width=612, height=792)
+    path = tmp_path / "long.pdf"
+    with path.open("wb") as target:
+        writer.write(target)
+
+    for read in (parse_pdf, lambda p: read_document_file(p, as_blocks=True)):
+        with pytest.raises(PdfTextError, match="pdf_page_budget_exceeded"):
+            read(path)
+
+
+def test_a_file_without_text_or_structure_is_refused(tmp_path) -> None:
+    blank = tmp_path / "blank.pdf"
+    _write_pages(blank, [None])
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
+
+    with pytest.raises(PdfTextError, match="pdf_no_text"):
+        read_document_file(blank, as_blocks=True)
+    with pytest.raises(PdfTextError, match="pdf_structure_invalid"):
+        read_document_file(broken, as_blocks=True)
+
+
+def test_a_parser_that_hangs_is_killed(monkeypatch, tmp_path) -> None:
+    started = tmp_path / "started"
+    script = tmp_path / "slow.py"
+    script.write_text(
+        "import pathlib, sys, time\npathlib.Path(sys.argv[1]).touch()\ntime.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(pdf_blocks, "_LAYOUT_SCRIPT", script)
+
+    begin = time.monotonic()
+    with pytest.raises(PdfTextError, match="pdf_timeout"):
+        parse_pdf(started, timeout_seconds=5)
+
+    assert started.exists()
+    assert time.monotonic() - begin < 30
+
+
+class _FakeTable:
+    """A merged cell over a grid that thousands of small cells span."""
+
+    def __init__(self, count: int, text: str) -> None:
+        big = (0.0, 0.0, float(count), float(count))
+        edge = [(float(n), float(n), n + 1.0, n + 1.0) for n in range(count)]
+        self.rows = [type("Row", (), {"cells": [big, *edge]})]
+        self._texts = [[text, *([""] * count)]]
+
+    def extract(self) -> list[list[str]]:
+        return self._texts
+
+
+def test_merged_cells_cannot_multiply_beyond_the_limits() -> None:
+    with pytest.raises(pdf_layout.LayoutError, match="pdf_text_budget_exceeded"):
+        pdf_layout._table(_FakeTable(5000, "x"), pdf_layout._Budget())
+    with pytest.raises(pdf_layout.LayoutError, match="pdf_text_budget_exceeded"):
+        pdf_layout._table(_FakeTable(400, "x" * 1000), pdf_layout._Budget())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no address-space limit there")
+def test_a_pdf_that_eats_memory_kills_only_its_own_process() -> None:
+    code = (
+        f"import sys; sys.path.insert(0, {str(Path(pdf_layout.__file__).parent)!r})\n"
+        "import pdf_layout; pdf_layout._limit_memory()\n"
+        "try: bytearray(3 * 1024**3)\n"
+        "except MemoryError: print('refused')\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True
+    )
+    assert completed.stdout.strip() == "refused"
+
+
+# --- ingestion
+
+
+class _FakeEmbedder:
+    def count_tokens(self, text: str) -> int:
+        return len(text) + 2
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [[0.1] * 384 for _ in texts]
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_ingestion_changes_the_stored_text_only_with_the_switch(
+    db_session, test_user, monkeypatch, on: bool
+) -> None:
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _FakeEmbedder)
+    document = _create_pending_document(db_session, test_user, f"pdf-blocks-{on}")
+    document.name, document.file_type = "环保报告.pdf", ".pdf"
+    document.file_path = str(_sample("P4"))
+    db_session.flush()
+
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"rag_index_passage_v2": on}),
+    )
+
+    assert document.status == "completed"
+    assert document.content is not None
+    assert document.content.startswith("# 星辰智造") == on
+    # Both ways say which pages held nothing to read.
+    report = DocumentOut.model_validate(document).parse_report
+    assert report is not None
+    assert (report.pages, report.empty_pages) == (5, [2, 4])
+    assert report.parser == ("pdfplumber" if on else "pypdf")
+
+    # Text put in the file's place has no pages to report.
+    document.file_path, document.content = None, "改为手工录入的正文。"
+    db_session.flush()
+    process_document_chunks(db=db_session, document=document, settings=get_settings())
+    assert document.parse_report is None

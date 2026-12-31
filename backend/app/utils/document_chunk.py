@@ -1,6 +1,6 @@
 import re
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import count as counter
@@ -1239,10 +1239,12 @@ def read_utf8_text_file(file_path: Path) -> str:
     return content
 
 
-def _page_paragraph_groups(pages: list[str], max_tokens: int = 512) -> list[ChunkText]:
-    """Group page by page; paragraph numbers keep counting across pages."""
+def page_paragraph_groups(
+    pages: Iterable[tuple[int | None, str]], max_tokens: int = 512
+) -> list[ChunkText]:
+    """Group (page number, text) by page; paragraph numbers count across pages."""
     groups: list[ChunkText] = []
-    for page_number, text in enumerate(pages, start=1):
+    for page_number, text in pages:
         offset = groups[-1].paragraph_end if groups else 0
         groups.extend(
             replace(
@@ -1256,16 +1258,11 @@ def _page_paragraph_groups(pages: list[str], max_tokens: int = 512) -> list[Chun
     return groups
 
 
-def _chunk_pages(pages: list[str]) -> list[ChunkText]:
-    """Chunk page by page; paragraph numbers keep counting across pages."""
-    return split_paragraph_groups(_page_paragraph_groups(pages))
-
-
 def file_paragraph_groups(file_path: Path, *, max_tokens: int = 512) -> list[ChunkText]:
     """读取文件并按段落分组，保留超长段落原文。"""
     if file_path.suffix.lower() == ".pdf" and is_pdf_file_header(file_path):
-        return _page_paragraph_groups(
-            extract_pdf_pages(file_path), max_tokens=max_tokens
+        return page_paragraph_groups(
+            enumerate(extract_pdf_pages(file_path), start=1), max_tokens=max_tokens
         )
     return paragraph_groups(read_utf8_text_file(file_path), max_tokens=max_tokens)
 

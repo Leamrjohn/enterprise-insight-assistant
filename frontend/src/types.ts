@@ -67,6 +67,8 @@ export interface DocumentItem {
   source: string;
   status: string;
   error_message: string | null;
+  /** How a PDF was read; absent for text and for files indexed before it was kept. */
+  parse_report?: { pages: number; empty_pages: number[] } | null;
   min_view_role: string;
   file_type: string | null;
   file_size: number | null;

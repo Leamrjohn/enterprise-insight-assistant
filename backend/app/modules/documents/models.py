@@ -72,7 +72,7 @@ class Documents(Base):
         String(20), nullable=False, default="any", server_default="any"
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # RAG R4: what the parser could not read; the PDF parser (R6) fills it.
+    # How a PDF was read and which pages held no text: schemas.ParseReport.
     parse_report: Mapped[dict | None] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )

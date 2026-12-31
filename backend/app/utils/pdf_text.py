@@ -108,6 +108,33 @@ def extract_pdf_pages_text(
     return pages
 
 
+def run_pdf_child(script: Path, file_path: Path, *, timeout_seconds: float) -> str:
+    """What the script prints about the PDF, from an isolated process with a time limit."""
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", str(script.resolve()), str(file_path)],
+            capture_output=True,
+            check=False,
+            text=False,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PdfTextError("pdf_timeout") from exc
+
+    if completed.returncode != 0:
+        stderr_text = completed.stderr.decode("utf-8", errors="replace")
+        lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
+        reason = lines[-1] if lines else "pdf_structure_invalid"
+        if reason not in _KNOWN_ERROR_CODES:
+            reason = "pdf_structure_invalid"
+        raise PdfTextError(reason)
+
+    try:
+        return completed.stdout.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise PdfTextError("pdf_structure_invalid") from exc
+
+
 def extract_pdf_text(
     file_path: Path,
     *,
@@ -129,30 +156,7 @@ def extract_pdf_pages(
     """
     from app.utils.document_chunk import _BINARY_CONTROL_RE
 
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).resolve()), str(file_path)],
-            capture_output=True,
-            check=False,
-            text=False,
-            timeout=timeout_seconds,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise PdfTextError("pdf_timeout") from exc
-
-    if completed.returncode != 0:
-        stderr_text = completed.stderr.decode("utf-8", errors="replace")
-        lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
-        reason = lines[-1] if lines else "pdf_structure_invalid"
-        if reason not in _KNOWN_ERROR_CODES:
-            reason = "pdf_structure_invalid"
-        raise PdfTextError(reason)
-
-    try:
-        text = completed.stdout.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise PdfTextError("pdf_structure_invalid") from exc
-
+    text = run_pdf_child(Path(__file__), file_path, timeout_seconds=timeout_seconds)
     if _BINARY_CONTROL_RE.search(text):
         raise PdfTextError("pdf_binary_control_chars")
     if not text.strip():

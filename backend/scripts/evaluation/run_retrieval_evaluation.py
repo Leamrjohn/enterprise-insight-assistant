@@ -25,7 +25,12 @@ from app.core.settings import get_settings
 from app.db.session import engine, set_tenant_scope
 from app.modules.documents.chunk_repository import add_chunk
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.ingestion import build_chunks, chunk_rows, embed_rows
+from app.modules.documents.ingestion import (
+    build_chunks,
+    chunk_rows,
+    embed_rows,
+    read_document_file,
+)
 from app.modules.documents.models import Documents
 from app.modules.documents.search_tokens import search_vector_expression
 from app.modules.documents.versioning import register_document_version
@@ -84,7 +89,6 @@ from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_V2_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
-    file_paragraph_groups,
     paragraph_groups,
 )
 from sqlalchemy import select, update
@@ -431,12 +435,14 @@ def _index_format_samples(
             continue
         file_path = formats_root / rel
         raw_bytes = file_path.read_bytes()
+        source = read_document_file(file_path, as_blocks=count is not None)
         try:
             full_text, by_strategy = build_chunks(
-                file_paragraph_groups(file_path),
+                source.groups,
                 document_name=Path(rel).stem,
                 file_type=file_type,
                 count=count,
+                blocks=source.blocks,
             )
         except EmptyDocumentError:
             skipped.append(rel)
