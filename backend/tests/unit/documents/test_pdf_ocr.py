@@ -31,6 +31,7 @@ from app.utils.pdf_blocks import parse_pdf
 from app.utils.pdf_ocr import PdfOcr
 from app.utils.pdf_render import PopplerPdfPageRenderer
 from app.utils.pdf_text import PdfTextError
+from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from tests.unit.documents.test_document_ingestion_service import (
     _create_pending_document,
@@ -282,10 +283,50 @@ def test_a_stamp_on_a_scan_does_not_hide_it(tmp_path) -> None:
     ]
 
 
-def test_a_stamped_scan_nobody_can_read_is_no_document(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("seen", "reason"),
+    [
+        (tsv(STAMP), "pdf_ocr_no_text"),
+        (TimeoutExpired("tesseract", 30), "ocr_timeout"),
+    ],
+)
+def test_a_stamped_scan_nobody_can_read_keeps_only_its_stamp(
+    tmp_path, seen, reason: str
+) -> None:
     path = _stamped(tmp_path / "stamped.pdf", STAMP)
-    with pytest.raises(PdfTextError, match="pdf_ocr_no_text"):
-        parse_pdf(path, ocr=fake_ocr({1: tsv(STAMP)}))
+    blocks, report = parse_pdf(path, ocr=fake_ocr({1: seen}))
+    assert [(block.text, block.ocr) for block in blocks] == [(STAMP, False)]
+    assert (report["ocr_pages"], report["empty_pages"]) == ([], [1])
+    assert report["warnings"] == [f"{reason}:1"]
+
+
+NOTICE = ("Office closed 1 to 3 January, back on 4 January",)
+SLIDES = ("Sales grew in the east", "Costs fell", "Hiring starts in May", "Thank you")
+
+
+def _with_background(path: Path, *texts: str) -> Path:
+    """Each page a line of text over a pale picture as large as the page."""
+    writer = PdfWriter()
+    for text in texts:
+        background, one = BytesIO(), path.with_suffix(".text")
+        Image.new("RGB", (612, 792), (232, 240, 250)).save(background, "PDF")
+        page = writer.add_page(PdfReader(background).pages[0])
+        _write_pages(one, [text])
+        page.merge_page(PdfReader(BytesIO(one.read_bytes())).pages[0])
+    writer.write(path)
+    return path
+
+
+@pytest.mark.parametrize("texts", [NOTICE, SLIDES], ids=["notice", "slides"])
+def test_short_pages_with_a_background_picture_are_indexed(
+    db_session, test_user, monkeypatch, tmp_path, texts: tuple[str, ...]
+) -> None:
+    path = _with_background(tmp_path / "short.pdf", *texts)
+    ocr = fake_ocr({n: tsv(text) for n, text in enumerate(texts, start=1)})
+    document = _index(db_session, test_user, monkeypatch, path, ocr)
+    assert (document.status, document.content) == ("completed", "\n\n".join(texts))
+    assert document.parse_report["ocr_pages"] == []
+    assert document.parse_report["empty_pages"] == [*range(1, len(texts) + 1)]
 
 
 def test_a_page_of_text_over_a_picture_is_not_recognized(tmp_path) -> None:
@@ -493,6 +534,17 @@ def test_a_stamped_scan_is_read(tmp_path) -> None:
     text = "".join(render_blocks(blocks).split())
     assert (report["ocr_pages"], report["empty_pages"]) == ([1, 2], [])
     assert "JS-HW08-2026-0318" in text and "SZ-ENV-2026-0921" in text
+
+
+@needs_programs
+@pytest.mark.parametrize("texts", [NOTICE, SLIDES], ids=["notice", "slides"])
+def test_short_pages_with_a_background_picture_stay_as_they_are(
+    tmp_path, texts: tuple[str, ...]
+) -> None:
+    path = _with_background(tmp_path / "short.pdf", *texts)
+    blocks, report = parse_pdf(path, ocr=ingestion._pdf_ocr(get_settings()))
+    assert [block.text for block in blocks] == [*texts]
+    assert report["ocr_pages"] == []
 
 
 @needs_programs

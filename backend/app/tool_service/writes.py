@@ -98,6 +98,7 @@ from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextE
 from app.utils.pdf_text import (
     MIN_PAGE_LETTERS,
     PdfTextError,
+    extract_pdf_pages,
     is_pdf_file_header,
     letter_count,
 )
@@ -522,8 +523,8 @@ def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
     ).scan_file(file_path)
 
 
-def _has_no_full_page(groups: Sequence[ChunkText]) -> bool:
-    """Whether a PDF's text may be only what is printed on scanned pages.
+def _is_mostly_scanned(groups: Sequence[ChunkText], page_count: int) -> bool:
+    """Whether more than half of a PDF's pages may be scans, by their little text.
 
     A stamp, a page number or a scanner's name; a very short document looks the same.
     Lines repeated on most pages do not count: indexing drops them (pdf_blocks).
@@ -537,11 +538,13 @@ def _has_no_full_page(groups: Sequence[ChunkText]) -> bool:
         pages[group.page_number] += group.content.split("\n")
     counts = Counter(seen for lines in pages.values() for seen in set(map(look, lines)))
     needed = max(3, len(pages) // 2 + 1)
-    return all(
+    full_pages = sum(
         sum(letter_count(line) for line in lines if counts[look(line)] < needed)
-        < MIN_PAGE_LETTERS
+        >= MIN_PAGE_LETTERS
         for lines in pages.values()
     )
+    # Pages without any text are in page_count only.
+    return full_pages * 2 < page_count
 
 
 def _imported_document(
@@ -587,6 +590,7 @@ def _imported_document(
     may_be_scan = is_pdf and settings.rag_index_passage_v2
     is_scan = False
     groups: list[ChunkText] = []
+    pdf_pages: list[str] | None = None
     try:
         if is_web_or_word or is_pdf:
             scan = _scan_imported_file(copied_path, settings)
@@ -600,7 +604,9 @@ def _imported_document(
             try:
                 if not is_web_or_word and not is_pdf_file_header(copied_path):
                     raise PdfTextError("pdf_magic_invalid")
-                groups = file_paragraph_groups(copied_path)
+                if is_pdf:
+                    pdf_pages = extract_pdf_pages(copied_path)
+                groups = file_paragraph_groups(copied_path, pdf_pages=pdf_pages)
             except (DocxTextError, HtmlTextError, PdfTextError) as error:
                 is_scan = may_be_scan and error.reason == "pdf_no_text"
                 if not is_scan:
@@ -626,7 +632,9 @@ def _imported_document(
                     file_type=stored.extension,
                     with_blocks=settings.rag_index_passage_v2,
                 )
-                is_scan = may_be_scan and _has_no_full_page(groups)
+                is_scan = may_be_scan and _is_mostly_scanned(
+                    groups, len(pdf_pages or ())
+                )
         except EmptyDocumentError as error:
             is_scan = may_be_scan
             if not is_scan:

@@ -486,7 +486,9 @@ def test_ingest_rejects_scanned_encrypted_and_control_char_pdfs(world, monkeypat
     monkeypatch.setattr(
         writes,
         "file_paragraph_groups",
-        lambda _path: (_ for _ in ()).throw(PdfTextError("pdf_binary_control_chars")),
+        lambda _path, **__: (_ for _ in ()).throw(
+            PdfTextError("pdf_binary_control_chars")
+        ),
     )
     op = _approve(
         world, _write(world, "doc_ingest", file_name="nul.pdf", min_view_role="any")
@@ -505,7 +507,7 @@ def test_ingest_maps_pdf_limits_and_timeout_to_invalid(world, monkeypatch, reaso
     monkeypatch.setattr(
         writes,
         "file_paragraph_groups",
-        lambda _path: (_ for _ in ()).throw(PdfTextError(reason)),
+        lambda _path, **__: (_ for _ in ()).throw(PdfTextError(reason)),
     )
     before = world["db"].query(Documents).count()
     op = _approve(
@@ -539,7 +541,7 @@ def test_pdf_scan_rejection_or_failure_skips_parsing_and_leaves_nothing(
     monkeypatch.setattr(
         writes,
         "file_paragraph_groups",
-        lambda path: parsed_calls.append(path) or [],
+        lambda path, **__: parsed_calls.append(path) or [],
     )
     before = world["db"].query(Documents).count()
 
@@ -765,7 +767,7 @@ def test_a_good_word_file_replaces_the_old_version(html_world):
 
 
 POLICY = "Travel policy: hotels up to 500 per night, trains in second class only"
-# What the worker has to recognize: pictures only, or with a scanner's marks on them.
+# What the worker has to recognize: mostly pictures, some with a scanner's marks.
 SCANS = {
     "pictures": _pdf_bytes(None, None),
     "invisible_text": _invisible_pdf_bytes(),
@@ -779,6 +781,8 @@ SCANS = {
     "long_footer": _pdf_bytes(
         *(f"Confidential {'property of the company ' * 3} page {n}" for n in range(3))
     ),
+    "text_cover": _pdf_bytes(POLICY, *[None] * 9),
+    "stamped_after_a_cover": _pdf_bytes(POLICY, "Box KQA", None),
 }
 
 
@@ -814,10 +818,18 @@ def test_a_scan_does_not_replace_the_old_version(html_world, name: str):
     _assert_nothing_was_kept(html_world, before)
 
 
-def test_a_partly_scanned_pdf_still_replaces_the_old_version(html_world):
+@pytest.mark.parametrize(
+    "pages",
+    [
+        ("Archive 1", f"Archive 2 {POLICY}", f"Archive 3 {POLICY} again", None),
+        (POLICY, "Signed in Shanghai"),
+        (POLICY, None),
+    ],
+    ids=["mostly_text", "short_last_page", "half"],
+)
+def test_a_partly_scanned_pdf_still_replaces_the_old_version(html_world, pages):
     db, own = html_world["db"], html_world["own"]
-    pages = _pdf_bytes("Archive 1", "Archive 2", f"Archive 3 {POLICY}", None)
-    (html_world["import_dir"] / "新版.pdf").write_bytes(pages)
+    (html_world["import_dir"] / "新版.pdf").write_bytes(_pdf_bytes(*pages))
     operation = _approve(
         html_world,
         _write(html_world, "doc_update", document_id=own.id, file_name="新版.pdf"),
@@ -1002,7 +1014,7 @@ def test_update_to_refused_pdf_keeps_old_version_and_leaves_nothing(
         monkeypatch.setattr(
             writes,
             "file_paragraph_groups",
-            lambda _path: (_ for _ in ()).throw(PdfTextError(pdf_error)),
+            lambda _path, **__: (_ for _ in ()).throw(PdfTextError(pdf_error)),
         )
 
     op = _approve(

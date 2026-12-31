@@ -505,7 +505,8 @@ def parse_pdf(
     """The PDF's blocks and its parse report; PdfTextError when it cannot be read.
 
     ``ocr`` reads the pages that are pictures.  Those it cannot read are reported as
-    empty even if a stamp on them is text; when all are, there is no document.
+    empty and keep what is text on them: a stamp, or all of a short notice that has
+    a background picture.
     """
     output = run_pdf_child(_LAYOUT_SCRIPT, file_path, timeout_seconds=timeout_seconds)
     layout = json.loads(output)
@@ -532,7 +533,7 @@ def parse_pdf(
             pages[number - 1] = replace(pages[number - 1], plain=text, ocr=True)
         blocks = layout_blocks(pages)
         empty = sorted(page for unread in recognized.unread.values() for page in unread)
-    if len(empty) == len(pages):
+    if not blocks:
         if not recognized.unread:
             raise PdfTextError("pdf_no_text")
         was_read = recognized.unread.keys() <= {NO_TEXT, LOW_CONFIDENCE, PAGE_BUDGET}
