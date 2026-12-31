@@ -38,7 +38,8 @@ class ParseReport(BaseModel):
     pages: int
     empty_pages: list[int] = []
     tables: int | None = None
-    # Why the fallback was needed, as a PdfTextError reason.
+    # Why the fallback was needed, as a PdfTextError reason; or, with pdfplumber,
+    # "pdf_columns_unclear:2,5" for the pages whose text pypdf read instead.
     warnings: list[str] = []
 
 

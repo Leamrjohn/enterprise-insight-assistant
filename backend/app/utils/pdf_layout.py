@@ -23,9 +23,16 @@ MAX_MEMORY_BYTES = 2 * 1024**3
 # A double border leaves an empty column this narrow (in points) between its lines.
 _MAX_BORDER_WIDTH = 6
 # A wider gap inside a line, in font sizes, stands between two columns.
-# shortcut: text set in two columns is read straight across, which pypdf does not do;
-# split such pages before R9 turns this parser on if real documents have them.
 _COLUMN_GAP = 1.5
+# Text set in two columns, all in font sizes.  Shorter pieces side by side are a table.
+# shortcut: columns less than one size apart, on the same baselines, still read as one
+# line; find the gutter from the whole page's empty strips if real documents have them.
+_GUTTER = 1.0
+_PROSE_WIDTH = 10
+_RAGGED = 2
+_MIN_PAIRS = 3
+# Prose breaks its lines at the column's edge; cells of a table end anywhere.
+_FULL_LINES_SHARE = 0.6
 
 
 class LayoutError(Exception):
@@ -63,6 +70,102 @@ def _line(line: dict[str, Any]) -> dict[str, Any]:
             for left, right in pairwise(chars)
         ),
     }
+
+
+def _pieces(line: dict[str, Any]) -> list[dict[str, float]]:
+    """The line cut at its wide gaps, without the pieces too short to be prose."""
+    chars = sorted(line["chars"], key=lambda char: char["x0"])
+    size = _line(line)["size"]
+    pieces: list[dict[str, float]] = []
+    for char in chars:
+        if not pieces or char["x0"] - pieces[-1]["x1"] > _GUTTER * size:
+            pieces.append({key: char[key] for key in ("x0", "x1", "top", "bottom")})
+            pieces[-1]["size"] = size
+            continue
+        for key, widest in (("x1", max), ("top", min), ("bottom", max)):
+            pieces[-1][key] = widest(pieces[-1][key], char[key])
+    return [p for p in pieces if p["x1"] - p["x0"] >= _PROSE_WIDTH * size]
+
+
+def _read_lines(
+    rest: Any, boxes: list[tuple[float, float, float, float]]
+) -> tuple[list[dict[str, Any]], bool]:
+    """The page's lines in reading order, and whether that order is in doubt.
+
+    Two columns are read one after the other, between the lines and tables that run
+    across both.  Each step passes over the page once, however it is laid out.
+    """
+    lines = rest.extract_text_lines()
+    across = [_line(line) for line in lines]
+    pairs = [
+        (left, right)
+        for pair in pairwise(piece for line in lines for piece in _pieces(line))
+        for left, right in [sorted(pair, key=lambda piece: piece["x0"])]
+        if left["x1"] < right["x0"]
+        and min(left["bottom"], right["bottom"]) > max(left["top"], right["top"])
+    ]
+    if len(pairs) < _MIN_PAIRS:
+        return across, False
+    low = max(left["x1"] for left, _ in pairs)
+    high = min(right["x0"] for _, right in pairs)
+    # Three columns, or a gutter that moves.
+    if high - low < _GUTTER / 2 * pairs[0][0]["size"]:
+        return across, True
+    middle, margin = (low + high) / 2, (high - low) / 4
+
+    def crosses(x0: float, x1: float) -> bool:
+        return x0 < middle + margin and x1 > middle - margin
+
+    if not all(crosses(box[0], box[2]) for box in boxes):
+        return across, True
+    crossing = [
+        any(crosses(char["x0"], char["x1"]) for char in line["chars"]) for line in lines
+    ]
+    breaks = sorted(
+        [line["top"] for line, is_crossing in zip(lines, crossing) if is_crossing]
+        + [box[1] for box in boxes]
+    )
+
+    def band(item: dict[str, Any]) -> int:
+        return bisect_right(breaks, item["top"])
+
+    # The columns' outer edges, by side.
+    edges = (
+        (min(left["x0"] for left, _ in pairs), low),
+        (high, max(right["x1"] for _, right in pairs)),
+    )
+    paired = Counter(band(left) for left, _ in pairs)
+    for side, (_, edge) in enumerate(edges):
+        full = Counter(
+            band(pair[0])
+            for pair in pairs
+            if pair[side]["x1"] >= edge - _RAGGED * pair[side]["size"]
+        )
+        if any(full[n] < _FULL_LINES_SHARE * count for n, count in paired.items()):
+            return across, True
+
+    ordered = []
+    whole = set()
+    for line, is_crossing, read in zip(lines, crossing, across):
+        if is_crossing or band(line) not in paired:
+            ordered.append((band(line), 0, read))
+            whole.update(id(char) for char in line["chars"])
+
+    def column(side: int) -> list[dict[str, Any]]:
+        return rest.filter(
+            lambda char: (
+                id(char) not in whole
+                and ((char["x0"] + char["x1"]) / 2 > middle) == bool(side)
+            )
+        ).extract_text_lines()
+
+    for side, (left, right) in enumerate(edges):
+        ordered += [
+            (band(line), side + 1, {**_line(line), "left": left, "right": right})
+            for line in column(side)
+        ]
+    ordered.sort(key=lambda entry: (entry[0], entry[1], entry[2]["top"]))
+    return [line for _, _, line in ordered], False
 
 
 def _table(
@@ -120,6 +223,7 @@ def _table(
 def _page(page: Any, budget: _Budget) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     holders: list[Callable[[float, float], bool]] = []
+    boxes = []
 
     def is_read(box: tuple[float, float, float, float]) -> bool:
         x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
@@ -137,21 +241,22 @@ def _page(page: Any, budget: _Budget) -> dict[str, Any]:
         if parsed:
             tables.append(parsed[0])
             holders.append(parsed[1])
+            boxes.append(table.bbox)
     rest = page.filter(
         lambda item: (
             item["object_type"] == "char"
             and not is_read((item["x0"], item["top"], item["x1"], item["bottom"]))
         )
     )
-    lines = []
-    for line in rest.extract_text_lines():
+    lines, columns_unclear = _read_lines(rest, boxes)
+    for line in lines:
         budget.spend(chars=len(line["text"]), items=1)
-        lines.append(_line(line))
     return {
         "width": float(page.width),
         "height": float(page.height),
         "lines": lines,
         "tables": tables,
+        "columns_unclear": columns_unclear,
     }
 
 

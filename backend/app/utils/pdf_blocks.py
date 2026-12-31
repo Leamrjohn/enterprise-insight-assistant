@@ -11,10 +11,17 @@ from typing import Any
 
 from app.core.text import strip_invisible_chars
 from app.utils.document_blocks import Block, BlockKind, _numbered_rank
-from app.utils.document_chunk import _DIGITS, _YEAR, LIST_ITEM, _table_lines
+from app.utils.document_chunk import (
+    _DIGITS,
+    _YEAR,
+    LIST_ITEM,
+    _table_lines,
+    split_paragraphs,
+)
 from app.utils.pdf_text import (
     PDF_EXTRACT_TIMEOUT_SECONDS,
     PdfTextError,
+    extract_pdf_pages,
     run_pdf_child,
 )
 
@@ -45,6 +52,9 @@ class _Line:
     size: float
     # A row of an unruled table, or text side by side: never joined to a neighbour.
     columns: bool = False
+    # The edges of the text column it is in, on a page set in two.
+    left: float = 0
+    right: float | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,8 @@ class _Page:
     height: float
     lines: list[_Line]
     tables: list[_Table] = field(default_factory=list)
+    # The page as pypdf reads it, used instead when its columns cannot be told apart.
+    plain: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,16 +178,19 @@ def _starts_item(line: _Line, previous: _Line) -> bool:
 
 def _may_continue(run: Sequence[_Line], line: _Line, right: float) -> bool:
     previous = run[-1]
+    indent = line.x0 - line.left
     return not (
         previous.columns
         or line.columns
+        # Between a column and the full width of the page.
+        or (previous.right is None) != (line.right is None)
         or abs(line.size - previous.size) > previous.size * 0.1
-        or not _reaches_margin(previous, line, right)
+        or not _reaches_margin(previous, line, previous.right or right)
         or _starts_item(line, previous)
         # A first-line indent opens a paragraph; list items indent what follows.
         or (
-            line.x0 > previous.x0 + 1.5 * line.size
-            and line.x0 > run[0].x0 + 0.5 * line.size
+            indent > previous.x0 - previous.left + 1.5 * line.size
+            and indent > run[0].x0 - run[0].left + 0.5 * line.size
             and not LIST_ITEM.match(run[0].text)
         )
     )
@@ -335,7 +350,14 @@ def _text_kind(text: str) -> BlockKind:
 
 def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
     """Blocks in reading order, each a paragraph of its own in documents.content."""
-    paged = list(_items(_without_running_lines(pages)))
+    paged = list(
+        _items(
+            [
+                replace(page, lines=[], tables=[]) if page.plain else page
+                for page in _without_running_lines(pages)
+            ]
+        )
+    )
     headings = _Headings(
         [item for _, items in paged for item in items if isinstance(item, _Text)]
     )
@@ -348,6 +370,8 @@ def layout_blocks(pages: Sequence[_Page]) -> list[Block]:
         blocks.append(Block(kind, text, len(blocks) + 1, page=page, **fields))
 
     for page, items in paged:
+        for text in split_paragraphs(pages[page - 1].plain):
+            add("paragraph", text, page)
         for index, item in enumerate(items):
             if isinstance(item, _Text):
                 level = headings.level(item)
@@ -390,6 +414,19 @@ def parse_pdf(
     output = run_pdf_child(_LAYOUT_SCRIPT, file_path, timeout_seconds=timeout_seconds)
     layout = json.loads(output)
     pages = [_read_page(page) for page in layout["pages"]]
+    unclear = [
+        number
+        for number, page in enumerate(layout["pages"], start=1)
+        if page["columns_unclear"]
+    ]
+    if unclear:
+        plain = extract_pdf_pages(file_path, timeout_seconds=timeout_seconds)
+        if len(plain) != len(pages):
+            raise PdfTextError("pdf_structure_invalid")
+        for number in unclear:
+            # "" keeps the lines as they are: out of order is better than lost.
+            text = strip_invisible_chars(plain[number - 1]).strip()
+            pages[number - 1] = replace(pages[number - 1], plain=text)
     blocks = layout_blocks(pages)
     if not blocks:
         raise PdfTextError("pdf_no_text")
@@ -400,4 +437,7 @@ def parse_pdf(
         "pages": len(pages),
         "empty_pages": [n for n in range(1, len(pages) + 1) if n not in with_text],
         "tables": sum(block.kind == "table" for block in blocks),
+        "warnings": [f"pdf_columns_unclear:{','.join(map(str, unclear))}"]
+        if unclear
+        else [],
     }

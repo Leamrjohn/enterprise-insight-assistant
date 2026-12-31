@@ -92,7 +92,7 @@ def test_samples_have_the_expected_headings_text_and_empty_pages(
         assert "".join(snippet.split()) not in content
 
 
-@pytest.mark.parametrize("sample", ["P1", "P2", "P4"])
+@pytest.mark.parametrize("sample", ["P1", "P2", "P3", "P4"])
 def test_no_line_the_older_reader_finds_is_lost(parsed, sample: str) -> None:
     pages = [
         ["".join(line.split()) for line in page.split("\n") if line.strip()]
@@ -169,6 +169,17 @@ def test_unruled_table_keeps_one_row_a_line_and_claims_no_table(parsed) -> None:
     texts = [block.text for block in blocks if block.page == 1]
     assert "CH-E01 华东金牌总代 1200 4.5% 按季结算" in texts
     assert "CH-X02 高校联合实验室 150 1.5% 按年结算" in texts
+
+
+def test_a_page_in_two_columns_is_read_one_column_after_the_other(parsed) -> None:
+    blocks, report = parsed["P3"]
+    expected = _expected("P3")
+    content = "".join(render_blocks(blocks).split())
+
+    assert _heading_paths(blocks) == expected["heading_paths"]
+    for snippet in expected["required_text_snippets"]:
+        assert "".join(snippet.split()) in content
+    assert (report["parser"], report["warnings"]) == ("pdfplumber", [])
 
 
 # --- the layout rules
@@ -425,6 +436,119 @@ def test_text_beside_the_cells_of_a_half_ruled_table_is_kept(tmp_path) -> None:
         ["id", "owner", "amount"]
         + [f"{name}{row}" for row in (1, 2) for name in ("row", "owner", "amount")]
     )
+
+
+def _text(x: float, y: float, value: str) -> str:
+    return f"BT /F1 10 Tf {x} {y} Td ({value}) Tj ET\n"
+
+
+def _full(word: str) -> str:
+    """A line as wide as a column of 240 points."""
+    return f"{word} ".ljust(43, "0")
+
+
+def _columns(*columns: tuple[float, str], top: int, rows: int = 4) -> str:
+    return "".join(
+        _text(x, top - 14 * row, _full(f"{name}{row}"))
+        for x, name in columns
+        for row in range(rows)
+    )
+
+
+@pytest.mark.parametrize("offset", [0, 6])
+@pytest.mark.parametrize("ruled", [False, True])
+def test_text_or_a_table_across_the_page_parts_the_columns(
+    tmp_path, offset: int, ruled: bool
+) -> None:
+    drawing = ""
+    for top, left, right in ((700, "a", "b"), (500, "c", "d")):
+        # Right first: the order in the file is not the order on the page.
+        drawing += _columns((320, right), top=top - offset)
+        drawing += _columns((50, left), top=top)
+    if ruled:
+        drawing += "50 560 250 20 re S\n300 560 260 20 re S\n"
+        drawing += _text(55, 566, "across") + _text(305, 566, "amount")
+    else:
+        drawing += _text(50, 566, "across " + "0" * 84)
+    path = tmp_path / "bands.pdf"
+    _draw(path, drawing.encode())
+
+    blocks, report = parse_pdf(path)
+
+    def rows(name: str) -> list[str]:
+        return [f"{name}{row}" for row in range(4)]
+
+    found = re.findall(r"\b(?:[abcd]\d|across)\b", render_blocks(blocks))
+    assert found == [*rows("a"), *rows("b"), "across", *rows("c"), *rows("d")]
+    assert (report["tables"], report["warnings"]) == (int(ruled), [])
+
+
+THREE_COLUMNS = "".join(
+    _text(x, 700 - 14 * row, f"{name}{row} ".ljust(27, "0"))
+    for x, name in ((50, "a"), (225, "b"), (400, "c"))
+    for row in range(4)
+)
+# Cells as long as prose, but each row ends where it likes.
+LONG_CELLS = "".join(
+    _text(50, 700 - 14 * row, f"a{row} ".ljust(24 + 6 * row, "0"))
+    + _text(320, 700 - 14 * row, f"b{row} ".ljust(42 - 6 * row, "0"))
+    for row in range(4)
+)
+TABLE_IN_A_COLUMN = (
+    _columns((50, "a"), (320, "b"), top=700)
+    + "50 600 100 20 re S\n150 600 100 20 re S\n"
+    + _text(55, 606, "c0")
+    + _text(155, 606, "c1")
+)
+
+
+@pytest.mark.parametrize("drawing", [THREE_COLUMNS, LONG_CELLS, TABLE_IN_A_COLUMN])
+def test_only_a_page_with_unclear_columns_is_read_as_before(
+    monkeypatch, tmp_path, drawing: str
+) -> None:
+    parts = []
+    for name, content in (
+        ("clear", _text(50, 700, "Quarterly revenue")),
+        ("unclear", drawing),
+    ):
+        parts.append(tmp_path / f"{name}.pdf")
+        _draw(parts[-1], content.encode())
+    writer = PdfWriter()
+    for part in parts:
+        writer.append(part)
+    path = tmp_path / "both.pdf"
+    writer.write(path)
+
+    source = read_document_file(path, document_name="", as_blocks=True)
+
+    assert source.blocks and source.parse_report
+    assert [block.text for block in source.blocks if block.page == 1] == [
+        "Quarterly revenue"
+    ]
+    second = [block.text for block in source.blocks if block.page == 2]
+    assert "\n\n".join(second) == extract_pdf_pages(path)[1].strip()
+    assert source.parse_report.parser == "pdfplumber"
+    assert source.parse_report.warnings == ["pdf_columns_unclear:2"]
+
+    # What only the layout reader finds is kept, in whatever order.
+    monkeypatch.setattr(pdf_blocks, "extract_pdf_pages", lambda *_a, **_k: ["", ""])
+    kept = render_blocks(parse_pdf(path)[0])
+    words = set(re.findall(r"\b[abc]\d\b", drawing))
+    assert words and words <= set(re.findall(r"\b[abc]\d\b", kept))
+
+
+def test_rows_of_short_cells_stay_rows(tmp_path) -> None:
+    path = tmp_path / "rows.pdf"
+    drawing = "".join(
+        _text(50, 700 - 14 * row, f"id{row}") + _text(320, 700 - 14 * row, f"no{row}")
+        for row in range(6)
+    )
+    _draw(path, drawing.encode())
+
+    blocks, report = parse_pdf(path)
+
+    assert [block.text for block in blocks] == [f"id{n} no{n}" for n in range(6)]
+    assert report["warnings"] == []
 
 
 # --- untrusted files
