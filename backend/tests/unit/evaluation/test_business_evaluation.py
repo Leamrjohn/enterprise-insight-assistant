@@ -1758,10 +1758,17 @@ def test_document_qualification_terms_are_independent_of_partial_limitations() -
     assert result.limitations_correct is True
 
 
-@pytest.mark.parametrize("gate", ["sql_result_equivalent", "entity_scope_correct"])
-def test_data_case_cannot_mark_route_specific_gates_inapplicable(gate: str) -> None:
+@pytest.mark.parametrize(
+    ("gate", "route"),
+    [("sql_result_equivalent", "hybrid"), ("entity_scope_correct", "data_only")],
+)
+def test_data_case_cannot_mark_route_specific_gates_inapplicable(
+    gate: str, route: str
+) -> None:
     with pytest.raises(ValueError, match="knowledge_only"):
-        _case(inapplicable_hard_gates={gate: "不应绕过数据路线。"})
+        _case(
+            expected_route=route, inapplicable_hard_gates={gate: "不应绕过数据路线。"}
+        )
 
 
 def test_missing_returned_document_paths() -> None:
@@ -2048,6 +2055,21 @@ def test_entity_scope_still_rejects_a_different_scope() -> None:
 
     assert not other_region.entity_scope_correct
     assert not other_year.entity_scope_correct
+
+
+def test_hybrid_case_may_skip_entity_scope_but_no_other_gate() -> None:
+    case = _case(inapplicable_hard_gates={"entity_scope_correct": "two scopes"})
+    other_scope = {"actual_entities": ["华东", "全公司"], "actual_period": "2025"}
+
+    assert evaluate_case(case, _observation(**other_scope)).passed
+    wrong_document = evaluate_case(
+        case, _observation(**other_scope, returned_document_paths=["other.md"])
+    )
+    assert not wrong_document.passed
+    assert (
+        "entity_scope_correct"
+        in evaluate_case(_case(), _observation(**other_scope)).violations
+    )
 
 
 def test_company_wide_data_case_may_skip_entity_scope() -> None:

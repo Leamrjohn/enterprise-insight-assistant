@@ -367,12 +367,13 @@ class EvaluationCase(BaseModel):
             )
         if (
             "entity_scope_correct" in requested
-            and self.expected_route != "knowledge_only"
+            # A hybrid label holds one scope, but its two halves may have different ones.
+            and self.expected_route not in {"knowledge_only", "hybrid"}
             # S1c: a company-wide data question names no entity for the system to record.
             and self.expected_entities != ["全公司"]
         ):
             raise ValueError(
-                "entity scope may be inapplicable only for knowledge_only cases"
+                "entity scope may be inapplicable only for knowledge_only or hybrid cases"
             )
         document_terms = (
             self.expected_document_claim_terms
