@@ -429,8 +429,11 @@ def discover_data_source_schema(
         db.refresh(snapshot)
         return snapshot
     except Exception as error:
+        # A failed flush leaves the transaction unusable; start a clean one.
+        db.rollback()
+        # A source with a snapshot still works on it: only the new discovery failed.
         source.status, source.last_error = (
-            "discovery_failed",
+            "ready" if source.active_schema_snapshot_id is not None else "discovery_failed",
             "Schema discovery failed.",
         )
         db.commit()
@@ -466,6 +469,8 @@ def activate_schema_snapshot(
     if source is None or snapshot is None:
         return None
     source.active_schema_snapshot_id = snapshot.id
+    if source.status == "discovery_failed":
+        source.status = "ready"
     db.commit()
     db.refresh(snapshot)
     return snapshot
