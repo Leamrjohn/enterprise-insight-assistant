@@ -832,6 +832,38 @@ def test_scoreboard_repeat_writes_round_events_and_slices_json(
     report = (fake_root / "artifacts/scoreboard/r-cap.md").read_text(encoding="utf-8")
     assert "花费上限停跑：spend_unreadable" in report
 
+    # --persist-from refuses a run the cap cut short, not one whose closing check hit it.
+    persisted = []
+    monkeypatch.setattr(
+        run_scoreboard,
+        "_persist_scoreboard_to_db",
+        lambda *a: persisted.append(a),
+    )
+    stop = {"event": "budget_stop", "reason": "budget_cap_reached"}
+    for run_id, events in (("r-short", [stop]), ("r-full", [json.loads(first), stop])):
+        monkeypatch.setattr(
+            run_scoreboard.subprocess,
+            "Popen",
+            lambda *a, events=events, **kw: _SpendProc(events),
+        )
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/tiny.json",
+                "--split",
+                "development",
+                "--max-cost-usd",
+                "1",
+                "--run-id",
+                run_id,
+            ]
+        )
+    with pytest.raises(SystemExit, match="spend cap stopped"):
+        run_scoreboard._persist_from_events("r-short")
+    assert not persisted
+    run_scoreboard._persist_from_events("r-full")
+    assert len(persisted) == 1
+
 
 def test_scoreboard_stops_on_failed_round_and_warns_without_tags(
     tmp_path, monkeypatch, capsys

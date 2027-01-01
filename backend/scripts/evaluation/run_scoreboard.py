@@ -16,7 +16,8 @@ Events go to artifacts/scoreboard/<run-id>.jsonl and a summary to
 artifacts/scoreboard/<run-id>.md (both git-ignored).  Calls the real model: say how
 many cases and roughly what it costs before a run (smoke median is about $0.0023/case).
 --max-cost-usd stops before a case once the spend so far plus one task's cost limit
-would pass it, or when the spend cannot be read.
+would pass it, or when the spend cannot be read.  A model without a price is only
+seen in the ledger after it was called, so one case runs before the stop.
 """
 
 # fmt: off
@@ -881,8 +882,10 @@ def main(argv=None) -> int:
             # The last round's closing check may hit the cap with nothing left to run.
             if stopped:
                 break
-    if stopped and len(rows) < len(cases) * args.repeat:
-        identity["budget_stop"] = stopped
+        # The closing check also stops a run that finished: mark only a short one.
+        if stopped and len(rows) < len(cases) * args.repeat:
+            identity["budget_stop"] = stopped
+            events.write(json.dumps({"event": "incomplete", "reason": stopped}) + "\n")
     summary = summarize(rows)
     slice_report = None
     if tags_manifest is not None and tags_sha256 is not None:
@@ -958,6 +961,8 @@ def _persist_from_events(run_id: str) -> int:
     identity = {k: v for k, v in identity.items() if k != "event"}
     if int(identity.get("repeat", 1)) > 1:
         raise SystemExit("cannot persist multi-repeat scoreboard run to database")
+    if any(e["event"] == "incomplete" for e in lines):
+        raise SystemExit("cannot persist a run the spend cap stopped before all cases ran")
     rows = [e for e in lines if e["event"] == "result"]
     case_file = json.loads((root / "backend/tests/fixtures" / identity["cases_file"]).read_bytes())
     _persist_scoreboard_to_db(identity, case_file, summarize(rows), rows)
