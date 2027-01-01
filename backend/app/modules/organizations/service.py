@@ -534,6 +534,9 @@ def reset_company_member_password(
     user = db.get(User, member.user_id)
     if user is None:
         return None
+    if user.is_platform_admin:
+        # The account reaches beyond this company, so only its holder changes it.
+        raise ValueError("platform administrator passwords must be changed by the account owner")
     if user.username is None:
         raise ValueError("member must set a username before password reset")
     user.password_hash = hash_password(new_password)
