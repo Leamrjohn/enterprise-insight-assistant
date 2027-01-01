@@ -54,6 +54,15 @@ TRAPS = (
         ("2024年的规定和现在有什么不同", date(2024, 1, 1), TODAY),
         ("旧版差旅标准是什么", date.min, TODAY),
         ("2024年13月的规定", TODAY, TODAY),
+        # a count or a rank after the year names no month or day
+        ("2025年5家供应商的规定", date(2025, 1, 1), date(2025, 12, 31)),
+        ("2025年3次质量事件", date(2025, 1, 1), date(2025, 12, 31)),
+        ("2025年十大客户", date(2025, 1, 1), date(2025, 12, 31)),
+        ("2025年一线城市门店", date(2025, 1, 1), date(2025, 12, 31)),
+        ("2025年12个月平均", date(2025, 1, 1), date(2025, 12, 31)),
+        ("2025年3月5家门店", date(2025, 3, 1), date(2025, 3, 31)),
+        ("2025年3月5号的规定", date(2025, 3, 5), date(2025, 3, 5)),
+        ("2025/08 的规定", date(2025, 8, 1), date(2025, 8, 31)),
     ],
 )
 def test_window_from_question(question, start, end):
