@@ -28,6 +28,8 @@ export const MAX_POLL_ERRORS = 3;
 
 // Same number as the API (conversations/schemas.py MAX_QUESTION_CHARS).
 const MAX_QUESTION_CHARS = 1000;
+const MEDIUM_QUESTION_CHARS = 400;
+const NEAR_MAX_QUESTION_CHARS = 900;
 
 const POLL_STOP_STATUSES = new Set([
   "completed",
@@ -419,6 +421,10 @@ export function AssistantWorkspacePage({
 
   // Counted like the API does: by character, so an emoji is one.
   const questionLength = [...question.trim()].length;
+  const questionMedium =
+    questionLength >= MEDIUM_QUESTION_CHARS && questionLength <= MAX_QUESTION_CHARS;
+  const questionNearMax =
+    questionLength >= NEAR_MAX_QUESTION_CHARS && questionLength <= MAX_QUESTION_CHARS;
   const questionTooLong = questionLength > MAX_QUESTION_CHARS;
 
   async function handleSend(event: FormEvent) {
@@ -878,6 +884,7 @@ export function AssistantWorkspacePage({
               <textarea
                 className="v3-chat-textarea"
                 aria-label="经营问题"
+                aria-invalid={questionTooLong || undefined}
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder={
@@ -887,9 +894,16 @@ export function AssistantWorkspacePage({
                 }
                 disabled={sending}
               />
+              {questionMedium && (
+                <p className="v3-alert-warning" role="status">
+                  {questionNearMax
+                    ? `问题较长且接近上限（当前 ${questionLength}/${MAX_QUESTION_CHARS} 字，还可输入 ${MAX_QUESTION_CHARS - questionLength} 字），建议拆成多个问题以获得更准确的分析。`
+                    : `问题较长（当前 ${questionLength}/${MAX_QUESTION_CHARS} 字），建议拆成多个问题以获得更准确的分析。`}
+                </p>
+              )}
               {questionTooLong && (
                 <p className="v3-alert-error" role="alert">
-                  {`一次最多 ${MAX_QUESTION_CHARS} 字，现在 ${questionLength} 字。请精简，或分几次问。`}
+                  {`一次最多 ${MAX_QUESTION_CHARS} 字，现在 ${questionLength} 字（已超出 ${questionLength - MAX_QUESTION_CHARS} 字）。请精简，或分几次问。`}
                 </p>
               )}
               <div className="v3-chat-composer-foot">
