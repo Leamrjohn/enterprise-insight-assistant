@@ -2,7 +2,7 @@
 
 Run from the repository root (needs the running agent- containers):
     python backend/scripts/evaluation/run_scoreboard.py --cases evaluation_scoreboard/business_gold_v2.json --run-id ID
-    [--case-id CASE ...] [--limit N] [--allow-dirty]
+    [--case-id CASE ...] [--limit N] [--allow-dirty] [--max-cost-usd USD]
     python backend/scripts/evaluation/run_scoreboard.py --self-test
     python backend/scripts/evaluation/run_scoreboard.py --persist-from RUN_ID   # backfill DB from the jsonl
 
@@ -15,6 +15,9 @@ wrong (first_failure), so failures can be counted by where they start.
 Events go to artifacts/scoreboard/<run-id>.jsonl and a summary to
 artifacts/scoreboard/<run-id>.md (both git-ignored).  Calls the real model: say how
 many cases and roughly what it costs before a run (smoke median is about $0.0023/case).
+--max-cost-usd stops before a case once the spend so far plus one task's cost limit
+would pass it, or when the spend cannot be read.  A model without a price is only
+seen in the ledger after it was called, so one case runs before the stop.
 """
 
 # fmt: off
@@ -31,6 +34,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from datetime import datetime
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 
@@ -275,6 +279,37 @@ def _approved_answer(report, result_data: dict) -> dict | None:
     return answer_result(decision=decision, outcome=terminal.get("outcome"), report=report, **facts)
 
 
+def budget_stop(db, company_id: int, cap, per_task, spent_before) -> tuple[str | None, object]:
+    """(why the next case must not start, or None; USD spent by the whole run).
+
+    Reads the call ledger, so failed and unsettled calls count at their reservation.
+    A spend that cannot be read stops the run.
+    """
+    from app.modules.runtime.model_governance import _effective_cost
+    from app.modules.workflow.audit.model_call import ModelCallRecord as Call
+    from app.modules.workflow.models import AnalysisTask
+    from sqlalchemy import and_, case, func, or_, select
+
+    unpriced = or_(
+        and_(Call.billing_status == "settled", Call.cost.is_(None)),
+        and_(Call.billing_status != "settled", Call.reserved_cost.is_(None)),
+    )
+    try:
+        total, unknown = db.execute(
+            select(
+                func.coalesce(func.sum(_effective_cost(Call)), 0),
+                func.count(case((and_(Call.charge_kind == "provider_model", unpriced), 1))),
+            ).join(AnalysisTask, Call.task_id == AnalysisTask.id)
+            .where(AnalysisTask.company_id == company_id)
+        ).one()
+        spent = spent_before + Decimal(str(total))
+    except Exception:  # noqa: BLE001 - any failure to read means stop, never spend blind.
+        return "spend_unreadable", None
+    if unknown:
+        return "spend_unreadable", spent
+    return ("budget_cap_reached" if spent + per_task > cap else None), spent
+
+
 def run_container(payload):
     import httpx
     from app.core.security import hash_password
@@ -395,6 +430,27 @@ def run_container(payload):
                 ))
             db.commit()
 
+    cap = payload.get("max_cost_usd")
+
+    def over_budget() -> bool:
+        """Check the ledger, report the spend, and say whether to stop here."""
+        if cap is None:
+            return False
+        from app.core.config import get_settings
+        from app.modules.workflow.lifecycle.model_budget import configured_model_budget
+
+        per_task = Decimal(configured_model_budget(get_settings())["max_cost"])
+        with SessionLocal() as db:
+            db.execute(text("SET TRANSACTION READ ONLY"))
+            set_tenant_scope(db, resources["company_id"])
+            reason, spent = budget_stop(db, resources["company_id"], Decimal(cap),
+                                        per_task, Decimal(payload["spent_usd"]))
+        if spent is not None:
+            emit("spent", total=str(spent))
+        if reason:
+            emit("budget_stop", reason=reason, per_task_cap=str(per_task), max_cost_usd=cap)
+        return reason is not None
+
     def rejection_row(actor, case, prefix, message) -> dict:
         """R3: the API must refuse with 422 and audit it; a 202 means the denial failed."""
         request_id = "scoreboard-" + secrets.token_hex(8)
@@ -464,6 +520,8 @@ def run_container(payload):
                 db.commit()
             emit("versions", count=len(payload["versions"]))
         for raw_case in payload["cases"]:
+            if over_budget():
+                break
             case = EvaluationCase.model_validate(raw_case)
             row = {"case_id": case.case_id, "group": group_of(raw_case), "split": case.split,
                    "task_id": None, "status": None, "passed": False, "violations": [],
@@ -543,6 +601,8 @@ def run_container(payload):
             row.setdefault("cost", None)
             row["first_failure"] = first_failure(row)
             emit("result", **row)
+        else:
+            over_budget()  # the last case's spend, for the next --repeat round
     emit("done")
 
 
@@ -580,6 +640,8 @@ def render(
               f"（{summary['simple_report_upgrade_rate']}）"),
              (f"- 非业务失败：{summary['non_business_failures']}/{summary['cases'] + summary['pending_judge_cases']}"
               f"（{summary['non_business_rate']}；环境、超时、worker 异常、预算耗尽）"),
+             *([f"- **花费上限停跑：{identity['budget_stop']}，只跑了 {summary['total_cases']} {unit_label}**"]
+               if identity.get("budget_stop") else []),
              "", "| 题型 | 通过 | 题数 | 95% CI |", "|---|---|---|---|"]
     lines += [f"| {name} | {g['passed']} | {g['cases']} | {g['ci95']} |" for name, g in summary["by_group"].items()]
     lines += ["", "| 第一个出错的环节 | 题数 |", "|---|---|"]
@@ -624,6 +686,7 @@ def main(argv=None) -> int:
         default=[],
     )
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--max-cost-usd", type=Decimal, help="stop before spending more than this")
     parser.add_argument("--slice-baseline", type=Path, default=None)
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--limit", type=int)
@@ -635,6 +698,8 @@ def main(argv=None) -> int:
         help="exit 1 when the scored pass rate is below this (0-1); off when omitted",
     )
     args = parser.parse_args(argv)
+    if args.max_cost_usd is not None and not (args.max_cost_usd.is_finite() and args.max_cost_usd > 0):
+        parser.error("--max-cost-usd must be a positive number")
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
     if args.repeat > 1 and args.persist_db:
@@ -780,14 +845,18 @@ def main(argv=None) -> int:
     min_view_roles = {d["path"]: d.get("min_view_role", "any") for d in case_file.get("documents", [])}
     rows = []
     container_ok = True
+    spent, stopped = "0", None
     with events_path.open("w", encoding="utf-8") as events:
         events.write(json.dumps({"event": "identity", **identity}, ensure_ascii=False) + "\n")
         for round_no in range(1, args.repeat + 1):
             process = subprocess.Popen(
                 _worker_command("--container"),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
-            process.stdin.write(json.dumps({"cases": cases, "documents": documents, "versions": versions,
-                                            "min_view_roles": min_view_roles}))
+            payload = {"cases": cases, "documents": documents, "versions": versions,
+                       "min_view_roles": min_view_roles}
+            if args.max_cost_usd is not None:
+                payload.update(max_cost_usd=str(args.max_cost_usd), spent_usd=spent)
+            process.stdin.write(json.dumps(payload))
             process.stdin.close()
             for line in process.stdout:
                 try:
@@ -800,11 +869,23 @@ def main(argv=None) -> int:
                     event = {**event, "round": round_no}
                     rows.append(event)
                     print(f"[r{round_no}] {event['case_id']}: {event['first_failure']}", flush=True)
+                elif event["event"] == "spent":
+                    spent = event["total"]
+                elif event["event"] == "budget_stop":
+                    stopped = event["reason"]
+                    print(f"花费上限停跑：{stopped}（已花 {spent} 美元）", flush=True)
                 events.write(json.dumps(event, ensure_ascii=False) + "\n")
                 events.flush()
             if process.wait() != 0:
                 container_ok = False
                 break
+            # The last round's closing check may hit the cap with nothing left to run.
+            if stopped:
+                break
+        # The closing check also stops a run that finished: mark only a short one.
+        if stopped and len(rows) < len(cases) * args.repeat:
+            identity["budget_stop"] = stopped
+            events.write(json.dumps({"event": "incomplete", "reason": stopped}) + "\n")
     summary = summarize(rows)
     slice_report = None
     if tags_manifest is not None and tags_sha256 is not None:
@@ -825,7 +906,9 @@ def main(argv=None) -> int:
     report_path.write_text(
         render(identity, summary, rows, slice_report=slice_report), encoding="utf-8"
     )
-    if args.persist_db:
+    if args.persist_db and "budget_stop" in identity:
+        print("花费上限停跑，结果不完整，不写数据库", flush=True)
+    elif args.persist_db:
         _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
     if args.repeat > 1:
@@ -878,6 +961,8 @@ def _persist_from_events(run_id: str) -> int:
     identity = {k: v for k, v in identity.items() if k != "event"}
     if int(identity.get("repeat", 1)) > 1:
         raise SystemExit("cannot persist multi-repeat scoreboard run to database")
+    if any(e["event"] == "incomplete" for e in lines):
+        raise SystemExit("cannot persist a run the spend cap stopped before all cases ran")
     rows = [e for e in lines if e["event"] == "result"]
     case_file = json.loads((root / "backend/tests/fixtures" / identity["cases_file"]).read_bytes())
     _persist_scoreboard_to_db(identity, case_file, summarize(rows), rows)
@@ -885,8 +970,6 @@ def _persist_from_events(run_id: str) -> int:
 
 
 def _persist_in_container(payload: dict) -> None:
-    from decimal import Decimal
-
     from app.db.session import SessionLocal
     from app.modules.evaluation.store import (
         EvalScoreInput,

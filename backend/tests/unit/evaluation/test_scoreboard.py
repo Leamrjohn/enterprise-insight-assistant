@@ -792,6 +792,78 @@ def test_scoreboard_repeat_writes_round_events_and_slices_json(
     with pytest.raises(SystemExit, match="multi-repeat"):
         run_scoreboard._persist_from_events("r-test")
 
+    # Spend cap: round 2 starts from round 1's spend; a stop ends the run as failed.
+    class _SpendProc:
+        def __init__(self, events) -> None:
+            self.stdin = io.StringIO()
+            self.stdin.close = lambda: None  # keep the payload readable
+            self.stdout = io.StringIO("".join(json.dumps(e) + "\n" for e in events))
+
+        def wait(self) -> int:
+            return 0
+
+    first = _FakeProc("dev-1").stdout.getvalue()
+    rounds = [
+        _SpendProc([json.loads(first), {"event": "spent", "total": "0.7"}]),
+        _SpendProc([{"event": "budget_stop", "reason": "spend_unreadable"}]),
+        _SpendProc([]),  # must never start
+    ]
+    queue = iter(rounds)
+    monkeypatch.setattr(
+        run_scoreboard.subprocess, "Popen", lambda *a, **kw: next(queue)
+    )
+    rc_cap = run_scoreboard.main(
+        [
+            "--cases",
+            "evaluation_scoreboard/tiny.json",
+            "--split",
+            "development",
+            "--repeat",
+            "3",
+            "--max-cost-usd",
+            "1",
+            "--run-id",
+            "r-cap",
+        ]
+    )
+    assert rc_cap == 1
+    assert json.loads(rounds[1].stdin.getvalue())["spent_usd"] == "0.7"
+    assert next(queue) is rounds[2]
+    report = (fake_root / "artifacts/scoreboard/r-cap.md").read_text(encoding="utf-8")
+    assert "花费上限停跑：spend_unreadable" in report
+
+    # --persist-from refuses a run the cap cut short, not one whose closing check hit it.
+    persisted = []
+    monkeypatch.setattr(
+        run_scoreboard,
+        "_persist_scoreboard_to_db",
+        lambda *a: persisted.append(a),
+    )
+    stop = {"event": "budget_stop", "reason": "budget_cap_reached"}
+    for run_id, events in (("r-short", [stop]), ("r-full", [json.loads(first), stop])):
+        monkeypatch.setattr(
+            run_scoreboard.subprocess,
+            "Popen",
+            lambda *a, events=events, **kw: _SpendProc(events),
+        )
+        run_scoreboard.main(
+            [
+                "--cases",
+                "evaluation_scoreboard/tiny.json",
+                "--split",
+                "development",
+                "--max-cost-usd",
+                "1",
+                "--run-id",
+                run_id,
+            ]
+        )
+    with pytest.raises(SystemExit, match="spend cap stopped"):
+        run_scoreboard._persist_from_events("r-short")
+    assert not persisted
+    run_scoreboard._persist_from_events("r-full")
+    assert len(persisted) == 1
+
 
 def test_scoreboard_stops_on_failed_round_and_warns_without_tags(
     tmp_path, monkeypatch, capsys
@@ -872,3 +944,41 @@ def test_scoreboard_stops_on_failed_round_and_warns_without_tags(
     out = capsys.readouterr().out
     assert "没有标签文件，本次没有运行切片和安全门禁" in out
     assert "不能按独立题目解读" in out
+
+
+class _Ledger:
+    """Stands in for the Session: one (total, unpriced calls) row, or a failed read."""
+
+    def __init__(self, row):
+        self.row = row
+
+    def execute(self, statement):
+        if self.row is None:
+            raise RuntimeError("database is down")
+        return self
+
+    def one(self):
+        return self.row
+
+
+@pytest.mark.parametrize(
+    ("row", "before", "expected"),
+    [
+        (("0.5", 0), "0", None),
+        (("0.9", 0), "0", None),  # exactly at the cap may still run
+        (("0.91", 0), "0", "budget_cap_reached"),
+        (("0.5", 0), "0.5", "budget_cap_reached"),  # earlier --repeat rounds count
+        (("0", 1), "0", "spend_unreadable"),  # a paid call with no price
+        (None, "0", "spend_unreadable"),
+    ],
+)
+def test_budget_stop(row, before, expected) -> None:
+    from decimal import Decimal
+
+    from scripts.evaluation.run_scoreboard import budget_stop
+
+    reason, _ = budget_stop(
+        _Ledger(row), 1, Decimal(1), Decimal("0.1"), Decimal(before)
+    )
+
+    assert reason == expected
