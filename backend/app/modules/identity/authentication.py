@@ -43,7 +43,9 @@ def _get_bearer_user(authorization: str | None, db: Session) -> User | None:
     return user
 
 
-async def get_authenticated_account(
+# A plain def: FastAPI runs it in its thread pool. The query below is synchronous,
+# so an async def would hold the event loop, and every request, while it waits.
+def get_authenticated_account(
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     db: Session = Depends(get_db),
@@ -70,7 +72,7 @@ async def get_current_user(
     return user
 
 
-async def require_platform_admin(
+def require_platform_admin(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> User:
