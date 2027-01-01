@@ -178,6 +178,24 @@ describe("useTaskEventStream", () => {
     expect(screen.getByTestId("fallback").textContent).toBe("true");
   });
 
+  it("stops reconnecting when the server closes every stream at once", async () => {
+    vi.useFakeTimers();
+    const streamTaskEvents = vi
+      .fn()
+      .mockImplementation(async () => makeSseResponse([]));
+    const api = { streamTaskEvents } as unknown as ApiClient;
+
+    render(<StreamProbe api={api} />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(streamTaskEvents).toHaveBeenCalledTimes(
+      SSE_RECONNECT_BACKOFF_MS.length + 1,
+    );
+    expect(screen.getByTestId("fallback").textContent).toBe("true");
+  });
+
   it("triggers onUnauthorized immediately on 401 without reconnecting", async () => {
     const onUnauthorized = vi.fn();
     const streamTaskEvents = vi
@@ -334,5 +352,80 @@ describe("AssistantWorkspacePage SSE integration", () => {
       expect(screen.getAllByText("华东销售额 100 万。").length).toBeGreaterThan(0),
     );
     expect(api.task).toHaveBeenCalledTimes(2);
+  });
+
+  const renderPage = (api: ApiClient) =>
+    render(
+      <AssistantWorkspacePage
+        api={api}
+        user={user}
+        sources={sources}
+        documents={documents}
+        conversations={conversations}
+        refreshConversations={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+  const done: Task = {
+    ...runningTask,
+    status: "completed",
+    stage: "completed",
+    assistant_content: "华东销售额 100 万",
+    report: {
+      executive_summary: "华东销售额 100 万。",
+      confirmed_facts: [{ statement: "华东销售额 100 万。" }],
+      limitations: [],
+    },
+    render_mode: "report",
+  };
+
+  const openStream = () => new Response(new ReadableStream<Uint8Array>());
+
+  // One act per second: React only registers new timers when an act ends.
+  const runSeconds = async (seconds: number) => {
+    for (let i = 0; i < seconds; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+    }
+  };
+
+  it("keeps task status fresh while the stream is connected", async () => {
+    vi.useFakeTimers();
+    const api = {
+      messages: vi.fn().mockResolvedValue(runningMessages),
+      task: vi.fn().mockResolvedValueOnce(runningTask).mockResolvedValue(done),
+      streamTaskEvents: vi.fn().mockResolvedValue(openStream()),
+    } as unknown as ApiClient;
+
+    renderPage(api);
+    await runSeconds(15);
+
+    expect(screen.getAllByText("华东销售额 100 万。").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["the refresh after done fails", new Error("boom")],
+    ["the task was requeued before the refresh after done", runningTask],
+  ])("recovers by polling when %s", async (_name, afterDone) => {
+    vi.useFakeTimers();
+    const task = vi.fn().mockResolvedValueOnce(runningTask);
+    if (afterDone instanceof Error) task.mockRejectedValueOnce(afterDone);
+    else task.mockResolvedValueOnce(afterDone);
+    task.mockResolvedValue(done);
+    const api = {
+      messages: vi.fn().mockResolvedValue(runningMessages),
+      task,
+      streamTaskEvents: vi
+        .fn()
+        .mockImplementation(async () =>
+          makeSseResponse(['event: done\ndata: {"status":"completed"}\n\n']),
+        ),
+    } as unknown as ApiClient;
+
+    renderPage(api);
+    await runSeconds(15);
+
+    expect(screen.getAllByText("华东销售额 100 万。").length).toBeGreaterThan(0);
   });
 });

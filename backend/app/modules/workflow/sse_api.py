@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections import Counter
 from typing import Annotated
 
 from app.db.session import get_db
@@ -14,8 +16,27 @@ from app.modules.workflow.lifecycle.sse_stream import stream_task_progress
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from starlette.types import Receive, Scope, Send
 
 router = APIRouter(tags=["workflow-sse"])
+
+MAX_STREAMS_PER_USER = 3
+# shortcut: counted per API process; move to Redis if the API runs several.
+_open_streams: Counter[int] = Counter()
+_open_streams_lock = threading.Lock()
+
+
+class _SlotStreamingResponse(StreamingResponse):
+    """Give the user's stream slot back however the response ends."""
+
+    user_id: int
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with _open_streams_lock:
+                _open_streams[self.user_id] -= 1
 
 
 def _parse_cursor(
@@ -54,12 +75,18 @@ def stream_conversation_task_events_endpoint(
 
     cursor = _parse_cursor(last_event_id, after_event_id)
     company_id = context.company.id
+    user_id = context.user.id
     resolved_task_id = task.id
     # get_db only closes after the stream ends; give the connection back now.
     # The auth dependencies share this Session, so this releases theirs too.
     db.close()
 
-    return StreamingResponse(
+    with _open_streams_lock:
+        if _open_streams[user_id] >= MAX_STREAMS_PER_USER:
+            raise HTTPException(status_code=429, detail="too many progress streams")
+        _open_streams[user_id] += 1
+
+    response = _SlotStreamingResponse(
         stream_task_progress(
             company_id=company_id,
             task_id=resolved_task_id,
@@ -73,3 +100,5 @@ def stream_conversation_task_events_endpoint(
             "X-Accel-Buffering": "no",
         },
     )
+    response.user_id = user_id
+    return response

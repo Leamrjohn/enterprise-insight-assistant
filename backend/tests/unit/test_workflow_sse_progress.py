@@ -6,12 +6,13 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from app.db.session import get_db
 from app.main import app
 from app.modules.organizations.access import get_current_company_context
+from app.modules.workflow import sse_api
 from app.modules.workflow.audit.events_models import WorkflowEvent
 from app.modules.workflow.lifecycle.event_translator import (
     TERMINAL_TASK_STATUSES,
@@ -21,6 +22,7 @@ from app.modules.workflow.lifecycle.event_translator import (
 )
 from app.modules.workflow.lifecycle.sse_stream import (
     TaskEventBatch,
+    load_task_events_after,
     publish_task_event_wakeup,
     register_after_commit_wakeup,
     stream_task_progress,
@@ -502,7 +504,9 @@ def test_stream_holds_no_pool_connection_after_authorization() -> None:
 
     def _context(db: Session = Depends(get_db)):
         db.execute(text("SELECT 1"))  # authorization checks out a connection
-        return SimpleNamespace(company=SimpleNamespace(id=10))
+        return SimpleNamespace(
+            user=SimpleNamespace(id=1), company=SimpleNamespace(id=10)
+        )
 
     def _task(db: Session, **_kwargs):
         db.execute(text("SELECT 1"))
@@ -523,3 +527,82 @@ def test_stream_holds_no_pool_connection_after_authorization() -> None:
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_requeued_task_is_not_ended_by_its_old_terminal_event() -> None:
+    old = TranslatedProgressEvent(
+        event_id=5,
+        event_type="status_changed",
+        stage=None,
+        status="waiting_user",
+        message="等待你确认后续操作",
+        created_at=None,
+        terminal=True,
+    )
+    statuses = iter(["queued", "running", "completed"])
+
+    def loader(company_id: int, task_id: int, after_id: int) -> TaskEventBatch:
+        events = [old] if after_id < 5 else []
+        return TaskEventBatch(events, max(after_id, 5), next(statuses))
+
+    async def collect() -> str:
+        stream = stream_task_progress(
+            company_id=10,
+            task_id=42,
+            poll_interval_seconds=0.01,
+            load_events=loader,
+            redis_url="",
+        )
+        return "".join([chunk async for chunk in stream])
+
+    frames = _parse_sse_frames(asyncio.run(collect()))
+    assert [f["event"] for f in frames] == ["progress", "done"]
+    assert frames[-1]["data"]["status"] == "completed"
+    assert next(statuses, None) is None  # it kept reading until the task ended
+
+
+def test_task_status_is_read_before_events() -> None:
+    """Events committed with a terminal status must not be missed."""
+    reads: list[str] = []
+    db = MagicMock()
+
+    def _query(entity):
+        reads.append("events" if entity is WorkflowEvent else "status")
+        return MagicMock()
+
+    db.query.side_effect = _query
+    with patch("app.modules.workflow.lifecycle.sse_stream.set_tenant_scope"):
+        load_task_events_after(10, 42, 0, session_factory=lambda: db)
+    assert reads == ["status", "events"]
+
+
+def test_progress_streams_are_capped_per_user_and_slots_are_returned() -> None:
+    context = SimpleNamespace(
+        user=SimpleNamespace(id=77), company=SimpleNamespace(id=10)
+    )
+    open_now: list[int] = []
+
+    async def _stream(**_kwargs):
+        open_now.append(sse_api._open_streams[77])
+        yield ": ok\n\n"
+
+    app.dependency_overrides[get_current_company_context] = lambda: context
+    try:
+        with (
+            patch(
+                "app.modules.workflow.sse_api.get_conversation_task_service",
+                return_value=SimpleNamespace(id=42),
+            ),
+            patch("app.modules.workflow.sse_api.stream_task_progress", _stream),
+        ):
+            client = TestClient(app)
+            url = "/conversations/1/tasks/42/events"
+            sse_api._open_streams[77] = sse_api.MAX_STREAMS_PER_USER
+            assert client.get(url).status_code == 429
+            sse_api._open_streams[77] -= 1
+            assert client.get(url).status_code == 200
+            assert open_now == [sse_api.MAX_STREAMS_PER_USER]
+            assert sse_api._open_streams[77] == sse_api.MAX_STREAMS_PER_USER - 1
+    finally:
+        sse_api._open_streams.pop(77, None)
+        app.dependency_overrides.clear()

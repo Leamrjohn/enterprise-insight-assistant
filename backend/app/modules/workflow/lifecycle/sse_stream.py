@@ -151,6 +151,15 @@ def load_task_events_after(
     db = session_factory()
     try:
         set_tenant_scope(db, company_id)
+        # Status first: events committed with a terminal status are then all read.
+        task_status = (
+            db.query(AnalysisTask.status)
+            .filter(
+                AnalysisTask.id == task_id,
+                AnalysisTask.company_id == company_id,
+            )
+            .scalar()
+        )
         rows = (
             db.query(WorkflowEvent)
             .filter(
@@ -160,14 +169,6 @@ def load_task_events_after(
             )
             .order_by(WorkflowEvent.id.asc())
             .all()
-        )
-        task_status = (
-            db.query(AnalysisTask.status)
-            .filter(
-                AnalysisTask.id == task_id,
-                AnalysisTask.company_id == company_id,
-            )
-            .scalar()
         )
         cursor = after_event_id
         translated: list[TranslatedProgressEvent] = []
@@ -251,7 +252,6 @@ async def stream_task_progress(
             batch = await asyncio.to_thread(loader, company_id, task_id, cursor)
             cursor = max(cursor, batch.cursor_event_id)
 
-            terminal_status: str | None = None
             for ev in batch.events:
                 yield format_sse_frame(
                     event_name="progress",
@@ -259,20 +259,12 @@ async def stream_task_progress(
                     event_id=ev.event_id,
                 )
                 last_emit_at = time.monotonic()
-                if ev.terminal and ev.status:
-                    terminal_status = ev.status
 
-            effective_status = batch.task_status or terminal_status
-            if (
-                effective_status is None
-                or effective_status in TERMINAL_TASK_STATUSES
-                or terminal_status is not None
-            ):
-                final_status = (
-                    effective_status
-                    if effective_status in TERMINAL_TASK_STATUSES
-                    else (terminal_status or effective_status or "unknown")
-                )
+            # Only the current status ends the stream: a requeued task replays
+            # old terminal events from its earlier run.
+            status = batch.task_status
+            if status is None or status in TERMINAL_TASK_STATUSES:
+                final_status = status or "unknown"
                 yield format_sse_frame(
                     event_name="done",
                     data={

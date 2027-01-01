@@ -243,7 +243,7 @@ export function AssistantWorkspacePage({
   }, [routeConversationId, conversations, conversation, draftMode, loadConversation]);
 
   // Backoff polling (2s->4s->8s->10s; 30s while a person has to approve), retry up to 3 consecutive errors, visibility pause, 401 redirect.
-  // D3-1: active tasks subscribe to the SSE progress stream first and fall back to polling only when streaming is unavailable or drops.
+  // D3-1: the SSE stream only adds progress text. Polling stays on, so status never depends on the stream.
   const pollingConvId = conversation?.id ?? null;
   const pollingTaskId = task?.id ?? null;
   const pollingStatus = task?.status ?? null;
@@ -292,9 +292,9 @@ export function AssistantWorkspacePage({
     onUnauthorized,
   });
 
-  const shouldPoll =
-    Boolean(pollingConvId && pollingTaskId && !pollingStopped && pollingStatus) &&
-    (!sseEnabled || sseStream.fallbackToPolling);
+  const shouldPoll = Boolean(
+    pollingConvId && pollingTaskId && !pollingStopped && pollingStatus,
+  );
 
   useEffect(() => {
     if (!shouldPoll || !pollingConvId || !pollingTaskId) return;

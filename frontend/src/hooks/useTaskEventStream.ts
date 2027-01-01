@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../api";
 
 export const SSE_RECONNECT_BACKOFF_MS = [1000, 2000, 4000] as const;
+/** A connection must last this long before the retry budget is refilled. */
+export const SSE_STABLE_CONNECTION_MS = 10_000;
 
 export interface TaskProgressEvent {
   event_id: number;
@@ -194,6 +196,7 @@ export function useTaskEventStream({
     let cancelled = false;
     let finished = false;
     let reconnectAttempt = 0;
+    let openedAt: number | null = null;
     let currentLastEventId: number | null = null;
     let controller: AbortController | null = null;
     let reconnectTimer: number | null = null;
@@ -208,6 +211,10 @@ export function useTaskEventStream({
     const scheduleReconnect = () => {
       if (cancelled || finished) return;
       if (document.visibilityState === "hidden") return;
+      if (openedAt !== null && Date.now() - openedAt >= SSE_STABLE_CONNECTION_MS) {
+        reconnectAttempt = 0;
+      }
+      openedAt = null;
       if (reconnectAttempt >= SSE_RECONNECT_BACKOFF_MS.length) {
         setConnected(false);
         setFallbackToPolling(true);
@@ -280,7 +287,7 @@ export function useTaskEventStream({
           return;
         }
 
-        reconnectAttempt = 0;
+        openedAt = Date.now();
         setFallbackToPolling(false);
         setConnected(true);
 
