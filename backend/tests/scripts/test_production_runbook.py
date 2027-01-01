@@ -1,5 +1,7 @@
 """The manual rollback steps must stay in step with docker-compose.yml."""
 
+import json
+import re
 from pathlib import Path
 
 import yaml
@@ -27,3 +29,14 @@ def test_runbook_rollback_rebuilds_every_backend_service() -> None:
         assert services in listed, command
     assert "git switch --detach <target>" in runbook
     assert "rollback_release.py" not in runbook
+
+
+def test_runbook_launch_checklist_covers_production_mode_and_proxy_format() -> None:
+    runbook = (PROJECT_ROOT / "docs" / "ops" / "production_runbook.md").read_text(
+        encoding="utf-8"
+    )
+    checklist = runbook.split("## 二、")[0]
+    for name in ("APP_ENV=production", "JWT_SECRET", "TOOL_CONTEXT_SIGNING_KEY"):
+        assert name in checklist
+    example = re.search(r"TRUSTED_PROXY_CIDRS=(\[[^`]*\])", checklist)
+    assert example and json.loads(example[1])

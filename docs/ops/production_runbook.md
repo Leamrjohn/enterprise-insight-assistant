@@ -4,12 +4,17 @@
 
 ## 一、上线前检查清单
 
+0. **生产模式和密钥（先做）**：仓库是公开的，代码里的开发默认密钥谁都看得到。
+   - `APP_ENV=production` 设在部署机的 shell 或根目录 `.env`。写进 `backend/.env` 无效，会被 `docker-compose.yml` 的默认值 `development` 覆盖；而开发模式用默认签名密钥只打警告、照样启动。
+   - 在 `backend/.env` 把 `JWT_SECRET` 和 `TOOL_CONTEXT_SIGNING_KEY` 换成两个不同的长随机值。
+   - 在根目录 `.env` 换掉 `ANALYSIS_TASK_CAPACITY_SIGNAL_TOKEN`。
+
 1. **反向代理与安全头自检**：基于 [Nginx 模板](../../ops/deploy/nginx.conf.template) 填入域名与证书路径后，执行：
    ```text
    python backend/scripts/ops/check_nginx_config.py --config ops/deploy/nginx.conf.template
    nginx -t
    ```
-   模板只能放在 Nginx 的 `http` 块里（如 `conf.d/`），需要 1.25.1 以上。仓库没有现成的生产前端和 Nginx 容器：前端要先 `npm run build`，把 `dist/` 放到模板里的静态目录；Nginx 要能按服务名访问 `api:8000`。另在 `backend/.env` 的 `TRUSTED_PROXY_CIDRS` 填 Nginx 所在网段，否则限流会把所有用户算成同一个来源。
+   模板只能放在 Nginx 的 `http` 块里（如 `conf.d/`），需要 1.25.1 以上。仓库没有现成的生产前端和 Nginx 容器：前端要先 `npm run build`，把 `dist/` 放到模板里的静态目录；Nginx 要能按服务名访问 `api:8000`。另在 `backend/.env` 的 `TRUSTED_PROXY_CIDRS` 填 Nginx 所在网段，必须写成 JSON 数组，如 `TRUSTED_PROXY_CIDRS=["172.18.0.0/16"]`（网段换成实际值；只填裸网段后端会起不来）。不填限流会把所有用户算成同一个来源。
    确认强制 HTTPS（301）、仅 TLS 1.2/1.3、隐藏版本、`img-src 'self' data:`（防外域图片外泄）、`X-Content-Type-Options: nosniff` 均已就绪。
 2. **数据库迁移检查**：确认 Alembic 只有一个 `head`；只执行向前兼容的迁移（先加列/表、再切代码、下个版本再清理旧列）。
 3. **备份与恢复演练**：上线前确认已完成最新备份，并可用演练脚本离线校验清单与哈希：
@@ -44,7 +49,7 @@
    ```
 4. **确认**：`git rev-parse HEAD` 与 `git rev-parse "<target>^{commit}"` 相同；`.\scripts\ops\status.ps1`（旧版本的这个脚本可能不检查 `tools`）和 `docker compose ps` 里各服务正常。
 5. **切回新版本**：`git switch <原分支>`，重复第 2 步的构建和第 3 步。
-6. **若迁移本身导致异常**：不要回滚迁移。先 `docker compose stop worker beat`，再决定前滚修复还是走隔离恢复（[单机运行 Runbook](../operations/single_node_runbook.md)）。
+6. **若迁移本身导致异常**：不要回滚迁移。先 `docker compose stop worker report-worker beat`，再决定前滚修复还是走隔离恢复（[单机运行 Runbook](../operations/single_node_runbook.md)）。
 
 ## 三、告警值守速查
 

@@ -25,7 +25,7 @@ def test_nginx_template_passes_all_hardening_checks() -> None:
     assert checker.main(["--config", str(NGINX_TEMPLATE)]) == 0
 
 
-def test_nginx_checker_flags_tls_version_csp_and_sse_regressions() -> None:
+def test_nginx_checker_flags_tls_version_and_csp_regressions() -> None:
     checker = _load_checker()
     text = NGINX_TEMPLATE.read_text(encoding="utf-8")
     broken = (

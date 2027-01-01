@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             print(f"FAIL: {err}")
         return 1
-    print(f"OK: {args.config} passed all TLS, CSP, header, and SSE checks.")
+    print(f"OK: {args.config} passed all TLS, CSP, and header checks.")
     return 0
 
 
