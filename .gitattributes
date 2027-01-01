@@ -4,3 +4,7 @@
 backend/tests/fixtures/**/*.json text eol=lf
 # manifest.json hashes these bytes, so every checkout must get LF.
 data/business_knowledge_base/** text eol=lf
+# Format evaluation fixtures: PDFs and GBK HTML are binary; M4 tests Windows CRLF.
+*.pdf binary
+backend/tests/fixtures/evaluation_rag_formats/samples/H3_gbk_notice.html binary
+backend/tests/fixtures/evaluation_rag_formats/samples/M4_crlf_quote_code.md text eol=crlf

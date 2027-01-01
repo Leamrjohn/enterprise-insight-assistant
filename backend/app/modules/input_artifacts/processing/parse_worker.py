@@ -6,7 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.modules.input_artifacts.models import InputArtifactVersion
-from app.modules.input_artifacts.processing.image_ocr import ImageOcrResult
 from app.modules.input_artifacts.processing.parser import (
     ImageParseLimits,
     InputArtifactParseError,
@@ -23,6 +22,7 @@ from app.modules.input_artifacts.processing.processing_storage import (
     ArtifactProcessingStorage,
     ArtifactProcessingStorageUnavailableError,
 )
+from app.utils.image_ocr import ImageOcrResult
 from sqlalchemy.orm import Session
 
 _DEFAULT_IMAGE_PARSE_LIMITS = ImageParseLimits()

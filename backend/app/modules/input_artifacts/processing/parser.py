@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 from zipfile import BadZipFile, ZipFile
 
-from app.modules.input_artifacts.processing.image_ocr import ImageOcrResult
+from app.utils.image_ocr import ImageOcrResult
 from app.utils.pdf_text import PdfTextError, extract_page_text, open_pdf
 
 _TEXT_CHUNK_SIZE = 64 * 1024
@@ -354,7 +354,7 @@ def _parse_pdf(
 ) -> ParsedInputArtifact:
     """Extract text layers and OCR only pages without one, under bounded budgets."""
     _validate_pdf_limits(limits)
-    from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
+    from app.utils.pdf_render import PdfPageRenderError
 
     try:
         with source_path.open("rb") as source:
@@ -614,7 +614,7 @@ def _extract_ocr_text(
     image_ocr: Callable[[Path], ImageOcrResult] | None,
 ) -> tuple[str, float | None]:
     try:
-        from app.modules.input_artifacts.processing.image_ocr import (
+        from app.utils.image_ocr import (
             ImageOcrError,
             TesseractImageOcr,
         )

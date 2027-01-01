@@ -67,6 +67,8 @@ export interface DocumentItem {
   source: string;
   status: string;
   error_message: string | null;
+  /** How a PDF was read; absent for text and for files indexed before it was kept. */
+  parse_report?: { pages: number; empty_pages: number[] } | null;
   min_view_role: string;
   file_type: string | null;
   file_size: number | null;
@@ -150,6 +152,10 @@ export interface DocumentCitation {
     document_name: string | null;
     version_number: number | null;
     page_number: number | null;
+    /** The last page, its headings from the title down, and whether it was scanned. */
+    page_end?: number;
+    heading_path?: string[];
+    ocr?: boolean;
     effective_from: string | null;
     effective_to: string | null;
   } | null;
@@ -172,7 +178,7 @@ export interface TaskObservability {
 }
 /** Why a task ended without finishing, in five parts (W4-4). */
 export interface UnfinishedExplanation { wanted: string; done: string[]; met: string[]; stopped: string; advice: string; }
-export interface Task { id: number; conversation_id: number | null; status: TaskStatus; stage: string; attempt_count: number; duration_ms: number | null; error_type: string | null; error_message: string | null; result_summary: string | null; assistant_message_id: number | null; assistant_content: string | null; report: Report | null; report_draft: Report | null; render_mode?: "answer" | "report" | null; render_reason?: string | null; answer_result?: { kind: string; reason_code: string } | null; unfinished_explanation?: UnfinishedExplanation | null; can_retry?: boolean; /** Set while the task waits for its user to add budget or end it (#341). */ budget_wait?: { can_extend: boolean; remaining: number; /** Until then an admin may answer the request for more. */ approval_expires_at?: string | null } | null; review: { id: number; status: "pending" | "approved" | "rejected"; reason_code: string; decision_note: string | null; reviewed_at: string | null } | null; observability: TaskObservability | null; created_at: string | null; updated_at: string | null; }
+export interface Task { id: number; conversation_id: number | null; status: TaskStatus; stage: string; attempt_count: number; duration_ms: number | null; error_type: string | null; error_message: string | null; result_summary: string | null; assistant_message_id: number | null; assistant_content: string | null; report: Report | null; report_draft: Report | null; render_mode?: "answer" | "report" | null; render_reason?: string | null; answer_result?: { kind: string; reason_code: string } | null; unfinished_explanation?: UnfinishedExplanation | null; can_retry?: boolean; /** Set while the task waits for its user to add budget or end it (#341). */ budget_wait?: { can_extend: boolean; remaining: number; /** Until then an admin may answer the request for more. */ approval_expires_at?: string | null } | null; review: { id: number; status: "pending" | "approved" | "rejected"; reason_code: string; decision_note: string | null; reviewed_at: string | null } | null; trace_id?: string | null; observability: TaskObservability | null; created_at: string | null; updated_at: string | null; }
 /** A member's request for a budget segment over their monthly cap (#341). */
 export interface BudgetApproval { id: number; task_id: number; user_name: string; amount: string; requested_at: string; expires_at: string; }
 export interface ReviewRequest {
@@ -531,4 +537,5 @@ export interface ReportFeedbackResponse {
   kind: FeedbackKind;
   comment: string;
   status: string;
+  trace_id?: string | null;
 }

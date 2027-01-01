@@ -1,0 +1,1 @@
+schema_snapshot.other_tables 是当前公司也有、但这里未展示字段的表。

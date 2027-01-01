@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import app.modules.documents.tasks as document_tasks
 import pytest
-from app.core.exceptions import VectorSearchError
+from app.core.exceptions import DocumentTooLargeError, VectorSearchError
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.documents import ingestion
 from app.modules.documents.chunks import DocumentChunk
@@ -78,6 +78,9 @@ def _edit(document_id: int, company_id: int) -> None:
 
 def _embedder(on_embed):
     class Fake:
+        def count_tokens(self, text):
+            return len(text)
+
         def embed_batch(self, texts):
             on_embed()
             return [[0.1] * 384 for _ in texts]
@@ -92,8 +95,15 @@ def _stored(db, document_id):
     return document, [chunk.content for chunk in chunks]
 
 
-def test_an_edit_during_processing_is_not_overwritten(document_row, monkeypatch):
+@pytest.mark.parametrize("index_passage_v2", [False, True])
+def test_an_edit_during_processing_is_not_overwritten(
+    document_row, monkeypatch, index_passage_v2
+):
     db, document_id, company_id = document_row
+    settings = document_tasks.get_settings().model_copy(
+        update={"rag_index_passage_v2": index_passage_v2}
+    )
+    monkeypatch.setattr(document_tasks, "get_settings", lambda: settings)
     monkeypatch.setattr(
         ingestion,
         "LocalEmbeddingProvider",
@@ -128,6 +138,29 @@ def test_an_unchanged_document_still_completes(document_row, monkeypatch):
     process_document_task.run(document_id=document_id, company_id=company_id)
     document, chunks = _stored(db, document_id)
     assert document.status == "completed" and chunks
+
+
+def test_a_refused_document_fails_clearly_and_keeps_its_chunks(
+    document_row, monkeypatch
+):
+    db, document_id, company_id = document_row
+    monkeypatch.setattr(ingestion, "LocalEmbeddingProvider", _embedder(lambda: None))
+    process_document_task.run(document_id=document_id, company_id=company_id)
+    _, before = _stored(db, document_id)
+    table = "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60)
+    db.execute(
+        update(Documents)
+        .where(Documents.id == document_id)
+        .values(content=table, status="pending")
+    )
+    db.commit()
+
+    with pytest.raises(DocumentTooLargeError):
+        process_document_task.run(document_id=document_id, company_id=company_id)
+    document, chunks = _stored(db, document_id)
+    assert (document.status, document.content) == ("failed", table)
+    assert "too large" in document.error_message
+    assert before and chunks == before
 
 
 @pytest.mark.parametrize("status", ["processing", "pending"])

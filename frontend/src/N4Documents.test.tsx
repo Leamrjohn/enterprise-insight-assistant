@@ -340,3 +340,29 @@ describe("W3-3 chat: the question length limit", () => {
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("R6 documents page: pages that could not be read", () => {
+  const show = (doc: DocumentItem) =>
+    render(
+      <DocumentsWorkspacePage
+        api={{ documentChunks: vi.fn().mockResolvedValue([]) } as unknown as ApiClient}
+        user={makeUser("analyst")}
+        documents={[doc]}
+        refreshDocuments={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+  it("names the pages of a PDF that held no text", async () => {
+    show(makeDoc({ file_type: ".pdf", parse_report: { pages: 5, empty_pages: [3, 5] } }));
+    expect((await screen.findByRole("note")).textContent).toContain("第 3、5 页没有可读取的文字");
+  });
+
+  it("says nothing when every page was read or nothing is known", async () => {
+    for (const parse_report of [{ pages: 2, empty_pages: [] }, null, undefined]) {
+      const { unmount } = show(makeDoc({ parse_report }));
+      await screen.findByText("资料处理完成，但当前没有可展示的分块。");
+      expect(screen.queryByRole("note")).toBeNull();
+      unmount();
+    }
+  });
+});

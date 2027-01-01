@@ -38,6 +38,11 @@ class LocalEmbeddingProvider(EmbeddingProvider):
     def __init__(self):
         self._model = _get_model()
 
+    def count_tokens(self, text: str) -> int:
+        """How long the model finds the text, its special tokens included."""
+        tokens = self._model.tokenizer(text, truncation=False, verbose=False)
+        return len(tokens["input_ids"])
+
     def embed(self, text: str) -> list[float]:
         return self._model.encode(text).tolist()
 

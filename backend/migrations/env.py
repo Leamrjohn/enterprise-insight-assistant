@@ -20,6 +20,7 @@ from app.modules.runtime.writes.platform_models import (  # noqa: F401
     DataFixProposal,
     DataSuspicion,
     ReportFeedback,
+    ReportFeedbackSnapshot,
     SavedReport,
 )
 from app.modules.memory.models import AnalysisMemory, CoreMemoryBlock  # noqa: F401

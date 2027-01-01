@@ -99,3 +99,31 @@ def test_backfill_can_run_again_without_adding_anything(
     assert filled == 0
     assert second_embedder.texts == []
     assert len(_chunks(db_session, document)) == 2
+
+
+def test_backfill_skips_a_document_over_the_limit_and_goes_on(
+    db_session: Session, test_user: User, capsys
+) -> None:
+    refused = _company_with_old_document(
+        db_session,
+        test_user,
+        "|" + "长" * 40_000 + "|b|\n|---|---|\n" + "\n".join(["|甲|1|"] * 60),
+    )
+    other = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=refused.company_id,
+        name="other.md",
+        content="# 甲\n\n正文",
+        source="upload",
+        status="completed",
+    )
+    db_session.add(other)
+    db_session.commit()
+    before = [(chunk.id, chunk.content) for chunk in _chunks(db_session, refused)]
+
+    backfill_company(db_session, refused.company_id, _FakeEmbedder())
+
+    assert [(c.id, c.content) for c in _chunks(db_session, refused)] == before
+    assert refused.status == "completed"
+    assert [chunk.content for chunk in _chunks(db_session, other)] == ["甲\n正文"]
+    assert f"document {refused.id} skipped" in capsys.readouterr().out

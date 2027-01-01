@@ -14,9 +14,11 @@ container's main process) exits when the file goes stale.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
+from typing import Any
 
 from celery import bootsteps
 from celery.beat import PersistentScheduler
@@ -27,6 +29,28 @@ HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 def heartbeat_path(name: str) -> Path:
     return HEARTBEAT_DIR / f"{name}.heartbeat"
+
+
+def identity_path(name: str) -> Path:
+    return HEARTBEAT_DIR / f"{name}.identity.json"
+
+
+def write_runtime_identity(name: str, payload: dict[str, Any]) -> Path:
+    path = identity_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".identity.json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def read_runtime_identity(name: str) -> dict[str, Any] | None:
+    path = identity_path(name)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def touch(name: str) -> None:

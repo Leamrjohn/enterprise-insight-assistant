@@ -82,6 +82,8 @@ def _reviewer_node(state: WorkflowState) -> NodeStep:
         )
     if state.get("planner_memory"):
         reviewer_context["planner_memory"] = state["planner_memory"]
+    if data_fallback := state.get("data_fallback"):
+        reviewer_context["data_fallback"] = data_fallback
     with model_node_scope("reviewer"):
         result = agent.run(
             AgentInput(

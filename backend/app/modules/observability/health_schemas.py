@@ -7,3 +7,4 @@ class HealthResponse(BaseModel):
     redis: str | None = None
     object_storage: str | None = None
     task_capacity: str | None = None
+    prompt_set_version: str | None = None
