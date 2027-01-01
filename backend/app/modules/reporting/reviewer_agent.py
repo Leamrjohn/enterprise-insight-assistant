@@ -219,6 +219,21 @@ def _safe_validation_failure_answer(data_summary: str | None) -> str:
     return "现有资料未通过证据校验，无法形成可引用的原因判断。"
 
 
+def _resummarized(report: FinalAnalysisReport) -> FinalAnalysisReport:
+    """The summary retold from what is left, after facts or findings were removed:
+    it must not still say "已确认" about content the report no longer holds."""
+    return report.model_copy(
+        update={
+            "executive_summary": summary_text(
+                report.confirmed_facts,
+                report.document_findings,
+                report.hypotheses,
+                report.limitations,
+            )
+        }
+    )
+
+
 def _validated_failure_answer(
     data_summary: str | None, input: AgentInput, data_result: dict
 ) -> str:
@@ -966,6 +981,7 @@ class ReviewerAgent(Agent):
                     ],
                 }
             )
+            report = _resummarized(report)
             documents_unverified = (
                 "现有资料未通过问题相关性复核，无法据此形成原因判断。"
             )
@@ -1024,6 +1040,7 @@ class ReviewerAgent(Agent):
                     "document_citations": [],
                 }
             )
+            report = _resummarized(report)
             return AgentOutput(
                 success=True,
                 answer=(
@@ -1108,6 +1125,7 @@ class ReviewerAgent(Agent):
                         ],
                     }
                 )
+                report = _resummarized(report)
                 answer = _validated_failure_answer(data_summary, input, data_result)
 
             partial_status = bool(incomplete_reason) or review_partial
@@ -1260,6 +1278,7 @@ class ReviewerAgent(Agent):
                         ],
                     }
                 )
+                report = _resummarized(report)
                 answer = _safe_validation_failure_answer(None)
             return AgentOutput(
                 success=True,
