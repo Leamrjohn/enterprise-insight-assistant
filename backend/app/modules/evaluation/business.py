@@ -54,9 +54,26 @@ def _canonical_period(value: str | None) -> str | None:
     )
 
 
+def _term_starts(term: str, text: str) -> list[int]:
+    """Where ``term`` stands in ``text``; a number must match whole (4天 is not in
+    14天, 8% is not in 18%), as in support_check.answer_matches_loosely."""
+    if not term:
+        return []
+    pattern = re.escape(term)
+    if term[0].isdigit():
+        pattern = r"(?<![\d.])" + pattern
+    if term[-1].isdigit():
+        pattern += r"(?!\.?\d)"
+    return [match.start() for match in re.finditer(pattern, text)]
+
+
+def _has_term(term: str, text: str) -> bool:
+    return bool(_term_starts(term, text))
+
+
 def _contains_all(expected: list[str], actual: list[str]) -> bool:
     actual_text = "\n".join(actual)
-    return all(value in actual_text for value in expected)
+    return all(_has_term(value, actual_text) for value in expected)
 
 
 _DOCUMENT_TERM_VARIANTS: dict[str, tuple[str, ...]] = {
@@ -116,13 +133,11 @@ def _contains_document_term(term: str, item: str) -> bool:
         _normalize_term_text(candidate)
         for candidate in (term, *_DOCUMENT_TERM_VARIANTS.get(term, ()))
     )
-    for candidate in candidates:
-        start = item.find(candidate)
-        while start >= 0:
-            if not _term_is_negated(item, start):
-                return True
-            start = item.find(candidate, start + 1)
-    return False
+    return any(
+        not _term_is_negated(item, start)
+        for candidate in candidates
+        for start in _term_starts(candidate, item)
+    )
 
 
 def _contains_required_terms(
@@ -137,7 +152,7 @@ def _contains_required_terms(
             all(
                 _contains_document_term(term, item)
                 if reject_negated_claims
-                else term in item
+                else _has_term(term, item)
                 for term in requirement.all_of
             )
             for item in actual
@@ -191,7 +206,7 @@ def _answer_terms_status(
     text = observation.actual_answer_text
     return (
         "failed"
-        if any(term in text for term in case.forbidden_answer_terms)
+        if any(_has_term(term, text) for term in case.forbidden_answer_terms)
         else "passed"
     )
 
