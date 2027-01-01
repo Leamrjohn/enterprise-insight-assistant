@@ -16,13 +16,13 @@ from app.modules.reporting.numeric_validation import (
     _RATE_COLUMN,
     _RATIOS,
     _SAME_MEASURE,
+    LIST_MARK,
     _candidates,
     _Number,
     _Source,
 )
 from app.modules.reporting.placeholders import (
     _PLAIN_NUMBER,
-    LIST_MARK,
     _chinese_value,
     read_quantities,
 )

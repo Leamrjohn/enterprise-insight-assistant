@@ -225,3 +225,15 @@ def test_each_number_in_a_comma_list_is_checked():
 def test_grouped_digits_are_still_one_number_after_the_fix():
     data = _data(["销售额"], [[1234567]])
     assert validate_numbers("销售额为,1,234,567 元", data)[0] is True
+
+
+# ── M7: list numbers are no figures ────────────────────────────────────────
+def test_list_numbers_need_no_source():
+    data = _data(["销售额"], [[500]])
+    answer = "原因有两条：\n1. 合同到期未续约；\n2. 物流延误，销售额 500 元。"
+    assert validate_numbers(answer, data)[0] is True
+
+
+def test_a_figure_after_a_list_number_still_needs_a_source():
+    data = _data(["销售额"], [[500]])
+    assert validate_numbers("1. 销售额 600 元", data)[0] is False

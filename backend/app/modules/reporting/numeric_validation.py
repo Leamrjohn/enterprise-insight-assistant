@@ -34,6 +34,13 @@ _NUMBER_PATTERN = re.compile(
     r"|\s*(?P<unit>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])"
     r"|(?i:thousands?|millions?|billions?)(?![A-Za-z])))?"
 )
+# "1. " and "（2）" number a list; "30、60、90天" and "1.5万" do not.
+LIST_MARK = re.compile(
+    r"^\s*(?:[（(]?\d{1,2}[）)]|\d{1,2}[.．](?!\d)"
+    r"|\d{1,2}、(?!\s*[\d一二两三四五六七八九十几半]))\s*"
+    # "流程包括：1. 提交" : only the first item stands inside a sentence
+    r"|(?<=[：:])\s*(?:[（(]1[）)]|1[.．、])\s*(?=[^\s\d一二两三四五六七八九十几半])"
+)
 _UNIT_SCALE = {
     # 提前-3 (user approved #2029): "5千元" copied from a document is a number.
     "千": Decimal(10) ** 3,
@@ -430,6 +437,11 @@ def validate_numbers(
 def _check_numbers(
     text: str, data_result: dict | None, documents: list[str]
 ) -> tuple[bool, list[str]]:
+    # M7: "1." and "（2）" number a list; they are no figures to find a source for.
+    # Blanked, not removed, so positions (states_fall) stay where they were.
+    text = "\n".join(
+        LIST_MARK.sub(lambda mark: " " * len(mark[0]), line) for line in text.split("\n")
+    )
     answer_numbers = _read_numbers(text)
     evidences = [
         evidence
