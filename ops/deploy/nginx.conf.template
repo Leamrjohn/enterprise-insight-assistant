@@ -7,11 +7,6 @@ upstream agent_api_upstream {
     keepalive 16;
 }
 
-upstream agent_frontend_upstream {
-    server frontend:8080;
-    keepalive 16;
-}
-
 # HTTP 全量跳转至 HTTPS，隐藏 Nginx 版本号
 server {
     listen 80;
@@ -76,33 +71,6 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
-    # 流式/SSE 路径：显式关闭缓冲并透传 X-Accel-Buffering: no
-    # 提醒：Nginx 在 location 中出现 add_header 后不会继承 server 级的 add_header，因此这里完整重复安全头。
-    location ~ ^/api/.*(stream|events)$ {
-        rewrite ^/api/(.*)$ /$1 break;
-        proxy_pass http://agent_api_upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_buffering off;
-        proxy_request_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
-        gzip off;
-        add_header X-Accel-Buffering "no" always;
-        add_header Cache-Control "no-cache" always;
-        add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
-        add_header X-Content-Type-Options "nosniff" always;
-        add_header X-Frame-Options "DENY" always;
-        add_header Referrer-Policy "no-referrer" always;
-        add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    }
-
     # 常规 API 代理：与 frontend/vite.config.ts 一致，去掉 /api 前缀转发至后端
     location /api/ {
         rewrite ^/api/(.*)$ /$1 break;
@@ -118,13 +86,9 @@ server {
         proxy_send_timeout 60s;
     }
 
-    # 前端静态资源与 SPA 入口
+    # 前端：仓库没有生产前端镜像。先在 frontend/ 跑 `npm run build`，把 dist/ 放到下面这个目录。
     location / {
-        proxy_pass http://agent_frontend_upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        root /usr/share/nginx/html;
+        try_files $uri /index.html;
     }
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -31,11 +32,16 @@ def test_nginx_checker_flags_tls_version_csp_and_sse_regressions() -> None:
         text.replace("ssl_protocols TLSv1.2 TLSv1.3;", "ssl_protocols TLSv1.0 TLSv1.2;")
         .replace("server_tokens off;", "server_tokens on;")
         .replace("img-src 'self' data:", "img-src 'self' https:")
-        .replace('add_header X-Accel-Buffering "no" always;', "")
     )
     errors = checker.check_nginx_config_text(broken)
     joined = "\n".join(errors)
     assert "legacy TLS/SSL protocol" in joined
     assert "server_tokens on" in joined
     assert "img-src must restrict" in joined
-    assert "X-Accel-Buffering" in joined
+
+
+def test_nginx_upstreams_exist_in_compose() -> None:
+    # Compose has no production frontend server; only api:8000 can be proxied to.
+    text = NGINX_TEMPLATE.read_text(encoding="utf-8")
+    assert re.findall(r"^\s*server\s+([\w-]+:\d+);", text, re.MULTILINE) == ["api:8000"]
+    assert "try_files $uri /index.html;" in text

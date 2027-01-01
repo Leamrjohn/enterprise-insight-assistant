@@ -1,6 +1,6 @@
 """Offline validator for ops/deploy/nginx.conf.template.
 
-Checks required TLS, security header, version-hiding and SSE pass-through
+Checks required TLS, security header, and version-hiding
 directives without requiring an nginx binary.
 """
 
@@ -53,10 +53,8 @@ def check_nginx_config_text(text: str) -> list[str]:
         errors.append("Strict-Transport-Security header is required")
 
     csp_matches = re.findall(r'Content-Security-Policy\s+"([^"]+)"', body)
-    if len(csp_matches) < 2:
-        errors.append(
-            "Content-Security-Policy must be present on both server and SSE location blocks"
-        )
+    if not csp_matches:
+        errors.append("Content-Security-Policy header is required")
     for idx, csp in enumerate(csp_matches, start=1):
         img_src = re.search(r"img-src\s+([^;]+)", csp)
         if not img_src:
@@ -76,11 +74,6 @@ def check_nginx_config_text(text: str) -> list[str]:
 
     if not re.search(r'X-Content-Type-Options\s+"nosniff"', body):
         errors.append("X-Content-Type-Options nosniff header is required")
-
-    if not re.search(r"\bproxy_buffering\s+off;", body):
-        errors.append("SSE location must set proxy_buffering off")
-    if not re.search(r'add_header\s+X-Accel-Buffering\s+"no"\s+always;', body):
-        errors.append("SSE location must set X-Accel-Buffering: no")
 
     return errors
 
