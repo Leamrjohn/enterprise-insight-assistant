@@ -275,6 +275,8 @@ def test_cross_source_action_loop_collects_sql_and_rag_and_passes_output_fields(
     # Code locked company_id and frozen document_ids on rag_search.
     assert rag_tool.calls[0]["company_id"] == 3
     assert rag_tool.calls[0]["document_ids"] == [5]
+    # RAG R5: it searches again and again, so it takes no whole sections.
+    assert "expand_parents" not in rag_tool.calls[0]
     # Fabricated chunk_id 999 was rejected before finish_analysis succeeded.
     assert outcome.telemetry["trace"][2]["error_code"] == "citation_unknown"
 

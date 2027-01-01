@@ -1,6 +1,7 @@
 """Transactional orchestration for conversation APIs."""
 
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,7 @@ from app.modules.conversations.repository import (
     get_assistant_message_by_task_id,
     get_conversation_by_id,
     get_conversations,
+    get_first_user_message,
     get_message_by_id,
     get_message_idempotency_record,
     get_messages,
@@ -220,6 +222,9 @@ def get_conversation_task_service(
 
 
 MAX_CONTEXT_MESSAGES = 8
+_FIRST_QUESTION_REFERENCE = re.compile(
+    r"(?:最开始|一开始|最初|最早|开头|第一[次轮条个句])[^，。？！,?!]{0,3}(?:问|说|提到|聊)"
+)
 
 
 def _without_retired(
@@ -628,6 +633,21 @@ def _with_older_history(
     standing_constraints = find_standing_constraints(older)
     if standing_constraints:
         snapshot["standing_constraints"] = standing_constraints
+    if snapshot.get("history_truncated") and _FIRST_QUESTION_REFERENCE.search(
+        user_message.content or ""
+    ):
+        first_msg = get_first_user_message(
+            db,
+            conversation_id=user_message.conversation_id,
+            before_message_id=history_start,
+        )
+        if first_msg is not None:
+            first_content = (first_msg.content or "").strip()
+            if first_content:
+                snapshot["initial_user_question"] = {
+                    "id": first_msg.id,
+                    "content": first_content[:MAX_STANDING_CONSTRAINT_CHARS],
+                }
     if state is not None:
         state["standing_constraints"] = find_standing_constraints(
             older,

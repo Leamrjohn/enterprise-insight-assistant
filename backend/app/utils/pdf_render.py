@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from subprocess import CalledProcessError, CompletedProcess, TimeoutExpired, run
+from subprocess import CalledProcessError, CompletedProcess, TimeoutExpired
+
+from app.utils.child_process import ChildOutputError, run_tool
 
 
 class PdfPageRenderError(RuntimeError):
@@ -17,7 +19,7 @@ class PopplerPdfPageRenderer:
         *,
         timeout_seconds: int = 30,
         max_side_pixels: int = 2048,
-        command_runner: Callable[..., CompletedProcess[str]] = run,
+        command_runner: Callable[..., CompletedProcess[str]] = run_tool,
     ) -> None:
         if timeout_seconds <= 0 or max_side_pixels <= 0:
             raise ValueError("PDF render configuration is invalid")
@@ -49,10 +51,6 @@ class PopplerPdfPageRenderer:
                     str(source_path),
                     str(output_prefix),
                 ],
-                capture_output=True,
-                check=False,
-                encoding="utf-8",
-                errors="replace",
                 timeout=self._timeout_seconds,
             )
         except FileNotFoundError as exc:
@@ -61,7 +59,7 @@ class PopplerPdfPageRenderer:
             raise PdfPageRenderError("pdf_render_timeout") from exc
         except OSError as exc:
             raise PdfPageRenderError("pdf_renderer_unavailable") from exc
-        except CalledProcessError as exc:
+        except (CalledProcessError, ChildOutputError) as exc:
             raise PdfPageRenderError("pdf_render_failed") from exc
         if completed.returncode != 0:
             raise PdfPageRenderError("pdf_render_failed")

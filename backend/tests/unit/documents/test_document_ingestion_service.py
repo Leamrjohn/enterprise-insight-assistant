@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import app.modules.documents.ingestion as document_ingestion_service
 import pytest
 from app.core.settings import get_settings
@@ -12,10 +14,14 @@ from app.modules.organizations.models import Company, CompanyMember
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
+    SECTION_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
     ChunkText,
 )
 from pypdf import PdfWriter
+from scripts.evaluation import run_retrieval_evaluation
+from scripts.ops.backfill_passage_chunks import backfill_company
 from sqlalchemy.orm import Session
 from tests.unit.input_artifacts.test_parser import _write_text_pdf
 
@@ -85,7 +91,7 @@ def test_process_document_chunks_saves_embeddings_for_every_chunk_strategy(
             return embeddings
 
     monkeypatch.setattr(
-        document_ingestion_service, "chunk_file", lambda _, **__: chunk_texts
+        document_ingestion_service, "file_paragraph_groups", lambda _, **__: chunk_texts
     )
     monkeypatch.setattr(
         document_ingestion_service,
@@ -285,7 +291,7 @@ def test_process_document_chunks_marks_document_failed_when_embedding_fails(
 
     monkeypatch.setattr(
         document_ingestion_service,
-        "chunk_file",
+        "file_paragraph_groups",
         lambda _, **__: ["first chunk"],
     )
     monkeypatch.setattr(
@@ -453,7 +459,7 @@ def test_process_document_chunks_strips_invisible_chars_and_drops_empty_chunks(
 
     monkeypatch.setattr(
         document_ingestion_service,
-        "chunk_file",
+        "file_paragraph_groups",
         lambda _, **__: [
             ChunkText("\u200b\u3164\x00", 1, 1),
             ChunkText("2025年\u200b7月\x0b销售额", 2, 2),
@@ -618,11 +624,10 @@ def test_pages_stay_right_when_cleaning_drops_a_paragraph(monkeypatch) -> None:
 
     monkeypatch.setattr(
         document_ingestion_service,
-        "chunk_file",
-        lambda _, **__: [
-            ChunkText("甲\n\n\u200b", 1, 2, 1),
-            ChunkText("乙", 3, 3, 2),
-        ],
+        "read_document_file",
+        lambda _, **__: document_ingestion_service.DocumentText(
+            [ChunkText("甲\n\n\u200b", 1, 2, 1), ChunkText("乙", 3, 3, 2)]
+        ),
     )
     monkeypatch.setattr(
         document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
@@ -648,3 +653,351 @@ def test_pages_stay_right_when_cleaning_drops_a_paragraph(monkeypatch) -> None:
     )
 
     assert recorded == [("制度\n甲", 1), ("制度\n乙", 2)]
+
+
+def test_process_document_chunks_preserves_84_row_table_content_and_headers(
+    tmp_path, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    header = "| 客户编号 | 客户名称 | 区域 | 销售额 | 回款额 | 状态 |"
+    divider = "|---|---|---|---|---|---|"
+    rows = [
+        f"| CUST-{i:04d} | 客户{i:03d} | 华东 | {1000 + i} | {900 + i} | 正常 |"
+        for i in range(1, 85)
+    ]
+    table_text = "\n".join([header, divider, *rows])
+    original = f"# 客户明细表\n\n{table_text}"
+    assert len(table_text.split()) > 512
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    (uploads / "customers.md").write_text(original, encoding="utf-8")
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "_still_this_version", lambda *_: True
+    )
+
+    for source_kind, file_path, raw_content in (
+        ("import", "uploads/customers.md", None),
+        ("manual", None, original),
+    ):
+        now = datetime.now(UTC)
+        document = Documents(
+            id=10,
+            uploaded_by_user_id=1,
+            company_id=1,
+            name="customers.md",
+            content=raw_content,
+            source=source_kind,
+            file_path=file_path,
+            file_type=".md" if file_path else None,
+            status="processing",
+            updated_at=now,
+        )
+        recorded: list[tuple[str, str]] = []
+
+        def record_chunk(target: list[tuple[str, str]] = recorded, **kwargs) -> None:
+            target.append((kwargs["chunk_strategy"], kwargs["content"]))
+
+        monkeypatch.setattr(document_ingestion_service, "add_chunk", record_chunk)
+
+        result = process_document_chunks(
+            db=_FakeSession(document),  # type: ignore[arg-type]
+            document=document,
+            settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
+            claimed_version=now,
+        )
+
+        assert result.status == "completed"
+        assert result.content == original
+
+        paragraph_chunks = [
+            text for strategy, text in recorded if strategy == PARAGRAPH_CHUNK_STRATEGY
+        ]
+        passage_chunks = [
+            text for strategy, text in recorded if strategy == PASSAGE_CHUNK_STRATEGY
+        ]
+        assert len(paragraph_chunks) >= 3
+        assert all(len(chunk.split()) <= 512 for chunk in paragraph_chunks)
+        assert all("\n" in chunk for chunk in paragraph_chunks[1:])
+        assert len(passage_chunks) > 1
+        assert all(header in chunk and divider in chunk for chunk in passage_chunks)
+        assert "CUST-0084" in passage_chunks[-1]
+
+
+def test_save_and_update_document_service_normalize_windows_line_endings(
+    monkeypatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    import app.modules.documents.service as document_service
+
+    saved: list[str] = []
+    updated: list[str] = []
+
+    monkeypatch.setattr(
+        document_service,
+        "save_document",
+        lambda **kwargs: (saved.append(kwargs["content"]), kwargs["content"])[1],
+    )
+    monkeypatch.setattr(
+        document_service,
+        "update_document",
+        lambda **kwargs: (updated.append(kwargs["content"]), kwargs["content"])[1],
+    )
+
+    document_service.save_document_service(
+        db=None,  # type: ignore[arg-type]
+        uploaded_by_user_id=1,
+        name="policy",
+        content="# 差旅制度\r\n\r\n第一段\r\n第二行\r\r第三段",
+        source="manual",
+        company_id=1,
+    )
+    document_service.update_document_service(
+        db=None,  # type: ignore[arg-type]
+        document_id=1,
+        name="policy",
+        content="# 差旅制度\r\n\r\n更新内容\r末尾",
+        source="manual",
+        company_id=1,
+        role="owner",
+        actor_user_id=1,
+        min_view_role="any",
+    )
+
+    assert saved == ["# 差旅制度\n\n第一段\n第二行\n\n第三段"]
+    assert updated == ["# 差旅制度\n\n更新内容\n末尾"]
+
+    # Normalized content splits paragraphs and recognizes the heading during ingestion.
+    now = datetime.now(UTC)
+    normalized_doc = Documents(
+        id=11,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="policy",
+        content=saved[0],
+        source="manual",
+        status="processing",
+        updated_at=now,
+    )
+    passages: list[str] = []
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "_still_this_version", lambda *_: True
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "add_chunk",
+        lambda **kwargs: (
+            passages.append(kwargs["content"])
+            if kwargs["chunk_strategy"] == PASSAGE_CHUNK_STRATEGY
+            else None
+        ),
+    )
+
+    process_document_chunks(
+        db=_FakeSession(normalized_doc),  # type: ignore[arg-type]
+        document=normalized_doc,
+        settings=get_settings(),
+        claimed_version=now,
+    )
+    assert passages == ["差旅制度\n第一段\n第二行\n第三段"]
+
+    # Reindexing an existing row with legacy CRLF must not rewrite its stored content.
+    legacy_crlf = "# 旧制度\r\n\r\n旧正文"
+    legacy_doc = Documents(
+        id=12,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="legacy",
+        content=legacy_crlf,
+        source="manual",
+        status="processing",
+        updated_at=now,
+    )
+    result = process_document_chunks(
+        db=_FakeSession(legacy_doc),  # type: ignore[arg-type]
+        document=legacy_doc,
+        settings=get_settings(),
+        claimed_version=now,
+    )
+    assert result.content == legacy_crlf
+
+
+def test_overlong_pdf_page_preserves_newlines_and_page_number(
+    tmp_path, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+
+    long_page = "\n".join(
+        f"| ITEM-{i:03d} | alpha beta gamma delta epsilon zeta eta |" for i in range(60)
+    )
+    assert len(long_page.split()) > 512
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True)
+    pdf_path = uploads / "long.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4\n")
+
+    now = datetime.now(UTC)
+    document = Documents(
+        id=13,
+        uploaded_by_user_id=1,
+        company_id=1,
+        name="long.pdf",
+        content=None,
+        source="import",
+        file_path="uploads/long.pdf",
+        file_type=".pdf",
+        status="processing",
+        updated_at=now,
+    )
+    recorded: list[tuple[str, str, int | None]] = []
+
+    class FakeEmbeddingProvider:
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "extract_pdf_pages",
+        lambda _path: ["Page one", long_page],
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "LocalEmbeddingProvider", FakeEmbeddingProvider
+    )
+    monkeypatch.setattr(
+        document_ingestion_service, "_still_this_version", lambda *_: True
+    )
+    monkeypatch.setattr(
+        document_ingestion_service,
+        "add_chunk",
+        lambda **kwargs: recorded.append(
+            (kwargs["chunk_strategy"], kwargs["content"], kwargs["page_number"])
+        ),
+    )
+
+    result = process_document_chunks(
+        db=_FakeSession(document),  # type: ignore[arg-type]
+        document=document,
+        settings=get_settings().model_copy(update={"storage_dir": tmp_path}),
+        claimed_version=now,
+    )
+
+    assert result.status == "completed"
+    assert result.content == f"Page one\n\n{long_page}"
+    page2_paragraphs = [
+        (text, page)
+        for strategy, text, page in recorded
+        if strategy == PARAGRAPH_CHUNK_STRATEGY and page == 2
+    ]
+    assert len(page2_paragraphs) >= 2
+    assert all(len(text.split()) <= 512 for text, _ in page2_paragraphs)
+    assert all("\n" in text for text, _ in page2_paragraphs)
+
+
+@pytest.mark.parametrize("name", ["M3_wide_long_tables.md", "H2_spec_comparison.html"])
+def test_evaluation_and_backfill_index_the_same_chunks_as_ingestion(
+    db_session: Session, test_user: User, monkeypatch, name: str
+) -> None:
+    # M3 holds a table over 512 words, where a private copy of the pipeline drifted.
+
+    class FakeEmbeddingProvider:
+        def count_tokens(self, text: str) -> int:
+            return len(text)
+
+        def embed_batch(self, texts: list[str]) -> list[list[float]]:
+            return [[0.1] * 384 for _ in texts]
+
+    for module in (document_ingestion_service, run_retrieval_evaluation):
+        monkeypatch.setattr(module, "LocalEmbeddingProvider", FakeEmbeddingProvider)
+
+    rel = f"samples/{name}"
+    file_type = Path(name).suffix
+    document = _create_pending_document(db_session, test_user, "parity")
+    document.name = name
+    document.file_type = file_type
+    document.file_path = str(run_retrieval_evaluation.FORMATS_FIXTURES / rel)
+    db_session.flush()
+    process_document_chunks(
+        db=db_session,
+        document=document,
+        settings=get_settings().model_copy(update={"rag_index_passage_v2": True}),
+    )
+
+    monkeypatch.setattr(
+        run_retrieval_evaluation,
+        "load_format_samples",
+        lambda _: [{"path": rel, "file_type": file_type}],
+    )
+    document_ids, _ = run_retrieval_evaluation._index_format_samples(
+        db_session,
+        company_id=document.company_id,
+        user_id=test_user.id,
+        strategies=(
+            PARAGRAPH_CHUNK_STRATEGY,
+            PASSAGE_CHUNK_STRATEGY,
+            SLIDING_WINDOW_CHUNK_STRATEGY,
+            PASSAGE_V2_CHUNK_STRATEGY,
+            SECTION_CHUNK_STRATEGY,
+        ),
+    )
+    old_document = Documents(
+        uploaded_by_user_id=test_user.id,
+        company_id=document.company_id,
+        name=document.name,
+        content=document.content,
+        source="upload",
+        file_type=file_type,
+        status="completed",
+    )
+    db_session.add(old_document)
+    db_session.flush()
+    assert backfill_company(db_session, document.company_id, FakeEmbeddingProvider())
+
+    def indexed(document_id: int) -> list[tuple]:
+        return [
+            (
+                chunk.chunk_strategy,
+                chunk.chunk_index,
+                chunk.content,
+                chunk.page_number,
+                chunk.paragraph_start,
+                chunk.paragraph_end,
+                chunk.token_count,
+                chunk.meta,
+                chunk.embedding is None,
+            )
+            for chunk in db_session.query(DocumentChunk)
+            .filter(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_strategy, DocumentChunk.chunk_index)
+        ]
+
+    ingested = indexed(document.id)
+    assert {row[0] for row in ingested} == {
+        PARAGRAPH_CHUNK_STRATEGY,
+        PASSAGE_CHUNK_STRATEGY,
+        SLIDING_WINDOW_CHUNK_STRATEGY,
+        PASSAGE_V2_CHUNK_STRATEGY,
+        SECTION_CHUNK_STRATEGY,
+    }
+    assert indexed(document_ids[f"formats:{rel}"]) == ingested
+    assert indexed(old_document.id) == [
+        row for row in ingested if row[0] == PASSAGE_CHUNK_STRATEGY
+    ]

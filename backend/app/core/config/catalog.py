@@ -54,6 +54,10 @@ COMMENTS = {
         "历史窗口是否只按 token 划，并在更早消息都已进摘要时告诉 Planner 没有遗漏（#302）；默认关",
         "长会话要同时设 CONVERSATION_SUMMARY_MODE=enforce 才起作用；打开前先做 02_context_engine.md 2.6 列的评测",
     ],
+    "DATA_DEAD_END_DOCUMENT_FALLBACK_ENABLED": [
+        "查数走到死路（缺表或指标契约不适用）且任务有可见文档时，是否最多转查一次文档；混合路线下的文档题已查到文档时遇到可修复查数错误是否直接停止保留部分回答（B3b）；默认关",
+        "打开前先付费评测，确认答对变多且没有把数据题错答成完整回答",
+    ],
     "MODEL_SPEND_LAYERS_ENABLED": [
         "模型花费是否再按平台、公司自己和成员的月度额度拦截（W4-3）；默认关，只看单任务和全局公司上限",
         "公司和成员的额度存在库里，只会比全局公司上限更紧；改后重启 API 和 Worker 生效",
@@ -71,9 +75,24 @@ COMMENTS = {
     ],
     "RAG_RETRIEVAL_POLICY": [
         (
-            "已有部署切换前，先确认每篇文档都有所选策略的切块（passage 用 passage_v1），"
-            "否则检索会失败关闭：retrieval chunk strategy index is incomplete"
+            "已有部署切换前，先确认每篇文档都有所选策略的切块"
+            "（passage 用 passage_v1，passage_v2 用 passage_v2）："
+            "缺的文档会被检索跳过，全缺时检索失败"
         ),
+        "切到 passage_v2 和退回的步骤见 docs/operations/rag_passage_v2_switch.md；改后重建 API、Worker 和工具服务的容器生效",
+    ],
+    "RAG_INDEX_PASSAGE_V2": [
+        "入库时是否另外写新分块（passage_v2 子块和 section_v1 父块）；默认关，旧分块照常写",
+        "打开后，新入库的 PDF 改用 pdfplumber 解析（认标题和有框表格），存下的正文是 Markdown；读不了时退回原来的按页文字",
+        "打开后才能从导入目录导入网页（.html、.htm）和 Word（.docx），关着时按不支持的类型拒绝；ALLOWED_DOCUMENT_EXTENSIONS 里也要有这些扩展名",
+        "打开后，PDF 的扫描页由 Worker 用本地 Tesseract 识别，一份最多 20 页，看不清的不收录；整份扫描件能作为新文档导入，但不能直接替换旧版本",
+        "切到 passage_v2 检索策略前必须先打开并补齐存量（scripts/ops/backfill_chunks_v2.py）",
+        "回退：先把 RAG_RETRIEVAL_POLICY 改回旧策略，再改成 false，重建 API、Worker 和工具服务的容器；已写的新分块留着，不影响旧策略",
+    ],
+    "RAG_PARENT_MODE": [
+        "整题检索后是否用整个小节（父块）换下命中的分块；off 为不换",
+        "默认 room；shared 为同一小节命中两块以上、或命中被切开的表格和列表时才换；room 为放得下就换（R8 实测）",
+        "只对 passage_v2 检索策略有效；改后重启 API、Worker 和工具服务生效，回退改回 off",
     ],
     "REVIEW_QUALIFICATION_MODE": [
         (
@@ -207,6 +226,10 @@ COMMENTS = {
     "CONTENT_CHECK_MODE": [
         "任务发布后是否异步检测提问与 rag_search 片段的提示词注入和违规内容；默认 off（关闭），shadow 为只记录不拦截",
         "回退步骤：先设 CONTENT_CHECK_MODE=off 并重启 → 等 content_check.requested 事件清空 → 再从 .env 删掉该行 → 再退代码",
+    ],
+    "PROMPT_VERSION_OVERRIDES": [
+        '按 prompt_id 覆盖提示词版本用于单条或整套一键回滚（JSON 对象，如 {"sql.generation_snapshot_system":"1.0.0"}）；默认空 {}',
+        "所选旧版本必须在 app/prompts/manifest.json 的 versions 中登记且变量占位符与当前版本一致；改后重启 API 和 Worker 生效",
     ],
 }
 

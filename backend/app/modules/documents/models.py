@@ -13,6 +13,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -71,6 +72,10 @@ class Documents(Base):
         String(20), nullable=False, default="any", server_default="any"
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # How a PDF was read and which pages held no text: schemas.ParseReport.
+    parse_report: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
     # Set only through versioning.register_document_version; NULL means unknown,
     # and an unknown document is not filtered out of retrieval.
     version_group: Mapped[str | None] = mapped_column(Text, nullable=True)

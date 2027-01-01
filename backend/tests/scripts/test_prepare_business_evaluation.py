@@ -390,6 +390,63 @@ def test_document_poll_interval_stays_below_the_api_key_rate_limit(
     assert evaluation_harness.DOCUMENT_POLL_INTERVAL_SECONDS >= 1.0
 
 
+def test_request_json_honors_retry_after_on_429(monkeypatch) -> None:
+    attempts = {"count": 0}
+    sleeps: list[float] = []
+    monkeypatch.setattr(evaluation_harness.time, "sleep", sleeps.append)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        attempts["count"] += 1
+        if attempts["count"] <= 2:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": str(attempts["count"] * 2)},
+                json={"code": "rate_limited"},
+            )
+        return httpx.Response(202, json={"task_id": 99})
+
+    with httpx.Client(
+        base_url="http://evaluation.test/", transport=httpx.MockTransport(respond)
+    ) as client:
+        payload = evaluation_harness._request_json(
+            client,
+            "POST",
+            "conversations/1/messages",
+            expected_status=202,
+            payload={"content": "q"},
+        )
+
+    assert payload == {"task_id": 99}
+    assert attempts["count"] == 3
+    assert sleeps == [2.0, 4.0]
+
+
+def test_request_json_raises_harness_error_after_exhausting_429_retries(
+    monkeypatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(evaluation_harness.time, "sleep", sleeps.append)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": "1"})
+
+    with (
+        httpx.Client(
+            base_url="http://evaluation.test/", transport=httpx.MockTransport(respond)
+        ) as client,
+        pytest.raises(HarnessError, match="returned 429, expected 202"),
+    ):
+        evaluation_harness._request_json(
+            client,
+            "POST",
+            "conversations/1/messages",
+            expected_status=202,
+            payload={"content": "q"},
+        )
+
+    assert len(sleeps) == evaluation_harness.MAX_RATE_LIMIT_RETRIES
+
+
 def test_cleanup_deletes_a_discovered_snapshot_before_its_user(
     migrated_test_database: None, tmp_path: Path
 ) -> None:

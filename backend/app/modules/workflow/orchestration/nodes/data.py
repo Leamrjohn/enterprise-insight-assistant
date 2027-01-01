@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.core.config.snapshot import runtime_settings
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
 from app.modules.analysis.data.data_agent import DataAgent
@@ -33,10 +34,34 @@ from app.modules.workflow.orchestration.nodes._common import (
 from app.modules.workflow.orchestration.nodes.planning_context import (
     remembers_a_period,
 )
-from app.modules.workflow.orchestration.router import RETRYABLE_DATA_CODES
+from app.modules.workflow.orchestration.nodes.smart_router import round_budget_fits
+from app.modules.workflow.orchestration.router import (
+    RETRYABLE_DATA_CODES,
+    build_scope_fingerprint,
+)
 from app.modules.workflow.orchestration.state import WorkflowState
 from app.modules.workflow.orchestration.toolsets import build_toolset
 from app.modules.workflow.orchestration.watermark import task_watermark
+
+_DEAD_END_DOCUMENT_FALLBACK_CODES = frozenset(
+    {
+        "insufficient_schema",
+        "metric_contract_incomplete",
+        "metric_contract_insufficient",
+        "metric_contract_irrelevant",
+    }
+)
+
+
+def _can_fall_back_to_documents(state: WorkflowState, error_code: str | None) -> bool:
+    return (
+        runtime_settings().data_dead_end_document_fallback_enabled
+        and (state.get("plan") or {}).get("route") == "data_only"
+        and error_code in _DEAD_END_DOCUMENT_FALLBACK_CODES
+        and bool(state.get("document_ids"))
+        and not state.get("data_fallback")
+        and round_budget_fits("retry_knowledge", state)
+    )
 
 
 def _run_layer(
@@ -214,6 +239,16 @@ def _query_step(state: WorkflowState, tools: Toolset) -> NodeStep:
             ),
             update=update,
         )
+    if _can_fall_back_to_documents(state, result.error_code):
+        fallback_plan = {**(state.get("plan") or {}), "route": "knowledge_only"}
+        update = {
+            "plan": fallback_plan,
+            "data_result": {"status": "not_run"},
+            "data_outcome": None,
+            "scope_fingerprint": build_scope_fingerprint(state, fallback_plan),
+            "data_fallback": {"from_error_code": result.error_code},
+        }
+        return NodeStep(next_node="knowledge_node", update=update)
     if result.error_code in {
         "insufficient_schema",
         "sql_semantic_unsupported",

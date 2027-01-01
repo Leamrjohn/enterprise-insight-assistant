@@ -1,9 +1,20 @@
 """T11c: what the platform's low-risk write tools store."""
 
 from datetime import datetime
+from typing import Any
 
 from app.db.base import Base
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -39,6 +50,53 @@ class ReportFeedback(_WrittenRow, Base):
 
     kind: Mapped[str] = mapped_column(String(20), nullable=False)
     comment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    trace_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    prompt_set_version: Mapped[str | None] = mapped_column(String(64))
+    config_snapshot_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class ReportFeedbackSnapshot(Base):
+    """Sanitized platform-DB snapshot captured alongside a feedback row."""
+
+    __tablename__ = "report_feedback_snapshots"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active', 'undone')",
+            name="ck_report_feedback_snapshots_status",
+        ),
+        UniqueConstraint(
+            "feedback_id", name="uq_report_feedback_snapshots_feedback_id"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(
+        ForeignKey("report_feedback.id", ondelete="CASCADE"), nullable=False
+    )
+    company_id: Mapped[int] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conversation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("conversations.id", ondelete="SET NULL"), index=True
+    )
+    task_id: Mapped[int] = mapped_column(
+        ForeignKey("analysis_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    trace_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="active", server_default="active"
+    )
+    snapshot_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class _DataCell:

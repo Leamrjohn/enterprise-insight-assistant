@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from importlib.metadata import version
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -10,11 +12,17 @@ from app.modules.input_artifacts.processing.parser import (
     XlsxParseLimits,
     parse_input_artifact_file,
 )
-from app.modules.input_artifacts.processing.pdf_render import PdfPageRenderError
+from app.utils import pdf_text
+from app.utils.pdf_render import PdfPageRenderError
 from openpyxl import Workbook
 from PIL import Image
 from pypdf import PdfWriter
-from pypdf.generic import NameObject, StreamObject
+from pypdf.generic import (
+    DictionaryObject,
+    NameObject,
+    StreamObject,
+    TextStringObject,
+)
 
 
 def test_parser_normalizes_utf8_text_and_records_document_facts(tmp_path: Path) -> None:
@@ -194,6 +202,29 @@ def test_parser_rejects_a_pdf_whose_cmap_exceeds_pypdf_limits(tmp_path: Path) ->
             original_filename="oversized-cmap.pdf",
             output_directory=tmp_path / "result",
         )
+
+
+def test_the_pdf_text_process_prints_nothing_but_the_text(tmp_path: Path) -> None:
+    plain = tmp_path / "plain.pdf"
+    _write_text_pdf(plain, "Quarterly revenue")
+    writer = PdfWriter(clone_from=plain)
+    font = writer.pages[0]["/Resources"]["/Font"]["/F1"]
+    font[NameObject("/Encoding")] = DictionaryObject(
+        {NameObject("/Differences"): TextStringObject("A" * 200_000)}
+    )
+    source = tmp_path / "odd-encoding.pdf"
+    with source.open("wb") as target:
+        writer.write(target)
+
+    completed = subprocess.run(
+        [sys.executable, "-I", str(pdf_text.__file__), str(source)],
+        capture_output=True,
+        check=True,
+    )
+
+    assert completed.stdout == b"Quarterly revenue"
+    # The size alone: a failure must not print the whole output.
+    assert len(completed.stderr) == 0
 
 
 @pytest.mark.parametrize(
@@ -510,7 +541,7 @@ def test_parser_uses_original_filename_when_the_download_path_has_no_extension(
 
 
 def _ocr_result(text: str, mean_confidence: float | None):
-    from app.modules.input_artifacts.processing.image_ocr import ImageOcrResult
+    from app.utils.image_ocr import ImageOcrResult
 
     return ImageOcrResult(text=text, mean_confidence=mean_confidence)
 

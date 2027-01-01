@@ -1,0 +1,38 @@
+{
+  "sample_id": "M4",
+  "sample_path": "samples/M4_crlf_quote_code.md",
+  "file_type": ".md",
+  "line_ending": "crlf",
+  "pages": null,
+  "heading_paths": [
+    [
+      "星辰智造设备接口与诊断手册"
+    ],
+    [
+      "星辰智造设备接口与诊断手册",
+      "一、固件升级前置检查"
+    ],
+    [
+      "星辰智造设备接口与诊断手册",
+      "二、网关配置模板与脚本示例"
+    ],
+    [
+      "星辰智造设备接口与诊断手册",
+      "三、常见总线告警与处置"
+    ]
+  ],
+  "tables": [],
+  "required_text_snippets": [
+    "加密配置快照（.xcsnap）",
+    "红黄交替快闪（频率 4Hz）",
+    "heartbeat_timeout_ms: 1500",
+    "xc-diag export --hours 72 --compress zstd",
+    "ERR-ECAT-409",
+    "ERR-TEMP-207"
+  ],
+  "forbidden_heading_texts": [
+    "这不是文档标题：网关基础通信配置示例",
+    "这不是文档标题：导出最近72小时诊断日志"
+  ],
+  "forbidden_text_snippets": []
+}

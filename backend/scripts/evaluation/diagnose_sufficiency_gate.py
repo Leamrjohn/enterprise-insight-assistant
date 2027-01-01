@@ -76,7 +76,7 @@ def main() -> None:
             user_id=user.id,
             trap_documents=traps["documents"],
         )
-        _index_keywords(db, company.id, "jieba")
+        _index_keywords(db, company.id, HYBRID_RETRIEVAL_POLICY)
         embedder = LocalEmbeddingProvider()
         reranker = LocalCrossEncoderReranker(settings.reranker_model)
         rows = []

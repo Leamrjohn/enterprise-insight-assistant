@@ -11,7 +11,15 @@ from app.core.config.base import ConfigDomain, require_positive
 class ArtifactConfig(ConfigDomain):
     max_upload_size_mb: int = 20
     allowed_document_extensions: list[str] = Field(
-        default_factory=lambda: [".txt", ".pdf", ".md", ".markdown"]
+        default_factory=lambda: [
+            ".txt",
+            ".pdf",
+            ".md",
+            ".markdown",
+            ".html",
+            ".htm",
+            ".docx",
+        ]
     )
     upload_chunk_size_bytes: int = 1048576
     input_artifact_upload_lease_seconds: int = 120

@@ -301,7 +301,8 @@ describe("W3-3 chat: the question length limit", () => {
     const button = screen.getByRole<HTMLButtonElement>("button", { name: "发起分析" });
 
     fireEvent.change(box, { target: { value: "问".repeat(1001) } });
-    expect(screen.getByText(/一次最多 1000 字，现在 1001 字/)).toBeTruthy();
+    expect(screen.getByText(/一次最多 1000 字，现在 1001 字（已超出 1 字）/)).toBeTruthy();
+    expect(box.getAttribute("aria-invalid")).toBe("true");
     expect(button.disabled).toBe(true);
     fireEvent.submit(box.closest("form")!);
     expect(api.createConversation).not.toHaveBeenCalled();
@@ -309,7 +310,59 @@ describe("W3-3 chat: the question length limit", () => {
     // 1000 characters, one of them an emoji (two UTF-16 units), plus outer blanks.
     fireEvent.change(box, { target: { value: ` ${"问".repeat(999)}📈 ` } });
     expect(screen.queryByText(/一次最多 1000 字/)).toBeNull();
+    expect(box.hasAttribute("aria-invalid")).toBe(false);
     await userEvent.click(button);
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows a non-blocking hint for medium-length questions and does not show one below threshold", async () => {
+    const sendMessage = vi.fn().mockResolvedValue(accepted());
+    const api = chatApi(sendMessage);
+    renderChat(api);
+    const box = screen.getByLabelText("经营问题");
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "发起分析" });
+
+    fireEvent.change(box, { target: { value: "问".repeat(399) } });
+    expect(screen.queryByText(/问题较长/)).toBeNull();
+
+    fireEvent.change(box, { target: { value: "问".repeat(400) } });
+    const mediumHint = screen.getByRole("status");
+    expect(mediumHint.textContent).toContain("问题较长（当前 400/1000 字），建议拆成多个问题以获得更准确的分析");
+    expect(button.disabled).toBe(false);
+
+    fireEvent.change(box, { target: { value: "问".repeat(950) } });
+    expect(screen.getByRole("status").textContent).toContain(
+      "问题较长且接近上限（当前 950/1000 字，还可输入 50 字），建议拆成多个问题以获得更准确的分析",
+    );
+    expect(button.disabled).toBe(false);
+
+    await userEvent.click(button);
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("R6 documents page: pages that could not be read", () => {
+  const show = (doc: DocumentItem) =>
+    render(
+      <DocumentsWorkspacePage
+        api={{ documentChunks: vi.fn().mockResolvedValue([]) } as unknown as ApiClient}
+        user={makeUser("analyst")}
+        documents={[doc]}
+        refreshDocuments={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+  it("names the pages of a PDF that held no text", async () => {
+    show(makeDoc({ file_type: ".pdf", parse_report: { pages: 5, empty_pages: [3, 5] } }));
+    expect((await screen.findByRole("note")).textContent).toContain("第 3、5 页没有可读取的文字");
+  });
+
+  it("says nothing when every page was read or nothing is known", async () => {
+    for (const parse_report of [{ pages: 2, empty_pages: [] }, null, undefined]) {
+      const { unmount } = show(makeDoc({ parse_report }));
+      await screen.findByText("资料处理完成，但当前没有可展示的分块。");
+      expect(screen.queryByRole("note")).toBeNull();
+      unmount();
+    }
   });
 });

@@ -1,7 +1,7 @@
 from subprocess import CompletedProcess, TimeoutExpired
 
 import pytest
-from app.modules.input_artifacts.processing.image_ocr import (
+from app.utils.image_ocr import (
     ImageOcrError,
     TesseractImageOcr,
 )

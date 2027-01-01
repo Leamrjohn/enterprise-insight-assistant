@@ -533,6 +533,16 @@
   font-size: 14px;
 }
 
+.v3-alert-warning {
+  margin: 0;
+  padding: 12px 16px;
+  border-radius: var(--v3-radius-control);
+  background: #fdf4e3;
+  border: 1px solid #f2d59b;
+  color: var(--v3-warning);
+  font-size: 14px;
+}
+
 .v3-alert-success {
   margin: 0;
   padding: 12px 16px;

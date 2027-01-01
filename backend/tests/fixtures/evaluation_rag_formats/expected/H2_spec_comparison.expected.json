@@ -1,0 +1,174 @@
+{
+  "sample_id": "H2",
+  "sample_path": "samples/H2_spec_comparison.html",
+  "file_type": ".html",
+  "pages": null,
+  "heading_paths": [
+    [
+      "星辰智造控制器与伺服驱动器选型参数对比"
+    ],
+    [
+      "星辰智造控制器与伺服驱动器选型参数对比",
+      "一、天枢系列工业控制器规格对比"
+    ],
+    [
+      "星辰智造控制器与伺服驱动器选型参数对比",
+      "二、启明系列伺服驱动器参数对比"
+    ]
+  ],
+  "tables": [
+    {
+      "caption": "天枢系列工业控制器核心规格对比",
+      "columns": [
+        "产品系列",
+        "型号编码",
+        "基础性能/主频(GHz)",
+        "基础性能/内存(GB)",
+        "接口与防护/工业以太网口",
+        "接口与防护/防护等级",
+        "质保与定价/质保年限",
+        "质保与定价/目录单价(元)"
+      ],
+      "cells": [
+        {
+          "row_key": "TS-410",
+          "column": "产品系列",
+          "value": "天枢标准型"
+        },
+        {
+          "row_key": "TS-410",
+          "column": "质保与定价/目录单价(元)",
+          "value": "6,800"
+        },
+        {
+          "row_key": "TS-420",
+          "column": "产品系列",
+          "value": "天枢标准型"
+        },
+        {
+          "row_key": "TS-420",
+          "column": "基础性能/内存(GB)",
+          "value": "8"
+        },
+        {
+          "row_key": "TS-450",
+          "column": "产品系列",
+          "value": "天枢标准型"
+        },
+        {
+          "row_key": "TS-450",
+          "column": "接口与防护/防护等级",
+          "value": "IP30"
+        },
+        {
+          "row_key": "TS-450",
+          "column": "质保与定价/目录单价(元)",
+          "value": "14,200"
+        },
+        {
+          "row_key": "TS-480",
+          "column": "产品系列",
+          "value": "天枢高算力型"
+        },
+        {
+          "row_key": "TS-480",
+          "column": "基础性能/内存(GB)",
+          "value": "32"
+        },
+        {
+          "row_key": "TS-610",
+          "column": "产品系列",
+          "value": "天枢高算力型"
+        },
+        {
+          "row_key": "TS-610",
+          "column": "接口与防护/工业以太网口",
+          "value": "6个千兆口"
+        },
+        {
+          "row_key": "TS-610",
+          "column": "质保与定价/目录单价(元)",
+          "value": "36,800"
+        },
+        {
+          "row_key": "TS-620",
+          "column": "产品系列",
+          "value": "天枢高算力型"
+        },
+        {
+          "row_key": "TS-620",
+          "column": "接口与防护/防护等级",
+          "value": "IP65"
+        },
+        {
+          "row_key": "TS-620",
+          "column": "质保与定价/目录单价(元)",
+          "value": "48,500"
+        }
+      ]
+    },
+    {
+      "caption": "启明系列伺服驱动器通信与环境参数",
+      "columns": [
+        "供电等级",
+        "驱动器型号",
+        "电气指标/额定功率(kW)",
+        "电气指标/过载能力",
+        "通信与环境/支持总线",
+        "通信与环境/工作温度上限"
+      ],
+      "cells": [
+        {
+          "row_key": "QM-S04",
+          "column": "供电等级",
+          "value": "220V单相"
+        },
+        {
+          "row_key": "QM-S04",
+          "column": "电气指标/过载能力",
+          "value": "300%持续3秒"
+        },
+        {
+          "row_key": "QM-S10",
+          "column": "供电等级",
+          "value": "220V单相"
+        },
+        {
+          "row_key": "QM-S10",
+          "column": "通信与环境/支持总线",
+          "value": "EtherCAT / PROFINET"
+        },
+        {
+          "row_key": "QM-T30",
+          "column": "供电等级",
+          "value": "380V三相"
+        },
+        {
+          "row_key": "QM-T30",
+          "column": "电气指标/额定功率(kW)",
+          "value": "3.0"
+        },
+        {
+          "row_key": "QM-T75",
+          "column": "供电等级",
+          "value": "380V三相"
+        },
+        {
+          "row_key": "QM-T75",
+          "column": "通信与环境/工作温度上限",
+          "value": "65摄氏度"
+        }
+      ]
+    }
+  ],
+  "required_text_snippets": [
+    "TS-450",
+    "TS-620",
+    "QM-T75",
+    "天枢高算力型"
+  ],
+  "forbidden_text_snippets": [
+    "选型目录导航",
+    "页脚提示：技术参数以最终签订合同附件为准"
+  ]
+}
