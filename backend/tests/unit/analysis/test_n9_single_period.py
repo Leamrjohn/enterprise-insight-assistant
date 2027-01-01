@@ -188,3 +188,43 @@ def test_july_and_august_without_splitting_august_out_is_refused():
     sql = f"""SELECT SUM(o.total_amount) AS "销售额" FROM sales_orders o
               WHERE o.status = 'delivered' AND {JUL_AUG}"""
     assert _sql_status(sql) != "supported"
+
+
+@pytest.mark.parametrize(
+    "time",
+    [
+        # a few days too many or too few still read as the whole of August
+        "AND o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-09-15'",
+        "AND o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2026-01-15'",
+        "AND o.order_date >= DATE '2025-08-01' AND o.order_date < DATE '2025-08-31'",
+        "AND o.order_date >= DATE '2025-08-10' AND o.order_date < DATE '2025-09-01'",
+        "AND o.order_date BETWEEN DATE '2025-08-01' AND DATE '2025-08-30'",
+        "AND o.order_date = DATE '2025-08-15'",
+    ],
+)
+def test_a_period_cut_inside_a_month_is_refused(time):
+    assert _status("2025-08", time) != "supported"
+
+
+@pytest.mark.parametrize(
+    "time",
+    [
+        "AND o.order_date >= DATE '2025-08-01' AND o.order_date <= DATE '2025-08-31'",
+        "AND o.order_date BETWEEN DATE '2025-08-01' AND DATE '2025-08-31'",
+        "AND DATE '2025-09-01' > o.order_date AND DATE '2025-08-01' <= o.order_date",
+    ],
+)
+def test_a_period_on_the_month_edges_still_passes(time):
+    assert _status("2025-08", time) == "supported"
+
+
+def test_month_on_month_cut_inside_a_month_is_refused():
+    sql = BASE.format(
+        time="AND o.order_date >= DATE '2025-07-01' AND o.order_date < DATE '2025-09-15'"
+    )
+    status = assess_metric_query(
+        sql,
+        _revenue_contract(),
+        evaluation_scope={"period": "2025-08 compared_to 2025-07"},
+    ).status
+    assert status != "supported"

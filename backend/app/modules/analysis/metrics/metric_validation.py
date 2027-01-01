@@ -3,7 +3,7 @@
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -1727,6 +1727,14 @@ def _comparison_scope_reason(
             )
         matching_wheres.append((where, select_aliases))
 
+    if any(
+        _cuts_a_month(where.this, select_aliases, time_col)
+        for where, select_aliases in matching_wheres
+    ):
+        return (
+            f"候选 SQL 的时间谓词未覆盖冻结的比较月份：{comparison} 与 {current}。"
+            "起止日期要从月初 1 日开始，到月末（含）或下月 1 日（不含）为止。"
+        )
     inclusive_months: set[str] = set()
     exclusive_upper_months: set[str] = set()
     for where, select_aliases in matching_wheres:
@@ -1920,7 +1928,11 @@ def _splits_out_the_period(
                 condition.this if isinstance(condition, exp.Where) else condition
             )
             months = _condition_months(condition, aliases, time_col)
-            if months and (min(months), max(months)) == single:
+            if (
+                months
+                and (min(months), max(months)) == single
+                and not _cuts_a_month(condition, aliases, time_col)
+            ):
                 return True
     return False
 
@@ -1952,7 +1964,9 @@ def _single_period_reason(
             if not seen:
                 continue
             read_any = True
-            if not _is_bounded_time_predicate(condition, aliases, time_col):
+            if not _is_bounded_time_predicate(
+                condition, aliases, time_col
+            ) or _cuts_a_month(condition, aliases, time_col):
                 continue
             if (min(seen), max(seen)) == single:
                 return None
@@ -1966,6 +1980,15 @@ def _single_period_reason(
                 return None
     if not read_any:
         return None  # only forms not read here: let them through
+    if any(
+        _cuts_a_month(condition, aliases, time_col)
+        for conditions, (_, aliases) in zip(scoped, metric_scopes, strict=True)
+        for condition in conditions
+    ):
+        return (
+            f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。"
+            "起止日期要从月初 1 日开始，到月末（含）或下月 1 日（不含）为止。"
+        )
     return f"候选 SQL 的时间条件没有覆盖计划的期间：{shown}。" + next(
         filter(
             None,
@@ -2125,6 +2148,65 @@ def _is_strict_upper_bound(literal: exp.Literal) -> bool:
         if isinstance(parent, exp.GT) and parent.left is node:
             return True
         node = parent
+    return False
+
+
+_COMPARED = {exp.GTE: "from", exp.GT: "after", exp.LTE: "through", exp.LT: "before"}
+_MIRRORED = {exp.GTE: exp.LTE, exp.GT: exp.LT, exp.LTE: exp.GTE, exp.LT: exp.GT}
+
+
+def _bound_role(literal: exp.Literal) -> tuple[str, exp.Expression] | None:
+    """How a date bounds the time column: from, after, through, before or on."""
+    node: exp.Expression | None = literal
+    while node is not None and not isinstance(node, exp.Where):
+        parent = node.parent
+        if isinstance(parent, exp.Between):
+            if parent.args.get("low") is node:
+                return "from", parent
+            if parent.args.get("high") is node:
+                return "through", parent
+        if isinstance(parent, exp.EQ):
+            return "on", parent
+        if isinstance(parent, tuple(_COMPARED)):
+            kind = type(parent) if parent.right is node else _MIRRORED[type(parent)]
+            return _COMPARED[kind], parent
+        node = parent
+    return None
+
+
+def _cuts_a_month(
+    condition: exp.Expression, aliases: dict[str, str], time_col: str
+) -> bool:
+    """A written day that starts or ends a period inside a month (< '2025-09-15',
+    >= '2025-08-10', = '2025-08-15'): the period is read month by month, so such a
+    day would let a few days too many or too few pass as the whole month."""
+    holder = exp.Where(this=condition.copy())
+    for item in _time_column_literals(holder, aliases, time_col):
+        if not item.is_string or not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", item.this):
+            continue
+        found = _bound_role(item)
+        if found is None:
+            continue
+        role, comparison = found
+        try:
+            day = date.fromisoformat(item.this)
+        except ValueError:
+            return True
+        last_day = (
+            date(day.year + day.month // 12, day.month % 12 + 1, 1) - timedelta(days=1)
+        )
+        if role == "on":
+            truncated = any(
+                isinstance(node, (exp.DateTrunc, exp.TimestampTrunc))
+                for node in comparison.walk()
+            )
+            aligned = truncated and day.day == 1
+        elif role in ("from", "before"):
+            aligned = day.day == 1
+        else:  # through, after
+            aligned = day == last_day
+        if not aligned:
+            return True
     return False
 
 
