@@ -1,0 +1,94 @@
+# 生产环境 Nginx 反向代理模板（基于 Mozilla SSL Intermediate 配置与 OWASP 安全头基线）
+# 使用前请替换 __DOMAIN__ 与 TLS 证书路径，并用 `python backend/scripts/ops/check_nginx_config.py` 做自检。
+# 注意：本文件不包含任何密钥或真实域名；上线前请同时执行 `nginx -t`。
+
+upstream agent_api_upstream {
+    server api:8000;
+    keepalive 16;
+}
+
+# HTTP 全量跳转至 HTTPS，隐藏 Nginx 版本号
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+    server_tokens off;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name __DOMAIN__;
+
+    # 隐藏 Nginx 版本与上游实现指纹
+    server_tokens off;
+    proxy_hide_header Server;
+    proxy_hide_header X-Powered-By;
+
+    # TLS 1.2+ 与前向保密 AEAD 套件（Mozilla Intermediate）
+    ssl_certificate /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:AgentSSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    client_max_body_size 2m;
+
+    # 安全响应头：严格限制图片与外部连接来源，防止未授权外域图片触发数据外泄
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
+    # 健康检查直通后端，仅允许内网/探针访问建议在防火墙侧再做限制
+    location = /health/live {
+        proxy_pass http://agent_api_upstream/health/live;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location = /health/ready {
+        proxy_pass http://agent_api_upstream/health/ready;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    # 常规 API 代理：与 frontend/vite.config.ts 一致，去掉 /api 前缀转发至后端
+    location /api/ {
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://agent_api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+        proxy_send_timeout 60s;
+    }
+
+    # 前端：仓库没有生产前端镜像。先在 frontend/ 跑 `npm run build`，把 dist/ 放到下面这个目录。
+    location / {
+        root /usr/share/nginx/html;
+        try_files $uri /index.html;
+    }
+}

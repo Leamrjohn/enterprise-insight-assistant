@@ -7,7 +7,7 @@ $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 # and Tempo start before the services that send traces to them.
 $services = @('postgres', 'business_db', 'demo_business_acme', 'demo_business_beta',
     'redis', 'clamd', 'localstack', 'capacity-signal', 'tempo', 'otel-collector',
-    'api', 'worker', 'report-worker', 'beat', 'frontend',
+    'api', 'tools', 'worker', 'report-worker', 'beat', 'frontend',
     'metrics-exporter', 'prometheus', 'grafana')
 $rows = @(& docker ps -a --filter 'label=com.docker.compose.project=agent' --format '{{.Names}}|{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Label "com.docker.compose.project.working_dir"}}')
 if ($LASTEXITCODE -ne 0) { throw 'Cannot list project containers.' }
@@ -41,7 +41,7 @@ if ($Mode -ne 'status') {
     if ($WhatIfPreference) { return }
 }
 $names = @($services | ForEach-Object { $containers[$_].Name })
-$deadline = [DateTime]::UtcNow.AddSeconds(120)
+$deadline = [DateTime]::UtcNow.AddSeconds(240)  # tools loads its models first (start_period 180s)
 do {
     $states = @(& docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' @names)
     if ($LASTEXITCODE -ne 0 -or $states.Count -ne $names.Count) { throw 'Cannot inspect all project containers.' }

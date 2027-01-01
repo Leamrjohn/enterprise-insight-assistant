@@ -13,7 +13,8 @@ param(
     [int]$MaxBackupAgeMinutes = 15,
     [ValidateRange(1, 3600)]
     [int]$MaxRestoreSeconds = 900,
-    [string]$ComposeFile = "docker-compose.yml"
+    [string]$ComposeFile = "docker-compose.yml",
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,12 +37,32 @@ if ($manifest.schema_version -ne "postgres-backup-manifest/v1") {
 if ($manifest.dump_file -ne [System.IO.Path]::GetFileName($resolvedBackup)) {
     throw "Backup manifest does not belong to the requested dump."
 }
+if (-not $manifest.alembic_version) {
+    throw "Backup manifest is missing alembic_version."
+}
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $resolvedBackup).Hash -ne $manifest.dump_sha256) {
     throw "Backup checksum does not match its manifest."
 }
 $backupAge = (New-TimeSpan -Start ([datetimeoffset]$manifest.created_at_utc).UtcDateTime -End (Get-Date).ToUniversalTime())
 if ($backupAge.TotalMinutes -gt $MaxBackupAgeMinutes) {
     throw "Backup age $([math]::Round($backupAge.TotalMinutes, 2)) minutes exceeds the accepted RPO of $MaxBackupAgeMinutes minutes."
+}
+if ($DryRun) {
+    $criticalTables = @($manifest.critical_table_counts.PSObject.Properties | ForEach-Object { $_.Name })
+    [ordered]@{
+        mode = "dry-run"
+        backup_file = $manifest.dump_file
+        target_database = $TargetDatabase
+        alembic_version = $manifest.alembic_version
+        public_table_count = [int64]$manifest.public_table_count
+        critical_tables = $criticalTables
+        backup_age_minutes = [math]::Round($backupAge.TotalMinutes, 2)
+        max_backup_age_minutes = $MaxBackupAgeMinutes
+        max_restore_seconds = $MaxRestoreSeconds
+        checksum_verified = $true
+        database_accessed = $false
+    } | ConvertTo-Json -Depth 4
+    return
 }
 $passwordHandle = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($DatabasePassword)
 $plainPassword = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordHandle)
