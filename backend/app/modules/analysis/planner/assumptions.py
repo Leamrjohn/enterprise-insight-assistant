@@ -26,6 +26,10 @@ def may_assume_time(question: str, plan: dict | None, today: date) -> bool:
     if (plan.get("clarification") or {}).get("missing_slots") != ["time_range"]:
         return False
     facts = extract_question_facts(question, today)
+    if facts.periods or facts.period_is_relative:
+        # The user wrote a period (上个月, 2025年8月): assuming another one would
+        # answer a different question and tell them they gave no time.
+        return False
     return not any(rule.rule_id == "R4" for rule in matching_rules(facts))
 
 
