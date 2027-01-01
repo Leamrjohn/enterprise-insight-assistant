@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 def get_readiness_service(
     db: Session, *, prompt_set_version: str | None = None
 ) -> dict[str, str | None]:
-    if not check_database(db):
+    database_ok = check_database(db)
+    # #550: give the connection back before the slower checks below, so a burst of
+    # readiness probes does not hold the pool for seconds.
+    db.close()
+    if not database_ok:
         return {
             "status": "unavailable",
             "database": "unavailable",
