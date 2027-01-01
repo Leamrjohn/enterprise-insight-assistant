@@ -730,6 +730,14 @@ export function ReportView({
             {report.document_findings.map((finding, idx) => (
               <li key={idx}>
                 {finding.statement}（引用 {finding.citation_chunk_ids.join("、")}）
+                {finding.qualifications?.length ? (
+                  <div>
+                    限定：
+                    {finding.qualifications
+                      .map((q) => `${q.statement}（引用 ${q.citation_chunk_ids.join("、")}）`)
+                      .join("；")}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ol>
