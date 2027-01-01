@@ -79,7 +79,7 @@ def test_business_gold_v16_skeleton_preserves_v15_dev_and_excludes_v14_heldout()
     v16_heldout = [c for c in v16["cases"] if c["split"] == "heldout"]
 
     assert v16_dev[: len(v15_dev)] == v15_dev
-    assert len(v16_dev) == 350
+    assert len(v16_dev) == 393
     assert len(v16_heldout) == 350
     per_group = Counter(group_of(c) for c in v16_heldout)
     assert len(per_group) == 7 and set(per_group.values()) == {50}
@@ -272,7 +272,7 @@ def test_business_gold_v16_pr4_new_dev_cases_categories_and_contracts() -> None:
         "v16_doc_numeric_no_sql": 10,
     }
     dev_cases = [c for c in v16["cases"] if c["split"] == "development"]
-    assert len(dev_cases) == 350
+    assert len(dev_cases) == 393
 
     fixture_docs = {d["path"]: d["content"] for d in v16["documents"]}
     _assert_new_dev_case_contracts(pr4, fixture_docs)
@@ -370,14 +370,19 @@ def test_business_gold_v16_pr6_heldout_knowledge_only_cases() -> None:
     _assert_new_dev_case_contracts(pr6, {})
 
 
-def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
+def test_business_gold_v16_hybrid_cases() -> None:
     v16 = _load("business_gold_v16.json")
     pr7 = [c for c in v16["cases"] if "a2_pr7" in c["coverage_tags"]]
-    assert len(pr7) == 50
-    assert sum(len(c["expected_citation_documents"]) > 1 for c in pr7) >= 15
-    for case in pr7:
+    batch2 = [c for c in v16["cases"] if "v16_hybrid_batch2" in c["coverage_tags"]]
+    # 第一批 50 道里有 43 道的原文已被看过，转为日常回归题；第二批补足封存题
+    assert Counter(c["split"] for c in pr7) == {"development": 43, "heldout": 7}
+    assert len(batch2) == 43 and all(c["split"] == "heldout" for c in batch2)
+    for batch in (pr7, [c for c in pr7 + batch2 if c["split"] == "heldout"]):
+        assert len(batch) == 50
+        assert sum(len(c["expected_citation_documents"]) > 1 for c in batch) >= 15
+    for case in pr7 + batch2:
         cid = case["case_id"]
-        assert case["split"] == "heldout" and group_of(case) == "hybrid", cid
+        assert group_of(case) == "hybrid", cid
         assert case["required_evidence_sources"] == ["sql", "document"], cid
         assert (case["max_tokens"], case["max_model_calls"]) == (20000, 10), cid
         assert ".." not in case["expected_period"], cid
@@ -390,6 +395,44 @@ def test_business_gold_v16_pr7_heldout_hybrid_cases() -> None:
         for req in case["expected_document_claim_terms"]:
             for term in req["all_of"]:
                 assert any(_contains_document_term(term, t) for t in texts), cid
+
+
+_PERIOD = re.compile(
+    r"20\d{2}(?:年(?:第[一二三四]季度|\d{1,2}(?:-\d{1,2})?月|度)?|-\d{2}-\d{2})"
+)
+_ENTITY = re.compile(
+    r"(?:CUST|SKU|SUP)-[\d-]*\d|(?:客户|组件)\d{3}|[A-Z]类|华[东南北]|西部|东北"
+)
+
+
+def _document_half_differs(case: dict) -> bool:
+    """资料那一半提到了标准答案（只标查数据那一半）之外的期间或对象。"""
+    document_half = case["question"].split("？", 1)[1]
+    month = re.fullmatch(r"(\d{4})-(\d{2})", case["expected_period"])
+    own_period = f"{month[1]}年{int(month[2])}月" if month else None
+    return any(p != own_period for p in _PERIOD.findall(document_half)) or any(
+        e != case["expected_entities"][0] for e in _ENTITY.findall(document_half)
+    )
+
+
+def test_business_gold_v16_scope_gate_is_off_only_for_two_scope_hybrids() -> None:
+    v16 = _load("business_gold_v16.json")
+    reason = "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+    hybrid_tags = {"a2_pr7", "v16_hybrid_batch2", "v16_single_metric_hybrid"}
+    gate_off = {
+        c["case_id"]
+        for c in v16["cases"]
+        if reason in c.get("inapplicable_hard_gates", {}).values()
+    }
+    assert len(gate_off) == 100
+    for case in v16["cases"]:
+        cid = case["case_id"]
+        gates = case.get("inapplicable_hard_gates", {})
+        if cid in gate_off:
+            assert hybrid_tags & set(case["coverage_tags"]), cid
+            assert gates == {"entity_scope_correct": reason}, cid
+        if hybrid_tags & set(case["coverage_tags"]) and (not gates or cid in gate_off):
+            assert (cid in gate_off) == _document_half_differs(case), cid
 
 
 def test_business_gold_v16_pr8_heldout_multi_turn_cases() -> None:

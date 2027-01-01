@@ -21062,7 +21062,10 @@
             "12%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-02",
@@ -21121,7 +21124,10 @@
             "56,178.14"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-03",
@@ -21363,7 +21369,10 @@
             "37笔"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-07",
@@ -21422,7 +21431,10 @@
             "200,940.00"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-08",
@@ -22956,7 +22968,10 @@
             "6天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-10",
@@ -23074,7 +23089,10 @@
             "42%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-12",
@@ -23192,7 +23210,10 @@
             "3.2%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-hyb-14",
@@ -23310,7 +23331,10 @@
             "758,531.08"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-dev-mt-03",
@@ -29199,13 +29223,16 @@
             "63%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-02",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29263,13 +29290,16 @@
             "加严检验"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-03",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29327,13 +29357,16 @@
             "3.8天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-04",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29391,13 +29424,16 @@
             "5.8天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-05",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29455,13 +29491,16 @@
             "326万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-06",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29519,13 +29558,16 @@
             "48小时"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-07",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29583,13 +29625,16 @@
             "334,227.17"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-08",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29647,13 +29692,16 @@
             "111,687.00"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-09",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29711,13 +29759,16 @@
             "予以续约"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-10",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29775,13 +29826,16 @@
             "36笔"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-11",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29839,13 +29893,16 @@
             "92.5%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-12",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29903,13 +29960,16 @@
             "2025-02-05"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-13",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -29967,13 +30027,16 @@
             "5月15日"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-14",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30031,7 +30094,10 @@
             "486万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-15",
@@ -30095,7 +30161,10 @@
             "102.3"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-16",
@@ -30153,13 +30222,16 @@
             "186万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-17",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30217,13 +30289,16 @@
             "磨损"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-18",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30275,13 +30350,16 @@
             "91.8%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-19",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30333,13 +30411,16 @@
             "8家"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-20",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30391,13 +30472,16 @@
             "95%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-21",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30449,13 +30533,16 @@
             "6次"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-22",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30507,13 +30594,16 @@
             "8%–12%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-23",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30565,13 +30655,16 @@
             "237万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-24",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30623,13 +30716,16 @@
             "12天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-25",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30681,13 +30777,16 @@
             "47项"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-26",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30739,13 +30838,16 @@
             "97.1%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-27",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30797,13 +30899,16 @@
             "22%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-28",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30855,13 +30960,16 @@
             "12笔"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-29",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30913,13 +31021,16 @@
             "58天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-30",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -30971,13 +31082,16 @@
             "41%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-31",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31029,7 +31143,10 @@
             "92%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-32",
@@ -31087,13 +31204,16 @@
             "10家"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-33",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31145,13 +31265,16 @@
             "15%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-34",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31203,7 +31326,10 @@
             "96.8%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-35",
@@ -31261,13 +31387,16 @@
             "继续维持合作"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-36",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31319,13 +31448,16 @@
             "15笔"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-37",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31377,13 +31509,16 @@
             "6.8%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-38",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31435,13 +31570,16 @@
             "97.5%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-39",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31493,13 +31631,16 @@
             "阶梯定价"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-40",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31551,13 +31692,16 @@
             "3个工作日"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-41",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31667,7 +31811,10 @@
             "需求预测"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-43",
@@ -31725,13 +31872,16 @@
             "68%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-44",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31783,13 +31933,16 @@
             "15%"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-45",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31841,13 +31994,16 @@
             "685万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-46",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31899,13 +32055,16 @@
             "80家"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-47",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -31957,13 +32116,16 @@
             "6天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-48",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -32015,13 +32177,16 @@
             "4天"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-49",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -32073,13 +32238,16 @@
             "15件"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-hyb-50",
       "scenario": "hybrid_reference",
       "complexity": "medium",
-      "split": "heldout",
+      "split": "development",
       "evaluation_kind": "analysis",
       "coverage_tags": [
         "hybrid",
@@ -32131,7 +32299,10 @@
             "1,030万元"
           ]
         }
-      ]
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     },
     {
       "case_id": "v16-ho-mt-01",
@@ -43353,6 +43524,2713 @@
       "required_evidence_sources": [],
       "expected_output_mode": null,
       "allow_human_review": false
+    },
+    {
+      "case_id": "v16-ho-hyb-51",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年6月华南区的开票金额一共是多少？另外请查公司资料：2025年5月库存物流简报中A类高值物资的周转天数维持在多少，2025年6月简报里低压电器类占库存金额的多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-51"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1880891.7
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "42天"
+          ]
+        },
+        {
+          "all_of": [
+            "28%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-52",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年2月已交付订单带来多少毛利？另外请查公司资料：2025年7月库存物流简报中华东区域的订单交付及时率达到多少，2025年9月简报里标准件类占库存的比例是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-52"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          583787.92
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "97.2%"
+          ]
+        },
+        {
+          "all_of": [
+            "42%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-53",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2024年4月已交付订单销售额是多少？另外请查公司资料：2025年8月库存物流简报中电机及传动部件的库存周转天数是多少，2025年10月简报里电机及传动类产品的库存金额环比上升多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-53"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2094111.36
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "67天"
+          ]
+        },
+        {
+          "all_of": [
+            "8.5%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-54",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年9月全公司有多少笔订单完成交付？另外请查公司资料：2025年11月库存物流简报中密封件与橡胶制品的库存金额是多少，2025年12月简报里减速机及联轴器系列的库存周转天数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-54"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          133
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "312万元"
+          ]
+        },
+        {
+          "all_of": [
+            "41天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-55",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华北区2024年8月实际收回多少货款？另外请查公司资料：2025年6月库存物流简报提到行业平均的库存周转天数是多少，2025年10月简报里低压电器类的库存周转只要多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-55"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2077906.85
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "62天"
+          ]
+        },
+        {
+          "all_of": [
+            "29天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-56",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年7月开出的发票有多少张？另外请查公司资料：SKU-3-0103质量分析报告建议按什么频率汇总退货率和工单数据，SKU-3-0028质量分析报告建议多久对供应商做一次质量绩效评估？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md",
+        "quality/DOC-QR-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-56"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          42
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "按月"
+          ]
+        },
+        {
+          "all_of": [
+            "每季度"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-57",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2024年8月已交付订单一共让出多少折扣金额？另外请查公司资料：CUST-0024在2025年2月沟通时两批次工业零部件订单合计约多少金额，CUST-0157有一批次订单的交付时间最多可能顺延几个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0037.md",
+        "crm/DOC-CRM-0019.md",
+        "crm/DOC-CRM-0038.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-57"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          33431.88
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0037.md",
+        "crm/DOC-CRM-0019.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "86万元"
+          ]
+        },
+        {
+          "all_of": [
+            "3个工作日"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-58",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年8月全公司已交付订单的明细销售额合计是多少？另外请查公司资料：CUST-0066从2024年第四季度起把生产排产计划上调了约多少，CUST-0029已完成内部测试的样品有几款？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0033.md",
+        "crm/DOC-CRM-0011.md",
+        "crm/DOC-CRM-0034.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-58"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          9847867.68
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0033.md",
+        "crm/DOC-CRM-0011.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15%"
+          ]
+        },
+        {
+          "all_of": [
+            "2款"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-59",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2025年1月已交付订单的毛利总共多少？另外请查公司资料：CUST-0013账户复盘中平均单笔订单金额约是多少，CUST-0036账户复盘里平均单笔订单金额又约是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0004.md",
+        "sales/DOC-AR-0007.md",
+        "sales/DOC-AR-0005.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2025-01",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-59"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          667398.68
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0004.md",
+        "sales/DOC-AR-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "111,918.14"
+          ]
+        },
+        {
+          "all_of": [
+            "99,186.12"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-60",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华南区2024年7月的销售额按已交付订单算是多少？另外请查公司资料：SUP-016年度评估说累计完成采购订单约多少批次，SUP-005的年均采购额约占该品类总采购额的多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0014.md",
+        "procurement/DOC-SE-0002.md",
+        "procurement/DOC-SE-0015.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-60"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2475391.56
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0014.md",
+        "procurement/DOC-SE-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "120批次"
+          ]
+        },
+        {
+          "all_of": [
+            "35%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-61",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2024年11月的客户回款总额是多少？另外请查公司资料：2025年7月库存物流简报里减速机系列的库存周转天数仅为多少，CUST-0034应收风险提示中的未收余额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0003.md",
+        "finance/DOC-FR-0005.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-11",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-61"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2429633.25
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md",
+        "finance/DOC-FR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "31天"
+          ]
+        },
+        {
+          "all_of": [
+            "413,794.66"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-62",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华北区2024年12月一共交付了多少笔订单？另外请查公司资料：CUST-0225有一笔订单的原定交期最多可能顺延几个工作日，SUP-001年度评估中来料批次合格率比上年度提升了多少个百分点？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0046.md",
+        "procurement/DOC-SE-0010.md",
+        "crm/DOC-CRM-0047.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-62"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          37
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0046.md",
+        "procurement/DOC-SE-0010.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5个工作日"
+          ]
+        },
+        {
+          "all_of": [
+            "0.6个百分点"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-63",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年10月全公司的发票总金额是多少？另外请查公司资料：SKU-3-0003质量分析报告里对卖出去还没安装的产品采取了什么措施，2025年8月库存物流简报里B/C类通用耗材占库存多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0003.md",
+        "operations/DOC-IV-0004.md",
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-63"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          10322337.9
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0003.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "预防性更换"
+          ]
+        },
+        {
+          "all_of": [
+            "62%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-64",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华北区2024年6月已交付订单卖出的商品总件数是多少？另外请查公司资料：华南区域销售策略备忘录要求每隔多久召开一次区域销售复盘会，2025年第三季度经营复盘中华东汽车零部件及电子装配类客户的月度复购率维持在多少以上？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-RS-WEST.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-64"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          561
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "两周"
+          ]
+        },
+        {
+          "all_of": [
+            "85%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-65",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年12月开票金额合计是多少？另外请查公司资料：2025年5月库存物流简报里五金工具类的库存金额有多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-65"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1887766.86
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "680万元"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-66",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年3月西部一共开出多少金额的发票？另外请查公司资料：2025年5月库存物流简报记录的安全防护用品库存金额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-66"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2623126.08
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "310万元"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-67",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华北区2025年2月的开票额是多少？另外请查公司资料：2025年5月库存物流简报中电气元件类多少天周转一次库存？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-67"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2486793.12
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "35天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-68",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华南区2025年8月开具发票的总金额是多少？另外请查公司资料：2025年9月库存物流简报中变频器及PLC模块出货量环比增长多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0005.md",
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-68"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2122947.84
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "18%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-69",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华南区2024年5月的已交付订单毛利是多少？另外请查公司资料：2025年6月库存物流简报中订单的平均交付周期是多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0002.md",
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-69"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          600336.64
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "2.6天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-70",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年7月华北区已交付订单实现毛利多少？另外请查公司资料：2025年10月库存物流简报中大型设备备件类的周转天数高达多少天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2025-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-70"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          559520.6
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "78天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-71",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2024年12月的毛利按已交付订单计算是多少？另外请查公司资料：2025年10月库存物流简报里华南干线运输延误涉及多少金额？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-71"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          637769.2
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "18万元"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-72",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年9月已交付订单的销售总额是多少？另外请查公司资料：2025年11月库存物流简报里电机及传动类的周转天数是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-72"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          1782573.6
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0007.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "72天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-73",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年4月华北区的已交付订单卖了多少钱？另外请查公司资料：2025年7月库存物流简报说电气元器件类要多少天才能周转一次？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0003.md",
+        "operations/DOC-IV-0004.md",
+        "operations/DOC-IV-0005.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-73"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2607670.08
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "68天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-74",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华南区2025年5月已交付订单销售额合计多少？另外请查公司资料：2025年12月库存物流简报说系统升级期间调拨订单的交付周期延长到几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0008.md",
+        "operations/DOC-IV-0001.md",
+        "operations/DOC-IV-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-74"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2988297.54
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "7.2天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-75",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2025年4月收到客户付款多少？另外请查公司资料：2025年10月库存物流简报里当月平均订单交付周期是几天？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-IV-0006.md",
+        "operations/DOC-IV-0007.md",
+        "operations/DOC-IV-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-75"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2299112.56
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-IV-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3.4天"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-76",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华南区2024年9月的回款金额是多少？另外请查公司资料：SKU-3-0053质量分析报告说对已退货产品做了什么分析来留存追溯依据？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0004.md",
+        "quality/DOC-QR-0005.md",
+        "quality/DOC-QR-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-76"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2027791.87
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0004.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "拆解"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-77",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年5月已交付的订单数是多少？另外请查公司资料：SKU-3-0078质量分析报告建议给该产品补充哪种抽检项目？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "quality/DOC-QR-0005.md",
+        "quality/DOC-QR-0001.md",
+        "quality/DOC-QR-0002.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-05",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-77"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          35
+        ]
+      ],
+      "expected_citation_documents": [
+        "quality/DOC-QR-0005.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "耐久性"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-78",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "西部2024年8月完成交付的订单共有几笔？另外请查公司资料：CUST-0162希望缩短交货周期时提到现行周期是多少个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0039.md",
+        "crm/DOC-CRM-0040.md",
+        "crm/DOC-CRM-0041.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "西部"
+      ],
+      "expected_period": "2024-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-78"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          35
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0039.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "15个工作日"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-79",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年4月华南区交付完成多少笔订单？另外请查公司资料：按CUST-0123的沟通记录，我方要在哪一天之前书面反馈原材料供应恢复时间？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0016.md",
+        "crm/DOC-CRM-0017.md",
+        "crm/DOC-CRM-0018.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-79"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          31
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0016.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3月3日"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-80",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年2月华南区开具了几张发票？另外请查公司资料：CUST-0309反馈近期两批次订单的交货时间最多延迟了几个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "crm/DOC-CRM-0017.md",
+        "crm/DOC-CRM-0018.md",
+        "crm/DOC-CRM-0019.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华南"
+      ],
+      "expected_period": "2024-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-80"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          26
+        ]
+      ],
+      "expected_citation_documents": [
+        "crm/DOC-CRM-0017.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5个工作日"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-81",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2025年3月已交付订单的销售数量是多少？另外请查公司资料：CUST-0046账户复盘中平均单笔订单金额约是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0001.md",
+        "sales/DOC-AR-0002.md",
+        "sales/DOC-AR-0003.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2025-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-81"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          593
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "106,122"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-82",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华东区2024年4月已交付订单的折扣总额是多少？另外请查公司资料：CUST-0005账户复盘建议对单笔超过多少金额的订单保持专项关注？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-AR-0012.md",
+        "sales/DOC-AR-0013.md",
+        "sales/DOC-AR-0014.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华东"
+      ],
+      "expected_period": "2024-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-82"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          43746.0
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-AR-0012.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "20万元"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-83",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "华北区2024年2月已交付订单的商品明细销售额是多少？另外请查公司资料：SUP-014年度评估中累计完成的采购订单约有多少批次？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0013.md",
+        "procurement/DOC-SE-0014.md",
+        "procurement/DOC-SE-0015.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "华北"
+      ],
+      "expected_period": "2024-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-83"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          2275413.0
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0013.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "40批次"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-84",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年2月全公司一共完成多少笔订单交付？另外请查公司资料：SUP-011非标定制产品的延期交付最长达到几个工作日？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0008.md",
+        "procurement/DOC-SE-0009.md",
+        "procurement/DOC-SE-0010.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-02",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-84"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          146
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0008.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5个工作日"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-85",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年6月全公司开具发票多少张？另外请查公司资料：SUP-003年度评估记录全年发生多少起质量异常反馈？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0003.md",
+        "procurement/DOC-SE-0004.md",
+        "procurement/DOC-SE-0005.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-85"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          138
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0003.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "5起"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-86",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年7月全公司开票合计多少钱？另外请查公司资料：SUP-017年度评估提到累计订单涉及多少个SKU？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "procurement/DOC-SE-0006.md",
+        "procurement/DOC-SE-0007.md",
+        "procurement/DOC-SE-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-07",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-86"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          9411046.62
+        ]
+      ],
+      "expected_citation_documents": [
+        "procurement/DOC-SE-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "18个"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-87",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年4月全公司已交付订单按明细算卖出多少金额？另外请查公司资料：CUST-0004应收风险提示中的未收余额是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "finance/DOC-FR-0006.md",
+        "finance/DOC-FR-0007.md",
+        "finance/DOC-FR-0008.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-04",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-87"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          7319913.3
+        ]
+      ],
+      "expected_citation_documents": [
+        "finance/DOC-FR-0006.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "390,308.98"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-88",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年8月全公司已交付订单给客户的折扣合计多少？另外请查公司资料：华北区域销售策略备忘录提出可重点跟进几家大型能源客户的年度框架协议？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md",
+        "sales/DOC-RS-WEST.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-08",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-88"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          116029.02
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-NORTH.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3家"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-89",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年3月全公司已交付订单的总销售额是多少？另外请查公司资料：华东区域销售策略备忘录说下半年有设备升级计划的重点客户有几家？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-RS-EAST.md",
+        "sales/DOC-RS-NORTH.md",
+        "sales/DOC-RS-SOUTH.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-03",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-89"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          8968675.2
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-RS-EAST.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "3家"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-90",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年第二季度（4至6月）全公司总共开了几张发票？另外请查公司资料：2025年第三季度经营复盘中安全防护及劳保用品的销售额占比是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md",
+        "sales/DOC-QR-Q1.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-04 to 2025-06",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-90"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          415
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "13%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-91",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年7月到9月全公司一共收到多少回款？另外请查公司资料：2025年第三季度经营复盘说中西部区域销售额环比增长多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md",
+        "sales/DOC-QR-Q1.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-07 to 2024-09",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-91"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          25159288.65
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q3.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "6.5%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-92",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2024年10月至12月全公司已交付订单的毛利总和是多少？另外请查公司资料：2025年第二季度经营复盘里电气自动化设备的销售额占比约是多少？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "sales/DOC-QR-Q2.md",
+        "sales/DOC-QR-Q3.md",
+        "sales/DOC-QR-Q4.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2024-10 to 2024-12",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-92"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          7370933.42
+        ]
+      ],
+      "expected_citation_documents": [
+        "sales/DOC-QR-Q2.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "22%"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
+    },
+    {
+      "case_id": "v16-ho-hyb-93",
+      "scenario": "hybrid_reference",
+      "complexity": "medium",
+      "split": "heldout",
+      "evaluation_kind": "analysis",
+      "coverage_tags": [
+        "hybrid",
+        "a2_heldout_v16",
+        "v16_hybrid_batch2"
+      ],
+      "question": "2025年9月到10月全公司已交付订单合计卖出多少件商品？另外请查公司资料：2025年5月客服月度分析中严重程度为一般性问题的工单有多少件？",
+      "company_scope": "acme-demo",
+      "document_scope": [
+        "operations/DOC-CS-0001.md",
+        "operations/DOC-CS-0002.md",
+        "operations/DOC-IV-0001.md"
+      ],
+      "expected_route": "hybrid",
+      "expected_entities": [
+        "全公司"
+      ],
+      "expected_period": "2025-09 to 2025-10",
+      "expected_query_requirements": [
+        "按参考 SQL 口径返回结果",
+        "引用指定文档"
+      ],
+      "expected_result_fingerprint": {
+        "scenario": "v16-ho-hyb-93"
+      },
+      "expected_outcome": "completed",
+      "max_model_calls": 10,
+      "max_tokens": 20000,
+      "expected_result_shape": "rows",
+      "reference_rows_ordered": false,
+      "reference_compare_text": false,
+      "required_evidence_sources": [
+        "sql",
+        "document"
+      ],
+      "expected_output_mode": "answer",
+      "allow_human_review": false,
+      "expected_reference_rows": [
+        [
+          4752
+        ]
+      ],
+      "expected_citation_documents": [
+        "operations/DOC-CS-0001.md"
+      ],
+      "expected_document_claim_terms": [
+        {
+          "all_of": [
+            "18件"
+          ]
+        }
+      ],
+      "inapplicable_hard_gates": {
+        "entity_scope_correct": "前后两半范围不同，标准答案只标了查数据那一半的对象和期间"
+      }
     }
   ]
 }

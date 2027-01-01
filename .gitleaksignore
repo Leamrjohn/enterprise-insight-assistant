@@ -1013,3 +1013,5 @@ cd21de75841dd84c9554c349f313c42fae0c3948:backend/tests/fixtures/evaluation_routi
 76f35983bc95675f2e16de519b751cd5c7e6d648:backend/tests/fixtures/evaluation_scoreboard/business_gold_v16_heldout_manifest.json:generic-api-key:355
 # PR #512: fake string in a unit test, not a secret.
 ee365eedbf6e6f1c1e1db2916754be23c6122a35:backend/tests/unit/conversations/test_first_question_reference.py:generic-api-key:342
+# PR #554: sha256 content hash of a v16 heldout case (the key name contains "auth"), not a secret.
+6fd5e10f88c0a009754831fdccdd356c27666362:backend/tests/fixtures/evaluation_scoreboard/business_gold_v16_heldout_manifest.json:generic-api-key:312
