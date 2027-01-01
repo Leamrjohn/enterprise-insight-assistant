@@ -382,7 +382,10 @@ def test_only_the_users_own_words_count_not_the_planners() -> None:
     for context in ({}, {"asked_question": "华北区上月销售额是多少？"}):
         refused = _review(**context)
         assert refused.evidence[0]["answer_validation"]["numbers_valid"] is False
-        assert "2025年3月" not in (refused.answer or "")
+        # The condition line is the SQL's own period; nothing else may name it.
+        own = "查询条件：时间 2025年3月1日至2025年3月31日。"
+        assert own in (refused.answer or "")
+        assert "2025年3月" not in (refused.answer or "").replace(own, "")
 
 
 def test_the_node_hands_over_what_the_user_typed(

@@ -12,6 +12,7 @@ from app.core.exceptions import (
 )
 from app.modules.analysis.agent_protocol import Agent, AgentInput, AgentOutput
 from app.modules.analysis.metrics.facts import (
+    StatedRows,
     build_data_evidence,
     evidence_title,
     stated_rows,
@@ -46,6 +47,7 @@ from app.modules.reporting.numeric_validation import validate_numbers
 from app.modules.reporting.object_check import misplaced_figures
 from app.modules.reporting.placeholders import fact_figures
 from app.modules.reporting.qualification import resolve_references
+from app.modules.reporting.query_wording import answer_wording
 from app.modules.reporting.schema_validation import validate_schema
 from app.modules.reporting.schemas import (
     DataEvidence,
@@ -75,7 +77,8 @@ _SUPPORT_LEVEL_LABELS = {
 def _format_data_result(data_result: dict) -> str | None:
     """The answer's data text: the same rows as the report's confirmed facts.
 
-    The notes carry no digits: the number check only knows the query's values.
+    The notes carry no digits: the number check only knows the query's values.  The
+    lines on the query's conditions do, and the check takes them out whole.
     """
     rendered_evidences = []
     for evidence, rows, cut, derived in stated_rows(build_data_evidence(data_result)):
@@ -83,7 +86,10 @@ def _format_data_result(data_result: dict) -> str | None:
         if not rows:
             rendered_evidences.append(f"数据查询（{purpose}）未返回可展示的记录。")
             continue
-        text = f"数据查询（{purpose}）：{'；'.join(rows)}"
+        shown, conditions = answer_wording(StatedRows(evidence, rows, cut, derived))
+        text = f"数据查询（{purpose}）：{'；'.join(shown)}"
+        if conditions:
+            text += f"\n{conditions}"
         if cut:
             text += "\n以上只列出了查询结果的前面一部分，其余见数据证据。"
         if evidence.truncated:
@@ -145,7 +151,9 @@ def _validate_final_answer(
     data_evidence = build_data_evidence(data_result)
     stated = stated_rows(data_evidence)
     derived = [sentence for item in stated for sentence in item.derived]
-    for sentence in derived:
+    wording = [answer_wording(item) for item in stated]
+    # The dates in the condition lines are the query's own, not business figures.
+    for sentence in [*derived, *(lines for _, lines in wording if lines)]:
         checked = checked.replace(sentence, " ")
     numbers_valid, number_errors = validate_numbers(
         checked,
@@ -155,9 +163,9 @@ def _validate_final_answer(
     )
     # #340: not the rows as _format_data_result writes them; code copied those.
     written = checked
-    for item in stated:
-        if item.rows:
-            written = written.replace(f"）：{'；'.join(item.rows)}", " ")
+    for item, (shown, _) in zip(stated, wording):
+        if shown:
+            written = written.replace(f"）：{'；'.join(shown)}", " ")
     passages = [str(item.get("content") or "") for item in knowledge_evidences]
     misplaced = misplaced_figures(written, data_evidence, [*derived, *passages])
     numbers_valid = numbers_valid and not misplaced

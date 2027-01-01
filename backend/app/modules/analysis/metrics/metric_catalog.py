@@ -58,6 +58,8 @@ class MetricDefinition:
     # shortcut: prompt-list only when this literal substring is in the question;
     # non-matching synonyms omit it from prompts until SQL replay cassettes refresh.
     listed_for: str = ""
+    # Said in the answer only, never in a prompt.
+    synonym_note: str = ""
 
     @property
     def column_name(self) -> str:
@@ -101,6 +103,7 @@ METRIC_DEFINITIONS = {
         time_semantics="business_calendar_date",
         mandatory_equals=(("sales_orders.status", "delivered"),),
         rounding_scale=2,
+        synonym_note="“收入”和“销售额”在系统里是同一指标",
     ),
     "ticket_count/v1": MetricDefinition(
         reference="ticket_count/v1",
