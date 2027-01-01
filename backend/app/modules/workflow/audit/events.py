@@ -10,6 +10,7 @@ from app.modules.workflow.lifecycle.event_fold import (
     unfinished_step,
 )
 from app.modules.workflow.lifecycle.execution_attempt import TaskExecutionAttempt
+from app.modules.workflow.lifecycle.sse_stream import register_after_commit_wakeup
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -111,5 +112,6 @@ def append_workflow_event(
                 db.flush()
         except IntegrityError:
             continue
+        register_after_commit_wakeup(db, attempt.task_id)
         return event
     raise RuntimeError("workflow event sequence stayed contended")
