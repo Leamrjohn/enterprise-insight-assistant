@@ -32,7 +32,7 @@ class ModelConfig(ConfigDomain):
     llm_provider: Literal["local", "openai", "deepseek", "minimax", "litellm"] = (
         "deepseek"
     )
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-flash"
     llm_fallback_provider: Literal["none", "minimax", "deepseek", "openai"] = "minimax"
     # "provider:model" of the small and check tiers; empty: the main model.
     llm_small_model: str = ""
