@@ -74,7 +74,16 @@ function Workspace({
   routeHashRef.current = route.rawHash;
 
   const refreshUser = useCallback(async () => setUser(await api.me()), [api]);
-  const refreshSources = useCallback(async () => setSources(await api.dataSources()), [api]);
+  // Only owners and admins open the data source page, and both may analyze: a
+  // snapshot enabled there must also reach the chat page's list.
+  const refreshSources = useCallback(async () => {
+    const [nextSources, nextAssistantSources] = await Promise.all([
+      api.dataSources(),
+      api.assistantDataSources(),
+    ]);
+    setSources(nextSources);
+    setAssistantSources(nextAssistantSources);
+  }, [api]);
   const refreshDocuments = useCallback(
     async (signal?: AbortSignal) => setDocuments(await api.documents(signal)),
     [api],
