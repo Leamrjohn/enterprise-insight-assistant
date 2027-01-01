@@ -4,6 +4,10 @@ It is taken out of the text before the numbers are checked, never added to the v
 that check accepts: 2025 as a value would vouch for "2025 笔".  The user's word alone
 is not enough: a query must have covered exactly that period, or a cited passage must
 name that month.  Otherwise a figure of 2024 could be published as one of 2025.
+
+The same holds for a code such as CUST-0013: every query must be limited to it.  A
+clause that only says the material lacks such a period or code may name it as well;
+nothing backs that, so it is read from one form of words and refused in any other.
 """
 
 import re
@@ -16,7 +20,11 @@ from app.modules.analysis.metrics.metric_validation import (
     _select_table_aliases,
 )
 from app.modules.analysis.metrics.unregistered import _TIME_COLUMNS, _conjuncts
-from app.modules.knowledge.rag.validity import business_today, explicit_periods
+from app.modules.knowledge.rag.validity import (
+    _TO,
+    business_today,
+    explicit_periods,
+)
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
@@ -25,8 +33,27 @@ Period = tuple[date, date]  # first and last day
 _DIGITS = r"\d零〇一二三四五六七八九十廿卅两"
 _PERIOD = re.compile(
     r"(?<![\d.,A-Za-z_-])20\d{2}\s*年"
-    r"(?:\s*\d{1,2}\s*月份?(?:\s*\d{1,2}\s*[日号])?"
+    rf"(?:\s*\d{{1,2}}\s*月?{_TO}\d{{1,2}}\s*月"
+    r"|\s*\d{1,2}\s*月份?(?:\s*\d{1,2}\s*[日号])?"
     r"|\s*第?[一二三四]季度|[上下]半年)?"
+    # "第一季度（1至3月）"
+    rf"(?:\s*[（(]\s*\d{{1,2}}\s*月?{_TO}\d{{1,2}}\s*月\s*[）)])?"
+)
+# CUST-0013 or SKU-3-0028; not 组件028, YoY-150% or GMV-200万.
+_CODE = re.compile(
+    r"(?<![A-Za-z0-9_-])[A-Za-z]{2,}(?:-[A-Za-z0-9]+)*-\d{3,}"
+    r"(?![A-Za-z0-9_%％‰-]|[.,]\d|\s*[十百千万亿兆])"
+)
+# "资料中未包含 CUST-0013、CUST-0014 的回款记录": what is missing follows the verb at
+# once, and the first noun of this kind ends the clause, so nothing is told of it.
+# shortcut: one form of words; an answer that words it otherwise is refused.
+_NAMED = rf"(?:{_CODE.pattern}|{_PERIOD.pattern})"
+_KIND = "(?:记录|数据|信息|资料|明细|评级)"
+_ABSENT = re.compile(
+    r"(?<=资料中|文档中|材料中|数据中|记录中)(?:未|没有)"
+    r"(?:提供|包含|给出|列出|找到|提及) *(?:该(?:客户|供应商|产品))?"
+    rf"{_NAMED}(?: *[、和与及] *{_NAMED})* *"
+    rf"(?=(?:(?!{_KIND})[^\W_{_DIGITS}])*{_KIND}(?:[，,。；;！!？?\n]|$))"
 )
 # A deadline, a start or a finer date says something else than the period asked about.
 # shortcut: a list of the usual words, none can be complete; a deadline or season in
@@ -94,9 +121,12 @@ def _has_other_period(text: str) -> bool:
 
 
 def _period(text: str) -> Period | None:
+    text = re.sub(r"\s", "", text)
+    # A range in brackets is of the same year, and has to say the same period.
+    text = re.sub(r"[（(]", f" {text[:5]}", text)
     # Every pattern above names its year, so today does not matter.
-    found = explicit_periods(re.sub(r"\s", "", text), date.max)
-    return found[0] if len(found) == 1 else None
+    found = set(explicit_periods(text, date.max))
+    return found.pop() if len(found) == 1 else None
 
 
 def queried_period(sql: object, time_column: object) -> Period | None:
@@ -162,6 +192,28 @@ def queried_period(sql: object, time_column: object) -> Period | None:
     return (starts[0], ends[0]) if len(starts) == len(ends) == 1 else None
 
 
+def _queried_codes(sql: object) -> set[str]:
+    """The codes a single plain SELECT is limited to, each with an = of its own."""
+    if not isinstance(sql, str):
+        return set()
+    try:
+        select = sqlglot.parse_one(sql, read="postgres")
+    except SqlglotError:
+        return set()
+    if (
+        not isinstance(select, exp.Select)
+        or len(list(select.find_all(exp.Select))) != 1
+    ):
+        return set()
+    return {
+        part.expression.name.upper()
+        for part in _conjuncts(select.args.get("where"))
+        if isinstance(part, exp.EQ)
+        and isinstance(part.this, exp.Column)
+        and isinstance(part.expression, exp.Literal)
+    }
+
+
 def _shows_only_dated_figures(
     select: exp.Select, aliases: dict[str, str], time_column: str
 ) -> bool:
@@ -194,6 +246,51 @@ def _day(node: exp.Expression) -> date:
     return date.fromisoformat(next(node.find_all(exp.Literal)).this)
 
 
+def _named_periods(asked: str) -> set[Period]:
+    return {
+        period
+        for match in _PERIOD.finditer(asked)
+        if (period := _period(match[0])) is not None
+    }
+
+
+def without_asked_codes(answer: str, asked: str, data_result: dict | None) -> str:
+    """The answer without the codes the user named and every query is limited to.
+
+    What it says the material lacks goes as well, periods included.  A passage that
+    names a code backs it already.
+    """
+    named = _named_periods(asked)
+    codes = {match[0].upper() for match in _CODE.finditer(asked)}
+
+    def without_codes(text: str, backed: set[str]) -> str:
+        return _CODE.sub(
+            lambda match: "编号" if match[0].upper() in backed else match[0], text
+        )
+
+    def without_absent(match: re.Match[str]) -> str:
+        # GMV-500 or DAU-3000 may be an amount; 0013 is none.
+        plain = {code for code in codes if code.rpartition("-")[2].startswith("0")}
+        return _PERIOD.sub(
+            lambda period: "期间" if _period(period[0]) in named else period[0],
+            without_codes(match[0], plain),
+        )
+
+    answer = _ABSENT.sub(without_absent, answer)
+    evidences = (data_result or {}).get("evidence") or []
+    if not evidences:
+        return answer
+    return without_codes(
+        answer,
+        codes.intersection(
+            *(
+                _queried_codes(item.get("sql") if isinstance(item, dict) else None)
+                for item in evidences
+            )
+        ),
+    )
+
+
 def without_asked_periods(
     answer: str,
     asked: str,
@@ -207,11 +304,7 @@ def without_asked_periods(
 
     A month a passage names goes from both: its "05" must not vouch for "5 张".
     """
-    named: set[Period] = {
-        period
-        for match in _PERIOD.finditer(asked)
-        if (period := _period(match[0])) is not None
-    }
+    named = _named_periods(asked)
     data_evidences = (data_result or {}).get("evidence") or []
     backed = {
         queried_period(

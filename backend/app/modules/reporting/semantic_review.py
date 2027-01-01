@@ -2,7 +2,13 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 HypothesisVerdict = Literal["supported", "weak", "contradicted", "none"]
 HypothesisSupportLevel = Literal["low", "medium", "high"]
@@ -55,6 +61,16 @@ class EvidenceSemanticReview(BaseModel):
     contradicted_answer_refs: list[str] = Field(default_factory=list, max_length=16)
     hypothesis_support_level: HypothesisSupportLevel = "low"
     inference_reviews: list[InferenceReview] = Field(default_factory=list)
+
+    @field_validator("hypothesis_support_level", mode="before")
+    @classmethod
+    def no_level_without_a_hypothesis(
+        cls, value: object, info: ValidationInfo
+    ) -> object:
+        """#552: models answer "none" here too; the level of no hypothesis is unused."""
+        if value == "none" and info.data.get("hypothesis_verdict") == "none":
+            return "low"
+        return value
 
     @field_validator("inference_reviews", mode="before")
     @classmethod
