@@ -156,4 +156,49 @@ def test_a_left_join_condition_is_not_claimed():
         "LEFT JOIN customers c ON o.customer_id = c.id AND c.region_code = 'EAST' "
         "WHERE o.status = 'delivered'"
     )
-    assert "查询条件" not in _format_data_result(_data(sql=sql, columns=("revenue",)))
+    answer = _format_data_result(_data(sql=sql, columns=("revenue",)))
+    assert "查询条件：有其他筛选条件，见数据证据。" in answer
+    assert "地区" not in answer
+
+
+_AUGUST = (
+    "o.status = 'delivered' AND o.order_date >= '2025-08-01' "
+    "AND o.order_date < '2025-09-01'"
+)
+# A CASE column also hides the period, so only what follows it is asserted.
+_NAMED = "订单状态 已交付；另有其他筛选条件"
+
+
+@pytest.mark.parametrize(
+    ("column", "where", "tail"),
+    [
+        ("SUM(o.total_amount) FILTER (WHERE c.region_code = 'EAST')", "", ""),
+        ("SUM(CASE WHEN c.region_code = 'EAST' THEN o.total_amount END)", "", ""),
+        ("SUM(o.total_amount)", " AND o.total_amount = o.subtotal", ""),
+        ("SUM(o.total_amount)", " AND o.total_amount = c.id", ""),
+        ("SUM(o.total_amount)", "", " GROUP BY c.id ORDER BY 1 OFFSET 3"),
+        (
+            "SUM(o.total_amount)",
+            " AND c.region_code = 'EAST' AND c.region_code = 'NORTH'",
+            "",
+        ),
+    ],
+)
+def test_a_filter_that_cannot_be_named_is_flagged(column, where, tail):
+    sql = (
+        f"SELECT {column} AS revenue FROM sales_orders o "
+        f"JOIN customers c ON o.customer_id = c.id WHERE {_AUGUST}{where}{tail}"
+    )
+    answer = _format_data_result(_data(sql=sql, columns=("revenue",)))
+    assert _NAMED in answer
+    assert "地区" not in answer
+    assert _valid(answer, _data(sql=sql, columns=("revenue",))) == (True, [])
+
+
+def test_a_query_with_nothing_readable_still_says_it_was_filtered():
+    sql = (
+        "SELECT SUM(total_amount) AS revenue FROM sales_orders "
+        "WHERE customer_id IN (SELECT id FROM customers)"
+    )
+    answer = _format_data_result(_data(sql=sql, columns=("revenue",)))
+    assert "查询条件：有其他筛选条件，见数据证据。" in answer

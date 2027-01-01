@@ -8,7 +8,11 @@ import re
 from decimal import Decimal, InvalidOperation
 
 import sqlglot
-from app.modules.analysis.catalog.semantic_catalog import FILTER_VALUE_DEFINITIONS
+from app.modules.analysis.catalog.semantic_catalog import (
+    BUSINESS_JOINS,
+    FILTER_VALUE_DEFINITIONS,
+    JoinDefinition,
+)
 from app.modules.analysis.metrics.derived import _bare_aggregate
 from app.modules.analysis.metrics.facts import (
     StatedRows,
@@ -122,18 +126,21 @@ def _conditions(
         first, last = (f"{day.year}年{day.month}月{day.day}日" for day in period)
         parts.append(f"时间 {first}至{last}")
     regions: list[str] = []
-    delivered = other = False
+    delivered = False
+    # A column may filter for itself (FILTER, CASE, a comparison inside a SUM).
+    other = any(
+        column.find(exp.Filter, exp.Case, exp.If, exp.Predicate)
+        for column in select.expressions
+    ) or any(select.args.get(key) for key in ("having", "limit", "offset"))
+    if not plain:
+        other = other or select.find(exp.Where, exp.Having) is not None
     for clause in (
         select.args.get("where"),
         *(join.args.get("on") for join in select.find_all(exp.Join)),
     ):
         for part in _conjuncts(clause) if plain else ():
             part = part.unnest()
-            if (
-                isinstance(part, exp.EQ)
-                and isinstance(part.this, exp.Column)
-                and isinstance(part.expression, exp.Column)
-            ) or (
+            if _is_join_key(part, aliases) or (
                 period and time_column and _only_time_column(part, aliases, time_column)
             ):
                 continue
@@ -144,12 +151,15 @@ def _conditions(
                 delivered = True
             else:
                 other = True
+    # Two different regions ANDed match nothing; listing both would read as their sum.
+    if len(set(regions)) > 1:
+        regions, other = [], True
     if regions:
-        parts.append("地区 " + "、".join(regions))
+        parts.append(f"地区 {regions[0]}")
     if delivered:
         parts.append("订单状态 已交付")
-    if parts and (other or select.args.get("having") or select.args.get("limit")):
-        parts.append("另有其他筛选条件，见数据证据")
+    if other:
+        parts.append(f"{'另' if parts else ''}有其他筛选条件，见数据证据")
     notes = [metric.synonym_note for metric in metrics if metric.synonym_note]
     if any(metric.time_column == "sales_orders.order_date" for metric in metrics) and (
         any(column.name == "order_date" for column in select.find_all(exp.Column))
@@ -161,6 +171,24 @@ def _conditions(
     if notes:
         lines.append(f"口径说明：{'；'.join(dict.fromkeys(notes))}。")
     return "\n".join(lines)
+
+
+def _is_join_key(part: exp.Expression, aliases: dict[str, str]) -> bool:
+    """A registered join; any other column = column drops rows and is a filter."""
+    if not (
+        isinstance(part, exp.EQ)
+        and isinstance(part.this, exp.Column)
+        and isinstance(part.expression, exp.Column)
+    ):
+        return False
+    left, right = (
+        _canonical_column(side, aliases).rpartition(".")[::2]
+        for side in (part.this, part.expression)
+    )
+    return (
+        JoinDefinition(*left, *right) in BUSINESS_JOINS
+        or JoinDefinition(*right, *left) in BUSINESS_JOINS
+    )
 
 
 def _equality(
