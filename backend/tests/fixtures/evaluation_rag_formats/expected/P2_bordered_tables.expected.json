@@ -1,0 +1,2279 @@
+{
+  "sample_id": "P2",
+  "sample_path": "samples/P2_bordered_tables.pdf",
+  "file_type": ".pdf",
+  "pages": 4,
+  "empty_pages": [],
+  "ocr_pages": [],
+  "heading_paths": [
+    [
+      "星辰智造重点工业设备维保标准与年度巡检台账"
+    ],
+    [
+      "星辰智造重点工业设备维保标准与年度巡检台账",
+      "一、区域维保 SLA 响应标准（含合并单元格与空格子）"
+    ],
+    [
+      "星辰智造重点工业设备维保标准与年度巡检台账",
+      "二、2026年度60台重点工业设备巡检与维保台账"
+    ]
+  ],
+  "tables": [
+    {
+      "caption": "区域维保 SLA 响应标准",
+      "columns": [
+        "所属大区",
+        "设备等级",
+        "故障响应时限",
+        "现场恢复上限",
+        "备件前置仓",
+        "免责备注"
+      ],
+      "cells": [
+        {
+          "row_key": "华东基地|A类核心产线",
+          "column": "故障响应时限",
+          "value": "30分钟",
+          "page": 1
+        },
+        {
+          "row_key": "华东基地|A类核心产线",
+          "column": "免责备注",
+          "value": "",
+          "page": 1
+        },
+        {
+          "row_key": "华东基地|B类辅助机组",
+          "column": "所属大区",
+          "value": "华东基地",
+          "page": 1
+        },
+        {
+          "row_key": "华东基地|B类辅助机组",
+          "column": "现场恢复上限",
+          "value": "12小时",
+          "page": 1
+        },
+        {
+          "row_key": "华北基地|A类核心产线",
+          "column": "免责备注",
+          "value": "极端暴雪天气顺延4小时",
+          "page": 1
+        },
+        {
+          "row_key": "华北基地|B类辅助机组",
+          "column": "所属大区",
+          "value": "华北基地",
+          "page": 1
+        },
+        {
+          "row_key": "华北基地|B类辅助机组",
+          "column": "免责备注",
+          "value": "",
+          "page": 1
+        },
+        {
+          "row_key": "华南基地|A类核心产线",
+          "column": "备件前置仓",
+          "value": "东莞前置仓",
+          "page": 1
+        },
+        {
+          "row_key": "西部基地|A类核心产线",
+          "column": "故障响应时限",
+          "value": "60分钟",
+          "page": 1
+        }
+      ]
+    },
+    {
+      "caption": "2026年度60台重点工业设备巡检与维保台账",
+      "columns": [
+        "设备编号",
+        "所属车间",
+        "设备型号",
+        "巡检周期",
+        "年度维保预算(万元)",
+        "上次大修日期",
+        "责任工程师"
+      ],
+      "row_count": 60,
+      "page_span": [
+        2,
+        4
+      ],
+      "cells": [
+        {
+          "row_key": "XC-EQ-001",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-001",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-001",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-001",
+          "column": "年度维保预算(万元)",
+          "value": "13.3",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-001",
+          "column": "上次大修日期",
+          "value": "2025-01-04",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-001",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "年度维保预算(万元)",
+          "value": "14.1",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "上次大修日期",
+          "value": "2025-02-07",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-002",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "年度维保预算(万元)",
+          "value": "14.9",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "上次大修日期",
+          "value": "2025-03-10",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-003",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "年度维保预算(万元)",
+          "value": "15.7",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "上次大修日期",
+          "value": "2025-04-13",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-004",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "年度维保预算(万元)",
+          "value": "16.5",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "上次大修日期",
+          "value": "2025-05-16",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-005",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "年度维保预算(万元)",
+          "value": "17.3",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-006",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "年度维保预算(万元)",
+          "value": "18.1",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "上次大修日期",
+          "value": "2025-07-22",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-007",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "年度维保预算(万元)",
+          "value": "18.9",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "上次大修日期",
+          "value": "2025-08-25",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-008",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "年度维保预算(万元)",
+          "value": "19.7",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "上次大修日期",
+          "value": "2025-09-03",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-009",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "年度维保预算(万元)",
+          "value": "20.5",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "上次大修日期",
+          "value": "2025-10-06",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-010",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "年度维保预算(万元)",
+          "value": "21.3",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "上次大修日期",
+          "value": "2025-11-09",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-011",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "年度维保预算(万元)",
+          "value": "22.1",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-012",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "年度维保预算(万元)",
+          "value": "22.9",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "上次大修日期",
+          "value": "2025-01-15",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-013",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "年度维保预算(万元)",
+          "value": "23.7",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "上次大修日期",
+          "value": "2025-02-18",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-014",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "年度维保预算(万元)",
+          "value": "24.5",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "上次大修日期",
+          "value": "2025-03-21",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-015",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "年度维保预算(万元)",
+          "value": "25.3",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "上次大修日期",
+          "value": "2025-04-24",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-016",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "年度维保预算(万元)",
+          "value": "26.1",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "上次大修日期",
+          "value": "2025-05-02",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-017",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "年度维保预算(万元)",
+          "value": "26.9",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-018",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "年度维保预算(万元)",
+          "value": "27.7",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "上次大修日期",
+          "value": "2025-07-08",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-019",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "年度维保预算(万元)",
+          "value": "28.5",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "上次大修日期",
+          "value": "2025-08-11",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-020",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "年度维保预算(万元)",
+          "value": "29.3",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "上次大修日期",
+          "value": "2025-09-14",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-021",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "年度维保预算(万元)",
+          "value": "30.1",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "上次大修日期",
+          "value": "2025-10-17",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-022",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "年度维保预算(万元)",
+          "value": "30.9",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "上次大修日期",
+          "value": "2025-11-20",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-023",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "年度维保预算(万元)",
+          "value": "31.7",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-024",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 2
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "年度维保预算(万元)",
+          "value": "32.5",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "上次大修日期",
+          "value": "2025-01-01",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-025",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "年度维保预算(万元)",
+          "value": "33.3",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "上次大修日期",
+          "value": "2025-02-04",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-026",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "年度维保预算(万元)",
+          "value": "34.1",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "上次大修日期",
+          "value": "2025-03-07",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-027",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "年度维保预算(万元)",
+          "value": "34.9",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "上次大修日期",
+          "value": "2025-04-10",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-028",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "年度维保预算(万元)",
+          "value": "35.7",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "上次大修日期",
+          "value": "2025-05-13",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-029",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "年度维保预算(万元)",
+          "value": "36.5",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-030",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "年度维保预算(万元)",
+          "value": "37.3",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "上次大修日期",
+          "value": "2025-07-19",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-031",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "年度维保预算(万元)",
+          "value": "38.1",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "上次大修日期",
+          "value": "2025-08-22",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-032",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "年度维保预算(万元)",
+          "value": "38.9",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "上次大修日期",
+          "value": "2025-09-25",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-033",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "年度维保预算(万元)",
+          "value": "39.7",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "上次大修日期",
+          "value": "2025-10-03",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-034",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "年度维保预算(万元)",
+          "value": "40.5",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "上次大修日期",
+          "value": "2025-11-06",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-035",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "年度维保预算(万元)",
+          "value": "41.3",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-036",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "年度维保预算(万元)",
+          "value": "42.1",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "上次大修日期",
+          "value": "2025-01-12",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-037",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "年度维保预算(万元)",
+          "value": "42.9",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "上次大修日期",
+          "value": "2025-02-15",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-038",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "年度维保预算(万元)",
+          "value": "43.7",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "上次大修日期",
+          "value": "2025-03-18",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-039",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "年度维保预算(万元)",
+          "value": "44.5",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "上次大修日期",
+          "value": "2025-04-21",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-040",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "年度维保预算(万元)",
+          "value": "45.3",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "上次大修日期",
+          "value": "2025-05-24",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-041",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "年度维保预算(万元)",
+          "value": "46.1",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-042",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "年度维保预算(万元)",
+          "value": "46.9",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "上次大修日期",
+          "value": "2025-07-05",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-043",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "年度维保预算(万元)",
+          "value": "47.7",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "上次大修日期",
+          "value": "2025-08-08",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-044",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "年度维保预算(万元)",
+          "value": "48.5",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "上次大修日期",
+          "value": "2025-09-11",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-045",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "年度维保预算(万元)",
+          "value": "49.3",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "上次大修日期",
+          "value": "2025-10-14",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-046",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "年度维保预算(万元)",
+          "value": "50.1",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "上次大修日期",
+          "value": "2025-11-17",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-047",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "年度维保预算(万元)",
+          "value": "50.9",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-048",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "年度维保预算(万元)",
+          "value": "51.7",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "上次大修日期",
+          "value": "2025-01-23",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-049",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 3
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "年度维保预算(万元)",
+          "value": "52.5",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "上次大修日期",
+          "value": "2025-02-01",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-050",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "年度维保预算(万元)",
+          "value": "53.3",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "上次大修日期",
+          "value": "2025-03-04",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-051",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "年度维保预算(万元)",
+          "value": "54.1",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "上次大修日期",
+          "value": "2025-04-07",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-052",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "年度维保预算(万元)",
+          "value": "54.9",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "上次大修日期",
+          "value": "2025-05-10",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-053",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "年度维保预算(万元)",
+          "value": "55.7",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-054",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "年度维保预算(万元)",
+          "value": "56.5",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "上次大修日期",
+          "value": "2025-07-16",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-055",
+          "column": "责任工程师",
+          "value": "林建华",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "设备型号",
+          "value": "TS-CNC-400",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "年度维保预算(万元)",
+          "value": "57.3",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "上次大修日期",
+          "value": "2025-08-19",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-056",
+          "column": "责任工程师",
+          "value": "赵敏杰",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "所属车间",
+          "value": "冲压一车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "设备型号",
+          "value": "QM-SRV-820",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "巡检周期",
+          "value": "每30天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "年度维保预算(万元)",
+          "value": "58.1",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "上次大修日期",
+          "value": "2025-09-22",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-057",
+          "column": "责任工程师",
+          "value": "陈志强",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "所属车间",
+          "value": "精密机加车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "设备型号",
+          "value": "CM-VLV-310",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "巡检周期",
+          "value": "每45天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "年度维保预算(万元)",
+          "value": "58.9",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "上次大修日期",
+          "value": "2025-10-25",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-058",
+          "column": "责任工程师",
+          "value": "王雪梅",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "所属车间",
+          "value": "伺服装配车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "设备型号",
+          "value": "TS-PLC-650",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "巡检周期",
+          "value": "每60天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "年度维保预算(万元)",
+          "value": "59.7",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "上次大修日期",
+          "value": "2025-11-03",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-059",
+          "column": "责任工程师",
+          "value": "周国栋",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "所属车间",
+          "value": "总装测试车间",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "设备型号",
+          "value": "QM-ROB-900",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "巡检周期",
+          "value": "每90天",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "年度维保预算(万元)",
+          "value": "60.5",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "上次大修日期",
+          "value": "",
+          "page": 4
+        },
+        {
+          "row_key": "XC-EQ-060",
+          "column": "责任工程师",
+          "value": "孙丽萍",
+          "page": 4
+        }
+      ]
+    }
+  ],
+  "required_text_snippets": [
+    "华东基地",
+    "苏州中心仓",
+    "XC-EQ-001",
+    "XC-EQ-030",
+    "XC-EQ-060"
+  ],
+  "forbidden_text_snippets": [
+    "星辰智造设备工程部 · 2026年度受控台账"
+  ]
+}

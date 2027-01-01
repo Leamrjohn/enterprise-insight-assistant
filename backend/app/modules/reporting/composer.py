@@ -33,6 +33,17 @@ NOT_IN_DOCUMENTS = "已检索的资料中未找到能回答该问题的内容"
 # query may serve several points, so it does not prove each of them has no records.
 NO_MATCHING_RECORDS = "经营数据已查询，本次查询范围内没有找到匹配的记录。"
 
+DATA_EMPTY = Limitation(
+    code="data_empty",
+    message="经营数据未返回可确认的数字或记录。",
+    next_step="检查数据源、查询范围和所需业务字段后重试。",
+)
+ANSWERED_FROM_DOCUMENTS = Limitation(
+    code="answered_from_documents",
+    message="经营库没有查到，以下来自公司资料",
+    next_step="如需经营库数字，请核对数据源或调整指标与范围后重试。",
+)
+
 
 def every_result_empty(data_result: dict) -> bool:
     """Queries ran and every one of them matched nothing, without the error code: the
@@ -441,11 +452,9 @@ def _limitations(
         )
     if not facts and route != "knowledge_only":
         limitations.append(
-            Limitation(
-                code="data_unavailable" if data_failed else "data_empty",
-                message="经营数据未返回可确认的数字或记录。",
-                next_step="检查数据源、查询范围和所需业务字段后重试。",
-            )
+            DATA_EMPTY.model_copy(update={"code": "data_unavailable"})
+            if data_failed
+            else DATA_EMPTY
         )
     if route != "data_only" and not citations:
         limitations.append(

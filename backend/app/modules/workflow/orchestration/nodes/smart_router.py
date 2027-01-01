@@ -98,6 +98,17 @@ def _measured_round_tokens(calls: dict[str, int], state: WorkflowState) -> int:
     return tokens + last_call_reserve(sizes)
 
 
+def round_budget_fits(action: str, state: WorkflowState) -> bool:
+    """Whether the task's remaining call and token budgets fit ``action``."""
+    calls = _round_calls(action, state)
+    tokens = (
+        _measured_round_tokens(calls, state)
+        if runtime_settings().retry_estimate_from_usage_enabled
+        else _round_tokens(calls)
+    )
+    return retry_round_fits(calls, tokens)
+
+
 def _keeps_other_side(state: WorkflowState, reason: str) -> bool:
     """提前-1: a mixed question whose one side failed still answers from the
     other side's reviewed evidence (findings for data, facts for documents)."""
@@ -130,15 +141,8 @@ def _smart_router_node(state: WorkflowState) -> NodeStep:
         action, reason = "stop", REPEATED_FAILURE
     # P1: a retry the model budget cannot finish only fails later and loses
     # this round's result, so stop now instead.
-    if action != "stop":
-        calls = _round_calls(action, state)
-        tokens = (
-            _measured_round_tokens(calls, state)
-            if runtime_settings().retry_estimate_from_usage_enabled
-            else _round_tokens(calls)
-        )
-        if not retry_round_fits(calls, tokens):
-            action, reason = "stop", RETRY_BUDGET_INSUFFICIENT
+    if action != "stop" and not round_budget_fits(action, state):
+        action, reason = "stop", RETRY_BUDGET_INSUFFICIENT
 
     history = [
         *(state.get("loop_history") or []),

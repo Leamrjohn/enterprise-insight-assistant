@@ -114,6 +114,28 @@ def touch_conversation(db: Session, *, conversation_id: int) -> None:
     )
 
 
+def get_first_user_message(
+    db: Session,
+    *,
+    conversation_id: int,
+    before_message_id: int,
+) -> ConversationMessage | None:
+    """Earliest non-empty user message before ``before_message_id`` (never assistant)."""
+    return (
+        db.query(ConversationMessage)
+        .filter(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.id < before_message_id,
+            ConversationMessage.role == "user",
+            ConversationMessage.content.is_not(None),
+            func.btrim(ConversationMessage.content, " \t\n\r") != "",
+        )
+        .order_by(ConversationMessage.id.asc())
+        .limit(1)
+        .first()
+    )
+
+
 def get_older_user_messages(
     db: Session,
     *,

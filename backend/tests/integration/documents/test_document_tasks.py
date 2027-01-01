@@ -34,7 +34,7 @@ def test_document_worker_persists_mocked_ingestion_output(monkeypatch) -> None:
             return embeddings
 
     monkeypatch.setattr(
-        document_ingestion_service, "chunk_file", lambda _, **__: chunk_texts
+        document_ingestion_service, "file_paragraph_groups", lambda _, **__: chunk_texts
     )
     monkeypatch.setattr(
         document_ingestion_service,

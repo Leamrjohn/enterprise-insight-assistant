@@ -1,0 +1,2 @@
+
+本轮再多加一个字段 unclear，平时写 null。问题里有几件事，其中一部分条件齐全、另一部分缺少必要条件时，不要选 needs_clarification：action 用 analyze，resolved_question、intent、evaluation_scope（以及要求写的 points）只写条件齐全的部分，缺条件的部分写进 unclear，格式为{"point":"费用是多少","missing_slots":["time_range"]}。point 从 question 里逐字抄下缺条件的那一段，不超过 80 字；有几处就抄最主要的一处。missing_slots 的取值和 clarification 相同，最多三个，几处缺的都写上。没有写进 resolved_question 的部分必须写进 unclear，不能悄悄略去。历史里已经给出的条件不算缺。整个问题都缺条件时仍选 needs_clarification，unclear 写 null；action 不是 analyze 时 unclear 也写 null。

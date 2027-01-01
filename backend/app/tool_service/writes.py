@@ -10,6 +10,9 @@ documents API: an analyst only their own uploads).  A WriteRejected rolls the
 savepoint back and names the reason on the row.
 """
 
+import re
+from collections import Counter, defaultdict
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -25,8 +28,12 @@ from app.core.exceptions import (
     UnsupportedDocumentTypeError,
 )
 from app.core.settings import Settings, get_settings
-from app.core.text import strip_invisible_chars
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
+from app.modules.documents.ingestion import (
+    check_passages,
+    read_document_groups,
+    title_from_name,
+)
 from app.modules.documents.models import Documents
 from app.modules.documents.repository import (
     add_uploaded_document,
@@ -59,21 +66,42 @@ from app.modules.memory.service import (
 from app.modules.organizations.models import CompanyMember, SchemaSnapshot
 from app.modules.reporting.schemas import FinalAnalysisReport
 from app.modules.runtime.writes import service
+from app.modules.runtime.writes.feedback_snapshot import (
+    extract_trace_id,
+    mark_feedback_snapshot_undone,
+    write_feedback_snapshot,
+)
 from app.modules.runtime.writes.models import WriteOperation
 from app.modules.runtime.writes.platform_models import (
     DataFixProposal,
     DataSuspicion,
     ReportFeedback,
+    ReportFeedbackSnapshot,
     SavedReport,
 )
+from app.modules.workflow.audit.events_models import WorkflowEvent
+from app.modules.workflow.audit.model_call import ModelCallRecord
+from app.modules.workflow.audit.tool_call import ToolCallRecord
 from app.modules.workflow.delivery.outbox import (
     create_memory_embedding_event,
     request_missing_memory_vector,
 )
-from app.modules.workflow.models import AnalysisTask
+from app.modules.workflow.models import (
+    AnalysisTask,
+    AnalysisTaskDocument,
+    AnalysisTaskInputArtifactVersion,
+)
 from app.tool_service.history import report_readable_by
-from app.utils.document_chunk import read_utf8_text_file
-from app.utils.pdf_text import PdfTextError, extract_pdf_text
+from app.utils.document_chunk import ChunkText, file_paragraph_groups
+from app.utils.docx_blocks import DOCX_EXTENSION, DOCX_LIMIT_REASONS, DocxTextError
+from app.utils.html_blocks import HTML_EXTENSIONS, HTML_LIMIT_REASONS, HtmlTextError
+from app.utils.pdf_text import (
+    MIN_PAGE_LETTERS,
+    PdfTextError,
+    extract_pdf_pages,
+    is_pdf_file_header,
+    letter_count,
+)
 
 _DATE_FIELDS = {"effective_from", "effective_to"}
 _VERSION_FIELDS = (
@@ -122,19 +150,277 @@ def save_report(db: Session, operation: WriteOperation) -> dict[str, Any]:
     return {"saved_report_id": row.id, "already_saved": False}
 
 
+def _task_prompt_set_version(db: Session, *, task_id: int) -> str | None:
+    rows = (
+        db.query(ModelCallRecord.prompt_version)
+        .filter(
+            ModelCallRecord.task_id == task_id,
+            ModelCallRecord.prompt_version.is_not(None),
+        )
+        .order_by(ModelCallRecord.id.desc())
+        .all()
+    )
+    fallback: str | None = None
+    for (version,) in rows:
+        if not isinstance(version, str) or not version.strip():
+            continue
+        cleaned = version.strip()
+        if cleaned.startswith("prompts@"):
+            return cleaned
+        if fallback is None:
+            fallback = cleaned
+    return fallback
+
+
+def _report_metadata(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(report, dict):
+        return None
+    limitations: list[str] = []
+    for item in report.get("limitations") or []:
+        if isinstance(item, str):
+            limitations.append(item)
+        elif isinstance(item, dict):
+            msg = item.get("message") or item.get("statement")
+            if isinstance(msg, str):
+                limitations.append(msg)
+    data_evidence = [
+        {
+            "evidence_id": ev.get("evidence_id"),
+            "purpose": ev.get("purpose"),
+            "columns": list(ev.get("columns") or []),
+            "row_count": len(ev.get("rows") or []),
+        }
+        for ev in (report.get("data_evidence") or [])
+        if isinstance(ev, dict)
+    ]
+    document_citations = [
+        {
+            "chunk_id": cit.get("chunk_id"),
+            "document_id": cit.get("document_id"),
+            "score": cit.get("score"),
+            "source": cit.get("source"),
+        }
+        for cit in (report.get("document_citations") or [])
+        if isinstance(cit, dict)
+    ]
+    return {
+        "confirmed_facts_count": len(report.get("confirmed_facts") or []),
+        "hypotheses_count": len(report.get("hypotheses") or []),
+        "recommendations_count": len(report.get("recommendations") or []),
+        "document_findings_count": len(report.get("document_findings") or []),
+        "limitations": limitations,
+        "data_evidence": data_evidence,
+        "document_citations": document_citations,
+    }
+
+
+def build_feedback_snapshot_payload(
+    db: Session, *, task: AnalysisTask, feedback: ReportFeedback
+) -> dict[str, Any]:
+    """Assemble a platform-DB-only metadata snapshot (no business rows / Langfuse)."""
+    doc_ids = [
+        doc_id
+        for (doc_id,) in db.query(AnalysisTaskDocument.document_id)
+        .filter(AnalysisTaskDocument.task_id == task.id)
+        .order_by(AnalysisTaskDocument.document_id)
+        .all()
+    ]
+    artifact_versions = [
+        {"artifact_version_id": row.artifact_version_id, "position": row.position}
+        for row in db.query(AnalysisTaskInputArtifactVersion)
+        .filter(AnalysisTaskInputArtifactVersion.task_id == task.id)
+        .order_by(AnalysisTaskInputArtifactVersion.position)
+        .all()
+    ]
+    tool_calls = [
+        {
+            "tool_name": call.tool_name,
+            "tool_contract_version": call.tool_contract_version,
+            "status": call.status,
+            "error_code": call.error_code,
+            "error_class": call.error_class,
+            "attempt_no": call.attempt_no,
+            "duration_ms": call.duration_ms,
+            "metadata": call.metadata_json,
+        }
+        for call in reversed(
+            db.query(ToolCallRecord)
+            .filter(ToolCallRecord.task_id == task.id)
+            .order_by(ToolCallRecord.id.desc())
+            .limit(50)
+            .all()
+        )
+    ]
+    workflow_events = [
+        {
+            "sequence": ev.sequence,
+            "event_type": ev.event_type,
+            "node_name": ev.node_name,
+            "tool_name": ev.tool_name,
+            "status": ev.status,
+            "error_code": ev.error_code,
+            "duration_ms": ev.duration_ms,
+            "details": ev.details,
+        }
+        for ev in reversed(
+            db.query(WorkflowEvent)
+            .filter(WorkflowEvent.task_id == task.id)
+            .order_by(WorkflowEvent.id.desc())
+            .limit(100)
+            .all()
+        )
+    ]
+    model_calls = [
+        {
+            "node_name": mc.node_name,
+            "provider": mc.provider,
+            "model_name": mc.model_name,
+            "prompt_version": mc.prompt_version,
+            "pricing_key": mc.pricing_key,
+            "billing_status": mc.billing_status,
+            "prompt_tokens": mc.prompt_tokens,
+            "completion_tokens": mc.completion_tokens,
+            "reserved_prompt_tokens": mc.reserved_prompt_tokens,
+            "reserved_completion_tokens": mc.reserved_completion_tokens,
+            "cost": str(mc.cost) if mc.cost is not None else None,
+            "duration_ms": mc.duration_ms,
+            "result_category": mc.result_category,
+            "error_code": mc.error_code,
+            "resource_usage": mc.resource_usage,
+        }
+        for mc in reversed(
+            db.query(ModelCallRecord)
+            .filter(ModelCallRecord.task_id == task.id)
+            .order_by(ModelCallRecord.id.desc())
+            .limit(50)
+            .all()
+        )
+    ]
+    result_data = task.result_data if isinstance(task.result_data, dict) else {}
+    return {
+        "feedback": {
+            "id": feedback.id,
+            "kind": feedback.kind,
+            "comment": feedback.comment,
+            "trace_id": feedback.trace_id,
+            "prompt_set_version": feedback.prompt_set_version,
+            "config_snapshot_hash": feedback.config_snapshot_hash,
+        },
+        "task": {
+            "id": task.id,
+            "conversation_id": task.conversation_id,
+            "user_id": task.user_id,
+            "company_id": task.company_id,
+            "data_source_id": task.data_source_id,
+            "schema_snapshot_id": task.schema_snapshot_id,
+            "parent_task_id": task.parent_task_id,
+            "status": task.status,
+            "stage": task.stage,
+            "attempt_count": task.attempt_count,
+            "duration_ms": task.duration_ms,
+            "error_type": task.error_type,
+            "request_id": task.request_id,
+            "trace_id": feedback.trace_id,
+            "question": task.question,
+            "resolved_question": task.resolved_question,
+            "config_snapshot_hash": task.config_snapshot_hash,
+            "config_snapshot": task.config_snapshot,
+            "workflow_policy_snapshot": task.workflow_policy_snapshot,
+            "model_policy_snapshot": task.model_policy_snapshot,
+            "model_budget_usage": task.model_budget_usage,
+            "tool_budget_usage": task.tool_budget_usage,
+            "render_mode": result_data.get("render_mode"),
+            "render_reason": result_data.get("render_reason"),
+            "answer_result": result_data.get("answer_result"),
+        },
+        "scope": {
+            "document_ids": doc_ids,
+            "artifact_versions": artifact_versions,
+        },
+        "report_meta": _report_metadata(task.report),
+        "tool_calls": tool_calls,
+        "workflow_events": workflow_events,
+        "model_calls": model_calls,
+    }
+
+
+def ensure_feedback_snapshot(
+    db: Session, *, feedback: ReportFeedback, task: AnalysisTask
+) -> bool:
+    return write_feedback_snapshot(
+        db,
+        feedback_id=feedback.id,
+        company_id=feedback.company_id,
+        user_id=feedback.user_id,
+        conversation_id=task.conversation_id,
+        task_id=task.id,
+        trace_id=feedback.trace_id,
+        build_payload=lambda: build_feedback_snapshot_payload(
+            db, task=task, feedback=feedback
+        ),
+    )
+
+
+def ensure_feedback_snapshot_for_operation(
+    db: Session, operation: WriteOperation
+) -> None:
+    feedback_id = (operation.result or {}).get("feedback_id")
+    if not isinstance(feedback_id, int):
+        return
+    if (
+        db.query(ReportFeedbackSnapshot.id)
+        .filter(ReportFeedbackSnapshot.feedback_id == feedback_id)
+        .first()
+        is not None
+    ):
+        return
+    row = db.get(ReportFeedback, feedback_id)
+    if row is None or row.deleted_at is not None:
+        return
+    task = db.get(AnalysisTask, row.task_id)
+    if task is None:
+        return
+    ensure_feedback_snapshot(db, feedback=row, task=task)
+
+
 def submit_feedback(db: Session, operation: WriteOperation) -> dict[str, Any]:
     task = _readable_task(db, operation)
+    trace_id = extract_trace_id(task.trace_context)
+    prompt_set_version = _task_prompt_set_version(db, task_id=task.id)
     row = ReportFeedback(
         company_id=operation.company_id,
         user_id=operation.actor_id,
         task_id=task.id,
         kind=operation.arguments["kind"],
         comment=operation.arguments.get("comment", ""),
+        trace_id=trace_id,
+        prompt_set_version=prompt_set_version,
+        config_snapshot_hash=task.config_snapshot_hash,
         write_operation_id=operation.id,
     )
     db.add(row)
     db.flush()
+    ensure_feedback_snapshot(db, feedback=row, task=task)
     return {"feedback_id": row.id}
+
+
+def undo_feedback(db: Session, operation: WriteOperation) -> None:
+    now = datetime.now(UTC)
+    feedback_ids = [
+        fid
+        for (fid,) in db.query(ReportFeedback.id)
+        .filter(
+            ReportFeedback.write_operation_id == operation.id,
+            ReportFeedback.deleted_at.is_(None),
+        )
+        .all()
+    ]
+    if not feedback_ids:
+        return
+    db.query(ReportFeedback).filter(
+        ReportFeedback.id.in_(feedback_ids), ReportFeedback.deleted_at.is_(None)
+    ).update({"deleted_at": now}, synchronize_session=False)
+    mark_feedback_snapshot_undone(db, feedback_ids=feedback_ids, undone_at=now)
 
 
 def _soft_delete(model: type[SavedReport] | type[ReportFeedback]):
@@ -219,17 +505,46 @@ def _clear_pending_indexing(session: Session) -> None:
         session.info.pop(_PENDING_INDEXING_KEY, None)
 
 
-_PDF_INVALID_REASONS = frozenset(
-    {"pdf_page_budget_exceeded", "pdf_text_budget_exceeded", "pdf_timeout"}
-)
+_INVALID_REASONS = {
+    *DOCX_LIMIT_REASONS,
+    *HTML_LIMIT_REASONS,
+    "docx_macros",
+    "pdf_page_budget_exceeded",
+    "pdf_text_budget_exceeded",
+    "pdf_timeout",
+}
 
 
-def _scan_imported_pdf(file_path: Path, settings: Settings) -> ScanResult:
+def _scan_imported_file(file_path: Path, settings: Settings) -> ScanResult:
     return ClamDScanner(
         host=settings.input_artifact_clamd_host,
         port=settings.input_artifact_clamd_port,
         timeout_seconds=settings.input_artifact_clamd_timeout_seconds,
     ).scan_file(file_path)
+
+
+def _is_mostly_scanned(groups: Sequence[ChunkText], page_count: int) -> bool:
+    """Whether more than half of a PDF's pages may be scans, by their little text.
+
+    A stamp, a page number or a scanner's name; a very short document looks the same.
+    Lines repeated on most pages do not count: indexing drops them (pdf_blocks).
+    """
+
+    def look(line: str) -> str:
+        return re.sub(r"\d+", "#", line.strip())
+
+    pages: defaultdict[int | None, list[str]] = defaultdict(list)
+    for group in groups:
+        pages[group.page_number] += group.content.split("\n")
+    counts = Counter(seen for lines in pages.values() for seen in set(map(look, lines)))
+    needed = max(3, len(pages) // 2 + 1)
+    full_pages = sum(
+        sum(letter_count(line) for line in lines if counts[look(line)] < needed)
+        >= MIN_PAGE_LETTERS
+        for lines in pages.values()
+    )
+    # Pages without any text are in page_count only.
+    return full_pages * 2 < page_count
 
 
 def _imported_document(
@@ -239,13 +554,23 @@ def _imported_document(
     file_name: str,
     min_view_role: str,
     name: str | None = None,
+    is_new_version: bool = False,
 ) -> tuple[Documents, Path]:
-    """Copy one file from the company's import folder into a pending document."""
+    """Copy one file from the company's import folder into a pending document.
+
+    Only the worker can recognize a scanned PDF, after the import is committed.  As a
+    new version it would by then have replaced the old one, readable or not, so it
+    may only be a document of its own.
+    """
     settings = get_settings()
     folder = (settings.storage_dir / "import" / str(operation.company_id)).resolve()
     path = (folder / file_name).resolve()
     if path.parent != folder or not path.is_file():
         raise service.WriteRejected("import_file_missing")
+    is_web_or_word = path.suffix.lower() in (*HTML_EXTENSIONS, DOCX_EXTENSION)
+    # The same switch as passage_v2: without it both are unsupported types.
+    if is_web_or_word and not settings.rag_index_passage_v2:
+        raise service.WriteRejected("import_file_invalid")
     try:
         with path.open("rb") as stream:
             stored = save_document_file(
@@ -260,9 +585,15 @@ def _imported_document(
     ) as error:
         raise service.WriteRejected("import_file_invalid") from error
     copied_path = stored.absolute_path
+    is_pdf = stored.extension == ".pdf"
+    # The same switch again: without it the worker recognizes nothing.
+    may_be_scan = is_pdf and settings.rag_index_passage_v2
+    is_scan = False
+    groups: list[ChunkText] = []
+    pdf_pages: list[str] | None = None
     try:
-        if stored.extension == ".pdf":
-            scan = _scan_imported_pdf(copied_path, settings)
+        if is_web_or_word or is_pdf:
+            scan = _scan_imported_file(copied_path, settings)
             if scan.disposition != "clean":
                 code = (
                     "import_file_malware_detected"
@@ -271,21 +602,47 @@ def _imported_document(
                 )
                 raise service.WriteRejected(code)
             try:
-                content = extract_pdf_text(copied_path)
-            except PdfTextError as error:
-                code = (
-                    "import_file_invalid"
-                    if error.reason in _PDF_INVALID_REASONS
-                    else "import_file_not_text"
-                )
-                raise service.WriteRejected(code) from error
+                if not is_web_or_word and not is_pdf_file_header(copied_path):
+                    raise PdfTextError("pdf_magic_invalid")
+                if is_pdf:
+                    pdf_pages = extract_pdf_pages(copied_path)
+                groups = file_paragraph_groups(copied_path, pdf_pages=pdf_pages)
+            except (DocxTextError, HtmlTextError, PdfTextError) as error:
+                is_scan = may_be_scan and error.reason == "pdf_no_text"
+                if not is_scan:
+                    code = (
+                        "import_file_invalid"
+                        if error.reason in _INVALID_REASONS
+                        else "import_file_not_text"
+                    )
+                    raise service.WriteRejected(code) from error
         else:
             try:
-                content = read_utf8_text_file(copied_path)
+                groups = file_paragraph_groups(copied_path)
             except (UnicodeDecodeError, ValueError) as error:
                 raise service.WriteRejected("import_file_not_text") from error
-        if not strip_invisible_chars(content).strip():
-            raise service.WriteRejected("import_file_not_text")
+        # Indexing would refuse it too, but only after it replaced the old version.
+        try:
+            if not is_scan:
+                check_passages(
+                    groups,
+                    document_name=title_from_name(
+                        name or stored.original_name, stored.extension
+                    ),
+                    file_type=stored.extension,
+                    with_blocks=settings.rag_index_passage_v2,
+                )
+                is_scan = may_be_scan and _is_mostly_scanned(
+                    groups, len(pdf_pages or ())
+                )
+        except EmptyDocumentError as error:
+            is_scan = may_be_scan
+            if not is_scan:
+                raise service.WriteRejected("import_file_not_text") from error
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("import_file_invalid") from error
+        if is_scan and is_new_version:
+            raise service.WriteRejected("import_scan_as_new_version")
         if get_document_by_sha256(db, stored.sha256, company_id=operation.company_id):
             raise service.WriteRejected("document_duplicate")
         document = add_uploaded_document(
@@ -416,6 +773,7 @@ def _new_version(
             file_name=arguments["file_name"],
             min_view_role=arguments.get("min_view_role") or document.min_view_role,
             name=arguments.get("name") or document.name,
+            is_new_version=True,
         )
         register_document_version(
             db,
@@ -591,6 +949,30 @@ def reindex_document(db: Session, operation: WriteOperation) -> dict[str, Any]:
     document = _writable_document(db, operation)
     if document.status in {"pending", "processing"}:
         raise service.WriteRejected("document_busy")
+    if document.status == "completed":
+        # Indexed before passages had a limit: a refused run would leave it failed
+        # and out of every search, so it keeps the index it has.
+        settings = get_settings()
+        recognized = (document.parse_report or {}).get("ocr_pages")
+        if recognized and not settings.rag_index_passage_v2:
+            # Nothing would be recognized: those pages would be lost.
+            raise service.WriteRejected("document_not_text")
+        try:
+            check_passages(
+                read_document_groups(document, settings),
+                document_name=title_from_name(document.name, document.file_type),
+                file_type=document.file_type,
+                with_blocks=settings.rag_index_passage_v2,
+            )
+        except DocumentTooLargeError as error:
+            raise service.WriteRejected("document_too_large") from error
+        except (EmptyDocumentError, PdfTextError) as error:
+            # A scanned PDF: only the worker can read it, and only with the switch.
+            is_scan = document.file_type == ".pdf" and (
+                isinstance(error, EmptyDocumentError) or error.reason == "pdf_no_text"
+            )
+            if not is_scan or not settings.rag_index_passage_v2:
+                raise service.WriteRejected("document_not_text") from error
     document.status = "pending"
     db.flush()
     _index_after_commit(db, document)
@@ -895,7 +1277,9 @@ def cancel_fix(db: Session, operation: WriteOperation) -> None:
 PLATFORM_HANDLERS = {
     "report_save": service.WriteHandler(save_report, _soft_delete(SavedReport)),
     "feedback_submit": service.WriteHandler(
-        submit_feedback, _soft_delete(ReportFeedback)
+        submit_feedback,
+        undo_feedback,
+        on_replay=ensure_feedback_snapshot_for_operation,
     ),
     "doc_ingest": service.WriteHandler(ingest_document, undo_ingest),
     "doc_update": service.WriteHandler(update_document, undo_document_update),

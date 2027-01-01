@@ -121,22 +121,25 @@ CREATE TABLE platform_data_connections (
 
 ## 3. 限流和登录保护（A1、A2）
 
-### 3.1 限流
+### 3.1 限流（A3-2 已实现）
 
-分两层，因为认证之前还不知道是谁：
+分两层并按请求用途分桶，避免把高频率状态轮询和高成本分析发起混在一起，同时保留匿名写阈值以免误伤共享 NAT 登录：
 
 | 层 | 位置 | 键 | 默认限制 | Redis 不可用时 |
 |---|---|---|---|---|
-| IP 层 | 中间件 | `rl:ip:{ip}` | 300 次/分钟 | 放行并告警 |
-| 登录 | 登录接口 | `rl:login:{username}`、`rl:login-ip:{ip}` | 见下 | **进程内兜底限制** |
-| 用户 | 认证依赖之后 | `rl:user:{id}` | 100 次/分钟 | 放行并告警 |
-| 公司发消息 | `POST /conversations/{id}/messages` | `rl:company:{id}:msg` | 按配置 | 放行，现有准入继续生效 |
+| 读/状态查询桶（`GET`/`HEAD`） | 中间件 | `rl:read:user:{id}`（已持有效 Bearer JWT）或 `rl:read:ip:{ip}` | 300 次/分钟（`RATE_LIMIT_READ_MAX_REQUESTS`） | 5 秒冷却期内切本地内存计数并告警；恢复后说明计数重置 |
+| 写请求桶（非读方法，含匿名登录/注册） | 中间件 | `rl:write:user:{id}`（已持有效 Bearer JWT）或 `rl:write:ip:{ip}` | 100 次/分钟（`RATE_LIMIT_MAX_REQUESTS`） | 同上 |
+| 登录失败守卫 | 中间件（`POST /auth/login`、`.../reapply`） | `rl:login-fail:ip:{ip}` | 10 次 / 15 分钟（前置预占+非 401/409 退还） | 5 秒冷却期内切进程内内存计数并告警 |
+| 高成本分析发起（用户维度） | 分析权限依赖之后（`POST /conversations/{id}/messages`、`.../retry`、`.../extend-budget`） | `rl:analysis:user:{id}` | 30 次/分钟（`RATE_LIMIT_ANALYSIS_MAX_REQUESTS`） | 本地内存限流 + 现有准入上限兜底 |
+| 公司发消息（公司维度） | 同上 | `rl:company:{id}:msg` | 60 次/分钟（`RATE_LIMIT_COMPANY_ANALYSIS_MAX_REQUESTS`） | 本地内存限流 + 现有准入上限兜底 |
 
-**算法：** Redis 固定窗口（`INCR` + `EXPIRE`，用 Lua 保证原子），够用、简单。返回 429 和 `Retry-After`。
+**算法：** Redis 固定窗口（原子 Lua 脚本完成 `GET` 检查上限、`INCR` 和新键 `EXPIRE`；登录退还用原子 Lua `DECR`）。超限统一返回 429、`code="rate_limited"` 和 `Retry-After`（当前窗口剩余秒数，至少 1 秒）。
 
-**IP 来源：** 默认用连接地址。只有配置了 `TRUSTED_PROXY_CIDRS` 才信任 `X-Forwarded-For`，否则客户端可以伪造。
+**IP 来源：** 默认用连接地址 `request.client.host`。只有连接来源命中 `TRUSTED_PROXY_CIDRS` 时，才从 `X-Forwarded-For` 自右向左跳过可信代理取真实客户端 IP，否则客户端伪造请求头无效。
 
-**删除：** `_rate_limit_store` 和 `_check_rate_limit`。
+**降级与测试注入：** Redis 故障后进入 5 秒冷却期，冷却期内直接切本地 `InMemoryRateLimitBackend` 计数并记告警（避免每个请求白等超时）；冷却期满且 Redis 恢复后切回 Redis 并告警说明本地降级计数已重置。业务代码不判断 `APP_ENV == "test"`，测试统一通过 `tests/conftest.py` 注入内存后端。
+
+**已删除：** `_rate_limit_store`、`_login_failure_store`、`_check_rate_limit` 与 `SIGNED_IN_LIMIT_FACTOR`。
 
 ### 3.2 登录
 
@@ -344,8 +347,11 @@ REVOKE UPDATE, DELETE ON audit_events FROM agent_app;
 
 | 配置项 | 默认值 |
 |---|---|
-| `RATE_LIMIT_IP_PER_MINUTE` | 300 |
-| `RATE_LIMIT_USER_PER_MINUTE` | 100 |
+| `RATE_LIMIT_READ_MAX_REQUESTS` | 300 |
+| `RATE_LIMIT_MAX_REQUESTS` | 100 |
+| `RATE_LIMIT_ANALYSIS_MAX_REQUESTS` | 30 |
+| `RATE_LIMIT_COMPANY_ANALYSIS_MAX_REQUESTS` | 60 |
+| `RATE_LIMIT_WINDOW_SECONDS` | 60 |
 | `LOGIN_MAX_FAILURES` / `LOGIN_LOCK_MINUTES` | 10 / 15 |
 | `TRUSTED_PROXY_CIDRS` | 空 |
 | `JWT_ACCESS_TOKEN_MINUTES` | 15 |

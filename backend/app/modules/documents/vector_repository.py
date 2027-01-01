@@ -8,7 +8,8 @@ import re
 from datetime import date
 
 from app.modules.documents.chunks import DocumentChunk
-from sqlalchemy import text
+from app.utils.document_chunk import SECTION_CHUNK_STRATEGY
+from sqlalchemy import Row, text
 from sqlalchemy.orm import Session
 
 MAX_KEYWORD_TOKENS = 32
@@ -35,6 +36,41 @@ def _validity_filter(valid_between: tuple[date, date] | None) -> str:
         return ""
     return """AND (d.effective_from IS NULL OR d.effective_from <= :valid_end)
             AND (d.effective_to IS NULL OR d.effective_to >= :valid_start)"""
+
+
+# What every query here reads of a chunk (dc) and its document (d).
+_PASSAGE_COLUMNS = """dc.id AS chunk_id,
+            dc.document_id,
+            dc.content,
+            dc.page_number,
+            dc.paragraph_start,
+            dc.paragraph_end,
+            dc.chunk_strategy,
+            dc.meta,
+            d.name AS document_name,
+            d.file_type AS document_type,
+            d.effective_from,
+            d.effective_to,
+            d.applies_to"""
+
+
+def _passage(row: Row) -> dict:
+    return {
+        "chunk_id": row.chunk_id,
+        "document_id": row.document_id,
+        "content": row.content,
+        "page_number": row.page_number,
+        "paragraph_start": row.paragraph_start,
+        "paragraph_end": row.paragraph_end,
+        "chunk_strategy": row.chunk_strategy,
+        "meta": row.meta,
+        "document_name": row.document_name,
+        "document_type": row.document_type,
+        "effective_from": row.effective_from,
+        "effective_to": row.effective_to,
+        "applies_to": row.applies_to,
+        "score": round(float(row.score), 4),
+    }
 
 
 def search_similar_chunks(
@@ -66,18 +102,7 @@ def search_similar_chunks(
     candidate_limit = min(max(top_k * 5, top_k), 50)
     sql = text(f"""
         SELECT
-            dc.id AS chunk_id,
-            dc.document_id,
-            dc.content,
-            dc.page_number,
-            dc.paragraph_start,
-            dc.paragraph_end,
-            dc.chunk_strategy,
-            d.name AS document_name,
-            d.file_type AS document_type,
-            d.effective_from,
-            d.effective_to,
-            d.applies_to,
+            {_PASSAGE_COLUMNS},
             1 - (dc.embedding <=> :embedding) AS score
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
@@ -110,24 +135,7 @@ def search_similar_chunks(
         },
     ).fetchall()
 
-    candidates = [
-        {
-            "chunk_id": row.chunk_id,
-            "document_id": row.document_id,
-            "content": row.content,
-            "page_number": row.page_number,
-            "paragraph_start": row.paragraph_start,
-            "paragraph_end": row.paragraph_end,
-            "chunk_strategy": row.chunk_strategy,
-            "document_name": row.document_name,
-            "document_type": row.document_type,
-            "effective_from": row.effective_from,
-            "effective_to": row.effective_to,
-            "applies_to": row.applies_to,
-            "score": round(float(row.score), 4),
-        }
-        for row in rows
-    ]
+    candidates = [_passage(row) for row in rows]
     return sorted(
         candidates,
         key=lambda row: _hybrid_score(question, row["content"], row["score"]),
@@ -155,18 +163,7 @@ def search_keyword_chunks(
     sql = text(f"""
         WITH query AS (SELECT to_tsquery('simple', :tsquery) AS q)
         SELECT
-            dc.id AS chunk_id,
-            dc.document_id,
-            dc.content,
-            dc.page_number,
-            dc.paragraph_start,
-            dc.paragraph_end,
-            dc.chunk_strategy,
-            d.name AS document_name,
-            d.file_type AS document_type,
-            d.effective_from,
-            d.effective_to,
-            d.applies_to,
+            {_PASSAGE_COLUMNS},
             COALESCE(1 - (dc.embedding <=> :embedding), 0) AS score
         FROM document_chunks dc
         JOIN documents d ON d.id = dc.document_id
@@ -199,24 +196,55 @@ def search_keyword_chunks(
             "top_k": top_k,
         },
     ).fetchall()
-    return [
+    return [_passage(row) for row in rows]
+
+
+def parent_chunks(
+    db: Session,
+    *,
+    company_id: int,
+    child_ids: list[int],
+    document_ids: list[int] | None = None,
+    valid_between: tuple[date, date] | None = None,
+) -> dict[int, dict]:
+    """The section_v1 parent of each chunk that has one, by the chunk's id.
+
+    Under the filters of the searches above.  A chunk that is gone, because its
+    document was indexed again since the search, has no parent here.
+    """
+    sql = text(f"""
+        SELECT
+            child.id AS child_id,
+            {_PASSAGE_COLUMNS},
+            0 AS score
+        FROM document_chunks child
+        JOIN document_chunks dc
+            ON dc.document_id = child.document_id
+            AND dc.chunk_strategy = :parent_strategy
+            AND dc.chunk_index = CAST(child.meta ->> 'parent_index' AS integer)
+        JOIN documents d ON d.id = dc.document_id
+        WHERE
+            child.id = ANY(:child_ids)
+            AND child.company_id = :company_id
+            AND dc.company_id = :company_id
+            AND d.company_id = :company_id
+            AND d.retired_at IS NULL
+            AND d.status = 'completed'
+            {_scope_filter(document_ids)}
+            {_validity_filter(valid_between)}
+    """)
+    rows = db.execute(
+        sql,
         {
-            "chunk_id": row.chunk_id,
-            "document_id": row.document_id,
-            "content": row.content,
-            "page_number": row.page_number,
-            "paragraph_start": row.paragraph_start,
-            "paragraph_end": row.paragraph_end,
-            "chunk_strategy": row.chunk_strategy,
-            "document_name": row.document_name,
-            "document_type": row.document_type,
-            "effective_from": row.effective_from,
-            "effective_to": row.effective_to,
-            "applies_to": row.applies_to,
-            "score": round(float(row.score), 4),
-        }
-        for row in rows
-    ]
+            "company_id": company_id,
+            "child_ids": child_ids,
+            "parent_strategy": SECTION_CHUNK_STRATEGY,
+            "document_ids": document_ids,
+            "valid_start": valid_between[0] if valid_between else None,
+            "valid_end": valid_between[1] if valid_between else None,
+        },
+    ).fetchall()
+    return {row.child_id: _passage(row) for row in rows}
 
 
 def delete_embeddings_by_document(db: Session, document_id: int) -> None:

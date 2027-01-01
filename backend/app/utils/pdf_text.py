@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,8 @@ PDF_MAGIC = b"%PDF-"
 PDF_MAX_PAGES = 500
 PDF_MAX_EXTRACTED_CHARS = 10_000_000
 PDF_EXTRACT_TIMEOUT_SECONDS = 60
+# A page with fewer letters holds a title, or what a scanner or a stamp printed on it.
+MIN_PAGE_LETTERS = 50
 # Separates pages in the child process's output, as pdftotext does.
 PAGE_BREAK = "\f"
 
@@ -32,6 +35,11 @@ class PdfTextError(ValueError):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def letter_count(text: str) -> int:
+    """Letters and Chinese characters; page numbers and dates say nothing."""
+    return sum(char.isalpha() for char in text)
 
 
 def is_pdf_file_header(file_path: Path) -> bool:
@@ -93,6 +101,8 @@ def extract_pdf_pages_text(
     """Extract every PDF page's text layer in-process; a page without text is ""."""
     with file_path.open("rb") as source:
         reader, _ = open_pdf(source, max_pages=max_pages)
+        if not reader.pages:
+            raise PdfTextError("pdf_structure_invalid")
         pages: list[str] = []
         total_chars = 0
         for page in reader.pages:
@@ -106,6 +116,33 @@ def extract_pdf_pages_text(
                 raise PdfTextError("pdf_text_budget_exceeded")
             pages.append(text.replace(PAGE_BREAK, "\n"))
     return pages
+
+
+def run_pdf_child(script: Path, file_path: Path, *, timeout_seconds: float) -> str:
+    """What the script prints about the PDF, from an isolated process with a time limit."""
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-I", str(script.resolve()), str(file_path)],
+            capture_output=True,
+            check=False,
+            text=False,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PdfTextError("pdf_timeout") from exc
+
+    if completed.returncode != 0:
+        stderr_text = completed.stderr.decode("utf-8", errors="replace")
+        lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
+        reason = lines[-1] if lines else "pdf_structure_invalid"
+        if reason not in _KNOWN_ERROR_CODES:
+            reason = "pdf_structure_invalid"
+        raise PdfTextError(reason)
+
+    try:
+        return completed.stdout.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise PdfTextError("pdf_structure_invalid") from exc
 
 
 def extract_pdf_text(
@@ -129,30 +166,7 @@ def extract_pdf_pages(
     """
     from app.utils.document_chunk import _BINARY_CONTROL_RE
 
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).resolve()), str(file_path)],
-            capture_output=True,
-            check=False,
-            text=False,
-            timeout=timeout_seconds,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise PdfTextError("pdf_timeout") from exc
-
-    if completed.returncode != 0:
-        stderr_text = completed.stderr.decode("utf-8", errors="replace")
-        lines = [line.strip() for line in stderr_text.splitlines() if line.strip()]
-        reason = lines[-1] if lines else "pdf_structure_invalid"
-        if reason not in _KNOWN_ERROR_CODES:
-            reason = "pdf_structure_invalid"
-        raise PdfTextError(reason)
-
-    try:
-        text = completed.stdout.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise PdfTextError("pdf_structure_invalid") from exc
-
+    text = run_pdf_child(Path(__file__), file_path, timeout_seconds=timeout_seconds)
     if _BINARY_CONTROL_RE.search(text):
         raise PdfTextError("pdf_binary_control_chars")
     if not text.strip():
@@ -180,4 +194,6 @@ def _main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # The parent keeps all this process prints, and only the last line has a use.
+    logging.disable()
     raise SystemExit(_main(sys.argv))

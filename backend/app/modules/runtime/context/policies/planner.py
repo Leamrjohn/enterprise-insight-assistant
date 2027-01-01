@@ -17,7 +17,8 @@ PLANNER = ContextPolicy(
     # 8: the capability cards (W3-1).
     # 9: today's date, for the plan's period (W3-5).
     # 10: whether every earlier message is in the history or its summary (#302).
-    version="planner/10",
+    # 11: the first user question when truncated history is referenced back (B2c).
+    version="planner/11",
     budget_tokens=3000,
     output_reserve_tokens=512,
     sections={
@@ -32,6 +33,7 @@ PLANNER = ContextPolicy(
                 "history_truncated",
                 "history_complete",
                 "standing_constraints",
+                "initial_user_question",
                 "conversation_state",
                 "clarification_missing_fields",
                 "business_today",

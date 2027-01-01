@@ -21,12 +21,16 @@ class RAGSearchInputSchema(BaseModel):
     question: str = Field(min_length=1)
     # Set by code from the user's question; RAGTool defaults to "valid today" without it.
     validity_window: list[str] | None = None
+    # Set by code: whether whole sections may replace the passages found (RAG R5).
+    expand_parents: bool = False
 
     @model_serializer(mode="wrap")
-    def _omit_absent_window(self, handler):
+    def _omit_defaults(self, handler):
         dumped = handler(self)
         if dumped.get("validity_window") is None:
             dumped.pop("validity_window", None)
+        if not dumped.get("expand_parents"):
+            dumped.pop("expand_parents", None)
         return dumped
 
 

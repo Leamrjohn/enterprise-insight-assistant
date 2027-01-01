@@ -355,7 +355,7 @@ def test_tool_runtime_records_redacted_start_and_completion_events(db_session) -
     assert "secret document text" not in str(events)
     record = db_session.query(ToolCallRecord).one()
     assert record.status == "succeeded"
-    assert record.tool_contract_version == "rag_search/v2"
+    assert record.tool_contract_version == "rag_search/v3"
     assert record.duration_ms is not None
     assert "secret document text" not in str(record.metadata_json)
 
@@ -742,7 +742,7 @@ def test_tool_runtime_rejects_invalid_rag_schema_before_execution(db_session) ->
     assert event.event_type == "tool_denied"
     assert event.details == {
         "parameter_keys": ["company_id", "document_ids", "question"],
-        "schema": "rag_search/v2",
+        "schema": "rag_search/v3",
         "error_class": "caller_error",
     }
 
