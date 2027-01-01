@@ -253,3 +253,30 @@ def test_rag_tool_reranks_all_candidates_before_select_evidences(monkeypatch) ->
     assert len(reranker.seen_passages) == 4
     # Chunk 1 is deduplicated against higher-scoring identical chunk 2, leaving room for chunk 3.
     assert [e["chunk_id"] for e in output.data["evidences"]] == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("营收同比增长1.5%，主要来自华东。", "营收同比增长15%，主要来自华东。"),
+        ("利润率-3%，低于目标。", "利润率3%，低于目标。"),
+        ("| 华东 | 1 | 23 |", "| 华东 | 12 | 3 |"),
+        ("生效日期2024-01-05", "生效日期20240105"),
+    ],
+)
+def test_494_chunks_differing_only_by_punctuation_in_a_figure_are_both_kept(
+    first: str, second: str
+) -> None:
+    chunks = [
+        _make_evidence(1, document_id=1, content=first, rerank_score=0.9),
+        _make_evidence(2, document_id=1, content=second, rerank_score=0.8),
+    ]
+    assert [e.chunk_id for e in deduplicate_evidences(chunks)] == [1, 2]
+
+
+def test_494_a_chunk_is_not_contained_in_a_longer_number() -> None:
+    chunks = [
+        _make_evidence(1, document_id=1, content="华东门店12家", rerank_score=0.9),
+        _make_evidence(2, document_id=1, content="华东门店1", rerank_score=0.8),
+    ]
+    assert [e.chunk_id for e in deduplicate_evidences(chunks)] == [1, 2]
