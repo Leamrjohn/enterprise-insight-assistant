@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from app.db.session import get_db
 from app.main import app
 from app.modules.organizations.access import get_current_company_context
 from app.modules.workflow.audit.events_models import WorkflowEvent
@@ -25,9 +26,11 @@ from app.modules.workflow.lifecycle.sse_stream import (
     stream_task_progress,
 )
 from app.modules.workflow.sse_api import _parse_cursor
+from fastapi import Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import QueuePool
 
 
 def _make_event(
@@ -485,3 +488,38 @@ class TestSseEndpointAuthAndTenantIsolation:
                 assert frames[1]["event"] == "done"
         finally:
             app.dependency_overrides.pop(get_current_company_context, None)
+
+
+def test_stream_holds_no_pool_connection_after_authorization() -> None:
+    engine = create_engine(
+        "sqlite://", poolclass=QueuePool, connect_args={"check_same_thread": False}
+    )
+    factory = sessionmaker(bind=engine)
+
+    def _db():
+        with factory() as db:
+            yield db
+
+    def _context(db: Session = Depends(get_db)):
+        db.execute(text("SELECT 1"))  # authorization checks out a connection
+        return SimpleNamespace(company=SimpleNamespace(id=10))
+
+    def _task(db: Session, **_kwargs):
+        db.execute(text("SELECT 1"))
+        return SimpleNamespace(id=42)
+
+    async def _stream(**_kwargs):
+        yield f"held={engine.pool.checkedout()}"
+
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_current_company_context] = _context
+    try:
+        with (
+            patch("app.modules.workflow.sse_api.get_conversation_task_service", _task),
+            patch("app.modules.workflow.sse_api.stream_task_progress", _stream),
+        ):
+            response = TestClient(app).get("/conversations/1/tasks/42/events")
+        assert response.text == "held=0"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

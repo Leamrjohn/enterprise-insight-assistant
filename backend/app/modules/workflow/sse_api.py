@@ -33,7 +33,7 @@ def _parse_cursor(
 
 
 @router.get("/conversations/{conversation_id}/tasks/{task_id}/events")
-async def stream_conversation_task_events_endpoint(
+def stream_conversation_task_events_endpoint(
     conversation_id: int,
     task_id: int,
     request: Request,
@@ -55,6 +55,9 @@ async def stream_conversation_task_events_endpoint(
     cursor = _parse_cursor(last_event_id, after_event_id)
     company_id = context.company.id
     resolved_task_id = task.id
+    # get_db only closes after the stream ends; give the connection back now.
+    # The auth dependencies share this Session, so this releases theirs too.
+    db.close()
 
     return StreamingResponse(
         stream_task_progress(
