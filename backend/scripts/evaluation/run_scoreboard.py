@@ -436,7 +436,7 @@ def run_container(payload):
         """Check the ledger, report the spend, and say whether to stop here."""
         if cap is None:
             return False
-        from app.core.config import get_settings
+        from app.core.settings import get_settings
         from app.modules.workflow.lifecycle.model_budget import configured_model_budget
 
         per_task = Decimal(configured_model_budget(get_settings())["max_cost"])
