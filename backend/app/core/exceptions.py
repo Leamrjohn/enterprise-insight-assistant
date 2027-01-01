@@ -40,6 +40,12 @@ _CHINESE_ERROR_MESSAGES = {
     "platform already has a company": "系统已完成首次初始化，不能再次创建初始管理员。",
     "该账户已设置密码登录": "该账户已设置密码登录。",
     "account already has an application": "该账户已有成员申请。",
+    "analysis task admission limit reached": "当前排队的分析较多，请稍后再试。",
+    "analysis task capacity is unavailable": "分析服务暂时容量不足，请稍后再试。",
+    "actor may not decide this write operation": "你没有权限审批这项写操作。",
+    "task does not have a reusable execution scope": (
+        "这个任务不能原样重新发起，请重新提问。"
+    ),
 }
 
 _VALIDATION_MESSAGES = {
