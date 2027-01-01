@@ -321,6 +321,80 @@ def test_knowledge_agent_downgrades_invalid_model_output_to_insufficient_evidenc
     assert "可引用" in (result.answer or "")
 
 
+def test_knowledge_agent_treats_explicit_empty_citations_as_insufficient_evidence():
+    rag_tool = FakeRAGTool(
+        ToolOutput(
+            success=True,
+            data={
+                "status": "ready",
+                "evidences": [
+                    {
+                        "chunk_id": 42,
+                        "document_id": 5,
+                        "content": "客户合同到期后尚未续约。",
+                        "score": 0.93,
+                    }
+                ],
+                "system_prompt": "system prompt",
+                "user_prompt": "user prompt",
+                "allowed_chunk_ids": [42],
+            },
+        )
+    )
+    gateway = FakeModelGateway(
+        '{"answer": "这是一段未经引用的模型臆测内容。", "citations": []}'
+    )
+    agent = KnowledgeAgent(rag_tool=rag_tool, gateway=gateway)
+
+    result = agent.run(AgentInput(question="销售为什么下降？", user_id=7))
+
+    assert result.success is True
+    assert result.evidence == []
+    assert result.error_code == "knowledge_explicit_empty_citations"
+    assert result.answer == "现有文档没有能支持结论的内容。"
+    assert "臆测" not in result.answer
+
+
+@pytest.mark.parametrize(
+    "raw_output",
+    [
+        '{"answer": "没有引用字段"}',
+        '{"answer": "引用为 null", "citations": null}',
+        '{"answer": "   ", "citations": []}',
+        "not valid json",
+    ],
+)
+def test_knowledge_agent_keeps_malformed_citations_as_invalid_output(raw_output: str):
+    rag_tool = FakeRAGTool(
+        ToolOutput(
+            success=True,
+            data={
+                "status": "ready",
+                "evidences": [
+                    {
+                        "chunk_id": 42,
+                        "document_id": 5,
+                        "content": "客户合同到期后尚未续约。",
+                        "score": 0.93,
+                    }
+                ],
+                "system_prompt": "system prompt",
+                "user_prompt": "user prompt",
+                "allowed_chunk_ids": [42],
+            },
+        )
+    )
+    gateway = FakeModelGateway(raw_output)
+    agent = KnowledgeAgent(rag_tool=rag_tool, gateway=gateway)
+
+    result = agent.run(AgentInput(question="销售为什么下降？", user_id=7))
+
+    assert result.success is True
+    assert result.evidence == []
+    assert result.error_code == "knowledge_invalid_output"
+    assert "可引用" in (result.answer or "")
+
+
 def test_knowledge_agent_retries_the_same_question_and_scope_without_feedback_injection():
     rag_tool = FakeRAGTool(
         ToolOutput(
@@ -350,8 +424,10 @@ def test_knowledge_agent_retries_the_same_question_and_scope_without_feedback_in
     )
 
     parameters = dict(rag_tool.inputs[0].parameters)
-    # The only addition is the document validity window computed by code.
+    # The only additions, both by code: the document validity window, and that
+    # whole sections may stand in for passages (RAG R5).
     assert len(parameters.pop("validity_window")) == 2
+    assert parameters.pop("expand_parents") is True
     assert parameters == {
         "question": "销售为什么下降？",
         "company_id": 3,

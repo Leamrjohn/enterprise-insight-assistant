@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
+from app.core.rate_limit import check_analysis_rate_limit
 from app.db.session import get_db, set_tenant_scope
 from app.modules.identity.authentication import get_current_user
 from app.modules.identity.models import User
@@ -71,3 +72,16 @@ def require_analysis_permission(
     if not may_analyze(context.role):
         raise HTTPException(status_code=403, detail="analysis permission required")
     return context
+
+
+def enforce_analysis_rate_limit(context: CurrentCompanyContext) -> None:
+    """Enforce per-user and per-company rate limits on analysis-initiating routes."""
+    decision = check_analysis_rate_limit(
+        user_id=context.user.id, company_id=context.company.id
+    )
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="请求过于频繁，请稍后重试。",
+            headers={"Retry-After": str(decision.retry_after)},
+        )

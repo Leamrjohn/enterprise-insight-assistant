@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from app.utils.document_chunk import (
     PARAGRAPH_CHUNK_STRATEGY,
     PASSAGE_CHUNK_STRATEGY,
+    PASSAGE_V2_CHUNK_STRATEGY,
     SLIDING_WINDOW_CHUNK_STRATEGY,
 )
 
@@ -15,6 +16,8 @@ class RetrievalPolicy:
     chunk_strategies: tuple[str, ...]
     rerank_enabled: bool
     keyword_tokenizer: str | None = None  # None turns keyword recall off
+    # Whether identifiers in the question get a keyword route of their own.
+    identifier_route: bool = False
 
     def __post_init__(self) -> None:
         if not self.policy_id or not self.chunk_strategies:
@@ -49,8 +52,20 @@ PASSAGE_RETRIEVAL_POLICY = RetrievalPolicy(
     keyword_tokenizer="jieba",
 )
 
+PASSAGE_V2_RETRIEVAL_POLICY = RetrievalPolicy(
+    policy_id="passage_v2_jieba_rrf_rerank_v1",
+    chunk_strategies=(PASSAGE_V2_CHUNK_STRATEGY,),
+    rerank_enabled=True,
+    keyword_tokenizer="jieba_v2",
+    identifier_route=True,
+)
+
 # What the rag_retrieval_policy setting may choose.
 SELECTABLE_RETRIEVAL_POLICIES = {
     policy.policy_id: policy
-    for policy in (HYBRID_RETRIEVAL_POLICY, PASSAGE_RETRIEVAL_POLICY)
+    for policy in (
+        HYBRID_RETRIEVAL_POLICY,
+        PASSAGE_RETRIEVAL_POLICY,
+        PASSAGE_V2_RETRIEVAL_POLICY,
+    )
 }

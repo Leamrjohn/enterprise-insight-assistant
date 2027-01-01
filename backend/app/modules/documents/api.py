@@ -158,6 +158,8 @@ def update_document(
             source=request.source,
             min_view_role=request.min_view_role,
         )
+    except (DocumentTooLargeError, EmptyDocumentError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if record is None:
@@ -213,4 +215,12 @@ def get_document_chunks(
     db: Session = Depends(get_db),
 ):
     _document_or_404(db, context, document_id)
-    return get_chunks_by_document_id(db, document_id)
+    settings = get_settings()
+    return get_chunks_by_document_id(
+        db,
+        document_id,
+        # Off, the list stays as it was: every older set, mixed.
+        retrieval_policy=(
+            settings.rag_retrieval_policy if settings.rag_index_passage_v2 else None
+        ),
+    )

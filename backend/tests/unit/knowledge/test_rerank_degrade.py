@@ -52,7 +52,7 @@ def rag(monkeypatch):
     monkeypatch.setattr(
         tool_module,
         "retrieve_evidence",
-        lambda **_: [_evidence(i) for i in range(1, 6)],
+        lambda **_: [_evidence(i) for i in range(1, 9)],
     )
     monkeypatch.setattr(tool_module, "reserve_local_resource_call", lambda **_: None)
     monkeypatch.setattr(tool_module, "record_model_call", lambda *_a, **_k: None)
@@ -84,7 +84,7 @@ def test_with_permission_it_keeps_retrieval_order_and_says_it_degraded(rag):
     output = _run(RAGTool(reranker=_Broken(), degrade_on_rerank_failure=True))
     assert output.success
     assert output.data["degraded"] is True
-    assert [e["chunk_id"] for e in output.data["evidences"]] == [1, 2, 3]
+    assert [e["chunk_id"] for e in output.data["evidences"]] == [1, 2, 3, 4, 5, 6]
 
 
 @pytest.mark.parametrize("signal", [ModelCallCancelled, ModelBudgetExceeded])

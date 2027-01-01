@@ -171,3 +171,110 @@ def score_version_traps(rows: list[dict]) -> dict:
             for kind in sorted({r["kind"] for r in rows})
         },
     }
+
+
+def spans_matched(
+    required_spans: list[str],
+    evidence_texts: list[str],
+    *,
+    same_evidence: bool,
+) -> bool:
+    """Whether all required spans appear in one evidence or across the prompt."""
+    if not required_spans or not evidence_texts:
+        return False
+    if same_evidence:
+        return any(
+            all(span in text for span in required_spans) for text in evidence_texts
+        )
+    return all(any(span in text for text in evidence_texts) for span in required_spans)
+
+
+def span_evidence_pages(
+    required_spans: list[str],
+    evidences: list[tuple[str, int | None]],
+    *,
+    same_evidence: bool,
+) -> list[int | None]:
+    """Page numbers of evidences that actually contain required_spans.
+
+    With ``same_evidence=True``, only an evidence carrying every required span
+    contributes its page number; otherwise any evidence carrying at least one
+    required span contributes.  An empty return causes ``page_citation_matched``
+    to mark expected pages as missed.
+    """
+    if not required_spans or not evidences:
+        return []
+    if same_evidence:
+        return [
+            page
+            for text, page in evidences
+            if all(span in text for span in required_spans)
+        ]
+    return [
+        page for text, page in evidences if any(span in text for span in required_spans)
+    ]
+
+
+def page_citation_matched(
+    expected_pages: list[int], evidence_pages: list[int | None]
+) -> bool:
+    """Whether every expected page is represented among cited evidence pages."""
+    if not expected_pages:
+        return True
+    present = {page for page in evidence_pages if page is not None}
+    return set(expected_pages).issubset(present)
+
+
+def evaluate_format_retrieval(rows: list[dict]) -> dict:
+    """Aggregate required-span hits (same-evidence & prompt-wide) and page accuracy."""
+
+    def _summarize(subset: list[dict]) -> dict:
+        total = len(subset)
+        if not total:
+            return {
+                "cases": 0,
+                "spans_in_prompt": 0,
+                "spans_in_prompt_rate": 0.0,
+                "same_evidence_hits": 0,
+                "same_evidence_rate": 0.0,
+                "any_prompt_hits": 0,
+                "any_prompt_rate": 0.0,
+                "page_cases": 0,
+                "page_correct": 0,
+                "page_accuracy": None,
+            }
+        spans_hits = sum(1 for row in subset if row["spans_in_prompt"])
+        same_hits = sum(1 for row in subset if row["spans_same_evidence"])
+        any_hits = sum(1 for row in subset if row["spans_any_prompt"])
+        page_rows = [row for row in subset if row["has_expected_pages"]]
+        page_ok = sum(1 for row in page_rows if row["page_correct"])
+        return {
+            "cases": total,
+            "spans_in_prompt": spans_hits,
+            "spans_in_prompt_rate": spans_hits / total,
+            "same_evidence_hits": same_hits,
+            "same_evidence_rate": same_hits / total,
+            "any_prompt_hits": any_hits,
+            "any_prompt_rate": any_hits / total,
+            "page_cases": len(page_rows),
+            "page_correct": page_ok,
+            "page_accuracy": (page_ok / len(page_rows)) if page_rows else None,
+        }
+
+    return {
+        "overall": _summarize(rows),
+        "by_split": {
+            split: _summarize([row for row in rows if row["split"] == split])
+            for split in sorted({row["split"] for row in rows})
+        },
+        "by_category": {
+            category: _summarize([row for row in rows if row["category"] == category])
+            for category in sorted({row["category"] for row in rows})
+        },
+        "misses": [row["case_id"] for row in rows if not row["spans_in_prompt"]],
+        "page_misses": [
+            row["case_id"]
+            for row in rows
+            if row["has_expected_pages"] and not row["page_correct"]
+        ],
+    }

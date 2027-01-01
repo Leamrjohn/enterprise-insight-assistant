@@ -1,0 +1,98 @@
+{
+  "version": "rag-formats-v1",
+  "note": "RAG 改造 R2 多格式与长小节评测样本清单（全部为虚构企业数据）。",
+  "samples": [
+    {
+      "sample_id": "P1",
+      "path": "samples/P1_policy_hierarchy.pdf",
+      "file_type": ".pdf",
+      "encoding": "binary",
+      "expected": "expected/P1_policy_hierarchy.expected.json",
+      "source": "sources/P1_policy_hierarchy.html",
+      "description": "4页多级标题制度 PDF，带页眉页脚页码"
+    },
+    {
+      "sample_id": "P2",
+      "path": "samples/P2_bordered_tables.pdf",
+      "file_type": ".pdf",
+      "encoding": "binary",
+      "expected": "expected/P2_bordered_tables.expected.json",
+      "source": "sources/P2_bordered_tables.html",
+      "description": "4页有框表 PDF，含合并单元格、空格子及60行跨3页表"
+    },
+    {
+      "sample_id": "P3",
+      "path": "samples/P3_borderless_twocol.pdf",
+      "file_type": ".pdf",
+      "encoding": "binary",
+      "expected": "expected/P3_borderless_twocol.expected.json",
+      "source": "sources/P3_borderless_twocol.html",
+      "description": "2页 PDF：无框表 + 双栏排版各一页（已知弱项对照）"
+    },
+    {
+      "sample_id": "P4",
+      "path": "samples/P4_mixed_scanned.pdf",
+      "file_type": ".pdf",
+      "encoding": "binary",
+      "expected": "expected/P4_mixed_scanned.expected.json",
+      "source": "sources/P4_mixed_scanned.html",
+      "description": "5页 PDF，其中第2、4页为纯扫描图片页"
+    },
+    {
+      "sample_id": "H1",
+      "path": "samples/H1_news_article.html",
+      "file_type": ".html",
+      "encoding": "utf-8",
+      "expected": "expected/H1_news_article.expected.json",
+      "description": "UTF-8 资讯网页，带导航、页脚、侧边栏、脚本及多种隐藏文字"
+    },
+    {
+      "sample_id": "H2",
+      "path": "samples/H2_spec_comparison.html",
+      "file_type": ".html",
+      "encoding": "utf-8",
+      "expected": "expected/H2_spec_comparison.expected.json",
+      "description": "UTF-8 参数对比网页，含 rowspan/colspan 与两行表头"
+    },
+    {
+      "sample_id": "H3",
+      "path": "samples/H3_gbk_notice.html",
+      "file_type": ".html",
+      "encoding": "gbk",
+      "expected": "expected/H3_gbk_notice.expected.json",
+      "description": "GBK 编码通知网页"
+    },
+    {
+      "sample_id": "M1",
+      "path": "samples/M1_east_north_handbook.md",
+      "file_type": ".md",
+      "encoding": "utf-8",
+      "expected": "expected/M1_east_north_handbook.expected.json",
+      "description": "长小节手册（每节800-3000字），含重名小节华东区>退货与华北区>退货"
+    },
+    {
+      "sample_id": "M2",
+      "path": "samples/M2_project_delivery_manual.md",
+      "file_type": ".md",
+      "encoding": "utf-8",
+      "expected": "expected/M2_project_delivery_manual.expected.json",
+      "description": "长小节交付验收手册（每节800-3000字），专测父子块跨段检索"
+    },
+    {
+      "sample_id": "M3",
+      "path": "samples/M3_wide_long_tables.md",
+      "file_type": ".md",
+      "encoding": "utf-8",
+      "expected": "expected/M3_wide_long_tables.expected.json",
+      "description": "10列超宽表头表、80行长表、表前同段带单位说明"
+    },
+    {
+      "sample_id": "M4",
+      "path": "samples/M4_crlf_quote_code.md",
+      "file_type": ".md",
+      "encoding": "utf-8-crlf",
+      "expected": "expected/M4_crlf_quote_code.expected.json",
+      "description": "Windows CRLF 换行、引用块（>）、带井号注释的代码块"
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
 from app.modules.input_artifacts import outbox_tasks, tasks
-from app.modules.input_artifacts.processing.image_ocr import TesseractImageOcr
 from app.modules.input_artifacts.processing.parser import (
     ImageParseLimits,
     PdfParseLimits,
 )
+from app.utils.image_ocr import TesseractImageOcr
 
 
 class _Session:

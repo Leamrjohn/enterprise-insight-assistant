@@ -9,16 +9,22 @@ Run:
 
 from __future__ import annotations
 
+from app.core.exceptions import DocumentTooLargeError, EmptyDocumentError
 from app.db.session import SessionLocal, set_tenant_scope
 from app.main import app  # noqa: F401 - registers every model for the mapper
 from app.modules.documents.chunk_repository import add_chunk
 from app.modules.documents.chunks import DocumentChunk
-from app.modules.documents.ingestion import passage_records
+from app.modules.documents.ingestion import (
+    build_chunks,
+    chunk_rows,
+    embed_rows,
+    title_from_name,
+)
 from app.modules.documents.models import Documents
 from app.modules.knowledge.rag.embeddings import EmbeddingProvider
 from app.modules.knowledge.rag.embeddings_local import LocalEmbeddingProvider
 from app.modules.organizations.models import Company
-from app.utils.document_chunk import PASSAGE_CHUNK_STRATEGY, chunk_text_with_metadata
+from app.utils.document_chunk import PASSAGE_CHUNK_STRATEGY, paragraph_groups
 from sqlalchemy import select
 
 
@@ -34,7 +40,7 @@ def backfill_company(db, company_id: int, embedder: EmbeddingProvider) -> int:
         .exists()
     )
     rows = db.execute(
-        select(Documents.id, Documents.content)
+        select(Documents.id, Documents.name, Documents.file_type, Documents.content)
         .where(
             Documents.company_id == company_id,
             Documents.status == "completed",
@@ -43,24 +49,24 @@ def backfill_company(db, company_id: int, embedder: EmbeddingProvider) -> int:
         )
         .order_by(Documents.id)
     ).all()
-    for document_id, content in rows:
-        records = passage_records(content, chunk_text_with_metadata(content))
-        embeddings = embedder.embed_batch([record.content for record in records])
-        if len(embeddings) != len(records):
-            raise RuntimeError("Embedding count does not match document chunk count")
-        for index, (record, embedding) in enumerate(zip(records, embeddings)):
-            add_chunk(
-                db=db,
-                document_id=document_id,
-                company_id=company_id,
-                chunk_strategy=PASSAGE_CHUNK_STRATEGY,
-                chunk_index=index,
-                content=record.content,
-                token_count=len(record.content.split()),
-                embedding=embedding,
-                paragraph_start=record.paragraph_start,
-                paragraph_end=record.paragraph_end,
+    for document_id, name, file_type, content in rows:
+        try:
+            _, by_strategy = build_chunks(
+                paragraph_groups(content),
+                document_name=title_from_name(name, file_type),
+                file_type=file_type,
             )
+        except EmptyDocumentError:
+            continue  # nothing to index; it must not stop the others
+        except DocumentTooLargeError as error:
+            print(f"document {document_id} skipped, left as it was: {error}")
+            continue
+        passages = chunk_rows(
+            {PASSAGE_CHUNK_STRATEGY: by_strategy[PASSAGE_CHUNK_STRATEGY]}
+        )
+        embed_rows(passages, embedder.embed_batch)
+        for passage in passages:
+            add_chunk(db=db, document_id=document_id, company_id=company_id, **passage)
         db.commit()
         set_tenant_scope(db, company_id)
     return len(rows)

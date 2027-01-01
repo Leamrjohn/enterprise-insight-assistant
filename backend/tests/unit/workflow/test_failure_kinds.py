@@ -48,6 +48,7 @@ def test_every_emitted_code_has_a_kind():
         ("tool_document_scope_denied", "denied"),
         ("business_db_execution_failed", "source_failed"),
         ("knowledge_no_supported_claim", "insufficient_evidence"),
+        ("knowledge_explicit_empty_citations", "insufficient_evidence"),
         ("sql_statement_timeout", "timeout"),
         ("task_cancelled", None),
         ("never_registered", None),

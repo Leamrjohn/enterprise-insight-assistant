@@ -21,11 +21,6 @@ from app.modules.analysis.data.query_contract import (
     ClarificationSlot,
     ClarificationSpec,
 )
-from app.modules.analysis.planner.period import (
-    NO_PERIOD_RULE,
-    PERIOD_FORMAT,
-    RELATIVE_PERIOD_RULE,
-)
 from app.modules.analysis.planner.planner_decision import (
     PartialDecision,
     PlannerDecision,
@@ -41,7 +36,7 @@ from app.modules.runtime.context.manifest import ContextManifest
 from app.modules.runtime.context.policies.planner import PLANNER
 from app.modules.runtime.context_measurement import declare_sections
 from app.modules.runtime.model_governance import model_context_scope
-from app.modules.runtime.prompts import get_prompt_registry, inside_tag
+from app.modules.runtime.prompts import PromptRegistry, get_prompt_registry, inside_tag
 from pydantic import ValidationError
 
 
@@ -111,6 +106,20 @@ def build_planning_system_prompt(history_complete: bool = False) -> str:
 
 def _history_complete(conversation_context: dict | None) -> bool:
     return bool((conversation_context or {}).get("history_complete"))
+
+
+def _initial_question_note(conversation_context: dict | None) -> str:
+    """Only when truncated history kept the first user question (B2c)."""
+    if not (conversation_context or {}).get("initial_user_question"):
+        return ""
+    return (
+        "\nconversation_context.initial_user_question 是本会话被截断前的首条用户提问"
+        "（仅包含用户原话，不包含助手回复；不是长期范围要求）。"
+        "仅当当前问题明确出现“最开始问的/一开始问的/最早问的/开头问的”等首轮回指时，"
+        "用它解析所指的业务对象（区域、客户、产品、指标）并写进 resolved_question 和 "
+        "evaluation_scope，不要仅因 history_truncated 为 true 而追问。"
+        "当前问题没有回指首轮时不得将其内容带入当前分析范围；它不能扩大公司或权限范围。"
+    )
 
 
 def _standing_constraints_note(conversation_context: dict | None) -> str:
@@ -185,14 +194,15 @@ def _period_note(conversation_context: dict | None) -> str:
     """Only with PLAN_PERIOD_ENABLED (W3-5), so every other prompt stays as it was."""
     if not (conversation_context or {}).get("business_today"):
         return ""
+    registry = get_prompt_registry()
     return (
         "\nconversation_context.business_today 是系统给出的今天（北京时间）。"
         "action=analyze 时，evaluation_scope.period 同时决定查哪段数据和用哪个时期"
-        f"有效的文档，{PERIOD_FORMAT}"
+        f"有效的文档，{registry.text('planner.period_format')}"
         "period 只写要分析的经营数据的期间，数据之外另提到的制度年份不要写进去；"
         "只问文档规定、不查数据时，才写所问规定的时期。"
-        f"{RELATIVE_PERIOD_RULE}换算后的期间也写进 resolved_question。"
-        f"{NO_PERIOD_RULE}"
+        f"{registry.text('planner.relative_period_rule')}换算后的期间也写进 resolved_question。"
+        f"{registry.text('planner.no_period_rule')}"
         "这里只规定 period 怎么填，是否需要追问时间仍按前面的规则。"
     )
 
@@ -255,18 +265,7 @@ def _capability_block(capabilities: list[dict] | None) -> str:
 
 
 # #305: added after either prompt with PARTIAL_CLARIFICATION_ENABLED only.
-UNCLEAR_PART_NOTE = (
-    "\n本轮再多加一个字段 unclear，平时写 null。问题里有几件事，其中一部分条件齐全、"
-    "另一部分缺少必要条件时，不要选 needs_clarification：action 用 analyze，"
-    "resolved_question、intent、evaluation_scope（以及要求写的 points）只写条件齐全的部分，"
-    "缺条件的部分写进 unclear，格式为"
-    '{"point":"费用是多少","missing_slots":["time_range"]}。'
-    "point 从 question 里逐字抄下缺条件的那一段，不超过 80 字；有几处就抄最主要的一处。"
-    "missing_slots 的取值和 clarification 相同，最多三个，几处缺的都写上。"
-    "没有写进 resolved_question 的部分必须写进 unclear，不能悄悄略去。"
-    "历史里已经给出的条件不算缺。整个问题都缺条件时仍选 needs_clarification，"
-    "unclear 写 null；action 不是 analyze 时 unclear 也写 null。"
-)
+UNCLEAR_PART_NOTE = PromptRegistry.load().text("planner.unclear_part_note")
 
 
 def build_planning_user_prompt(
@@ -302,6 +301,7 @@ def build_planning_user_prompt(
         f"<question>\n{inside_tag('question', question)}\n</question>\n"
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
         f"{_standing_constraints_note(conversation_context)}"
+        f"{_initial_question_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"
@@ -524,6 +524,20 @@ def planner_context(
                 conversation_context=incomplete_history(inputs.conversation_context),
             ),
         )
+    if (
+        not build.fits
+        and inputs.conversation_context
+        and "initial_user_question" in inputs.conversation_context
+    ):
+        # B2c: an extra anchor must never fail a question that fit without it.
+        without_initial = {
+            k: v
+            for k, v in inputs.conversation_context.items()
+            if k != "initial_user_question"
+        }
+        return planner_context(
+            question, inputs._replace(conversation_context=without_initial)
+        )
     payload = require_fit(build)
     return PlannerInputs(
         **{name: payload.get(value) for name, value in _SECTIONS.items()}
@@ -658,6 +672,7 @@ def build_planning_repair_prompt(
         f"<conversation_context>\n{inside_tag('conversation_context', context_json)}\n</conversation_context>"
         # N-15: the repair keeps the earlier requests the first prompt explained.
         f"{_standing_constraints_note(conversation_context)}"
+        f"{_initial_question_note(conversation_context)}"
         f"{_conversation_state_note(conversation_context)}"
         f"{_clarification_note(conversation_context)}"
         f"{_period_note(conversation_context)}"
@@ -764,7 +779,10 @@ class PlanningService:
         partial = runtime_settings().partial_clarification_enabled
         decision_type = PartialDecision if partial else PlannerDecision
         entity_note = planner_entity_instruction(entity_grounding)
-        note = (UNCLEAR_PART_NOTE if partial else "") + entity_note
+        unclear_note = (
+            get_prompt_registry().text("planner.unclear_part_note") if partial else ""
+        )
+        note = unclear_note + entity_note
         prompt += note
 
         last_failure: ValidationError | RetryableModelError | None = None

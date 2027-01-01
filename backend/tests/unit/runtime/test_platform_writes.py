@@ -6,7 +6,12 @@ from app.modules.identity.models import User
 from app.modules.organizations.models import Company, CompanyMember
 from app.modules.runtime.tools.registry import default_registry
 from app.modules.runtime.writes import service
-from app.modules.runtime.writes.platform_models import ReportFeedback, SavedReport
+from app.modules.runtime.writes.platform_models import (
+    ReportFeedback,
+    ReportFeedbackSnapshot,
+    SavedReport,
+)
+from app.modules.workflow.audit.model_call import ModelCallRecord
 from app.modules.workflow.models import AnalysisTask
 from app.tool_service.writes import register_platform_writes
 
@@ -28,6 +33,8 @@ def world(db_session):
         question="华东八月销售",
         status="completed",
         stage="completed",
+        trace_context="00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+        config_snapshot_hash="hash-finished-1",
         result_data={"report": {"document_citations": []}},
     )
     unfinished = AnalysisTask(
@@ -162,6 +169,22 @@ def test_undo_soft_deletes_and_the_report_can_be_saved_again(db_session, world):
 
 
 def test_feedback_is_recorded_and_undo_removes_it(db_session, world):
+    db_session.add(
+        ModelCallRecord(
+            task_id=world["finished"].id,
+            node_name="workflow",
+            provider="deepseek",
+            model_name="deepseek-chat",
+            prompt_version="prompts@abcdef0123456789",
+            pricing_key="deepseek:deepseek-chat",
+            prompt_tokens=100,
+            completion_tokens=20,
+            result_category="success",
+            resource_usage={"prompt_cache_hit_tokens": 40},
+        )
+    )
+    db_session.flush()
+
     sent = _write(
         db_session,
         world,
@@ -171,6 +194,25 @@ def test_feedback_is_recorded_and_undo_removes_it(db_session, world):
         comment="华东销售额不对",
     )
     row = db_session.query(ReportFeedback).one()
+    snapshot = db_session.query(ReportFeedbackSnapshot).one()
+
+    assert (
+        row.trace_id,
+        row.prompt_set_version,
+        row.config_snapshot_hash,
+    ) == (
+        "0123456789abcdef0123456789abcdef",
+        "prompts@abcdef0123456789",
+        "hash-finished-1",
+    )
+    assert snapshot.feedback_id == row.id
+    assert snapshot.status == "active"
+    assert snapshot.undone_at is None
+    assert snapshot.payload["model_calls"][0]["prompt_tokens"] == 100
+    assert (
+        snapshot.payload["model_calls"][0]["resource_usage"]["prompt_cache_hit_tokens"]
+        == 40
+    )
 
     service.undo(
         db_session,
@@ -179,6 +221,7 @@ def test_feedback_is_recorded_and_undo_removes_it(db_session, world):
         actor_id=world["user"].id,
         actor_role="analyst",
     )
+    db_session.refresh(snapshot)
 
     assert (row.kind, row.comment, row.write_operation_id) == (
         "wrong_number",
@@ -186,3 +229,5 @@ def test_feedback_is_recorded_and_undo_removes_it(db_session, world):
         sent.id,
     )
     assert _live(db_session, ReportFeedback) == 0
+    assert snapshot.status == "undone"
+    assert snapshot.undone_at is not None

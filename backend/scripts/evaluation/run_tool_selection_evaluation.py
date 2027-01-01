@@ -195,10 +195,10 @@ def node_prompts(node: str, question: str) -> tuple[str, str]:
             joins=frozenset(),
         )
         return build_data_tool_prompt(catalog), f"<question>\n{question}\n</question>\n"
-    from app.modules.knowledge.tool_agent import SYSTEM_PROMPT
+    from app.modules.runtime.prompts import get_prompt_registry
 
     first = json.dumps({"status": "insufficient_evidence", "evidences": []})
-    return SYSTEM_PROMPT, (
+    return get_prompt_registry().text("knowledge.tool_system"), (
         f"<question>\n{question}\n</question>\n"
         f"系统已按问题检索一次，结果如下：\n<search_result>\n{first}\n</search_result>\n"
     )

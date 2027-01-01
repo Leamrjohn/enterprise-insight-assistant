@@ -6,8 +6,9 @@ from app.core.exceptions import EmbeddingError, VectorSearchError
 from app.modules.documents.chunk_repository import passage_versions
 from app.modules.documents.chunks import DocumentChunk
 from app.modules.documents.rrf import fuse_rrf
-from app.modules.documents.search_tokens import TOKENIZERS
+from app.modules.documents.search_tokens import TOKENIZERS, identifier_tokens
 from app.modules.documents.vector_repository import (
+    parent_chunks,
     search_keyword_chunks,
     search_similar_chunks,
 )
@@ -36,6 +37,7 @@ def retrieve_evidence(
     chunk_strategies: tuple[str, ...] = ("paragraph_v1",),
     validity: ValidityWindow | None = None,
     keyword_tokenizer: str | None = None,
+    identifier_route: bool = False,
     unindexed: list[int] | None = None,
 ) -> list[EvidenceRef]:
     """为指定公司内已冻结的文档范围检索证据。"""
@@ -88,6 +90,9 @@ def retrieve_evidence(
         keyword_tokens = (
             TOKENIZERS[keyword_tokenizer](question) if keyword_tokenizer else []
         )
+        keyword_routes = [("keyword", keyword_tokens)] if keyword_tokenizer else []
+        if identifier_route and (identifiers := identifier_tokens(question)):
+            keyword_routes.append(("identifier", identifiers))
         # One ranked list per route, labelled with how it found its chunks.
         routes: list[tuple[str, list[dict]]] = []
         for strategy in chunk_strategies:
@@ -107,13 +112,13 @@ def retrieve_evidence(
                     ),
                 )
             )
-            if keyword_tokenizer:
+            for name, tokens in keyword_routes:
                 routes.append(
                     (
-                        f"keyword:{strategy}",
+                        f"{name}:{strategy}",
                         search_keyword_chunks(
                             db=db,
-                            tokens=keyword_tokens,
+                            tokens=tokens,
                             embedding=embedding,
                             company_id=company_id,
                             top_k=top_k,
@@ -142,6 +147,46 @@ def retrieve_evidence(
     return [replace(e, **versions.get(e.chunk_id, {})) for e in found]
 
 
+def retrieve_parents(
+    db: Session,
+    evidences: list[EvidenceRef],
+    company_id: int,
+    *,
+    document_ids: list[int] | None = None,
+    validity: ValidityWindow | None = None,
+) -> dict[int, EvidenceRef]:
+    """The parent of each evidence that has one, by the evidence's chunk id.
+
+    ``document_ids`` and ``validity`` are those of the search that found them.
+    """
+    child_ids = [e.chunk_id for e in evidences if "parent_index" in (e.meta or {})]
+    if not child_ids:
+        return {}
+    try:
+        rows = parent_chunks(
+            db,
+            company_id=company_id,
+            child_ids=child_ids,
+            document_ids=document_ids,
+            valid_between=(validity.start, validity.end) if validity else None,
+        )
+        versions = passage_versions(
+            db,
+            company_id=company_id,
+            chunk_ids={row["chunk_id"] for row in rows.values()},
+        )
+    except SoftTimeLimitExceeded:
+        raise  # the task is out of time, not this step
+    except Exception as exc:
+        raise VectorSearchError("Failed to read parent chunks") from exc
+    # Without its hashes a citation of the parent could never stand.
+    return {
+        child_id: replace(_evidence(row, ()), **versions[row["chunk_id"]])
+        for child_id, row in rows.items()
+        if row["chunk_id"] in versions
+    }
+
+
 def _evidence(row: dict, labels: tuple[str, ...]) -> EvidenceRef:
     return EvidenceRef(
         chunk_id=row["chunk_id"],
@@ -154,6 +199,7 @@ def _evidence(row: dict, labels: tuple[str, ...]) -> EvidenceRef:
         paragraph_start=row.get("paragraph_start"),
         paragraph_end=row.get("paragraph_end"),
         chunk_strategy=row["chunk_strategy"],
+        meta=row.get("meta"),
         retrieval_strategies=labels,
         effective_from=_iso(row.get("effective_from")),
         effective_to=_iso(row.get("effective_to")),

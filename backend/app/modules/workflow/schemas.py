@@ -108,6 +108,7 @@ class ConversationTaskOut(BaseModel):
     # W4-3 (#341): None unless the task waits for its user to add budget.
     budget_wait: BudgetWaitOut | None = None
     review: ConversationTaskReviewOut | None = None
+    trace_id: str | None = None
     observability: dict[str, Any] | None = None
     created_at: datetime | None
     updated_at: datetime | None

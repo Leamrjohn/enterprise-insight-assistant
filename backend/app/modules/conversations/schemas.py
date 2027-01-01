@@ -139,3 +139,4 @@ class ReportFeedbackOut(BaseModel):
     kind: FeedbackKind
     comment: str
     status: str
+    trace_id: str | None = None
