@@ -6,7 +6,10 @@ from itertools import pairwise
 from typing import NamedTuple
 
 from app.modules.analysis.metrics.facts import render_evidence_purpose
-from app.modules.reporting.asked_period import without_asked_periods
+from app.modules.reporting.asked_period import (
+    without_asked_codes,
+    without_asked_periods,
+)
 from app.modules.reporting.citation_patterns import CITATION_PATTERN
 
 # One reader for answers, SQL cells and document text, so both sides agree:
@@ -397,7 +400,8 @@ def validate_numbers(
     """Validate values against controlled SQL rows or cited retrieved text.
 
     ``asked`` is what the user typed, never the Planner's version of it.  An answer
-    that fails is checked once more without the periods it names (``asked_period``).
+    that fails is checked once more without the periods and codes it names
+    (``asked_period``).
     """
     text = CITATION_PATTERN.sub(
         "",
@@ -412,7 +416,7 @@ def validate_numbers(
     if checked[0] or not asked:
         return checked
     text, documents = without_asked_periods(
-        text,
+        without_asked_codes(text, asked, data_result),
         asked,
         data_result,
         documents,

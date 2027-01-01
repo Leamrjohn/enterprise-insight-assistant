@@ -6,7 +6,8 @@ is not enough: a query must have covered exactly that period, or a cited passage
 name that month.  Otherwise a figure of 2024 could be published as one of 2025.
 
 The same holds for a code such as CUST-0013: every query must be limited to it.  A
-clause that only says the material lacks such a period or code may name it as well.
+clause that only says the material lacks such a period or code may name it as well;
+nothing backs that, so it is read from one form of words and refused in any other.
 """
 
 import re
@@ -41,12 +42,18 @@ _PERIOD = re.compile(
 # CUST-0013 or SKU-3-0028; not 组件028, YoY-150% or GMV-200万.
 _CODE = re.compile(
     r"(?<![A-Za-z0-9_-])[A-Za-z]{2,}(?:-[A-Za-z0-9]+)*-\d{3,}"
-    r"(?![A-Za-z0-9_%％‰-]|\.\d|\s*[十百千万亿兆])"
+    r"(?![A-Za-z0-9_%％‰-]|[.,]\d|\s*[十百千万亿兆])"
 )
-# "资料中未包含 ...", up to the end of the clause
+# "资料中未包含 CUST-0013、CUST-0014 的回款记录": what is missing follows the verb at
+# once, and the first noun of this kind ends the clause, so nothing is told of it.
+# shortcut: one form of words; an answer that words it otherwise is refused.
+_NAMED = rf"(?:{_CODE.pattern}|{_PERIOD.pattern})"
+_KIND = "(?:记录|数据|信息|资料|明细|评级)"
 _ABSENT = re.compile(
     r"(?<=资料中|文档中|材料中|数据中|记录中)(?:未|没有)"
-    r"(?:提供|包含|给出|列出|找到|提及)[^，,。；;：:！!？?\n]*"
+    r"(?:提供|包含|给出|列出|找到|提及) *(?:该(?:客户|供应商|产品))?"
+    rf"{_NAMED}(?: *[、和与及] *{_NAMED})* *"
+    rf"(?=(?:(?!{_KIND})[^\W_{_DIGITS}])*{_KIND}(?:[，,。；;！!？?\n]|$))"
 )
 # A deadline, a start or a finer date says something else than the period asked about.
 # shortcut: a list of the usual words, none can be complete; a deadline or season in
@@ -239,6 +246,51 @@ def _day(node: exp.Expression) -> date:
     return date.fromisoformat(next(node.find_all(exp.Literal)).this)
 
 
+def _named_periods(asked: str) -> set[Period]:
+    return {
+        period
+        for match in _PERIOD.finditer(asked)
+        if (period := _period(match[0])) is not None
+    }
+
+
+def without_asked_codes(answer: str, asked: str, data_result: dict | None) -> str:
+    """The answer without the codes the user named and every query is limited to.
+
+    What it says the material lacks goes as well, periods included.  A passage that
+    names a code backs it already.
+    """
+    named = _named_periods(asked)
+    codes = {match[0].upper() for match in _CODE.finditer(asked)}
+
+    def without_codes(text: str, backed: set[str]) -> str:
+        return _CODE.sub(
+            lambda match: "编号" if match[0].upper() in backed else match[0], text
+        )
+
+    def without_absent(match: re.Match[str]) -> str:
+        # GMV-500 or DAU-3000 may be an amount; 0013 is none.
+        plain = {code for code in codes if code.rpartition("-")[2].startswith("0")}
+        return _PERIOD.sub(
+            lambda period: "期间" if _period(period[0]) in named else period[0],
+            without_codes(match[0], plain),
+        )
+
+    answer = _ABSENT.sub(without_absent, answer)
+    evidences = (data_result or {}).get("evidence") or []
+    if not evidences:
+        return answer
+    return without_codes(
+        answer,
+        codes.intersection(
+            *(
+                _queried_codes(item.get("sql") if isinstance(item, dict) else None)
+                for item in evidences
+            )
+        ),
+    )
+
+
 def without_asked_periods(
     answer: str,
     asked: str,
@@ -251,13 +303,8 @@ def without_asked_periods(
     """Answer and passages without the periods the user named and the evidence covers.
 
     A month a passage names goes from both: its "05" must not vouch for "5 张".
-    Codes go from the answer alone: a passage that names one backs it already.
     """
-    named: set[Period] = {
-        period
-        for match in _PERIOD.finditer(asked)
-        if (period := _period(match[0])) is not None
-    }
+    named = _named_periods(asked)
     data_evidences = (data_result or {}).get("evidence") or []
     backed = {
         queried_period(
@@ -294,30 +341,6 @@ def without_asked_periods(
             return match[0]
         return "期间"  # not blank: what stands on both sides must not join up
 
-    asked_codes = {match[0].upper() for match in _CODE.finditer(asked)}
-    queried_codes = asked_codes.intersection(
-        *(
-            _queried_codes(evidence.get("sql") if isinstance(evidence, dict) else None)
-            for evidence in data_evidences
-        )
-    )
-
-    def without_codes(text: str, codes: set[str]) -> str:
-        return _CODE.sub(
-            lambda match: "编号" if match[0].upper() in codes else match[0], text
-        )
-
-    def without_absent(match: re.Match[str]) -> str:
-        clause = _PERIOD.sub(
-            lambda period: "期间" if _period(period[0]) in named else period[0],
-            without_codes(match[0], asked_codes),
-        )
-        # A figure left in the clause may be told of what it names.
-        return match[0] if re.search(r"\d", clause) else clause
-
-    answer = _ABSENT.sub(without_absent, answer)
-    if data_evidences:
-        answer = without_codes(answer, queried_codes)
     return _PERIOD.sub(replace, answer), [
         _NAMED_MONTH.sub(
             lambda month: "期间" if _period(month[0]) in allowed else month[0], text

@@ -5,7 +5,9 @@ exactly that range or that code, or the answer only says that the material lacks
 """
 
 import pytest
+from app.modules.analysis.metrics.facts import fact_labels
 from app.modules.reporting.numeric_validation import validate_numbers
+from app.modules.reporting.schemas import DataEvidence
 
 _SPRING = "o.order_date >= DATE '2025-03-01' AND o.order_date < DATE '2025-06-01'"
 _QUARTER = "o.order_date >= DATE '2025-01-01' AND o.order_date < DATE '2025-04-01'"
@@ -114,6 +116,10 @@ def test_a_code_asked_and_queried_passes() -> None:
         ("CUST-0013的销售额为13元", _data(_CODE_QUERY)),
         ("CUST-0013有13笔，共1200元", _data(_CODE_QUERY)),
         ("CUST-0013-2的销售额为1200元", _data(_CODE_QUERY)),
+        ("CUST-0013,9999元", _data(_CODE_QUERY)),
+        ("CUST-0013.9999元", _data(_CODE_QUERY)),
+        ("CUST-0013%，共1200元", _data(_CODE_QUERY)),
+        ("CUST-0013万元，共1200元", _data(_CODE_QUERY)),
         ("客户0013的销售额为1200元", _data(_CODE_QUERY)),
         ("CUST-0013的销售额为1200元", _data("c.customer_code = 'CUST-0014'")),
         ("CUST-0013的销售额为1200元", _data("c.customer_code <> 'CUST-0013'")),
@@ -150,6 +156,10 @@ def test_a_code_backs_nothing_else(answer: str, data: dict) -> None:
         (
             "2024年4月华南区实际回款多少？",
             "提供的资料中未包含2024年4月华南区实际回款金额的信息，无法查询。",
+        ),
+        (
+            "华东医疗器械客户009在2025年的销售额是多少？",
+            "资料中未提供该客户2025年全年的销售额数据；",
         ),
     ],
 )
@@ -198,3 +208,67 @@ def test_saying_it_is_missing_backs_nothing_else(answer: str) -> None:
     )
     assert valid is False
     assert errors
+
+
+@pytest.mark.parametrize("amount", ["GMV-500元", "DAU-3000人", "SKU-300个", "ROI-150"])
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "资料中未提供{}的原因",
+        "资料中未提供{}的数据",
+        "资料中未提供原因但{}",
+        "资料中未提供{}",
+    ],
+)
+def test_an_amount_after_a_hyphen_is_no_code(amount: str, sentence: str) -> None:
+    valid, _ = validate_numbers(
+        sentence.format(amount),
+        None,
+        knowledge_evidences=_cited("本月质量评分4.1"),
+        asked=f"{amount}，为什么？",
+    )
+    assert valid is False
+
+
+@pytest.mark.parametrize("named", ["CUST-0013", "2024年4月"])
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        # another's figure, told of it in Chinese numerals
+        "资料中未提供原因但{}的合格率为九成",
+        "资料中未提供{}的记录但合格率为九成",
+        "资料中未提供{}合格率为九成的数据",
+        # a claim without any figure
+        "资料中未提供原因 {}是战略级客户",
+        "资料中未提供原因而{}有坏账记录",
+        "资料中未提供{}的记录（该客户是战略级）",
+        "资料中未提供{}的记录 该客户有坏账记录",
+        "资料中未提供{}的记录-该客户有坏账记录",
+        "资料中未提供{}的记录但该客户有坏账记录",
+        "资料中未提供{}的记录该客户是战略级",
+        "资料中未提供{}\n该客户有坏账记录",
+        "资料中未提供{}和2024年5月的记录",
+        "资料中未提供{}和CUST-0014的记录",
+    ],
+)
+def test_what_is_missing_ends_the_clause(named: str, sentence: str) -> None:
+    valid, _ = validate_numbers(
+        sentence.format(named),
+        None,
+        knowledge_evidences=_cited("SUP-002合格率九成，质量评分4.1"),
+        asked="CUST-0013在2024年4月的合格率？",
+    )
+    assert valid is False
+
+
+def test_a_code_in_a_column_name_still_leaves_only_its_position() -> None:
+    """#281: the name is the model's wording, nobody asked about that code."""
+    evidence = _data(_CODE_QUERY)["evidence"][0]
+    table = DataEvidence(
+        evidence_id="data-1",
+        purpose="查询销售额",
+        sql=evidence["sql"],
+        columns=["CUST-0013销售额"],
+        rows=[[1200]],
+    )
+    assert fact_labels(table) == ["第一列（列名未登记）"]
