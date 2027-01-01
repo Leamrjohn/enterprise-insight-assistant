@@ -469,6 +469,12 @@ export function AssistantWorkspacePage({
         idempotencyKey,
       );
       pendingIdempotencyRef.current = null;
+      if (activeConvIdRef.current !== current.id) {
+        // The user moved to another conversation while this one was sending:
+        // its task and the cleared question belong to the one they left.
+        void refreshConversations().catch(() => undefined);
+        return;
+      }
       const excluded = accepted.excluded_documents ?? [];
       if (excluded.length) {
         setDocumentNotice(`以下资料已停用，本次未使用：${excluded.map((d) => d.name).join("、")}`);
@@ -953,10 +959,10 @@ export function AssistantWorkspacePage({
                   className="v3-select"
                   value={sourceId ?? ""}
                   onChange={(e) => {
+                    // Another source means another conversation: leave the open
+                    // one, or the route effect loads it back with its own source.
+                    startNewConversation();
                     setSourceId(Number(e.target.value));
-                    setConversation(null);
-                    setTask(null);
-                    setMessages([]);
                   }}
                 >
                   <option value="" disabled>
