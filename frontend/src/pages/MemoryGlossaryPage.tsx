@@ -48,7 +48,7 @@ const GLOSSARY_KIND_LABELS: Record<string, string> = {
 
 const GLOSSARY_STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
-  approved: "已生效",
+  approved: "已批准",
   retired: "已停用",
 };
 
@@ -321,7 +321,7 @@ export function MemoryGlossaryPage({
       setNewMetricRef("");
       setNewDefinition("");
       await loadGlossary();
-      setNotice("术语草稿已创建，批准后对全体公司成员生效。");
+      setNotice("术语草稿已创建，批准后全体公司成员可以查阅。目前术语还不会用于分析。");
     } catch (reason) {
       if (handleAuth(reason)) return;
       setError(errMsg(reason));
@@ -706,6 +706,9 @@ export function MemoryGlossaryPage({
             )}
 
             <section className="v3-ws-card">
+              <p className="v3-ws-muted" role="note">
+                术语表目前只供查阅，批准的术语还不会用于规划、查数或文档回答。
+              </p>
               <div className="v3-ws-head">
                 <h3>公司业务术语（{glossary.length}）</h3>
                 {isAdmin && (
@@ -720,7 +723,7 @@ export function MemoryGlossaryPage({
                   >
                     <option value="">全部状态</option>
                     <option value="draft">草稿（draft）</option>
-                    <option value="approved">已生效（approved）</option>
+                    <option value="approved">已批准（approved）</option>
                     <option value="retired">已停用（retired）</option>
                   </select>
                 )}
