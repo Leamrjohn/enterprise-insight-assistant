@@ -2195,16 +2195,12 @@ def _cuts_a_month(
         last_day = (
             date(day.year + day.month // 12, day.month % 12 + 1, 1) - timedelta(days=1)
         )
-        truncated = any(
-            isinstance(node, (exp.DateTrunc, exp.TimestampTrunc))
-            for node in comparison.walk()
-        )
-        if truncated:
-            # DATE_TRUNC('month', d) holds whole months whatever the comparison
-            # (=, <=, >, BETWEEN ...); only a month start keeps the month reading.
-            aligned = day.day == 1
-        elif role == "on":
-            aligned = False  # one day
+        if role == "on":
+            truncated = any(
+                isinstance(node, (exp.DateTrunc, exp.TimestampTrunc))
+                for node in comparison.walk()
+            )
+            aligned = truncated and day.day == 1
         elif role in ("from", "before"):
             aligned = day.day == 1
         else:  # through, after

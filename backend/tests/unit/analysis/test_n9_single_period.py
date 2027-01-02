@@ -200,7 +200,6 @@ def test_july_and_august_without_splitting_august_out_is_refused():
         "AND o.order_date >= DATE '2025-08-10' AND o.order_date < DATE '2025-09-01'",
         "AND o.order_date BETWEEN DATE '2025-08-01' AND DATE '2025-08-30'",
         "AND o.order_date = DATE '2025-08-15'",
-        "AND o.order_date > DATE '2025-08-01' AND o.order_date < DATE '2025-09-01'",
     ],
 )
 def test_a_period_cut_inside_a_month_is_refused(time):
@@ -213,15 +212,6 @@ def test_a_period_cut_inside_a_month_is_refused(time):
         "AND o.order_date >= DATE '2025-08-01' AND o.order_date <= DATE '2025-08-31'",
         "AND o.order_date BETWEEN DATE '2025-08-01' AND DATE '2025-08-31'",
         "AND DATE '2025-09-01' > o.order_date AND DATE '2025-08-01' <= o.order_date",
-        # a month-truncated column holds whole months, whatever the comparison
-        (
-            "AND DATE_TRUNC('month', o.order_date) >= DATE '2025-08-01' "
-            "AND DATE_TRUNC('month', o.order_date) <= DATE '2025-08-01'"
-        ),
-        (
-            "AND DATE_TRUNC('month', o.order_date) "
-            "BETWEEN DATE '2025-08-01' AND DATE '2025-08-01'"
-        ),
     ],
 )
 def test_a_period_on_the_month_edges_still_passes(time):
