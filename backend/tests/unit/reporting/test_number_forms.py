@@ -230,7 +230,7 @@ def test_grouped_digits_are_still_one_number_after_the_fix():
 # ── M7: list numbers are no figures ────────────────────────────────────────
 def test_list_numbers_need_no_source():
     data = _data(["销售额"], [[500]])
-    answer = "原因有两条：\n1. 合同到期未续约；\n2. 物流延误，销售额 500 元。"
+    answer = "原因如下：\n1. 合同到期未续约；\n2. 物流延误，销售额 500 元。"
     assert validate_numbers(answer, data)[0] is True
 
 

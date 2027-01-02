@@ -133,7 +133,7 @@ def test_litellm_config_yaml_defines_stateless_fallback_and_60s_cap() -> None:
     by_name = {
         entry["model_name"]: entry["litellm_params"] for entry in config["model_list"]
     }
-    assert by_name["analysis-default"]["model"] == "deepseek/deepseek-v4-flash"
+    assert by_name["analysis-default"]["model"] == "deepseek/deepseek-flash"
     assert by_name["analysis-fallback"]["model"] == "openai/MiniMax-M3.1-Flash"
     router = config["router_settings"]
     assert router["allowed_fails"] >= 1
