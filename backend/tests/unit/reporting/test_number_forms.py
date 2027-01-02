@@ -205,3 +205,35 @@ def test_a_rate_column_backs_a_percentage_in_either_form():
     for column in ("毛利率", "退款金额占比", "退款金额占销售额比例"):
         assert validate_numbers("为 35%", _data([column], [[0.35]]))[0] is True
         assert validate_numbers("为 35.2%", _data([column], [[35.2]]))[0] is True
+
+
+# ── #553: a comma that joins no thousands starts a new number ──────────────
+def test_a_number_after_a_plain_comma_needs_a_source():
+    data = _data(["销售额"], [[500]])
+    assert validate_numbers("华东区,9999元", data)[0] is False
+    assert validate_numbers("华东区,500元", data)[0] is True
+
+
+def test_each_number_in_a_comma_list_is_checked():
+    data = _data(["门店数"], [[12], [15]])
+    assert validate_numbers("分别为12,15家", data)[0] is True
+    valid, mismatches = validate_numbers("分别为12,15,18家", data)
+    assert valid is False
+    assert any("18" in mismatch for mismatch in mismatches)
+
+
+def test_grouped_digits_are_still_one_number_after_the_fix():
+    data = _data(["销售额"], [[1234567]])
+    assert validate_numbers("销售额为,1,234,567 元", data)[0] is True
+
+
+# ── M7: list numbers are no figures ────────────────────────────────────────
+def test_list_numbers_need_no_source():
+    data = _data(["销售额"], [[500]])
+    answer = "原因如下：\n1. 合同到期未续约；\n2. 物流延误，销售额 500 元。"
+    assert validate_numbers(answer, data)[0] is True
+
+
+def test_a_figure_after_a_list_number_still_needs_a_source():
+    data = _data(["销售额"], [[500]])
+    assert validate_numbers("1. 销售额 600 元", data)[0] is False

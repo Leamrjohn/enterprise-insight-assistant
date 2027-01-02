@@ -26,19 +26,13 @@ from app.modules.reporting.numeric_validation import (
     _SAME_UNIT,
     _UNIT,
     _UNIT_SCALE,
+    LIST_MARK,  # noqa: F401 - re-exported: it moved to numeric_validation
     range_ends,
 )
 from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-z]+-\d+\.\d+)\s*\}\}")
 _PLAIN_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
-# "1. " and "（2）" number a list; "30、60、90天" and "1.5万" do not.
-LIST_MARK = re.compile(
-    r"^\s*(?:[（(]?\d{1,2}[）)]|\d{1,2}[.．](?!\d)"
-    r"|\d{1,2}、(?!\s*[\d一二两三四五六七八九十几半]))\s*"
-    # "流程包括：1. 提交" : only the first item stands inside a sentence
-    r"|(?<=[：:])\s*(?:[（(]1[）)]|1[.．、])\s*(?=[^\s\d一二两三四五六七八九十几半])"
-)
 # "百分点" is no percentage: 3 of them are not 3%.
 _PERCENT_NAME = re.compile(r"^(?!.*百分点).*(?:%|百分比|百分率|百分数)", re.DOTALL)
 

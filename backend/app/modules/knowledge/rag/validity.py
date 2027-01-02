@@ -25,11 +25,15 @@ _CHINESE_NUMBERS = {
     "十一": 11,
     "十二": 12,
 }
-# "2025年7-9月" is a month range, not 9 July.
-_DAY = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d|\s*月)日?")
+# "2025年7-9月" is a month range, not 9 July; "2025年3月5家" names March, not a day.
+_DAY = re.compile(
+    r"(20\d{2})(?:[-/.](\d{1,2})[-/.](\d{1,2})(?!\d|\s*月)日?"
+    r"|年(\d{1,2})月(\d{1,2})[日号])"
+)
 _QUARTER = re.compile(r"(20\d{2})\s*年?\s*(?:第?([一二三四1-4])季度|[Qq]([1-4]))")
 _HALF = re.compile(r"(20\d{2})\s*年?\s*(上|下)半年")
-_MONTH_OF_YEAR = re.compile(rf"(20\d{{2}})(?:年|-|/)\s*{_MONTH}月?")
+# "2025年5家", "2025年十大客户" and "2025-2026年度" name no month.
+_MONTH_OF_YEAR = re.compile(rf"(20\d{{2}})(?:年\s*{_MONTH}\s*月|[-/](\d{{1,2}})(?!\d))")
 _YEAR = re.compile(r"(20\d{2})\s*(?:财年|年度?|版)")
 _TO = r"\s*(?:至|到|-|~|—|－)\s*"
 # 提前-2: one span ("2025年7-9月", "7月至9月"), or two months ("7月与8月").
@@ -119,7 +123,8 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
         return _months(begun(first) if year is None else year, first, last)
 
     def day(match: re.Match) -> tuple[date, date]:
-        value = date(int(match[1]), int(match[2]), int(match[3]))
+        month, day = (match[2], match[3]) if match[2] else (match[4], match[5])
+        value = date(int(match[1]), int(month), int(day))
         return value, value
 
     def quarter(match: re.Match) -> tuple[date, date]:
@@ -146,7 +151,7 @@ def explicit_periods(question: str, today: date) -> list[tuple[date, date]]:
     )
     consume(
         _MONTH_OF_YEAR,
-        lambda m: _months(int(m[1]), _number(m[2]), _number(m[2])),
+        lambda m: _months(int(m[1]), _number(m[2] or m[3]), _number(m[2] or m[3])),
     )
     consume(_YEAR, lambda m: _months(int(m[1]), 1, 12))
 

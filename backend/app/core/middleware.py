@@ -144,7 +144,8 @@ async def request_context_middleware(
             ):
                 await run_in_threadpool(refund_login_failure_slot, login_window_key)
             if _is_audited_analysis_rejection(request, response):
-                record_analysis_request_rejection(
+                await run_in_threadpool(
+                    record_analysis_request_rejection,
                     company_id=request.state.company_id,
                     request_id=request_id,
                     operation="conversation_message",

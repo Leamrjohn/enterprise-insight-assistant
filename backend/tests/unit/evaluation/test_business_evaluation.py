@@ -2291,3 +2291,29 @@ def test_a1_evidence_sources_matrix(
     result = evaluate_case(case, obs)
     assert result.evidence_sources_correct is expected_pass
     assert ("evidence_sources_correct" in result.violations) is (not expected_pass)
+
+
+@pytest.mark.parametrize(
+    ("term", "text", "found"),
+    [
+        ("4天", "14天内处理", False),
+        ("4天", "4天内处理", True),
+        ("153", "共1153笔", False),
+        ("153", "共153笔", True),
+        ("8%", "增长18%", False),
+        ("8%", "增长8%", True),
+        ("4.00", "单价14.00元", False),
+        ("15", "15.5万元", False),
+        ("华东", "华东区", True),
+    ],
+)
+def test_a_number_term_must_match_whole(term: str, text: str, found: bool) -> None:
+    from app.modules.evaluation.business import (
+        _contains_all,
+        _contains_document_term,
+        _has_term,
+    )
+
+    assert _has_term(term, text) is found
+    assert _contains_all([term], [text]) is found
+    assert _contains_document_term(term, text) is found

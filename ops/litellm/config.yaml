@@ -3,14 +3,14 @@
 # (model_call_records) as the single source of truth.
 #
 # Timeout budget arithmetic (must stay strictly below client MAX_LLM_TIMEOUT_SECONDS = 60s):
-#   Primary (deepseek/deepseek-v4-flash): 20s x 2 (1 retry) + 1s retry_after = 41s worst case
+#   Primary (deepseek/deepseek-flash): 20s x 2 (1 retry) + 1s retry_after = 41s worst case
 #   Fallback (openai/MiniMax-M3.1-Flash): 15s (single attempt on fallback)
 #   Total worst-case Proxy latency:       41s + 15s = 56s < 58s request_timeout < 60s client timeout
 
 model_list:
   - model_name: analysis-default
     litellm_params:
-      model: deepseek/deepseek-v4-flash
+      model: deepseek/deepseek-flash
       api_key: os.environ/DEEPSEEK_API_KEY
       api_base: os.environ/DEEPSEEK_BASE_URL
       timeout: 20

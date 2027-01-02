@@ -537,3 +537,29 @@ def test_any_member_sets_their_own_default_output_mode(
     assert invalid.status_code == 422
     # Leaving the field out keeps the saved preference.
     assert name_only.json()["default_output_mode"] == "report"
+
+
+def test_company_owner_leaves_a_platform_administrators_account_alone(
+    client: TestClient, db_session, test_user: User
+) -> None:
+    company_id = _bootstrap_company(client, "Acme")
+    member = _add_member(db_session, company_id, "platform-operator", "analyst")
+    operator = db_session.get(User, member.user_id)
+    operator.is_platform_admin = True
+    db_session.commit()
+    old_hash = operator.password_hash
+
+    reset = client.post(
+        f"/company/members/{member.id}/reset-password",
+        json={"new_password": "another-password-123"},
+    )
+    disabled = client.patch(
+        f"/company/members/{member.id}", json={"status": "disabled"}
+    )
+
+    assert reset.status_code == 409
+    assert disabled.status_code == 200
+    db_session.expire_all()
+    operator = db_session.get(User, member.user_id)
+    assert operator.password_hash == old_hash
+    assert operator.is_active is True

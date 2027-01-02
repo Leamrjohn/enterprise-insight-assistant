@@ -334,3 +334,25 @@ def test_metrics_exporter_main_configures_redacted_logging(
             json.loads(line)["message"] == "metrics_exporter_started"
             for line in log_lines
         )
+
+
+def test_json_formatter_keeps_what_an_audit_line_records() -> None:
+    record = logging.LogRecord(
+        name="app.modules.organizations.api",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="company review policy changed",
+        args=(),
+        exc_info=None,
+    )
+    record.actor_user_id = 7
+    record.company_id = 3
+    record.old_policy = "strict"
+    record.new_policy = "off"
+    record.opened = ["customers.region"]
+    payload = json.loads(JsonFormatter().format(record))
+    assert payload["actor_user_id"] == 7
+    assert payload["company_id"] == 3
+    assert (payload["old_policy"], payload["new_policy"]) == ("strict", "off")
+    assert payload["opened"] == ["customers.region"]

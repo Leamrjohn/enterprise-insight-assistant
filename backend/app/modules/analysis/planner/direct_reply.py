@@ -11,7 +11,8 @@ as about the assistant; telling those apart needs a model's judgment.
 import re
 
 from app.modules.knowledge.rag.support import split_sentences
-from app.modules.reporting.placeholders import LIST_MARK, read_quantities
+from app.modules.reporting.numeric_validation import LIST_MARK
+from app.modules.reporting.placeholders import read_quantities
 
 _CN = "一二两三四五六七八九十"
 _NOT_A_FIGURE = re.compile(

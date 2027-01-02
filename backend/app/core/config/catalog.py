@@ -38,9 +38,15 @@ EXAMPLE_VALUES = {
     "TOOL_CONTEXT_SIGNING_KEY": "replace_with_a_long_random_secret",
     "DATABASE_PASSWORD": "replace_with_your_project_password",
     "BUSINESS_DATABASE_PASSWORD": "replace_with_readonly_password",
-    "MODEL_PRICE_TABLE_VERSION": "deepseek-minimax-2026-12-07",
+    "MODEL_PRICE_TABLE_VERSION": "deepseek-minimax-2027-01-01",
+    # deepseek-flash is DeepSeek-V4.1-Flash-1214; the retired name deepseek-v4-flash
+    # is still served and billed at the Flash price, so it keeps its entry. One price
+    # for all hours: the peak, cache-miss one, so a cap never stops too late.
     "MODEL_PRICE_TABLE": (
-        '[{"price_id":"deepseek-v4.1-flash-peak-cache-miss","provider":"deepseek",'
+        '[{"price_id":"deepseek-flash-v4.1-1214-peak-cache-miss","provider":"deepseek",'
+        '"model_name":"deepseek-flash","parameters":{},'
+        '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"},'
+        '{"price_id":"deepseek-v4.1-flash-peak-cache-miss","provider":"deepseek",'
         '"model_name":"deepseek-v4-flash","parameters":{},'
         '"prompt_per_1k":"0.0003","completion_per_1k":"0.0012"},'
         '{"price_id":"minimax-m3.1-flash-standard-2026-12","provider":"minimax",'

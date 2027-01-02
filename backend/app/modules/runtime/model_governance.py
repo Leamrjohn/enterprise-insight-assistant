@@ -1262,6 +1262,13 @@ def reserve_model_call(
                 parameters=parameters,
             )
         )
+    if prompt_price is None:
+        # ①-17: reserved at 0, so no cost limit stops this call.
+        logger.warning(
+            "Model %s:%s has no price; the model cost limits do not apply to this call",
+            provider,
+            model_name,
+        )
     budget = task.model_budget_snapshot or {}
     usage = dict(task.model_budget_usage or {})
     calls_by_node = dict(usage.get("calls_by_node") or {})

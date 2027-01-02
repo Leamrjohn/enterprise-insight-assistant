@@ -376,6 +376,14 @@ export function ApprovalsCenterPage({
                         {req.report_draft.document_findings?.map((f, i) => (
                           <li key={i}>
                             {f.statement}（引用 {f.citation_chunk_ids.join("、")}）
+                            {f.qualifications?.length ? (
+                              <div>
+                                限定：
+                                {f.qualifications
+                                  .map((q) => `${q.statement}（引用 ${q.citation_chunk_ids.join("、")}）`)
+                                  .join("；")}
+                              </div>
+                            ) : null}
                           </li>
                         ))}
                       </DraftSection>

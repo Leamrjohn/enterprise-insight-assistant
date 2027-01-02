@@ -436,7 +436,7 @@ def run_container(payload):
         """Check the ledger, report the spend, and say whether to stop here."""
         if cap is None:
             return False
-        from app.core.config import get_settings
+        from app.core.settings import get_settings
         from app.modules.workflow.lifecycle.model_budget import configured_model_budget
 
         per_task = Decimal(configured_model_budget(get_settings())["max_cost"])
@@ -908,6 +908,11 @@ def main(argv=None) -> int:
     )
     if args.persist_db and "budget_stop" in identity:
         print("花费上限停跑，结果不完整，不写数据库", flush=True)
+    elif args.persist_db and (not container_ok or len(rows) != len(cases) * args.repeat):
+        print(
+            f"评测容器中途退出或结果不全（{len(rows)}/{len(cases) * args.repeat} 条），不写数据库",
+            flush=True,
+        )
     elif args.persist_db:
         _persist_scoreboard_to_db(identity, case_file, summary, rows)
     print(json.dumps({k: summary[k] for k in ("cases", "passed", "ci95", "cost")}, ensure_ascii=False))
@@ -963,6 +968,8 @@ def _persist_from_events(run_id: str) -> int:
         raise SystemExit("cannot persist multi-repeat scoreboard run to database")
     if any(e["event"] == "incomplete" for e in lines):
         raise SystemExit("cannot persist a run the spend cap stopped before all cases ran")
+    if any(e["event"] == "fatal" for e in lines):
+        raise SystemExit("cannot persist a run whose container stopped with a fatal error")
     rows = [e for e in lines if e["event"] == "result"]
     case_file = json.loads((root / "backend/tests/fixtures" / identity["cases_file"]).read_bytes())
     _persist_scoreboard_to_db(identity, case_file, summarize(rows), rows)

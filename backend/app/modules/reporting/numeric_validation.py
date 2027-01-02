@@ -15,8 +15,10 @@ from app.modules.reporting.citation_patterns import CITATION_PATTERN
 # One reader for answers, SQL cells and document text, so both sides agree:
 # - a minus sign counts only when no letter or digit precedes it (2025-03-01 and
 #   SKU-123 give positive parts; 同比-3.2 stays negative) and it does not join the
-#   two ends of a range (5%-8%, see range_ends);
-# - 1,234,567 is one number, never 1 / 234 / 567;
+#   two ends of a range (5%-8%, see range_ends); the full-width －, the Unicode −
+#   and 负 are minus signs too (同比−5% is a fall), 正负5% is not;
+# - 1,234,567 is one number, never 1 / 234 / 567; after a comma that joins no
+#   thousands a new number starts (#553: 分别为12,15,18家 reads 12, 15 and 18);
 # - a trailing % or unit belongs to the number. The whole Chinese multiplier chain
 #   is read (百万亿, never 百万 + 亿); a chain or English word missing from
 #   _UNIT_SCALE (千, 兆, 百万亿, millions) is read but never matched, so it fails closed.
@@ -24,13 +26,20 @@ from app.modules.reporting.citation_patterns import CITATION_PATTERN
 # - K, M and B are units only when glued to the digits (3M); "5 B 类客户" and
 #   "5B类客户" name a customer tier.
 _NUMBER_PATTERN = re.compile(
-    r"(?:(?<![A-Za-z0-9_])(?P<minus>-))?"
-    r"(?<![\d.,])(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
+    r"(?:(?<![A-Za-z0-9_])(?P<minus>[-−－]|(?<!正)负[^\S\n]?))?"
+    r"(?<![\d.])(?P<digits>\d{1,3}(?:,\d{3})+(?!\d)|\d+)"
     r"(?P<fraction>\.\d+)?"
     r"(?P<percent>%)?"
     r"(?:(?P<letter>[KkMmBb])(?![A-Za-z0-9类级])"
     r"|\s*(?P<unit>[十百千万亿兆]+(?![克米瓦分十百千万亿兆])"
     r"|(?i:thousands?|millions?|billions?)(?![A-Za-z])))?"
+)
+# "1. " and "（2）" number a list; "30、60、90天" and "1.5万" do not.
+LIST_MARK = re.compile(
+    r"^\s*(?:[（(]?\d{1,2}[）)]|\d{1,2}[.．](?!\d)"
+    r"|\d{1,2}、(?!\s*[\d一二两三四五六七八九十几半]))\s*"
+    # "流程包括：1. 提交" : only the first item stands inside a sentence
+    r"|(?<=[：:])\s*(?:[（(]1[）)]|1[.．、])\s*(?=[^\s\d一二两三四五六七八九十几半])"
 )
 _UNIT_SCALE = {
     # 提前-3 (user approved #2029): "5千元" copied from a document is a number.
@@ -225,7 +234,7 @@ def _read_numbers(text: str) -> list[_Number]:
     ends = range_ends(text)
     for match in _NUMBER_PATTERN.finditer(text):
         raw = (
-            ("" if match.start("digits") in ends else match["minus"] or "")
+            ("" if match.start("digits") in ends or not match["minus"] else "-")
             + match["digits"].replace(",", "")
             + (match["fraction"] or "")
         )
@@ -428,6 +437,12 @@ def validate_numbers(
 def _check_numbers(
     text: str, data_result: dict | None, documents: list[str]
 ) -> tuple[bool, list[str]]:
+    # M7: "1." and "（2）" number a list; they are no figures to find a source for.
+    # Blanked, not removed, so positions (states_fall) stay where they were.
+    text = "\n".join(
+        LIST_MARK.sub(lambda mark: " " * len(mark[0]), line)
+        for line in text.split("\n")
+    )
     answer_numbers = _read_numbers(text)
     evidences = [
         evidence

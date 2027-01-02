@@ -16,13 +16,13 @@ from app.modules.reporting.numeric_validation import (
     _RATE_COLUMN,
     _RATIOS,
     _SAME_MEASURE,
+    LIST_MARK,
     _candidates,
     _Number,
     _Source,
 )
 from app.modules.reporting.placeholders import (
     _PLAIN_NUMBER,
-    LIST_MARK,
     _chinese_value,
     read_quantities,
 )
@@ -127,7 +127,7 @@ def _states(direction: re.Pattern[str], before: str) -> bool:
 def states_fall(text: str, start: int) -> bool:
     """Whether the figure at ``start`` is told as a fall: 下降31.2%, not 下降-31.2%."""
     before = text[max(0, start - _NEAR_WORDS) : start]
-    return text[start] != "-" and _states(_FALLS, before)
+    return text[start] not in "-−－负" and _states(_FALLS, before)
 
 
 def _signed_columns(evidences: list[dict]) -> set[str]:

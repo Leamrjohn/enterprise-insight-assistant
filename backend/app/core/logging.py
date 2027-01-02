@@ -78,6 +78,16 @@ class JsonFormatter(logging.Formatter):
             "context_left_out",
             "context_compressed",
             "context_over_budget",
+            # Audit lines (no audit table yet): who changed which setting, ids and
+            # column names only.
+            "actor_user_id",
+            "company_id",
+            "data_source_id",
+            "snapshot_id",
+            "old_policy",
+            "new_policy",
+            "opened",
+            "closed",
         ):
             value = getattr(record, field, None)
             if value is not None:

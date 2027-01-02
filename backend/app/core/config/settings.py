@@ -256,4 +256,10 @@ def get_settings() -> Settings:
     settings = Settings()
     hide_in_output(secret_values(settings))
     check_known_keys(settings)
+    for target in settings.unpriced_models():
+        logger.warning(
+            "Model %s has no entry in MODEL_PRICE_TABLE: its calls count as 0, "
+            "so the model cost limits do not apply to them",
+            target,
+        )
     return settings

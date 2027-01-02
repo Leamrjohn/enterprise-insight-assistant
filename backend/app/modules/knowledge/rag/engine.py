@@ -4,6 +4,7 @@
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from html import escape
@@ -224,8 +225,27 @@ def _evidence_score(evidence: EvidenceRef) -> float:
     )
 
 
+_DEDUP_SPACE = re.compile(r"\s+")
+# #494: punctuation touching a digit is part of the figure (1.5%, -3%, | 1 | 23 |).
+_DEDUP_PUNCT = re.compile(r"(?<!\d)[\W_](?!\d)")
+
+
 def _normalize_for_dedup(text: str) -> str:
-    return re.sub(r"[\s\W_]+", "", text.lower())
+    text = _DEDUP_SPACE.sub("", unicodedata.normalize("NFKC", text).lower())
+    return _DEDUP_PUNCT.sub("", text)
+
+
+def _contained(short: str, long: str) -> bool:
+    """``short`` appears in ``long`` without cutting a number (华东1 is not in 华东12)."""
+    start = long.find(short)
+    while start != -1:
+        end = start + len(short)
+        cuts_before = start and long[start - 1].isdigit() and short[0].isdigit()
+        cuts_after = end < len(long) and long[end].isdigit() and short[-1].isdigit()
+        if not cuts_before and not cuts_after:
+            return True
+        start = long.find(short, start + 1)
+    return False
 
 
 def deduplicate_evidences(
@@ -253,7 +273,9 @@ def deduplicate_evidences(
         key = (candidate.document_id, candidate.version_number)
         norm = _normalize_for_dedup(candidate.content)
         existing = seen_by_doc_version.setdefault(key, [])
-        if any(norm == prev or (bool(norm) and norm in prev) for prev in existing):
+        if any(
+            norm == prev or (bool(norm) and _contained(norm, prev)) for prev in existing
+        ):
             continue
         existing.append(norm)
         kept.append(candidate)

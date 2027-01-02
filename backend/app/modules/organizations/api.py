@@ -557,7 +557,9 @@ def update_member(
     if request.status is not None:
         member.status = request.status
         user = db.get(User, member.user_id)
-        if user is not None:
+        # is_active is the whole account's switch; a platform administrator's
+        # account reaches beyond this company, so only the membership changes.
+        if user is not None and not user.is_platform_admin:
             user.is_active = request.status == "approved"
     db.commit()
     db.refresh(member)

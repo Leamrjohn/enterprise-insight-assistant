@@ -11,6 +11,7 @@ from app.modules.organizations.models import (
     BusinessDataSource,
     Company,
     CompanyMember,
+    SchemaSnapshot,
 )
 from app.modules.organizations.service import discover_data_source_schema
 from fastapi.testclient import TestClient
@@ -164,3 +165,46 @@ def test_discovery_refuses_another_companys_connection_before_connecting(
         )
 
     assert isinstance(refused.value.__cause__, ConnectionNotAllowed)
+
+
+def test_a_failed_rediscovery_keeps_a_source_with_a_snapshot_usable(
+    db_session, two_companies, test_user: User, monkeypatch
+):
+    def fail_connect(**_kwargs):
+        raise OSError("business database unreachable")
+
+    set_tenant_scope(db_session, two_companies["acme_id"])
+    source = BusinessDataSource(
+        company_id=two_companies["acme_id"],
+        name="acme",
+        connection_config={},
+        credential_env_var="ACME_DEMO_DATABASE_PASSWORD",
+        connection=two_companies["acme_connection"],
+        status="ready",
+    )
+    db_session.add(source)
+    db_session.flush()
+    snapshot = SchemaSnapshot(
+        company_id=source.company_id,
+        data_source_id=source.id,
+        catalog={"tables": []},
+        fingerprint="before",
+        discovered_by_user_id=test_user.id,
+    )
+    db_session.add(snapshot)
+    db_session.flush()
+    source.active_schema_snapshot_id = snapshot.id
+    db_session.commit()
+    monkeypatch.setattr(schema_discovery.psycopg, "connect", fail_connect)
+
+    with pytest.raises(RuntimeError):
+        discover_data_source_schema(
+            db_session,
+            data_source_id=source.id,
+            company_id=two_companies["acme_id"],
+            user_id=test_user.id,
+        )
+
+    db_session.refresh(source)
+    assert source.status == "ready"
+    assert source.active_schema_snapshot_id == snapshot.id

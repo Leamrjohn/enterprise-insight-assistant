@@ -38,6 +38,10 @@ def _clarify(*slots: str) -> dict:
             False,
         ),
         ("哪类产品的利润最拖后腿？", None, False),
+        # a period is written, so no other one is assumed
+        ("上个月哪类产品的利润最拖后腿？", _clarify("time_range"), False),
+        ("今年客诉主要集中在哪里？", _clarify("time_range"), False),
+        ("2025年8月哪类产品的利润最拖后腿？", _clarify("time_range"), False),
     ],
 )
 def test_assume_only_a_missing_time_that_is_not_for_one_number(

@@ -32,7 +32,7 @@ class ModelConfig(ConfigDomain):
     llm_provider: Literal["local", "openai", "deepseek", "minimax", "litellm"] = (
         "deepseek"
     )
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-flash"
     llm_fallback_provider: Literal["none", "minimax", "deepseek", "openai"] = "minimax"
     # "provider:model" of the small and check tiers; empty: the main model.
     llm_small_model: str = ""
@@ -141,6 +141,22 @@ class ModelConfig(ConfigDomain):
             ):
                 raise ValueError(f"{name} must not be the main model's own")
         return self
+
+    def unpriced_models(self) -> list[str]:
+        """The main and the MiniMax fallback model ("provider:model") that
+        MODEL_PRICE_TABLE does not price.  Their calls reserve and settle at 0, so no
+        cost limit stops them.  Only warned about for now (①-17); refusing to start
+        would stop a running setup whose .env names such a model."""
+        targets = []
+        if self.llm_provider not in ("local", "litellm"):
+            targets.append((self.llm_provider, self.llm_model))
+        if self.llm_fallback_provider == "minimax":
+            targets.append(("minimax", self.minimax_model))
+        return [
+            f"{provider}:{model}"
+            for provider, model in targets
+            if not self._has_plain_price(provider, model)
+        ]
 
     def _has_plain_price(self, provider: str, model: str) -> bool:
         return bool(self.model_price_table_version) and any(

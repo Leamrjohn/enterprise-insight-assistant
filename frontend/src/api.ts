@@ -21,7 +21,19 @@ const messageMap: Record<string, string> = {
   "report is not ready for feedback": "当前报告尚未完成发布，暂不能提交反馈。",
   "report feedback is not permitted": "当前无权对该报告提交反馈。",
   "feedback could not be recorded": "反馈未能保存，请稍后重试。",
+  "analysis task admission limit reached": "当前排队的分析较多，请稍后再试。",
+  "analysis task capacity is unavailable": "分析服务暂时容量不足，请稍后再试。",
+  "actor may not decide this write operation": "你没有权限审批这项写操作。",
+  "task does not have a reusable execution scope": "这个任务不能原样重新发起，请重新提问。",
 };
+
+/** 429/503: how long the server asks to wait, said in the message. */
+function withRetryAfter(message: string, response: Response): string {
+  if (response.status !== 429 && response.status !== 503) return message;
+  const seconds = Number(response.headers.get("Retry-After"));
+  if (!Number.isFinite(seconds) || seconds <= 0) return message;
+  return `${message}（约 ${Math.ceil(seconds)} 秒后可以再试）`;
+}
 
 export class ApiError extends Error { constructor(public status: number, message: string) { super(message); } }
 
@@ -57,7 +69,7 @@ export class ApiClient {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       const message = payload.message ?? payload.detail ?? "请求失败，请稍后重试。";
-      throw new ApiError(response.status, messageMap[message] ?? message);
+      throw new ApiError(response.status, withRetryAfter(messageMap[message] ?? message, response));
     }
     if (response.status === 204) return undefined as T;
     const text = await response.text();

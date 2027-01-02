@@ -63,9 +63,10 @@ def test_another_column_may_still_back_the_fall():
         # the figure has a sign of its own
         ("环比%", -31.2, "变化为-31.2%"),
         ("环比%", -31.2, "下降-31.2%"),
-        ("环比%", 31.2, "下降−31.2%"),
-        ("环比%", 31.2, "下降 －31.2%"),
-        ("环比%", 31.2, "下降负31.2%"),
+        # the full-width, Unicode and written minus read like the ASCII one
+        ("环比%", -31.2, "下降−31.2%"),
+        ("环比%", -31.2, "下降 －31.2%"),
+        ("环比%", -31.2, "下降负31.2%"),
     ],
 )
 def test_what_may_be_no_rise_or_is_no_fall_stays(column, value, answer):
@@ -94,7 +95,9 @@ def test_text_is_compared_as_before():
         # another figure
         ("环比%", -31.2, "销售额下降32.1%"),
         ("环比%", 31.2, "下降-31.2%"),
-        ("环比%", -31.2, "下降−31.2%"),
+        ("环比%", 31.2, "下降−31.2%"),
+        ("环比%", 31.2, "下降 －31.2%"),
+        ("环比%", 31.2, "下降负31.2%"),
     ],
 )
 def test_a_minus_backs_no_more_than_the_same_fall(column, value, answer):
@@ -115,3 +118,15 @@ def test_a_fall_in_another_objects_row_is_still_refused(east, answer, misplaced)
     data = {"evidence": [{"columns": ["区域", "环比变化率"], "rows": rows}]}
     assert validate_numbers(answer, data)[0]
     assert bool(misplaced_figures(answer, build_data_evidence(data), [])) is misplaced
+
+
+@pytest.mark.parametrize("minus", ["-", "−", "－", "负"])
+def test_every_minus_sign_is_read_as_one(minus):
+    """A rise of 5% is no 同比−5%; a document's 同比负3% backs no rise of 3%."""
+    assert not _cell("同比%", 5, f"同比{minus}5%")
+    assert _cell("同比%", -5, f"同比{minus}5%")
+    assert not numbers_backed_by("同比增长3%", [f"同比{minus}3%"])
+
+
+def test_plus_or_minus_is_no_minus_sign():
+    assert _cell("误差%", 5, "误差正负5%")
