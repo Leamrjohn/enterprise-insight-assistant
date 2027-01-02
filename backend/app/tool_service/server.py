@@ -14,11 +14,13 @@ from dataclasses import dataclass, fields
 from functools import lru_cache
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from mcp.server import MCPServer
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.core.redaction import redact_tool_error
 from app.db.session import SessionLocal, set_tenant_scope
 from app.modules.runtime.tools.authorization import (
     current_member_allowed,
@@ -226,13 +228,22 @@ def _reply(result: Any) -> dict[str, Any]:
     if result.success:
         # M3: Decimal, date and tuple values cross as marked JSON (wire.py).
         return {"success": True, "data": encode(result.data)}
-    return {
+    payload: dict[str, Any] = {
         "success": False,
         "error_code": result.error_code,
-        "error": result.error,
+        "error": (
+            redact_tool_error(result.error) if result.error is not None else None
+        ),
         "repairable": result.repairable,
-        "model_feedback": result.model_feedback,
+        "model_feedback": (
+            redact_tool_error(result.model_feedback)
+            if result.model_feedback is not None
+            else None
+        ),
     }
+    if result.retry_after_seconds is not None:
+        payload["retry_after_seconds"] = result.retry_after_seconds
+    return payload
 
 
 def _parse_context(raw: Any) -> RuntimeContext:
@@ -294,35 +305,50 @@ def create_tool_server(
         def call(
             arguments: dict[str, Any], context: dict[str, Any], signature: str
         ) -> dict[str, Any]:
-            with session_factory() as db:
-                try:
-                    trusted = authorize(
-                        db,
-                        context,
-                        signature,
-                        key=signing_key,
-                        now=int(clock()),
-                        tool_name=name,
-                    )
-                    logger.info(
-                        "tool_call tool=%s task_id=%s logical_call_id=%s",
-                        name,
-                        trusted.task_id,
-                        trusted.logical_call_id,
-                    )
-                    if tool.check is not None:
-                        tool.check(db, trusted, arguments)
-                    if tool.read is not None:
-                        return _reply(tool.read(db, trusted, arguments))
-                    handler = (
-                        tool.prepare(db, trusted)
-                        if tool.prepare is not None
-                        else tool.run
-                    )
-                except ContextRejected as rejected:
-                    return {"success": False, "error_code": rejected.code}
-            assert handler is not None, "ServiceTool requires run or prepare"
-            return _reply(handler(arguments))
+            try:
+                with session_factory() as db:
+                    try:
+                        trusted = authorize(
+                            db,
+                            context,
+                            signature,
+                            key=signing_key,
+                            now=int(clock()),
+                            tool_name=name,
+                        )
+                        logger.info(
+                            "tool_call tool=%s task_id=%s logical_call_id=%s",
+                            name,
+                            trusted.task_id,
+                            trusted.logical_call_id,
+                        )
+                        if tool.check is not None:
+                            tool.check(db, trusted, arguments)
+                        if tool.read is not None:
+                            return _reply(tool.read(db, trusted, arguments))
+                        handler = (
+                            tool.prepare(db, trusted)
+                            if tool.prepare is not None
+                            else tool.run
+                        )
+                    except ContextRejected as rejected:
+                        return {"success": False, "error_code": rejected.code}
+                assert handler is not None, "ServiceTool requires run or prepare"
+                return _reply(handler(arguments))
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:  # noqa: BLE001 - S06-F02: keep handler errors scoped to tool, never trip service breaker.
+                logger.warning(
+                    "tool_service_handler_failed tool=%s error=%s",
+                    name,
+                    redact_tool_error(str(exc)),
+                )
+                return {
+                    "success": False,
+                    "error_code": "tool_handler_failed",
+                    "error": "工具执行暂时不可用。",
+                    "repairable": False,
+                }
 
     for name, tool in tools.items():
         register(name, tool if isinstance(tool, ServiceTool) else ServiceTool(run=tool))

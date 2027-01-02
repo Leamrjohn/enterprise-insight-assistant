@@ -11,13 +11,22 @@ permissions: every guarded tool still sits behind ToolRuntime.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from typing import Literal, Protocol, cast
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Literal, Protocol, TypeVar, cast
 
+from app.core.redaction import redact_tool_error
 from app.modules.analysis.tool_protocol import Tool, ToolInput, ToolOutput
-from app.modules.runtime.tool_loop import Outcome
-from app.modules.runtime.tools.errors import ErrorClass, classify
+from app.modules.runtime.tools.errors import ErrorClass, Outcome, classify
 from celery.exceptions import SoftTimeLimitExceeded
+
+_T = TypeVar("_T")
 
 logger = logging.getLogger(__name__)
 
@@ -206,3 +215,203 @@ def redis_breaker_store() -> BreakerStore:
             socket_connect_timeout=0.2,
         ),
     )
+
+
+class InMemoryBreakerStore:
+    """Thread-safe shared in-memory BreakerStore for single-process & offline tests."""
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._values: dict[str, str | int] = {}
+        self._expiry: dict[str, float] = {}
+
+    def _alive(self, key: str) -> bool:
+        exp = self._expiry.get(key)
+        if exp is not None and exp <= self._clock():
+            self._values.pop(key, None)
+            self._expiry.pop(key, None)
+            return False
+        return key in self._values
+
+    def incr(self, key: str) -> int:
+        with self._lock:
+            current = int(self._values[key]) if self._alive(key) else 0
+            nxt = current + 1
+            self._values[key] = nxt
+            return nxt
+
+    def expire(self, key: str, seconds: int) -> bool:
+        with self._lock:
+            if key not in self._values:
+                return False
+            self._expiry[key] = self._clock() + max(0, seconds)
+            return True
+
+    def set(
+        self, key: str, value: str, *, nx: bool = False, ex: int | None = None
+    ) -> bool | None:
+        with self._lock:
+            if nx and self._alive(key):
+                return None
+            self._values[key] = value
+            self._expiry.pop(key, None)
+            if ex is not None:
+                self._expiry[key] = self._clock() + max(0, ex)
+            return True
+
+    def exists(self, key: str) -> int:
+        with self._lock:
+            return int(self._alive(key))
+
+    def delete(self, *keys: str) -> int:
+        with self._lock:
+            removed = 0
+            for key in keys:
+                if key in self._values:
+                    removed += 1
+                self._values.pop(key, None)
+                self._expiry.pop(key, None)
+            return removed
+
+    def clear(self) -> None:
+        with self._lock:
+            self._values.clear()
+            self._expiry.clear()
+
+
+class InvocationFence:
+    """Tracks timed-out/voided tool invocations so late responses are strictly discarded."""
+
+    def __init__(self, *, max_entries: int = 4096) -> None:
+        self._max_entries = max(16, max_entries)
+        self._lock = threading.Lock()
+        self._voided: OrderedDict[str, str] = OrderedDict()
+        self._discarded_count = 0
+
+    def mark_void(self, invocation_id: str, *, reason: str = "timeout") -> None:
+        with self._lock:
+            self._voided[invocation_id] = reason
+            self._voided.move_to_end(invocation_id)
+            while len(self._voided) > self._max_entries:
+                self._voided.popitem(last=False)
+
+    def is_void(self, invocation_id: str) -> bool:
+        with self._lock:
+            return invocation_id in self._voided
+
+    def accept_or_discard(self, invocation_id: str, result: _T) -> _T | None:
+        with self._lock:
+            if invocation_id in self._voided:
+                self._discarded_count += 1
+                reason = self._voided[invocation_id]
+                logger.warning(
+                    "Late tool result discarded",
+                    extra={"invocation_id": invocation_id, "reason": reason},
+                )
+                return None
+            return result
+
+    @property
+    def discarded_count(self) -> int:
+        with self._lock:
+            return self._discarded_count
+
+    @property
+    def voided_count(self) -> int:
+        with self._lock:
+            return len(self._voided)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._voided.clear()
+            self._discarded_count = 0
+
+
+class ToolCallTimeoutError(TimeoutError):
+    """Raised when a tool call exceeds its deadline and its invocation is voided."""
+
+    def __init__(self, invocation_id: str, timeout_seconds: float) -> None:
+        super().__init__(
+            redact_tool_error(
+                f"tool invocation {invocation_id} timed out after {timeout_seconds:.2f}s"
+            )
+        )
+        self.invocation_id = invocation_id
+        self.timeout_seconds = timeout_seconds
+
+
+_SHARED_BREAKER_STORE = InMemoryBreakerStore()
+_SHARED_INVOCATION_FENCE = InvocationFence()
+_STEP_DEADLINE_SCOPE: ContextVar[tuple[float, Callable[[], float]] | None] = ContextVar(
+    "tool_step_deadline_scope", default=None
+)
+_TIMEOUT_EXECUTOR = ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="tool-timeout"
+)
+
+
+@contextmanager
+def step_deadline_scope(
+    deadline: float, *, clock: Callable[[], float] = time.monotonic
+) -> Iterator[None]:
+    """Bind the active loop step's monotonic deadline and clock for nested ToolRuntime calls."""
+    token = _STEP_DEADLINE_SCOPE.set((deadline, clock))
+    try:
+        yield
+    finally:
+        _STEP_DEADLINE_SCOPE.reset(token)
+
+
+def current_step_deadline() -> tuple[float, Callable[[], float]] | None:
+    """Return the active (deadline, clock) bound by step_deadline_scope, if any."""
+    return _STEP_DEADLINE_SCOPE.get()
+
+
+def shared_breaker_store() -> InMemoryBreakerStore:
+    """Shared in-memory breaker store across tasks in the current process."""
+    return _SHARED_BREAKER_STORE
+
+
+def shared_invocation_fence() -> InvocationFence:
+    """Shared invocation fence for discarding late tool responses."""
+    return _SHARED_INVOCATION_FENCE
+
+
+def reset_shared_tool_resilience() -> None:
+    """Test hook: clear shared in-memory breakers and voided invocation fence."""
+    _SHARED_BREAKER_STORE.clear()
+    _SHARED_INVOCATION_FENCE.clear()
+
+
+def run_with_timeout(
+    fn: Callable[[], _T],
+    *,
+    timeout_seconds: float,
+    invocation_id: str,
+    fence: InvocationFence | None = None,
+) -> _T:
+    """Run ``fn`` under a hard deadline; void ``invocation_id`` and discard late output."""
+    active_fence = fence if fence is not None else _SHARED_INVOCATION_FENCE
+    future = _TIMEOUT_EXECUTOR.submit(fn)
+    try:
+        value = future.result(timeout=max(0.001, float(timeout_seconds)))
+    except SoftTimeLimitExceeded:
+        active_fence.mark_void(invocation_id, reason="soft_time_limit")
+        raise
+    except FuturesTimeoutError as exc:
+        active_fence.mark_void(invocation_id, reason="timeout")
+        future.cancel()
+
+        def _discard_late(done_future) -> None:
+            if not done_future.cancelled():
+                _ = done_future.exception()
+            active_fence.accept_or_discard(invocation_id, None)
+
+        future.add_done_callback(_discard_late)
+        raise ToolCallTimeoutError(invocation_id, timeout_seconds) from exc
+
+    accepted = active_fence.accept_or_discard(invocation_id, value)
+    if accepted is None and active_fence.is_void(invocation_id):
+        raise ToolCallTimeoutError(invocation_id, timeout_seconds)
+    return value

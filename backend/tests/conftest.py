@@ -39,12 +39,15 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 def _reset_rate_limits() -> Generator[None, None, None]:
     """Inject a fresh in-memory backend per test so shared hosts never leak 429s."""
     from app.core.rate_limit import InMemoryRateLimitBackend, set_rate_limit_backend
+    from app.modules.runtime.tool_guard import reset_shared_tool_resilience
 
     previous = set_rate_limit_backend(InMemoryRateLimitBackend())
+    reset_shared_tool_resilience()
     try:
         yield
     finally:
         set_rate_limit_backend(previous)
+        reset_shared_tool_resilience()
 
 
 @pytest.fixture(scope="session")

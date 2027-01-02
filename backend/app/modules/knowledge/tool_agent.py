@@ -15,6 +15,7 @@ from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import RetryableModelError
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
+from app.core.redaction import redact_tool_error
 from app.modules.analysis.agent_protocol import AgentInput, AgentOutput
 from app.modules.analysis.tool_protocol import ToolOutput
 from app.modules.knowledge.agent import (
@@ -36,6 +37,7 @@ from app.modules.runtime.tool_loop import (
 )
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
+from app.modules.runtime.tools.errors import classify_failure_category
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_SEARCHES = 3
@@ -205,8 +207,12 @@ class _KnowledgeToolSession:
     def render(self, result: ToolOutput) -> dict:
         evidences = (result.data or {}).get("evidences") or []
         if not evidences:
-            return {"status": "insufficient_evidence", "evidences": []}
-        return {"status": "ready", "evidences": [_shown(e) for e in evidences]}
+            return {
+                "status": "empty",
+                "evidences": [],
+                "note": "该条件下无数据（文档检索已成功执行，未命中相关片段，请勿用相同关键词重试）。",
+            }
+        return {"status": "ok", "evidences": [_shown(e) for e in evidences]}
 
     def search_documents(self, args: SearchDocumentsArgs) -> ToolReply:
         if self.searches >= MAX_SEARCHES:
@@ -223,12 +229,29 @@ class _KnowledgeToolSession:
             )
         result = self.search(args.query)
         if not result.success:
+            code = result.error_code or "rag_retrieval_failed"
+            outcome = outcome_of_failure(result)
+            category = classify_failure_category(code)
             return ToolReply(
-                {"error": result.error},
-                outcome_of_failure(result),
-                result.error_code,
+                {
+                    "status": "failed",
+                    "error": redact_tool_error(result.error or "文档检索失败。"),
+                    "error_code": code,
+                    "retryable": False,
+                    "failure_category": category,
+                },
+                outcome,
+                code,
+                status="failed",
+                retryable=False,
+                failure_category=category,
             )
-        return ToolReply(self.render(result))
+        rendered = self.render(result)
+        return ToolReply(
+            rendered,
+            status="empty" if rendered.get("status") == "empty" else "ok",
+            retryable=False,
+        )
 
     def submit_answer(
         self, args: SubmitAnswerArgs | SubmitQuotedAnswerArgs

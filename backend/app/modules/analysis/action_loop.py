@@ -32,6 +32,7 @@ from app.core.exceptions import (
 )
 from app.core.gateway.base import ModelGateway
 from app.core.gateway.factory import get_model_gateway
+from app.core.redaction import redact_tool_error, redact_tool_payload
 from app.modules.analysis.catalog.schema_selection import select_tables
 from app.modules.analysis.catalog.semantic_catalog import BUSINESS_TABLES
 from app.modules.analysis.catalog.snapshot_catalog import SnapshotCatalog
@@ -86,6 +87,7 @@ from app.modules.runtime.tool_loop import (
 )
 from app.modules.runtime.tools.definition import ModelText, ToolDefinition
 from app.modules.runtime.tools.direct import direct_tools
+from app.modules.runtime.tools.errors import classify_failure_category
 from pydantic import BaseModel, ConfigDict, Field
 
 RequestedOutputMode = Literal["auto", "answer", "report"]
@@ -406,7 +408,11 @@ class _ActionLoopSession:
                 "table_unknown",
             )
         return ToolReply(
-            {name: _table_detail(self._catalog, name) for name in args.tables}
+            {
+                "status": "ok",
+                **{name: _table_detail(self._catalog, name) for name in args.tables},
+            },
+            status="ok",
         )
 
     def run_sql(self, args: RunSqlArgs) -> ToolReply:
@@ -447,9 +453,17 @@ class _ActionLoopSession:
                 StructuredOutputError,
             ) as error:
                 return ToolReply(
-                    {"error": f"SQL 语义复核未能完成: {error}"},
+                    {
+                        "status": "failed",
+                        "error": f"SQL 语义复核未能完成: {redact_tool_error(str(error))}",
+                        "retryable": False,
+                        "failure_category": "transient",
+                    },
                     "unavailable",
                     "sql_semantic_review_failed",
+                    status="failed",
+                    retryable=False,
+                    failure_category="transient",
                 )
             if review.decision == "insufficient_schema":
                 return ToolReply(
@@ -483,12 +497,38 @@ class _ActionLoopSession:
         if not result.success:
             code = result.error_code or "sql_execution_failed"
             outcome = outcome_of_failure(result)
-            detail = (
+            raw_detail = (
                 result.model_feedback or result.error
                 if outcome == "repairable"
                 else result.error
             )
-            return ToolReply({"error": detail}, outcome, code)
+            detail = (
+                redact_tool_error(raw_detail)
+                if raw_detail is not None
+                else "经营数据查询失败。"
+            )
+            category = (
+                "invalid_input"
+                if outcome == "repairable"
+                else classify_failure_category(code)
+            )
+            payload: dict[str, Any] = {
+                "status": "failed",
+                "error": detail,
+                "error_code": code,
+                "retryable": False,
+                "failure_category": category,
+            }
+            if outcome == "repairable" and result.field_errors:
+                payload["field_errors"] = redact_tool_payload(result.field_errors)
+            return ToolReply(
+                payload,
+                outcome,
+                code,
+                status="failed",
+                retryable=False,
+                failure_category=category,
+            )
 
         columns = result.data.get("columns") if result.data else []
         rows = result.data.get("rows") if result.data else []
@@ -529,13 +569,25 @@ class _ActionLoopSession:
             )
         evidence_id = f"E{len(self.evidence) + 1}"
         self.evidence[evidence_id] = evidence
-        note = (
-            "查询已通过校验。如需原因或制度说明请继续调用 search_documents，否则调用 finish_analysis 提交。"
-            if assessment.status == "supported"
-            else "查询没有匹配记录。可修改条件、转去检索文档，或确认无记录后提交。"
-        )
+        if assessment.status == "supported":
+            return ToolReply(
+                {
+                    "status": "ok",
+                    "evidence_id": evidence_id,
+                    **summarize_rows(columns, rows),
+                    "note": "查询已通过校验。如需原因或制度说明请继续调用 search_documents，否则调用 finish_analysis 提交。",
+                },
+                status="ok",
+            )
         return ToolReply(
-            {"evidence_id": evidence_id, **summarize_rows(columns, rows), "note": note}
+            {
+                "status": "empty",
+                "evidence_id": evidence_id,
+                **summarize_rows(columns, rows),
+                "note": "该条件下无数据（查询已成功执行，结果为空，请勿重复相同查询）。可修改条件、转去检索文档，或确认无记录后提交。",
+            },
+            status="empty",
+            retryable=False,
         )
 
     def search_documents(self, args: SearchDocumentsArgs) -> ToolReply:
@@ -573,10 +625,22 @@ class _ActionLoopSession:
         result: ToolOutput = self._tools.call("rag_search", params)
         if not result.success:
             code = result.error_code or "rag_retrieval_failed"
+            outcome = outcome_of_failure(result)
+            safe_error = redact_tool_error(result.error or "文档检索失败。")
+            category = classify_failure_category(code)
             return ToolReply(
-                {"error": result.error or "文档检索失败。"},
-                outcome_of_failure(result),
+                {
+                    "status": "failed",
+                    "error": safe_error,
+                    "error_code": code,
+                    "retryable": False,
+                    "failure_category": category,
+                },
+                outcome,
                 code,
+                status="failed",
+                retryable=False,
+                failure_category=category,
             )
         self.unindexed.update((result.data or {}).get("unindexed_document_ids") or [])
         evidences = (result.data or {}).get("evidences") or []
@@ -585,9 +649,18 @@ class _ActionLoopSession:
             if isinstance(chunk_id, int):
                 self.retrieved[chunk_id] = item
         if not evidences:
-            return ToolReply({"status": "insufficient_evidence", "evidences": []})
+            return ToolReply(
+                {
+                    "status": "empty",
+                    "evidences": [],
+                    "note": "该条件下无数据（文档检索已成功执行，未命中相关片段，请勿用相同关键词重复检索）。",
+                },
+                status="empty",
+                retryable=False,
+            )
         return ToolReply(
-            {"status": "ready", "evidences": [_shown(e) for e in evidences]}
+            {"status": "ok", "evidences": [_shown(e) for e in evidences]},
+            status="ok",
         )
 
     def finish_analysis(self, args: FinishAnalysisArgs) -> ToolReply:

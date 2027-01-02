@@ -229,6 +229,18 @@ COMMENTS = {
             "(decoupled from MEMORY_SOFT_DELETE_RETENTION_DAYS physical purge)."
         ),
     ],
+    "TOOL_SERVER_TIMEOUT_SECONDS": [
+        "工具服务默认基础超时（秒）；未单独配置快读/写分类超时或未声明专属超时的工具默认沿用此值",
+    ],
+    "TOOL_FAST_TIMEOUT_SECONDS": [
+        "快读类工具（fast_read）超时覆盖（秒）；留空时沿用 TOOL_SERVER_TIMEOUT_SECONDS",
+    ],
+    "TOOL_SLOW_TIMEOUT_SECONDS": [
+        "慢读与大报告工具（slow_read / slow_report，且未声明专属 timeout_ms）默认超时（秒）",
+    ],
+    "TOOL_WRITE_TIMEOUT_SECONDS": [
+        "写操作工具（write）超时覆盖（秒）；留空时沿用 TOOL_SERVER_TIMEOUT_SECONDS",
+    ],
     "CONTENT_CHECK_MODE": [
         "任务发布后是否异步检测提问与 rag_search 片段的提示词注入和违规内容；默认 off（关闭），shadow 为只记录不拦截",
         "回退步骤：先设 CONTENT_CHECK_MODE=off 并重启 → 等 content_check.requested 事件清空 → 再从 .env 删掉该行 → 再退代码",

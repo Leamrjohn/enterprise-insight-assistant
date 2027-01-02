@@ -27,6 +27,14 @@ class ToolConfig(ConfigDomain):
     # M2b: run tools registered with transport "mcp" on the agent-tools service.
     # Off runs them in the worker; on, an outage fails the call, never falls back.
     tool_service_enabled: bool = True
+    # A4: differentiated per-category tool timeouts and shared breaker policy.
+    # None inherits InfraConfig.tool_server_timeout_seconds as the default base timeout.
+    tool_fast_timeout_seconds: float | None = None
+    tool_slow_timeout_seconds: float = 12.0
+    tool_write_timeout_seconds: float | None = None
+    tool_breaker_failure_threshold: int = 5
+    tool_breaker_window_seconds: int = 60
+    tool_breaker_cooldown_seconds: int = 30
     # runtime/tool_loop.py LoopLimits; Knowledge uses its own rounds and calls.
     tool_loop_max_rounds: int = 6
     tool_loop_max_tool_calls: int = 8
@@ -48,6 +56,9 @@ class ToolConfig(ConfigDomain):
         "tool_loop_result_max_tokens",
         "knowledge_tool_loop_max_rounds",
         "knowledge_tool_loop_max_tool_calls",
+        "tool_breaker_failure_threshold",
+        "tool_breaker_window_seconds",
+        "tool_breaker_cooldown_seconds",
     )
     @classmethod
     def tool_validate_positive_int(cls, value: int) -> int:
@@ -71,4 +82,26 @@ class ToolConfig(ConfigDomain):
     def tool_validate_seconds(cls, value: float) -> float:
         if value < 0:
             raise ValueError("Seconds must not be negative")
+        return value
+
+    @field_validator(
+        "tool_fast_timeout_seconds",
+        "tool_write_timeout_seconds",
+        mode="before",
+    )
+    @classmethod
+    def tool_empty_optional_timeout(cls, value: object) -> object:
+        if value == "":
+            return None
+        return value
+
+    @field_validator(
+        "tool_fast_timeout_seconds",
+        "tool_slow_timeout_seconds",
+        "tool_write_timeout_seconds",
+    )
+    @classmethod
+    def tool_validate_positive_timeout(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("Tool timeout seconds must be positive")
         return value

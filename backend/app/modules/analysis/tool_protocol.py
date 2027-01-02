@@ -4,10 +4,13 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from app.modules.runtime.tools.evidence import Evidence
+
+
+ToolStatus = Literal["ok", "empty", "failed"]
 
 
 @dataclass
@@ -30,6 +33,21 @@ class ToolOutput:
     model_feedback: str | None = None
     # T3c: filled by ToolRuntime from the registered to_evidence; read from T3b.
     evidence: "list[Evidence] | None" = None
+    # A4: explicit tri-state, retryability, Retry-After hint, structured field errors, timeout voiding.
+    status: ToolStatus | None = None
+    retryable: bool | None = None
+    retry_after_seconds: float | None = None
+    field_errors: list[dict[str, str]] | None = None
+    timed_out: bool = False
+    invocation_id: str | None = None
+
+    @property
+    def resolved_status(self) -> ToolStatus:
+        if not self.success:
+            return "failed"
+        if self.status is not None:
+            return self.status
+        return "ok"
 
 
 class Tool(ABC):

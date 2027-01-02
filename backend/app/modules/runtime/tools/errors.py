@@ -2,6 +2,16 @@
 what happens next.  This table is the only place a code is classified."""
 
 from enum import StrEnum
+from typing import Literal
+
+ToolStatus = Literal["ok", "empty", "failed"]
+Outcome = Literal["ok", "repairable", "denied", "exhausted", "unavailable", "finish"]
+FailureCategory = Literal[
+    "transient",
+    "invalid_input",
+    "permission_or_circuit",
+    "corrupted",
+]
 
 
 class ErrorClass(StrEnum):
@@ -65,6 +75,8 @@ ERROR_CLASSES: dict[str, ErrorClass] = {
     "rag_timeout_policy_invalid": ErrorClass.INFRA,
     "mcp_transport_unavailable": ErrorClass.INFRA,
     "mcp_response_malformed": ErrorClass.INFRA,
+    "tool_call_timeout": ErrorClass.INFRA,
+    "tool_rate_limited": ErrorClass.INFRA,
     "tool_circuit_open": ErrorClass.INFRA,
     "tool_runtime_unexpected_error": ErrorClass.INFRA,
     "tool_handler_failed": ErrorClass.INFRA,
@@ -88,3 +100,25 @@ def classify(code: str | None) -> ErrorClass:
     must not be handed back to the model as if it could fix it.
     """
     return ERROR_CLASSES.get(code or "", ErrorClass.INFRA)
+
+
+_CORRUPTED_CODES = frozenset({"mcp_response_malformed", "tool_output_contract_invalid"})
+
+
+def classify_failure_category(code: str | None) -> FailureCategory:
+    """Map an error code to the 4 user/model failure buckets (A4)."""
+    if code in _CORRUPTED_CODES:
+        return "corrupted"
+    if code == "tool_circuit_open":
+        return "permission_or_circuit"
+    error_class = classify(code)
+    if error_class is ErrorClass.CALLER:
+        return "invalid_input"
+    if error_class in (
+        ErrorClass.DENIED,
+        ErrorClass.CONFIG,
+        ErrorClass.EXHAUSTED,
+        ErrorClass.TASK_STOP,
+    ):
+        return "permission_or_circuit"
+    return "transient"

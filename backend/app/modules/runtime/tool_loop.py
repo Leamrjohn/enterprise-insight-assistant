@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
+from uuid import uuid4
 
 from app.core.config.snapshot import runtime_settings
 from app.core.exceptions import PermanentModelError, RetryableModelError
@@ -26,6 +27,7 @@ from app.core.gateway.base import (
     ToolCall,
     ToolCallingUnsupportedError,
 )
+from app.core.redaction import redact_tool_error, redact_tool_payload
 from app.modules.runtime.context.condenser import (
     MIN_COMPACT_TOKENS,
     condense_messages,
@@ -40,7 +42,20 @@ from app.modules.runtime.model_governance import (
     ModelCallCancelled,
     model_context_scope,
 )
+from app.modules.runtime.tool_guard import (
+    InvocationFence,
+    ToolCallTimeoutError,
+    run_with_timeout,
+    shared_invocation_fence,
+    step_deadline_scope,
+)
 from app.modules.runtime.tools.definition import SideEffect, ToolDefinition
+from app.modules.runtime.tools.errors import (
+    FailureCategory,
+    Outcome,
+    ToolStatus,
+    classify_failure_category,
+)
 from app.modules.runtime.tools.results import (
     READ_RESULT,
     ReadResultArgs,
@@ -52,7 +67,6 @@ from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
-Outcome = Literal["ok", "repairable", "denied", "exhausted", "unavailable", "finish"]
 StopReason = Literal[
     "finished",  # A handler reached a final result.
     "answered_in_text",  # The model stopped calling tools.
@@ -128,6 +142,36 @@ class ToolReply:
     content: dict
     outcome: Outcome = "ok"
     error_code: str | None = None
+    status: ToolStatus | None = None
+    retryable: bool | None = None
+    failure_category: FailureCategory | None = None
+
+    def __post_init__(self) -> None:
+        resolved_status = self.status
+        if resolved_status is None:
+            if self.outcome in ("repairable", "denied", "exhausted", "unavailable"):
+                resolved_status = "failed"
+            elif self.content.get("status") in ("empty", "insufficient_evidence") or (
+                self.content.get("total_rows") == 0 and "evidence_id" in self.content
+            ):
+                resolved_status = "empty"
+            else:
+                resolved_status = "ok"
+            object.__setattr__(self, "status", resolved_status)
+        if resolved_status == "failed":
+            if self.failure_category is None:
+                category: FailureCategory
+                if self.outcome == "denied":
+                    category = "permission_or_circuit"
+                elif self.outcome == "repairable":
+                    category = "invalid_input"
+                else:
+                    category = classify_failure_category(self.error_code)
+                object.__setattr__(self, "failure_category", category)
+            if self.retryable is None:
+                object.__setattr__(self, "retryable", False)
+        elif self.retryable is None:
+            object.__setattr__(self, "retryable", False)
 
 
 def _setting(name: str) -> Callable[[], Any]:
@@ -155,6 +199,8 @@ class LoopLimits:
     max_total_tokens: int | None = None
     deadline_monotonic: float | None = None
     deduplicate_calls: bool = False
+    # A4: optional per-handler wall timeout in the loop (voids late responses).
+    tool_timeout_seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -193,20 +239,46 @@ def _parse_arguments(call: ToolCall, spec: ToolSpec) -> BaseModel | ToolReply:
         return spec.input_model.model_validate(json.loads(call.arguments or "{}"))
     except json.JSONDecodeError:
         return ToolReply(
-            {"error": "参数不是合法 JSON，请重新生成。"},
+            {
+                "status": "failed",
+                "error": "参数不是合法 JSON；原样重试无效，请按字段格式修正参数后再调用。",
+                "retryable": False,
+                "failure_category": "invalid_input",
+            },
             "repairable",
             "tool_arguments_not_json",
+            status="failed",
+            retryable=False,
+            failure_category="invalid_input",
         )
     except ValidationError as error:
         # Only where and why: the values are the model's own text and may be long.
-        problems = [
-            f"{'.'.join(map(str, item['loc'])) or '参数'}: {item['msg']}"
+        field_errors = [
+            {
+                "field": ".".join(map(str, item["loc"])) or "参数",
+                "expected": str(item["type"]),
+                "message": redact_tool_error(str(item["msg"])),
+            }
             for item in error.errors()[:5]
         ]
+        problems = [
+            f"{err['field']} ({err['expected']}): {err['message']}"
+            for err in field_errors
+        ]
         return ToolReply(
-            {"error": "参数不符合约定。", "problems": problems},
+            {
+                "status": "failed",
+                "error": "参数不符合约定；原样重试无效，请修正指定字段后再调用。",
+                "problems": problems,
+                "field_errors": field_errors,
+                "retryable": False,
+                "failure_category": "invalid_input",
+            },
             "repairable",
             "tool_arguments_invalid",
+            status="failed",
+            retryable=False,
+            failure_category="invalid_input",
         )
 
 
@@ -287,9 +359,13 @@ def _format_existing_refs(refs: dict[str, Any]) -> str:
     return " / ".join(parts)
 
 
-def _duplicate_call_reply(tool_name: str, existing_refs: dict[str, Any]) -> ToolReply:
+def _duplicate_call_reply(
+    tool_name: str, existing_refs: dict[str, Any], *, was_empty: bool = False
+) -> ToolReply:
     ref_text = _format_existing_refs(existing_refs)
-    if ref_text:
+    if was_empty:
+        message = f"相同参数的 {tool_name} 已执行过且该条件下无数据，请勿重复相同查询，请更换条件或基于已有信息作答。"
+    elif ref_text:
         message = (
             f"相同参数的 {tool_name} 已执行过，结果已在 {ref_text}，"
             "请直接复用已有结果或更换参数。"
@@ -302,16 +378,74 @@ def _duplicate_call_reply(tool_name: str, existing_refs: dict[str, Any]) -> Tool
     return ToolReply(payload, "repairable", "tool_call_duplicate")
 
 
-def _call_handler(handler: Handler, parsed: BaseModel, name: str) -> ToolReply:
+def _call_handler(
+    handler: Handler,
+    parsed: BaseModel,
+    name: str,
+    *,
+    timeout_seconds: float | None = None,
+    invocation_id: str | None = None,
+    fence: InvocationFence | None = None,
+) -> ToolReply:
     try:
+        if timeout_seconds is not None and invocation_id is not None:
+            return run_with_timeout(
+                lambda: handler(parsed),
+                timeout_seconds=timeout_seconds,
+                invocation_id=invocation_id,
+                fence=fence,
+            )
         return handler(parsed)
     except (ModelBudgetExceeded, ModelCallCancelled, SoftTimeLimitExceeded):
         raise  # N-7: a task stop or the task deadline is never a tool failure
+    except ToolCallTimeoutError:
+        return ToolReply(
+            {
+                "status": "failed",
+                "error": "工具调用超时。",
+                "retryable": False,
+                "failure_category": "transient",
+            },
+            "unavailable",
+            "tool_call_timeout",
+            status="failed",
+            retryable=False,
+            failure_category="transient",
+        )
     except Exception:
         logger.exception("Tool loop handler failed", extra={"tool": name})
         return ToolReply(
-            {"error": "工具执行失败。"}, "unavailable", "tool_handler_failed"
+            {
+                "status": "failed",
+                "error": "工具执行失败。",
+                "retryable": False,
+                "failure_category": "transient",
+            },
+            "unavailable",
+            "tool_handler_failed",
+            status="failed",
+            retryable=False,
+            failure_category="transient",
         )
+
+
+def _prepare_reply_payload(reply: ToolReply) -> dict[str, Any]:
+    """Ensure explicit status/retryability on empty & failed replies and redact errors."""
+    if reply.status == "failed":
+        payload = redact_tool_payload(dict(reply.content))
+        payload["status"] = "failed"
+        payload.setdefault("retryable", bool(reply.retryable))
+        if reply.failure_category is not None:
+            payload.setdefault("failure_category", reply.failure_category)
+        if reply.error_code is not None:
+            payload.setdefault("error_code", reply.error_code)
+        return payload
+    if reply.status == "empty":
+        payload = dict(reply.content)
+        payload["status"] = "empty"
+        payload.setdefault("note", "该条件下无数据，请勿重复相同查询。")
+        return payload
+    return reply.content
 
 
 def run_tool_loop(
@@ -327,6 +461,7 @@ def run_tool_loop(
     sleep: Callable[[float], None] = time.sleep,
     cancel_check: Callable[[], bool] | None = None,
     on_text: Callable[[str], str | None] | None = None,
+    fence: InvocationFence | None = None,
 ) -> LoopResult:
     """Run until a handler finishes, the model stops, or a code-held limit is hit.
 
@@ -349,10 +484,11 @@ def run_tool_loop(
     calls = 0
     repairs = 0
     seen_errors: set[tuple[str, str | None, str]] = set()
-    seen_calls: dict[tuple[str, str], dict[str, Any]] = {}
+    seen_calls: dict[tuple[str, str], tuple[dict[str, Any], bool]] = {}
     store = ToolResultStore()
     compacted: set[str] = set()
     tool_names: dict[str, str] = {}
+    active_fence = fence if fence is not None else shared_invocation_fence()
     draft: str | None = None  # a text reply whose follow-up has no answer yet
 
     def stop_with(reason: StopReason, detail: str | None = None) -> LoopResult:
@@ -494,23 +630,39 @@ def run_tool_loop(
                             ),
                         )
                     if call_key is not None and call_key in seen_calls:
-                        reply = _duplicate_call_reply(call.name, seen_calls[call_key])
+                        prev_refs, prev_empty = seen_calls[call_key]
+                        reply = _duplicate_call_reply(
+                            call.name, prev_refs, was_empty=prev_empty
+                        )
                     else:
-                        reply = _call_handler(handlers[call.name], parsed, call.name)
-            result.trace.append(
-                {
-                    "tool": call.name,
-                    "outcome": reply.outcome,
-                    "error_code": reply.error_code,
-                }
-            )
-            shown = reply.content
+                        with step_deadline_scope(deadline, clock=clock):
+                            reply = _call_handler(
+                                handlers[call.name],
+                                parsed,
+                                call.name,
+                                timeout_seconds=limits.tool_timeout_seconds,
+                                invocation_id=str(uuid4()),
+                                fence=active_fence,
+                            )
+            trace_entry: dict[str, Any] = {
+                "tool": call.name,
+                "outcome": reply.outcome,
+                "status": reply.status,
+                "error_code": reply.error_code,
+            }
+            if reply.status == "failed":
+                trace_entry["retryable"] = bool(reply.retryable)
+                if reply.failure_category is not None:
+                    trace_entry["failure_category"] = reply.failure_category
+            result.trace.append(trace_entry)
+            shown = _prepare_reply_payload(reply)
             if (
                 reply.outcome == "ok"
+                and reply.status != "failed"
                 and call.name != READ_RESULT_SPEC.name
-                and count_tokens(reply.content) > limits.result_max_tokens
+                and count_tokens(shown) > limits.result_max_tokens
             ):
-                shown = store.put(call.name, reply.content)
+                shown = store.put(call.name, shown)
                 compacted.add(call.id)
                 result.handles = len(store)
                 offer_read_result()
@@ -519,7 +671,7 @@ def run_tool_loop(
                     **extract_evidence_refs(reply.content),
                     **extract_evidence_refs(shown),
                 }
-                seen_calls[call_key] = refs
+                seen_calls[call_key] = (refs, reply.status == "empty")
             messages.append(
                 {
                     "role": "tool",
