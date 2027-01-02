@@ -553,7 +553,9 @@ def test_company_owner_leaves_a_platform_administrators_account_alone(
         f"/company/members/{member.id}/reset-password",
         json={"new_password": "another-password-123"},
     )
-    disabled = client.patch(f"/company/members/{member.id}", json={"status": "disabled"})
+    disabled = client.patch(
+        f"/company/members/{member.id}", json={"status": "disabled"}
+    )
 
     assert reset.status_code == 409
     assert disabled.status_code == 200

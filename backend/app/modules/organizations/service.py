@@ -433,7 +433,9 @@ def discover_data_source_schema(
         db.rollback()
         # A source with a snapshot still works on it: only the new discovery failed.
         source.status, source.last_error = (
-            "ready" if source.active_schema_snapshot_id is not None else "discovery_failed",
+            "ready"
+            if source.active_schema_snapshot_id is not None
+            else "discovery_failed",
             "Schema discovery failed.",
         )
         db.commit()
@@ -541,7 +543,9 @@ def reset_company_member_password(
         return None
     if user.is_platform_admin:
         # The account reaches beyond this company, so only its holder changes it.
-        raise ValueError("platform administrator passwords must be changed by the account owner")
+        raise ValueError(
+            "platform administrator passwords must be changed by the account owner"
+        )
     if user.username is None:
         raise ValueError("member must set a username before password reset")
     user.password_hash = hash_password(new_password)

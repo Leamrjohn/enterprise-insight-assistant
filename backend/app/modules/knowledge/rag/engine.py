@@ -273,7 +273,9 @@ def deduplicate_evidences(
         key = (candidate.document_id, candidate.version_number)
         norm = _normalize_for_dedup(candidate.content)
         existing = seen_by_doc_version.setdefault(key, [])
-        if any(norm == prev or (bool(norm) and _contained(norm, prev)) for prev in existing):
+        if any(
+            norm == prev or (bool(norm) and _contained(norm, prev)) for prev in existing
+        ):
             continue
         existing.append(norm)
         kept.append(candidate)

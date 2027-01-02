@@ -20,15 +20,13 @@ from app.modules.analysis.metrics.facts import (
 from app.modules.analysis.metrics.metric_catalog import named_unit
 from app.modules.reporting.citation_patterns import has_citation
 from app.modules.reporting.numeric_validation import (
-    LIST_MARK as LIST_MARK,  # re-exported: it moved to numeric_validation
-)
-from app.modules.reporting.numeric_validation import (
     _COUNT_UNITS,
     _COUNTS,
     _RATIOS,
     _SAME_UNIT,
     _UNIT,
     _UNIT_SCALE,
+    LIST_MARK,  # noqa: F401 - re-exported: it moved to numeric_validation
     range_ends,
 )
 from app.modules.runtime.context_budget import DERIVED_FACT_PREFIX

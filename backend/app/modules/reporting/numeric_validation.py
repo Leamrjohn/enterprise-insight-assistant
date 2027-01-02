@@ -440,7 +440,8 @@ def _check_numbers(
     # M7: "1." and "（2）" number a list; they are no figures to find a source for.
     # Blanked, not removed, so positions (states_fall) stay where they were.
     text = "\n".join(
-        LIST_MARK.sub(lambda mark: " " * len(mark[0]), line) for line in text.split("\n")
+        LIST_MARK.sub(lambda mark: " " * len(mark[0]), line)
+        for line in text.split("\n")
     )
     answer_numbers = _read_numbers(text)
     evidences = [
